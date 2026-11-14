@@ -15,6 +15,14 @@
       @keyup.enter="emit('change')"
     />
     <el-button
+      type="primary"
+      class="search-submit"
+      :icon="Search"
+      @click="emit('change')"
+    >
+      搜索
+    </el-button>
+    <el-button
       class="filter-entry"
       :class="{ 'has-filter': activeFilterCount > 0 }"
       @click="openFilterSheet"
@@ -264,7 +272,7 @@
 <script setup lang="ts">
 // 筛选栏：关键词、订单状态（移动端收进底部抽屉）
 import { computed, ref } from 'vue'
-import { Filter, Close } from '@element-plus/icons-vue'
+import { Filter, Close, Search } from '@element-plus/icons-vue'
 import { useIsMobile } from '@/composables/useIsMobile'
 import BottomActionBar from '@/components/BottomActionBar.vue'
 
@@ -362,6 +370,15 @@ const handleSheetReset = () => {
       margin-left: 0;
       color: #606266;
       border-color: #dcdfe6;
+    }
+
+    /* 移动端确认搜索：触控区 44px，与筛选按钮同高，三元素同排不换行 */
+    .search-submit {
+      flex: none;
+      min-height: 44px;
+      margin-left: 0;
+      padding: 0 12px;
+      white-space: nowrap;
     }
 
     .filter-entry.has-filter {
