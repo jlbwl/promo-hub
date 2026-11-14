@@ -72,19 +72,36 @@
         value="settled"
       />
     </el-select>
+    <!-- 做单日期：自然日范围，选同一天即单日；按订单创建时间过滤 -->
+    <div class="date-filter-group">
+      <span class="filter-label">做单日期</span>
+      <el-date-picker
+        :model-value="createdDateRange"
+        class="date-range-picker"
+        type="daterange"
+        value-format="YYYY-MM-DD"
+        range-separator="至"
+        start-placeholder="开始日期"
+        end-placeholder="结束日期"
+        @update:model-value="(v: string[] | null) => emit('update:createdDateRange', v)"
+        @change="emit('change')"
+      />
+    </div>
     <!-- 审核日期：自然日范围，选同一天即单日；审核通过与驳回都算当天审核 -->
-    <span class="filter-label">审核日期</span>
-    <el-date-picker
-      :model-value="reviewDateRange"
-      class="date-range-picker"
-      type="daterange"
-      value-format="YYYY-MM-DD"
-      range-separator="至"
-      start-placeholder="开始日期"
-      end-placeholder="结束日期"
-      @update:model-value="(v: string[] | null) => emit('update:reviewDateRange', v)"
-      @change="emit('change')"
-    />
+    <div class="date-filter-group">
+      <span class="filter-label">审核日期</span>
+      <el-date-picker
+        :model-value="reviewDateRange"
+        class="date-range-picker"
+        type="daterange"
+        value-format="YYYY-MM-DD"
+        range-separator="至"
+        start-placeholder="开始日期"
+        end-placeholder="结束日期"
+        @update:model-value="(v: string[] | null) => emit('update:reviewDateRange', v)"
+        @change="emit('change')"
+      />
+    </div>
     <!-- 只看重单：服务端筛选，与状态/关键词叠加 -->
     <el-checkbox
       :model-value="onlyDuplicate"
@@ -164,6 +181,32 @@
         </div>
 
         <div class="sheet-field">
+          <span class="field-label">做单日期</span>
+          <div class="date-fields">
+            <!-- 移动端只能点选：editable=false 让输入框 readonly，避免 iOS 弹出系统键盘遮挡日期面板 -->
+            <el-date-picker
+              v-model="draftCreatedStartDate"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="开始日期"
+              class="date-field"
+              :editable="false"
+              popper-class="filter-date-popper"
+            />
+            <span class="date-sep">至</span>
+            <el-date-picker
+              v-model="draftCreatedEndDate"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="结束日期"
+              class="date-field"
+              :editable="false"
+              popper-class="filter-date-popper"
+            />
+          </div>
+        </div>
+
+        <div class="sheet-field">
           <span class="field-label">审核日期</span>
           <div class="date-fields">
             <!-- 移动端只能点选：editable=false 让输入框 readonly，避免 iOS 弹出系统键盘遮挡日期面板 -->
@@ -229,6 +272,7 @@ const props = defineProps<{
   keyword: string
   status: string
   reviewDateRange: string[] | null
+  createdDateRange: string[] | null
   onlyDuplicate: boolean
 }>()
 
@@ -236,6 +280,7 @@ const emit = defineEmits<{
   'update:keyword': [value: string]
   'update:status': [value: string]
   'update:reviewDateRange': [value: string[] | null]
+  'update:createdDateRange': [value: string[] | null]
   'update:onlyDuplicate': [value: boolean]
   change: []
   reset: []
@@ -248,6 +293,9 @@ const filterDrawerVisible = ref(false)
 const draftStatus = ref('')
 const draftStartDate = ref('')
 const draftEndDate = ref('')
+// 做单日期（订单创建时间）
+const draftCreatedStartDate = ref('')
+const draftCreatedEndDate = ref('')
 const draftOnlyDuplicate = ref(false)
 
 // 生效中的筛选条件数量，用于筛选按钮角标
@@ -255,6 +303,7 @@ const activeFilterCount = computed(() => {
   let count = 0
   if (props.status) count += 1
   if (props.reviewDateRange?.length === 2) count += 1
+  if (props.createdDateRange?.length === 2) count += 1
   if (props.onlyDuplicate) count += 1
   return count
 })
@@ -263,6 +312,8 @@ const openFilterSheet = () => {
   draftStatus.value = props.status
   draftStartDate.value = props.reviewDateRange?.[0] || ''
   draftEndDate.value = props.reviewDateRange?.[1] || ''
+  draftCreatedStartDate.value = props.createdDateRange?.[0] || ''
+  draftCreatedEndDate.value = props.createdDateRange?.[1] || ''
   draftOnlyDuplicate.value = props.onlyDuplicate
   filterDrawerVisible.value = true
 }
@@ -271,8 +322,11 @@ const handleSheetApply = () => {
   // 只填开始日期时按单日处理
   const start = draftStartDate.value
   const end = draftEndDate.value || draftStartDate.value
+  const createdStart = draftCreatedStartDate.value
+  const createdEnd = draftCreatedEndDate.value || draftCreatedStartDate.value
   emit('update:status', draftStatus.value)
   emit('update:reviewDateRange', start ? [start, end] : null)
+  emit('update:createdDateRange', createdStart ? [createdStart, createdEnd] : null)
   emit('update:onlyDuplicate', draftOnlyDuplicate.value)
   emit('change')
   filterDrawerVisible.value = false
@@ -282,6 +336,8 @@ const handleSheetReset = () => {
   draftStatus.value = ''
   draftStartDate.value = ''
   draftEndDate.value = ''
+  draftCreatedStartDate.value = ''
+  draftCreatedEndDate.value = ''
   draftOnlyDuplicate.value = false
   emit('reset')
   filterDrawerVisible.value = false
@@ -326,6 +382,25 @@ const handleSheetReset = () => {
 
 .date-range-picker {
   width: 240px;
+}
+
+// 标签与日期区间作为整体参与换行，避免标签留在上一行、选择器掉到下一行
+.date-filter-group {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 12px;
+
+  .filter-label {
+    flex: none;
+    margin-left: 0;
+  }
+
+  // el-date-picker 根节点不下发 scoped 属性，需用 :deep 才能命中
+  :deep(.date-range-picker) {
+    flex: 0 0 230px;
+    width: 230px;
+  }
 }
 
 .filter-label {

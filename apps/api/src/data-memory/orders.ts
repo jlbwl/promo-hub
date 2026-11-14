@@ -101,6 +101,9 @@ export async function getOrdersPaginated(params: {
   /** 审核日期范围（YYYY-MM-DD，自然日闭区间） */
   reviewedStartDate?: string
   reviewedEndDate?: string
+  /** 做单日期范围（YYYY-MM-DD，自然日闭区间） */
+  createdStartDate?: string
+  createdEndDate?: string
   page?: number
   pageSize?: number
 }): Promise<{ list: OrderRow[]; total: number }> {
@@ -144,6 +147,17 @@ export async function getOrdersPaginated(params: {
       if (!reviewedDate) return false
       if (params.reviewedStartDate && reviewedDate < params.reviewedStartDate) return false
       if (params.reviewedEndDate && reviewedDate > params.reviewedEndDate) return false
+      return true
+    })
+  }
+
+  if (params.createdStartDate || params.createdEndDate) {
+    // 与 SQL 分支一致：createdAt 的日期部分按自然日闭区间比较，起止日整天覆盖
+    orders = orders.filter((o) => {
+      const createdDate = (o.createdAt || '').slice(0, 10)
+      if (!createdDate) return false
+      if (params.createdStartDate && createdDate < params.createdStartDate) return false
+      if (params.createdEndDate && createdDate > params.createdEndDate) return false
       return true
     })
   }

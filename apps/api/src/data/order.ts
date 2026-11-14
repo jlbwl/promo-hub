@@ -368,6 +368,9 @@ export async function getOrdersPaginated(params: {
   /** 审核日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai） */
   reviewedStartDate?: string
   reviewedEndDate?: string
+  /** 做单日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai） */
+  createdStartDate?: string
+  createdEndDate?: string
   page?: number
   pageSize?: number
 }): Promise<{ list: OrderRow[]; total: number }> {
@@ -421,6 +424,15 @@ export async function getOrdersPaginated(params: {
     // reviewedAt 为 NULL 的历史订单不参与比较，不会被任何审核日期条件命中
     whereConditions.push('reviewedAt < DATE_ADD(?, INTERVAL 1 DAY)')
     values.push(`${params.reviewedEndDate} 00:00:00`)
+  }
+  if (params.createdStartDate) {
+    whereConditions.push('createdAt >= ?')
+    values.push(`${params.createdStartDate} 00:00:00`)
+  }
+  if (params.createdEndDate) {
+    // 做单时间：结束日次日 00:00:00 为开区间边界，起止自然日都整天覆盖
+    whereConditions.push('createdAt < DATE_ADD(?, INTERVAL 1 DAY)')
+    values.push(`${params.createdEndDate} 00:00:00`)
   }
   if (params.onlyDuplicate) {
     // 只看重单：同客户同产品在有效订单（未删除、未驳回）中出现 ≥2 笔

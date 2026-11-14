@@ -23,6 +23,7 @@
       v-model:keyword="filterKeyword"
       v-model:status="filterStatus"
       v-model:review-date-range="filterReviewDateRange"
+      v-model:created-date-range="filterCreatedDateRange"
       v-model:only-duplicate="filterOnlyDuplicate"
       @change="handleFilterChange"
       @reset="handleReset"
@@ -70,6 +71,7 @@ const {
   filterStatus,
   filterKeyword,
   filterReviewDateRange,
+  filterCreatedDateRange,
   filterOnlyDuplicate,
   pagination,
   stats,

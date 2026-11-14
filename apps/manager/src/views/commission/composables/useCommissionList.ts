@@ -19,6 +19,8 @@ export function useCommissionList() {
   const filterKeyword = ref('')
   // 审核日期范围（YYYY-MM-DD，选同一天即单日）
   const filterReviewDateRange = ref<string[] | null>(null)
+  // 做单日期范围（订单 createdAt，YYYY-MM-DD，选同一天即单日）
+  const filterCreatedDateRange = ref<string[] | null>(null)
   // 只看重单（服务端筛选）
   const filterOnlyDuplicate = ref(false)
 
@@ -75,6 +77,8 @@ export function useCommissionList() {
         keyword: filterKeyword.value || undefined,
         reviewedStartDate: filterReviewDateRange.value?.[0],
         reviewedEndDate: filterReviewDateRange.value?.[1],
+        createdStartDate: filterCreatedDateRange.value?.[0],
+        createdEndDate: filterCreatedDateRange.value?.[1],
         onlyDuplicate: filterOnlyDuplicate.value || undefined,
       })
       if (res.data) {
@@ -110,6 +114,7 @@ export function useCommissionList() {
     filterStatus.value = ''
     filterKeyword.value = ''
     filterReviewDateRange.value = null
+    filterCreatedDateRange.value = null
     filterOnlyDuplicate.value = false
     pagination.page = 1
     fetchData()
@@ -226,6 +231,7 @@ export function useCommissionList() {
     filterStatus,
     filterKeyword,
     filterReviewDateRange,
+    filterCreatedDateRange,
     filterOnlyDuplicate,
     pagination,
     stats,
