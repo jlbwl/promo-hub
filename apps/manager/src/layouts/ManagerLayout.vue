@@ -159,6 +159,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox, ElMessage } from 'element-plus'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
+import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
 import {
   Odometer,
   Goods,
@@ -176,8 +177,8 @@ const route = useRoute()
 const router = useRouter()
 const { isMobile } = useIsMobile()
 
-// 从环境变量读取 ICP 备案号
-const icpNumber = import.meta.env.VITE_ICP_NUMBER || ''
+// 从环境变量读取 ICP 备案号，未配置时使用三端统一兜底值
+const icpNumber = import.meta.env.VITE_ICP_NUMBER || DEFAULT_ICP_NUMBER
 
 // 侧边栏折叠状态（仅桌面端）
 const isCollapse = ref(false)

@@ -109,6 +109,12 @@
         </el-tab-pane>
       </el-tabs>
     </div>
+
+    <!-- ICP 备案信息：未登录也可见 -->
+    <IcpFooter
+      :icp-number="icpNumber"
+      class="login-icp"
+    />
   </div>
 </template>
 
@@ -118,10 +124,15 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
 import type { Manager } from '@promo/shared/types'
+import IcpFooter from '../components/IcpFooter.vue'
 
 const router = useRouter()
 const route = useRoute()
+
+// ICP 备案号：环境变量未配置时使用三端统一兜底值
+const icpNumber = import.meta.env.VITE_ICP_NUMBER || DEFAULT_ICP_NUMBER
 
 // 经理登录接口响应数据结构
 interface ManagerLoginData {
@@ -264,15 +275,21 @@ const handleSmsLogin = async () => {
 <style lang="scss" scoped>
 .login-page {
   width: 100%;
-  height: 100vh;
+  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  padding: 16px 0;
+  box-sizing: border-box;
   background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
 }
 
 .login-container {
   width: 400px;
+  max-width: 100%;
+  margin: auto;
   padding: 40px;
   background: #fff;
   border-radius: 12px;
@@ -313,5 +330,12 @@ const handleSmsLogin = async () => {
       font-size: 15px;
     }
   }
+}
+
+/* 备案信息固定贴底，移动端不被软键盘与安全区遮挡 */
+.login-icp {
+  flex: none;
+  width: 100%;
+  margin-top: 16px;
 }
 </style>

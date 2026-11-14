@@ -48,3 +48,12 @@ export function formatMergedOrderSourceLabel(source?: string | null): string {
 
 /** 合并明细空态文案 */
 export const MERGED_ORDER_EMPTY_TEXT = '暂无合并记录'
+
+/**
+ * ICP 备案号：环境变量 VITE_ICP_NUMBER 未配置时的兜底值
+ * 三端共用同一备案号，避免各端各写一份
+ */
+export const DEFAULT_ICP_NUMBER = '豫ICP备2026039429号'
+
+/** 工信部备案查询地址 */
+export const ICP_FILING_URL = 'https://beian.miit.gov.cn/'

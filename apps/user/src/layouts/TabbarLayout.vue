@@ -59,11 +59,12 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import { showConfirmDialog } from 'vant'
 import { get } from '@promo/shared/utils/request'
+import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
 import type { CartItem } from '@promo/shared/types'
 import IcpFooter from '../components/IcpFooter.vue'
 
-// 从环境变量读取 ICP 备案号（未配置时使用默认备案号）
-const icpNumber = import.meta.env.VITE_ICP_NUMBER || '豫ICP备2026039429号'
+// 从环境变量读取 ICP 备案号（未配置时使用三端统一兜底值）
+const icpNumber = import.meta.env.VITE_ICP_NUMBER || DEFAULT_ICP_NUMBER
 
 // 当前激活的 Tab
 const activeTab = ref('home')
