@@ -160,11 +160,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox, ElMessage } from 'element-plus'
-import { post, clearAuthStorage } from '@promo/shared/utils/request'
+import { post, clearAuthStorage, refreshTokens } from '@promo/shared/utils/request'
 import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
+import type { Manager } from '@promo/shared/types'
+import { applyManagerProfile, managerProfile, resetManagerProfile } from '../composables/useManagerProfile'
 import {
   Odometer,
   Goods,
@@ -201,18 +203,137 @@ const menuItems = [
   { path: '/profile', label: '个人中心', icon: User },
 ]
 
-// 经理姓名（从登录信息获取）
-const managerName = ref('')
+// 顶栏渠道名称：桌面/移动共用 managerProfile，管理端改名后由轮询在 5s 内同步
+const managerName = computed(() => managerProfile.teamName || managerProfile.name || '经理')
 
-// 页面加载时读取经理信息
-onMounted(() => {
+const readManagerSnapshot = (): Record<string, string> => {
   try {
-    const info = JSON.parse(localStorage.getItem('manager_info') || '{}')
-    managerName.value = info.teamName || info.name || info.username || '经理'
+    return JSON.parse(localStorage.getItem('manager_info') || '{}')
   } catch {
-    managerName.value = '经理'
+    return {}
   }
+}
+
+// 轮询间隔：部署为 PM2 单实例 + Nginx 静态站，单条详情查询开销极小；
+// 5s 内即可感知管理端改名，已打开的经理端页面无需刷新
+const PROFILE_POLL_INTERVAL = 5000
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api'
+
+let pollTimer: ReturnType<typeof setInterval> | undefined
+let syncStopped = false
+
+const stopProfileSync = () => {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = undefined
+  }
+}
+
+/** 原始 fetch：轮询失败（401/500/网络异常）不影响登录态，也不触发登录跳转 */
+const requestLatestManager = async (managerId: string): Promise<{ status: number; data?: Manager }> => {
+  const send = () => {
+    const token = localStorage.getItem('manager_token')
+    return fetch(`${API_BASE_URL}/managers/${managerId}?_t=${Date.now()}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      cache: 'no-store',
+    })
+  }
+
+  let res = await send()
+  if (res.status === 401) {
+    // access token 过期时静默续期一次；续期失败就停轮询，交由正常请求链路处理登录
+    try {
+      await refreshTokens()
+    } catch {
+      return { status: 401 }
+    }
+    res = await send()
+  }
+  if (!res.ok) return { status: res.status }
+  const payload = await res.json()
+  return { status: res.status, data: payload?.data as Manager | undefined }
+}
+
+const applyLatestProfile = (latest: Manager, snapshot: Record<string, string>) => {
+  applyManagerProfile({
+    id: latest.id || snapshot.id,
+    name: latest.name || snapshot.name,
+    phone: latest.phone || snapshot.phone,
+    teamName: latest.teamName ?? '',
+  })
+  // 回写登录快照：刷新页面或其它读取 manager_info 的地方不会回到旧名称
+  localStorage.setItem('manager_info', JSON.stringify({
+    ...snapshot,
+    id: managerProfile.id,
+    name: managerProfile.name,
+    phone: managerProfile.phone,
+    teamName: managerProfile.teamName,
+  }))
+}
+
+const fetchLatestProfile = async () => {
+  if (syncStopped) return
+  const snapshot = readManagerSnapshot()
+  const managerId = snapshot.id
+  if (!managerId) return
+
+  try {
+    const { status, data } = await requestLatestManager(managerId)
+    if (status === 401) {
+      stopProfileSync()
+      return
+    }
+    if (!data || syncStopped) return
+    // 已登出或切换账号后，丢弃上一个经理的迟到响应
+    if (readManagerSnapshot().id !== managerId) return
+    applyLatestProfile(data, snapshot)
+  } catch {
+    // 网络异常：保留当前名称，不打断页面
+  }
+}
+
+const startProfileSync = () => {
+  stopProfileSync()
+  if (syncStopped || document.hidden) return
+  pollTimer = setInterval(fetchLatestProfile, PROFILE_POLL_INTERVAL)
+}
+
+// 页面切到后台不轮询；恢复可见立即拉一次并重新计时
+const handleVisibilityChange = () => {
+  if (document.hidden) {
+    stopProfileSync()
+    return
+  }
+  void fetchLatestProfile()
+  startProfileSync()
+}
+
+const seedProfileFromSnapshot = () => {
+  const snapshot = readManagerSnapshot()
+  applyManagerProfile({
+    id: snapshot.id,
+    name: snapshot.name,
+    teamName: snapshot.teamName,
+    phone: snapshot.phone,
+  })
+}
+
+seedProfileFromSnapshot()
+
+onMounted(() => {
+  void fetchLatestProfile()
+  startProfileSync()
+  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
+
+onUnmounted(() => {
+  syncStopped = true
+  stopProfileSync()
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+})
+
+// 每次切换页面重新同步，进入新页面时立即拿到最新名称
+watch(() => route.path, fetchLatestProfile)
 
 // 当前激活菜单
 const activeMenu = computed(() => route.path)
@@ -233,6 +354,11 @@ const handleLogout = async () => {
       cancelButtonText: '取消',
       type: 'warning'
     })
+    // 停止资料轮询并清空共享资料，避免退出后继续请求或把旧名称带入下次登录
+    syncStopped = true
+    stopProfileSync()
+    resetManagerProfile()
+
     // 服务端吊销 refresh token，并清除本端全部登录态
     const refreshToken = localStorage.getItem('manager_refresh_token')
     try {

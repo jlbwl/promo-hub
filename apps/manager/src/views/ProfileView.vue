@@ -347,6 +347,7 @@ import { formatDate } from '@promo/shared/utils/helpers'
 import type { Manager } from '@promo/shared/types'
 import { version as appVersion } from '../../package.json'
 import { useIsMobile } from '../composables/useIsMobile'
+import { applyManagerProfile, managerProfile } from '../composables/useManagerProfile'
 
 const { isMobile } = useIsMobile()
 
@@ -479,6 +480,8 @@ const fetchManagerInfo = async () => {
         managerInfo.phone = res.data.phone || managerInfo.phone
         managerInfo.teamName = res.data.teamName || res.data.name
         managerInfo.createdAt = res.data.createdAt ? formatTime(res.data.createdAt) : ''
+        // 同步到共享资料，布局层轮询与管理端改名共用同一份数据
+        applyManagerProfile(res.data)
       }
     }
   } catch (error) {
@@ -486,6 +489,16 @@ const fetchManagerInfo = async () => {
     ElMessage.error('获取经理信息失败')
   }
 }
+
+// 布局轮询拿到管理端改名后，个人中心同步展示新名称（无需刷新页面）
+watch(
+  () => [managerProfile.name, managerProfile.teamName, managerProfile.phone],
+  () => {
+    if (managerProfile.name) managerInfo.name = managerProfile.name
+    if (managerProfile.phone) managerInfo.phone = managerProfile.phone
+    managerInfo.teamName = managerProfile.teamName || managerInfo.name
+  }
+)
 
 // 格式化时间（shared 统一北京时区实现，秒级）
 const formatTime = (iso: string) => (iso ? formatDate(iso) : '--')
