@@ -20,8 +20,13 @@
     </header>
 
     <main class="mobile-main">
-      <router-view />
-      <IcpFooter :icp-number="icpNumber" />
+      <div class="mobile-main-content">
+        <router-view />
+      </div>
+      <IcpFooter
+        :icp-number="icpNumber"
+        class="mobile-icp"
+      />
     </main>
 
     <nav class="mobile-tabbar">
@@ -398,9 +403,22 @@ const handleLogout = async () => {
 .mobile-main {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+}
+
+/* 内容区撑满剩余高度：内容不满一页时把备案号推到底部，超过一页时随内容滚动 */
+.mobile-main-content {
+  flex: 1 0 auto;
+  min-width: 0;
   padding: 12px 12px 16px;
+}
+
+.mobile-icp {
+  flex: none;
+  margin-top: auto;
 }
 
 .mobile-tabbar {
