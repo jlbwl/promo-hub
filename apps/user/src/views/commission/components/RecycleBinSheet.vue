@@ -163,7 +163,7 @@ const closeSwipe = (idx: number) => {
   transition: all 0.2s ease;
 
   &:active {
-    background-color: #efe4d0;
+    background-color: #ece5d9;
   }
 
   &.active {

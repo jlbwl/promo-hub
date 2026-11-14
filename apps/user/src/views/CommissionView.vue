@@ -154,7 +154,8 @@ const handleFundSubmitted = (record: Order, fundAccount: string) => {
   overflow: hidden;
   padding: 10px 14px 14px;
   background: var(--mast);
-  color: var(--on-dark);
+  border-bottom: 1px solid var(--mast-bottom);
+  color: var(--mast-ink);
 
   &::after {
     content: '';
@@ -163,7 +164,7 @@ const handleFundSubmitted = (record: Order, fundAccount: string) => {
     pointer-events: none;
     background: repeating-linear-gradient(
       96deg,
-      rgba(255, 235, 205, 0.045) 0 1px,
+      var(--stripe) 0 1px,
       transparent 1px 7px
     );
   }
@@ -184,12 +185,12 @@ const handleFundSubmitted = (record: Order, fundAccount: string) => {
     font-size: 10px;
     font-weight: 600;
     letter-spacing: 0.22em;
-    color: #d8b07a;
+    color: var(--mast-accent);
   }
 
   .recycle-link {
     font-size: 12px;
-    color: #e2c48e;
+    color: var(--mast-accent);
   }
 }
 
@@ -204,7 +205,7 @@ const handleFundSubmitted = (record: Order, fundAccount: string) => {
     font-size: var(--fs-display);
     font-weight: 650;
     letter-spacing: 0.01em;
-    color: var(--on-dark);
+    color: var(--mast-ink);
   }
 }
 

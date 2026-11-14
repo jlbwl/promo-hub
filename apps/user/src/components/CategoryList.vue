@@ -79,13 +79,13 @@ const selectCategory = (categoryId: string) => {
   height: 29px;
   padding: 0 11px;
   margin-right: 6px;
-  border: 1px solid var(--on-dark-line);
+  border: 1px solid var(--mast-chip-line);
   border-radius: 8px;
   font-size: 11px;
   line-height: 1;
   white-space: nowrap;
-  color: rgba(247, 235, 216, 0.7);
-  background: rgba(255, 248, 236, 0.05);
+  color: var(--mast-chip-ink);
+  background: var(--mast-chip-bg);
   cursor: pointer;
   transition: all var(--duration) var(--ease);
 
@@ -97,10 +97,10 @@ const selectCategory = (categoryId: string) => {
   }
 
   &.active {
-    color: #3a2716;
+    color: var(--mast-chip-active-ink);
     font-weight: 650;
-    background: #d8b07a;
-    border-color: #d8b07a;
+    background: var(--mast-chip-active-bg);
+    border-color: var(--mast-chip-active-bg);
   }
 }
 </style>

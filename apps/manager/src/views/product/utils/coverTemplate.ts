@@ -6,7 +6,7 @@ export const AUTO_COVER_SIGN_PARAM = 'gen'
 export interface CoverTemplate {
   categoryValue: string
   categoryName: string
-  /** 墨金渐变三段色（由分类稳定推导） */
+  /** 暖米白渐变三段色（由分类稳定推导） */
   fromColor: string
   midColor: string
   toColor: string
@@ -39,9 +39,9 @@ export const buildCoverTemplate = (category: ProductCategory): CoverTemplate => 
   return {
     categoryValue: category.value,
     categoryName: category.name,
-    fromColor: toHsl(hue, 16, 10),
-    midColor: toHsl(hue + 8, 18, 20),
-    toColor: toHsl(hue + 18, 20, 27),
+    fromColor: toHsl(hue, 28, 93),
+    midColor: toHsl(hue + 8, 32, 86),
+    toColor: toHsl(hue + 18, 34, 78),
     ornament: (hash >>> 8) % 4,
   }
 }

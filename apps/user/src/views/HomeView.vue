@@ -441,7 +441,7 @@ const onRefresh = async () => {
   gap: 8px;
   margin-top: 8px;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.82);
+  color: var(--mast-muted);
 }
 
 .retry-link {
@@ -449,7 +449,7 @@ const onRefresh = async () => {
   border: none;
   background: transparent;
   font-size: 12px;
-  color: var(--on-dark);
+  color: var(--mast-ink);
   text-decoration: underline;
 }
 
@@ -464,13 +464,14 @@ const onRefresh = async () => {
   }
 }
 
-// 深色主视觉
+// 浅色主视觉
 .home-mast {
   position: relative;
   overflow: hidden;
   padding: 10px 14px 14px;
   background: var(--mast);
-  color: var(--on-dark);
+  border-bottom: 1px solid var(--mast-bottom);
+  color: var(--mast-ink);
 
   &::after {
     content: '';
@@ -479,7 +480,7 @@ const onRefresh = async () => {
     pointer-events: none;
     background: repeating-linear-gradient(
       96deg,
-      rgba(255, 235, 205, 0.045) 0 1px,
+      var(--stripe) 0 1px,
       transparent 1px 7px
     );
   }
@@ -500,7 +501,7 @@ const onRefresh = async () => {
     font-size: 10px;
     font-weight: 600;
     letter-spacing: 0.22em;
-    color: #d8b07a;
+    color: var(--mast-accent);
   }
 
   .spacer {
@@ -509,7 +510,7 @@ const onRefresh = async () => {
 
   .mast-note {
     font-size: 10px;
-    color: var(--on-dark-muted);
+    color: var(--mast-muted);
     letter-spacing: 0.08em;
   }
 }
@@ -524,17 +525,17 @@ const onRefresh = async () => {
     font-size: var(--fs-display);
     font-weight: 650;
     letter-spacing: 0.01em;
-    color: var(--on-dark);
+    color: var(--mast-ink);
   }
 
   .cnt {
     padding-bottom: 3px;
     font-size: var(--fs-micro);
-    color: var(--on-dark-muted);
+    color: var(--mast-muted);
 
     b {
       font-size: 11px;
-      color: var(--tabbar-active);
+      color: var(--brand);
     }
   }
 }
@@ -546,22 +547,22 @@ const onRefresh = async () => {
   :deep(.van-search__content) {
     height: 38px;
     align-items: center;
-    background: rgba(255, 248, 236, 0.07);
-    border: 1px solid var(--on-dark-line);
+    background: var(--mast-search-bg);
+    border: 1px solid var(--mast-search-line);
     border-radius: 10px;
   }
 
   :deep(.van-field__control) {
     font-size: 11.5px;
-    color: var(--on-dark);
+    color: var(--mast-ink);
   }
 
   :deep(.van-field__control::placeholder) {
-    color: rgba(247, 235, 216, 0.55);
+    color: var(--mast-muted);
   }
 
   :deep(.van-icon) {
-    color: #c6ad8c;
+    color: var(--brand);
   }
 }
 

@@ -157,9 +157,9 @@ const handleAddToCart = () => {
   border-radius: var(--r-xs);
   font-size: 8.5px;
   letter-spacing: 0.04em;
-  color: var(--on-dark);
-  background: rgba(30, 20, 12, 0.42);
-  border: 1px solid rgba(232, 206, 158, 0.28);
+  color: var(--tag-overlay-ink);
+  background: var(--tag-overlay-bg);
+  border: 1px solid var(--tag-overlay-line);
   backdrop-filter: blur(4px);
 }
 

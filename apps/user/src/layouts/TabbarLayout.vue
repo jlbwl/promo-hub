@@ -183,8 +183,8 @@ watch(
   font-weight: 650;
 }
 
-// 选中图标略有暖金光泽
+// 选中图标带一点点品牌暖光
 :deep(.van-tabbar-item--active .van-icon) {
-  filter: drop-shadow(0 0 6px rgba(226, 196, 142, 0.35));
+  filter: drop-shadow(0 0 6px var(--tabbar-glow));
 }
 </style>

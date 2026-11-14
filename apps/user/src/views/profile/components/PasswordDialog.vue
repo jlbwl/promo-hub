@@ -175,19 +175,19 @@ onBeforeUnmount(() => {
     h3 {
       font-size: 18px;
       font-weight: 650;
-      color: var(--on-dark);
+      color: var(--mast-ink);
       margin: 0;
     }
 
     :deep(.van-icon) {
       font-size: 20px;
-      color: rgba(247, 235, 216, 0.8);
+      color: var(--mast-muted);
       cursor: pointer;
       padding: 4px;
       transition: all 0.2s;
 
       &:hover {
-        color: var(--on-dark);
+        color: var(--mast-ink);
         transform: rotate(90deg);
       }
     }

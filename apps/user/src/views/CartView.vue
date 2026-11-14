@@ -336,7 +336,8 @@ onMounted(() => {
   overflow: hidden;
   padding: 10px 14px 14px;
   background: var(--mast);
-  color: var(--on-dark);
+  border-bottom: 1px solid var(--mast-bottom);
+  color: var(--mast-ink);
 
   &::after {
     content: '';
@@ -345,7 +346,7 @@ onMounted(() => {
     pointer-events: none;
     background: repeating-linear-gradient(
       96deg,
-      rgba(255, 235, 205, 0.045) 0 1px,
+      var(--stripe) 0 1px,
       transparent 1px 7px
     );
   }
@@ -366,7 +367,7 @@ onMounted(() => {
     font-size: 10px;
     font-weight: 600;
     letter-spacing: 0.22em;
-    color: #d8b07a;
+    color: var(--mast-accent);
   }
 }
 
@@ -381,17 +382,17 @@ onMounted(() => {
     font-size: var(--fs-display);
     font-weight: 650;
     letter-spacing: 0.01em;
-    color: var(--on-dark);
+    color: var(--mast-ink);
   }
 
   .mast-count {
     padding-bottom: 3px;
     font-size: var(--fs-micro);
-    color: var(--on-dark-muted);
+    color: var(--mast-muted);
 
     b {
       font-size: 11px;
-      color: var(--tabbar-active);
+      color: var(--brand);
     }
   }
 }
@@ -433,7 +434,7 @@ onMounted(() => {
 .manage-toggle {
   padding-left: 6px;
   font-size: 13px;
-  color: #e2c48e;
+  color: var(--mast-accent);
 }
 
 .batch-bar {

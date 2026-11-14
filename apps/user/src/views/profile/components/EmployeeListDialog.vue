@@ -178,29 +178,29 @@ const handleDeleteEmployee = async (emp: Employee) => {
       display: flex;
       align-items: center;
       justify-content: center;
-      background: rgba(216, 176, 122, 0.18);
+      background: rgba(138, 82, 34, 0.08);
       border-radius: 50%;
       margin-right: 12px;
-      color: var(--tabbar-active);
+      color: var(--brand);
     }
 
     h3 {
       flex: 1;
       font-size: 18px;
       font-weight: 650;
-      color: var(--on-dark);
+      color: var(--mast-ink);
       margin: 0;
     }
 
     .close-icon {
       font-size: 20px;
-      color: rgba(247, 235, 216, 0.8);
+      color: var(--mast-muted);
       cursor: pointer;
       padding: 4px;
       transition: all 0.2s;
 
       &:hover {
-        color: var(--on-dark);
+        color: var(--mast-ink);
         transform: rotate(90deg);
       }
     }

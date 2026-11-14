@@ -1,41 +1,69 @@
 /**
- * 墨金高密度主题令牌
+ * 暖米白主题令牌（方向 A）
  *
  * - 自定义令牌统一挂在 :root，供页面 scoped 样式通过 var(--xxx) 复用
  * - Vant 变量使用 :root:root 提升特异性：Vant 的 base.css 由组件按需引入，
  *   加载时机可能晚于本文件，普通 :root 会被后加载的 :root 覆盖
- * - 只保留两类全局例外（NavBar 渐变、Tabbar 深底），其余一律走变量
+ * - 登录页仍为独立深色入口，继续使用 --on-dark / --on-dark-muted
  */
 
 :root {
   /* 颜色 */
-  --paper: #ede6d8;
-  --surface: #fffcf5;
-  --surface-2: #f6eedf;
-  --ink: #1f1811;
-  --ink-2: #4a3b2c;
-  --muted: #7c6c59;
-  --faint: #a99781;
-  --line: #ded3c0;
-  --line-soft: #ece3d3;
+  --paper: #f8f5ef;
+  --surface: #ffffff;
+  --surface-2: #f3eee4;
+  --ink: #241c14;
+  --ink-2: #57493a;
+  --muted: #756a5b;
+  --faint: #a2957f;
+  --line: #e6ddce;
+  --line-soft: #f1ebe1;
   --brand: #8a5222;
   --brand-deep: #6b3d17;
-  --gold: #c89a58;
-  --gold-soft: #ead6b0;
-  --profit: #a33e28;
+  --gold: #b4863f;
+  --gold-soft: #ebd9b8;
+  --profit: #a83b26;
   --success: #3f6b4a;
   --info: #4c6170;
   --danger: #9c382d;
-  --warn: #9a641c;
+  --warn: #8c5b17;
+
+  /* 登录页专用（深色入口，保持原样） */
   --on-dark: #f7ebd8;
   --on-dark-muted: rgba(247, 235, 216, 0.62);
-  --on-dark-line: rgba(216, 176, 122, 0.2);
 
-  /* 渐变与底栏 */
-  --mast: linear-gradient(150deg, #241a12 0%, #3b2918 55%, #4e3520 100%);
-  --tabbar-bg: #1b1310;
-  --tabbar-idle: #8e7e6b;
-  --tabbar-active: #e2c48e;
+  /* 浅色主视觉（横幅 / 概览卡 / 用户头部） */
+  --mast: linear-gradient(150deg, #fcf8f0 0%, #f5ebd9 55%, #efe0c6 100%);
+  --mast-ink: #2b2116;
+  --mast-muted: #7a6852;
+  --mast-accent: #97652a;
+  --mast-line: #e3d5be;
+  --mast-bottom: rgba(180, 134, 63, 0.18);
+  --stripe: rgba(120, 92, 50, 0.05);
+
+  /* 横幅上的搜索与分类标签 */
+  --mast-search-bg: #ffffff;
+  --mast-search-line: #e7dcc9;
+  --mast-chip-bg: rgba(255, 255, 255, 0.72);
+  --mast-chip-line: #e3d5be;
+  --mast-chip-ink: #6b5b49;
+  --mast-chip-active-bg: #8a5222;
+  --mast-chip-active-ink: #fff8ed;
+
+  /* 关键数字：浅底大金额，对齐深色版「金 on 深棕」8.4:1 的对比下限 */
+  --amount: #722312;
+
+  /* 浅色封面上的角标 */
+  --tag-overlay-bg: rgba(255, 255, 255, 0.78);
+  --tag-overlay-line: rgba(120, 95, 60, 0.22);
+  --tag-overlay-ink: #554839;
+
+  /* 底栏（Vant 变量见 :root:root） */
+  --tabbar-bg: #ffffff;
+  --tabbar-idle: #7a6f60;
+  --tabbar-active: #e2c48e; /* 登录页深色入口仍在复用的浅金强调色 */
+  --tabbar-line: #eae1d1;
+  --tabbar-glow: rgba(138, 82, 34, 0.18);
 
   /* 圆角 */
   --r-xs: 4px;
@@ -55,8 +83,8 @@
   --sp-8: 24px;
 
   /* 阴影与动效 */
-  --shadow-card: none;
-  --shadow-pop: 0 18px 44px -20px rgba(31, 24, 17, 0.45);
+  --shadow-card: 0 6px 16px -14px rgba(60, 45, 25, 0.35);
+  --shadow-pop: 0 18px 44px -20px rgba(36, 28, 20, 0.28);
   --duration: 180ms;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 
@@ -76,19 +104,19 @@
   --van-primary-color: #8a5222;
   --van-success-color: #3f6b4a;
   --van-danger-color: #9c382d;
-  --van-warning-color: #9a641c;
+  --van-warning-color: #8c5b17;
 
   /* 文字 */
-  --van-text-color: #1f1811;
-  --van-text-color-2: #7c6c59;
-  --van-text-color-3: #a99781;
-  --van-active-color: #f6eedf;
+  --van-text-color: #241c14;
+  --van-text-color-2: #756a5b;
+  --van-text-color-3: #a2957f;
+  --van-active-color: #f3eee4;
 
   /* 背景与描边 */
-  --van-background: #ede6d8;
-  --van-background-2: #fffcf5;
-  --van-background-3: #f6eedf;
-  --van-border-color: #ded3c0;
+  --van-background: #f8f5ef;
+  --van-background-2: #ffffff;
+  --van-background-3: #f3eee4;
+  --van-border-color: #e6ddce;
 
   /* 圆角与字体 */
   --van-radius-sm: 6px;
@@ -100,96 +128,96 @@
   --van-price-font: var(--van-base-font);
 
   /* NavBar */
-  --van-nav-bar-background: #241a12;
-  --van-nav-bar-title-text-color: #f7ebd8;
-  --van-nav-bar-icon-color: #e2c48e;
-  --van-nav-bar-text-color: #e2c48e;
+  --van-nav-bar-background: #fbf8f2;
+  --van-nav-bar-title-text-color: #2b2116;
+  --van-nav-bar-icon-color: #7c5a32;
+  --van-nav-bar-text-color: #7c5a32;
   --van-nav-bar-title-font-size: 16px;
 
   /* Tabbar */
-  --van-tabbar-background: #1b1310;
-  --van-tabbar-item-text-color: #8e7e6b;
-  --van-tabbar-item-active-color: #e2c48e;
+  --van-tabbar-background: #ffffff;
+  --van-tabbar-item-text-color: #7a6f60;
+  --van-tabbar-item-active-color: #8a5222;
   --van-tabbar-item-active-background: transparent;
   --van-tabbar-height: 56px;
   --van-tabbar-item-icon-size: 21px;
   --van-tabbar-item-font-size: 10px;
 
   /* Tabs */
-  --van-tabs-nav-background: #fffcf5;
-  --van-tabs-default-color: #7c6c59;
-  --van-tab-text-color: #7c6c59;
+  --van-tabs-nav-background: #ffffff;
+  --van-tabs-default-color: #756a5b;
+  --van-tab-text-color: #756a5b;
   --van-tab-active-text-color: #6b3d17;
-  --van-tabs-bottom-bar-color: #c89a58;
+  --van-tabs-bottom-bar-color: #b4863f;
 
   /* Button */
   --van-button-primary-background: #8a5222;
   --van-button-primary-border-color: #8a5222;
-  --van-button-primary-color: #fffcf5;
-  --van-button-default-background: #f6eedf;
+  --van-button-primary-color: #fff8ed;
+  --van-button-default-background: #f3eee4;
   --van-button-default-color: #6b3d17;
-  --van-button-default-border-color: #ded3c0;
+  --van-button-default-border-color: #e6ddce;
   --van-button-danger-background: #9c382d;
   --van-button-danger-border-color: #9c382d;
 
   /* Cell / Field */
-  --van-cell-background: #fffcf5;
-  --van-cell-border-color: #ece3d3;
-  --van-cell-label-color: #7c6c59;
-  --van-cell-value-color: #4a3b2c;
-  --van-field-label-color: #4a3b2c;
-  --van-field-input-text-color: #1f1811;
-  --van-field-placeholder-text-color: #a99781;
+  --van-cell-background: #ffffff;
+  --van-cell-border-color: #f1ebe1;
+  --van-cell-label-color: #756a5b;
+  --van-cell-value-color: #57493a;
+  --van-field-label-color: #57493a;
+  --van-field-input-text-color: #241c14;
+  --van-field-placeholder-text-color: #a2957f;
   --van-field-error-message-color: #9c382d;
 
   /* Radio */
   --van-radio-checked-icon-color: #8a5222;
-  --van-radio-border-color: #ded3c0;
+  --van-radio-border-color: #e6ddce;
 
   /* Dialog / Popup */
-  --van-dialog-background: #fffcf5;
+  --van-dialog-background: #ffffff;
   --van-dialog-confirm-button-text-color: #8a5222;
-  --van-dialog-has-title-message-text-color: #4a3b2c;
+  --van-dialog-has-title-message-text-color: #57493a;
   --van-dialog-radius: 16px;
-  --van-popup-background: #fffcf5;
+  --van-popup-background: #ffffff;
   --van-popup-round-radius: 16px;
 
   /* Toast / Tag / Empty / List */
-  --van-toast-background: rgba(31, 24, 17, 0.9);
-  --van-toast-text-color: #f7ebd8;
-  --van-empty-description-color: #7c6c59;
-  --van-list-text-color: #a99781;
-  --van-pull-refresh-head-text-color: #7c6c59;
+  --van-toast-background: rgba(36, 28, 20, 0.9);
+  --van-toast-text-color: #fff8ed;
+  --van-empty-description-color: #756a5b;
+  --van-list-text-color: #a2957f;
+  --van-pull-refresh-head-text-color: #756a5b;
   --van-loading-spinner-color: #8a5222;
   --van-badge-background: #9c382d;
 
   /* ActionBar / Search / Image */
-  --van-action-bar-background: #fffcf5;
+  --van-action-bar-background: #ffffff;
   --van-search-background: transparent;
-  --van-search-content-background: #fffcf5;
-  --van-image-placeholder-background: #f6eedf;
-  --van-image-error-icon-color: #a99781;
+  --van-search-content-background: #ffffff;
+  --van-image-placeholder-background: #f3eee4;
+  --van-image-error-icon-color: #a2957f;
 }
 
-/* 全局例外 1：NavBar 深墨底（与页面 hero 顶部同色，避免出现色块断层） */
+/* 全局例外 1：NavBar 浅底（与页面纸色衔接，靠细线分层） */
 .van-nav-bar {
-  background-color: #241a12;
+  background-color: #fbf8f2;
 
   &::after {
-    border-bottom-color: transparent;
+    border-bottom-color: #ede4d5;
   }
 }
 
-/* 固定导航占位块跟随深色，避免顶部出现纸色断层 */
+/* 固定导航占位块跟随浅色，避免顶部出现深色断层 */
 .van-nav-bar__placeholder {
-  background-color: #241a12;
+  background-color: #fbf8f2;
 }
 
-/* 全局例外 2：Tabbar 深底与顶部细描边 */
+/* 全局例外 2：Tabbar 白底与顶部细描边 */
 .van-tabbar {
   background: var(--tabbar-bg);
-  border-top: 1px solid rgba(216, 176, 122, 0.16);
-  box-shadow: none;
+  border-top: 1px solid var(--tabbar-line);
+  box-shadow: 0 -10px 24px -22px rgba(80, 60, 35, 0.5);
 
   &::after {
     border-top-color: transparent;

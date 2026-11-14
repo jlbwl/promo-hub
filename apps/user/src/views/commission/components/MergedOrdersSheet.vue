@@ -217,18 +217,20 @@ watch(
 .merged-error-text {
   margin: 0;
   font-size: 14px;
-  color: #ee0a24;
+  color: var(--danger);
 }
 
 .merged-summary {
-  margin-bottom: 12px;
+  margin-bottom: 8px;
   font-size: 14px;
-  color: #646566;
+  color: var(--muted);
+}
 
-  strong {
-    font-size: 16px;
-    color: #323233;
-  }
+.merged-legend {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--faint);
 }
 
 .merged-list {
@@ -239,8 +241,13 @@ watch(
 
 .merged-item {
   padding: 12px;
-  background: #f7f8fa;
+  background: var(--surface-2);
   border-radius: 10px;
+
+  // 主记录（最终保留、参与审核）高亮并置顶，暗色主题下同样可辨识
+  &.is-master {
+    box-shadow: inset 3px 0 0 var(--success), inset 0 0 0 1px var(--success);
+  }
 }
 
 .merged-item-head {
@@ -255,7 +262,7 @@ watch(
   max-width: 100%;
   font-size: 15px;
   font-weight: 600;
-  color: #323233;
+  color: var(--ink);
   word-break: break-all;
 }
 
@@ -270,13 +277,13 @@ watch(
 .merged-item-label {
   flex: none;
   width: 64px;
-  color: #969799;
+  color: var(--faint);
 }
 
 .merged-item-value {
   flex: 1;
   min-width: 0;
-  color: #323233;
+  color: var(--ink);
   word-break: break-all;
 
   &.is-mono {

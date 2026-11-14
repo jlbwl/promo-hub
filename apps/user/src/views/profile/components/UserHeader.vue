@@ -40,7 +40,8 @@ defineProps<{
   overflow: hidden;
   padding: 34px 18px 40px;
   background: var(--mast);
-  color: var(--on-dark);
+  border-bottom: 1px solid var(--mast-bottom);
+  color: var(--mast-ink);
 
   &::after {
     content: '';
@@ -49,7 +50,7 @@ defineProps<{
     pointer-events: none;
     background: repeating-linear-gradient(
       96deg,
-      rgba(255, 235, 205, 0.045) 0 1px,
+      var(--stripe) 0 1px,
       transparent 1px 7px
     );
   }
@@ -69,7 +70,7 @@ defineProps<{
   .user-name {
     font-size: 18px;
     font-weight: 650;
-    color: var(--on-dark);
+    color: var(--mast-ink);
     margin-bottom: 4px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -79,7 +80,7 @@ defineProps<{
   .user-id {
     font-size: 10.5px;
     letter-spacing: 0.04em;
-    color: var(--on-dark-muted);
+    color: var(--mast-muted);
   }
 }
 </style>

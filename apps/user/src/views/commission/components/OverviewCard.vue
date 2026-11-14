@@ -57,9 +57,9 @@ const displayAmount = computed(() => (Number(props.overview.settledAmount) || 0)
   overflow: hidden;
   padding: 18px 16px 16px;
   border-radius: 14px;
-  color: var(--on-dark);
+  color: var(--mast-ink);
   background: var(--mast);
-  border: 1px solid rgba(216, 176, 122, 0.18);
+  border: 1px solid var(--mast-line);
 
   &::after {
     content: '';
@@ -68,7 +68,7 @@ const displayAmount = computed(() => (Number(props.overview.settledAmount) || 0)
     pointer-events: none;
     background: repeating-linear-gradient(
       96deg,
-      rgba(255, 235, 205, 0.045) 0 1px,
+      var(--stripe) 0 1px,
       transparent 1px 7px
     );
   }
@@ -88,7 +88,7 @@ const displayAmount = computed(() => (Number(props.overview.settledAmount) || 0)
     display: block;
     font-size: 10px;
     letter-spacing: 0.14em;
-    color: var(--on-dark-muted);
+    color: var(--mast-muted);
     margin-bottom: 6px;
   }
 
@@ -99,7 +99,7 @@ const displayAmount = computed(() => (Number(props.overview.settledAmount) || 0)
     line-height: 1;
     letter-spacing: -0.02em;
     font-variant-numeric: tabular-nums;
-    color: #e9c58c;
+    color: var(--amount);
 
     .cur {
       margin-right: 3px;
@@ -115,7 +115,7 @@ const displayAmount = computed(() => (Number(props.overview.settledAmount) || 0)
   display: flex;
   justify-content: space-around;
   padding-top: 14px;
-  border-top: 1px solid rgba(216, 176, 122, 0.22);
+  border-top: 1px solid var(--mast-line);
 
   .detail-item {
     text-align: center;
@@ -126,12 +126,12 @@ const displayAmount = computed(() => (Number(props.overview.settledAmount) || 0)
       font-weight: 650;
       margin-bottom: 3px;
       font-variant-numeric: tabular-nums;
-      color: var(--on-dark);
+      color: var(--mast-ink);
     }
 
     .label {
       font-size: 10px;
-      color: var(--on-dark-muted);
+      color: var(--mast-muted);
     }
   }
 }

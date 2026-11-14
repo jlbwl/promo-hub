@@ -12,8 +12,11 @@ const MAX_TITLE_LINES = 3
 /** 文本区：左侧留白，右侧给装饰图形留出空间，保证文字不进入价格/角标可视区 */
 const TEXT_LEFT = 52
 const TEXT_MAX_WIDTH = 420
-const TEXT_COLOR = '#F7EBD8'
-const GOLD_COLOR = '#D8B07A'
+const TEXT_COLOR = '#2A2118'
+const GOLD_COLOR = '#A5733A'
+/** 浅色封面装饰线与点：用深暖灰保证在浅底上可见，又不抢标题 */
+const ORNAMENT_STROKE = 'rgba(74, 58, 40, 0.18)'
+const ORNAMENT_FILL = 'rgba(74, 58, 40, 0.14)'
 
 export interface CoverUploadResult {
   url: string
@@ -73,13 +76,13 @@ const drawOrnaments = (ctx: CanvasRenderingContext2D, template: CoverTemplate) =
 
   // 顶部右侧柔光，增加层次
   const glow = ctx.createRadialGradient(760, 0, 0, 760, 0, 420)
-  glow.addColorStop(0, 'rgba(216, 176, 122, 0.16)')
-  glow.addColorStop(1, 'rgba(216, 176, 122, 0)')
+  glow.addColorStop(0, 'rgba(181, 140, 80, 0.16)')
+  glow.addColorStop(1, 'rgba(181, 140, 80, 0)')
   ctx.fillStyle = glow
   ctx.fillRect(430, 0, COVER_WIDTH - 430, COVER_HEIGHT)
 
-  ctx.strokeStyle = 'rgba(247, 235, 216, 0.16)'
-  ctx.fillStyle = 'rgba(247, 235, 216, 0.14)'
+  ctx.strokeStyle = ORNAMENT_STROKE
+  ctx.fillStyle = ORNAMENT_FILL
 
   if (template.ornament === 0) {
     // 同心圆
@@ -148,15 +151,13 @@ const drawTitle = (ctx: CanvasRenderingContext2D, title: string) => {
   ctx.textAlign = 'left'
   ctx.textBaseline = 'top'
   ctx.fillStyle = TEXT_COLOR
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.35)'
-  ctx.shadowBlur = 8
-  ctx.shadowOffsetY = 3
-  lines.forEach((line, index) => {
-    ctx.fillText(line, TEXT_LEFT, startY + index * lineHeight)
-  })
+  // 浅色底上不再需要深色投影，避免标题发糊
   ctx.shadowColor = 'transparent'
   ctx.shadowBlur = 0
   ctx.shadowOffsetY = 0
+  lines.forEach((line, index) => {
+    ctx.fillText(line, TEXT_LEFT, startY + index * lineHeight)
+  })
 }
 
 export const renderCoverBlob = (template: CoverTemplate, title: string): Promise<Blob> =>
