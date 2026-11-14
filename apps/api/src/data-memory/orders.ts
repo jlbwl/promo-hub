@@ -6,7 +6,8 @@ import type { OrderRow } from './types.js'
 
 export async function readOrders(): Promise<OrderRow[]> {
   const orders = await readFileData<OrderRow>('orders')
-  return orders.filter((o) => !o.deleted)
+  // 被合并去重的重复单不参与列表/统计/销量等任何读取路径
+  return orders.filter((o) => !o.deleted && o.status !== 'merged')
 }
 
 export async function writeOrders(orders: OrderRow[]): Promise<void> {
@@ -53,22 +54,44 @@ export async function insertOrder(o: OrderRow): Promise<void> {
   await writeOrders(orders)
 }
 
+/** 按去重键查询待审核主记录（内存模式同样保证同键至多一条） */
+export async function findPendingOrderByDedupeKey(dedupeKey: string): Promise<OrderRow | null> {
+  if (!dedupeKey) return null
+  const orders = await readFileData<OrderRow>('orders')
+  return orders.find((o) => !o.deleted && o.status === 'pending' && o.dedupeKey === dedupeKey) || null
+}
+
+/** 主记录合并计数 +1 */
+export async function incrementOrderMergedCount(id: string): Promise<void> {
+  const orders = await readFileData<OrderRow>('orders')
+  await writeOrders(orders.map((o) => (o.id === id ? { ...o, mergedCount: (o.mergedCount || 0) + 1 } : o)))
+}
+
+/** 将一条待审核订单标记为已合并，并指向主记录（不物理删除，保留追溯） */
+export async function applyOrderMerge(orderId: string, masterId: string): Promise<void> {
+  const orders = await readFileData<OrderRow>('orders')
+  await writeOrders(orders.map((o) => (o.id === orderId
+    ? { ...o, status: 'merged' as const, mergedIntoId: masterId, mergedAt: new Date().toISOString(), dedupeKey: null }
+    : o)))
+}
+
 export async function deleteOrder(id: string): Promise<void> {
   const orders = await readFileData<OrderRow>('orders')
   const updated = orders.map((o) => {
     if (o.id === id) {
-      return { ...o, deleted: 1, deletedAt: new Date().toISOString() }
+      // 软删时释放去重键，避免已删除订单占用同键待审核主记录的唯一位置
+      return { ...o, deleted: 1, deletedAt: new Date().toISOString(), dedupeKey: null }
     }
     return o
   })
   await writeOrders(updated)
 }
 
-export async function restoreOrder(id: string): Promise<void> {
+export async function restoreOrder(id: string, dedupeKey: string | null = null): Promise<void> {
   const orders = await readFileData<OrderRow>('orders')
   const updated = orders.map((o) => {
     if (o.id === id) {
-      return { ...o, deleted: 0, deletedAt: null }
+      return { ...o, deleted: 0, deletedAt: null, dedupeKey }
     }
     return o
   })
@@ -165,15 +188,9 @@ export async function getOrdersPaginated(params: {
   }
 
   if (params.onlyDuplicate) {
-    const fundingStatuses = new Set(['approved', 'pending_payment', 'settled'])
-    const inFlow = orders.filter((o) => fundingStatuses.has(o.status) && o.userPhone && o.productId)
-    orders = orders
-      .filter((o) => {
-        if (!['pending', 'approved', 'pending_payment', 'settled'].includes(o.status)) return false
-        if (!o.userPhone || !o.productId) return false
-        return inFlow.some((f) => f.id !== o.id && f.userPhone === o.userPhone && f.productId === o.productId)
-      })
-      .map((o) => ({ ...o, duplicate: true }))
+    // 只看重单：筛选被自动合并过的待审核主记录（mergedCount > 0），
+    // 与 SQL 分支口径一致，被合并掉的 merged 记录已在上游排除
+    orders = orders.filter((o) => (o.mergedCount || 0) > 0)
   }
 
   orders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())

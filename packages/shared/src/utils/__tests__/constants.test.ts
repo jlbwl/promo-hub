@@ -4,6 +4,9 @@ import {
   PAGE_SIZE_OPTIONS,
   MAX_UPLOAD_SIZE,
   ACCEPTED_IMAGE_TYPES,
+  MERGED_ORDER_TAG_TEXT,
+  isMergedOrder,
+  formatMergedOrderTag,
 } from '../constants'
 
 describe('constants', () => {
@@ -47,6 +50,26 @@ describe('constants', () => {
     it('should not contain duplicate MIME types', () => {
       const uniqueTypes = new Set(ACCEPTED_IMAGE_TYPES)
       expect(uniqueTypes.size).toBe(ACCEPTED_IMAGE_TYPES.length)
+    })
+  })
+
+  describe('merge dedupe constants', () => {
+    it('三端统一文案为「已合并去重」', () => {
+      expect(MERGED_ORDER_TAG_TEXT).toBe('已合并去重')
+    })
+
+    it('mergedCount > 0 才视为合并过的主记录', () => {
+      expect(isMergedOrder({ mergedCount: 2 })).toBe(true)
+      expect(isMergedOrder({ mergedCount: 1 })).toBe(true)
+      expect(isMergedOrder({ mergedCount: 0 })).toBe(false)
+      expect(isMergedOrder({})).toBe(false)
+      expect(isMergedOrder(null)).toBe(false)
+    })
+
+    it('有合并条数时文案追加「 · N 条」', () => {
+      expect(formatMergedOrderTag(2)).toBe('已合并去重 · 2 条')
+      expect(formatMergedOrderTag(1)).toBe('已合并去重 · 1 条')
+      expect(formatMergedOrderTag(0)).toBe('已合并去重')
     })
   })
 

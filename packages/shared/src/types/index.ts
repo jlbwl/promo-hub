@@ -103,7 +103,7 @@ export interface Order {
   userPhone?: string
   teamName?: string
   fundAccount?: string
-  status: 'pending' | 'approved' | 'pending_payment' | 'settled' | 'rejected'
+  status: 'pending' | 'approved' | 'pending_payment' | 'settled' | 'rejected' | 'merged'
   reviewedAt?: string
   rejectReason?: string
   addedToPaymentAt?: string
@@ -111,6 +111,13 @@ export interface Order {
   transferredFromManager?: string
   transferredAt?: string
   managedBy?: string
+  /** 待审核重复单自动合并：主记录合并的重复单数量（>0 时列表展示「已合并去重」） */
+  mergedCount?: number
+  /** 被合并记录指向的主记录 ID（merged 状态记录使用，便于追溯） */
+  mergedIntoId?: string
+  mergedAt?: string
+  /** 待审核去重键（仅 pending 主记录持有，审核/驳回/删除后清空） */
+  dedupeKey?: string | null
   /** M1：同客户同产品存在多笔资金流程订单时由服务端标记 */
   duplicate?: boolean
   deleted?: boolean

@@ -21,7 +21,10 @@ vi.mock('../../data/index.js', () => ({
   updateCommission: vi.fn(),
   applyOrderReview: vi.fn(),
   applyOrderSettlement: vi.fn(),
-  updateOrderIfStatus: vi.fn()
+  updateOrderIfStatus: vi.fn(),
+  findPendingOrderByDedupeKey: vi.fn().mockResolvedValue(null),
+  incrementOrderMergedCount: vi.fn(),
+  applyOrderMerge: vi.fn().mockResolvedValue(undefined)
 }))
 
 // Mock 数据库连接（订单创建的库存扣减 SQL）
@@ -40,7 +43,9 @@ import {
   purgeOrder,
   applyOrderReview,
   applyOrderSettlement,
-  updateOrderIfStatus
+  updateOrderIfStatus,
+  findPendingOrderByDedupeKey,
+  incrementOrderMergedCount
 } from '../../data/index.js'
 import { query } from '../../db.js'
 
@@ -133,6 +138,105 @@ describe('OrderService', () => {
       expect(insertOrder).toHaveBeenCalledWith(
         expect.objectContaining({ userName: '张三', userPhone: '13400005565', userId: 'u1' })
       )
+    })
+  })
+
+  describe('待审核重复单自动合并去重', () => {
+    const mockProduct = {
+      id: 'p1',
+      status: 'published',
+      managerId: 'm1',
+      title: '测试产品',
+      price: 9,
+      stock: undefined
+    }
+    const base = {
+      productId: 'p1',
+      userId: 'u1',
+      userName: '张三',
+      userPhone: '13400005565',
+      optionLabel: '1163'
+    }
+    const master = {
+      id: 'o_master',
+      status: 'pending',
+      productId: 'p1',
+      userId: 'u1',
+      managerId: 'm1',
+      productName: '测试产品',
+      optionLabel: '1163',
+      userName: '张三',
+      userPhone: '13400005565',
+      productPrice: 9,
+      mergedCount: 1
+    }
+
+    beforeEach(() => {
+      vi.mocked(readProducts).mockResolvedValue([mockProduct] as never)
+      vi.mocked(readUser).mockResolvedValue({ teamName: '测试团队' } as never)
+      vi.mocked(findPendingOrderByDedupeKey).mockResolvedValue(null)
+      vi.mocked(insertOrder).mockResolvedValue(undefined)
+      vi.mocked(incrementOrderMergedCount).mockResolvedValue(undefined)
+    })
+
+    it('命中同四要素待审核主记录时并入，不新增待审核单、不扣库存', async () => {
+      vi.mocked(findPendingOrderByDedupeKey).mockResolvedValue(master as never)
+
+      const result = await orderService.createOrder({ ...base })
+
+      expect(insertOrder).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(insertOrder).mock.calls[0][0]).toEqual(
+        expect.objectContaining({ status: 'merged', mergedIntoId: 'o_master' })
+      )
+      expect(incrementOrderMergedCount).toHaveBeenCalledWith('o_master')
+      expect(result.order.id).toBe('o_master')
+      expect(result.order.mergedCount).toBe(2)
+      expect(query).not.toHaveBeenCalled()
+    })
+
+    it('四要素不同则新建独立待审核单并写入去重键', async () => {
+      const result = await orderService.createOrder({ ...base })
+
+      expect(result.order.status).toBe('pending')
+      expect(vi.mocked(insertOrder).mock.calls[0][0]).toEqual(
+        expect.objectContaining({ status: 'pending' })
+      )
+      expect(vi.mocked(insertOrder).mock.calls[0][0].mergedIntoId).toBeUndefined()
+      expect(String(vi.mocked(insertOrder).mock.calls[0][0].dedupeKey)).toMatch(/^[0-9a-f]{64}$/)
+      expect(incrementOrderMergedCount).not.toHaveBeenCalled()
+    })
+
+    it('并发提交同一四要素只生成一条主记录，其余并入', async () => {
+      // 用内存态模拟数据层：insertOrder 落库、findPendingOrderByDedupeKey 读取主记录
+      const store: Array<Record<string, unknown>> = []
+      vi.mocked(findPendingOrderByDedupeKey).mockImplementation(async (key: string) => (
+        (store.find((o) => o.status === 'pending' && o.dedupeKey === key) as never) || null
+      ))
+      vi.mocked(insertOrder).mockImplementation(async (o) => {
+        store.push(o as unknown as Record<string, unknown>)
+      })
+      vi.mocked(incrementOrderMergedCount).mockImplementation(async (id: string) => {
+        const target = store.find((o) => o.id === id)
+        if (target) target.mergedCount = Number(target.mergedCount || 0) + 1
+      })
+
+      const [first, second] = await Promise.all([
+        orderService.createOrder({ ...base }),
+        orderService.createOrder({ ...base }),
+      ])
+
+      expect(store.filter((o) => o.status === 'pending')).toHaveLength(1)
+      expect(store.filter((o) => o.status === 'merged')).toHaveLength(1)
+      expect(first.order.id).toBe(second.order.id)
+    })
+
+    it('被合并掉的订单不是待审核状态，审核会被拒绝，不会产生佣金', async () => {
+      vi.mocked(readOrder).mockResolvedValue({ id: 'o_dup', managerId: 'm1', status: 'merged' } as never)
+
+      await expect(
+        orderService.reviewOrder('o_dup', { action: 'approve', operator: { id: 'm1', role: 'manager' } })
+      ).rejects.toMatchObject({ code: 400 })
+      expect(applyOrderReview).not.toHaveBeenCalled()
     })
   })
 

@@ -18,6 +18,9 @@ vi.mock('../../data/index.js', () => ({
   applyOrderReview: vi.fn(),
   applyOrderSettlement: vi.fn(),
   updateOrderIfStatus: vi.fn(),
+  findPendingOrderByDedupeKey: vi.fn().mockResolvedValue(null),
+  incrementOrderMergedCount: vi.fn(),
+  applyOrderMerge: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock('../../db.js', () => ({

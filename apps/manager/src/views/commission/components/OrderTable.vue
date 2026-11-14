@@ -74,12 +74,22 @@
               >
                 {{ row.fundAccount }}
               </el-tag>
+              <!-- 已合并去重：主记录标记 + 合并条数，代表四要素相同的重复单已被自动合并 -->
+              <el-tag
+                v-if="isMergedOrder(row)"
+                size="small"
+                type="success"
+              >
+                {{ formatMergedOrderTag(row.mergedCount) }}
+              </el-tag>
+              <!-- 同客户同产品：M1 兄弟单提示，与四要素合并去重不是同一口径 -->
               <el-tag
                 v-if="row.duplicate"
                 size="small"
                 type="warning"
+                effect="plain"
               >
-                重单
+                同客户同产品
               </el-tag>
             </h4>
             <div
@@ -148,7 +158,7 @@
       v-if="!loading && !loadError && data.length === 0"
       class="card-empty"
     >
-      {{ onlyDuplicate ? '当前筛选条件下没有重单' : '暂无数据' }}
+      {{ onlyDuplicate ? '当前筛选条件下没有已合并去重的订单' : '暂无数据' }}
     </p>
 
     <!-- 移动端分页：每页固定 10 条，展示总条数与页码，与产品列表保持一致 -->
@@ -174,7 +184,7 @@
     <el-table
       v-loading="loading"
       :data="data"
-      :empty-text="onlyDuplicate ? '当前筛选条件下没有重单' : '暂无数据'"
+      :empty-text="onlyDuplicate ? '当前筛选条件下没有已合并去重的订单' : '暂无数据'"
       border
       stripe
       style="width: 100%;"
@@ -204,14 +214,24 @@
           >
             {{ row.fundAccount }}
           </el-tag>
-          <!-- M1：同客户同产品存在多笔在流程订单时标记「重单」，仅提示不阻断 -->
+          <!-- 已合并去重：主记录标记 + 合并条数，代表四要素相同的重复单已被自动合并 -->
+          <el-tag
+            v-if="isMergedOrder(row)"
+            size="small"
+            type="success"
+            style="margin-left: 6px;"
+          >
+            {{ formatMergedOrderTag(row.mergedCount) }}
+          </el-tag>
+          <!-- 同客户同产品：M1 兄弟单提示，与四要素合并去重不是同一口径 -->
           <el-tag
             v-if="row.duplicate"
             size="small"
             type="warning"
+            effect="plain"
             style="margin-left: 6px;"
           >
-            重单
+            同客户同产品
           </el-tag>
         </template>
       </el-table-column>
@@ -348,6 +368,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
 import { maskPhone, formatTime, statusTagType, statusText, displayProductPrice, auditResultText } from '../utils'
 import { useIsMobile } from '@/composables/useIsMobile'
 import SkeletonList from '@/components/SkeletonList.vue'

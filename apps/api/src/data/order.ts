@@ -6,7 +6,8 @@ import { query, queryOne, withTransaction } from '../db.js'
 import type { OrderRow } from '../data-memory.js'
 
 export async function readOrders(): Promise<OrderRow[]> {
-  return (await query('SELECT * FROM orders WHERE deleted = 0 ORDER BY createdAt DESC')) as OrderRow[]
+  // 被合并去重的重复单不参与列表/统计/销量等任何读取路径
+  return (await query("SELECT * FROM orders WHERE deleted = 0 AND status <> 'merged' ORDER BY createdAt DESC")) as OrderRow[]
 }
 
 // 订单中"用户+团队名称"去重组合（用于后台筛选用户下拉选项）
@@ -28,7 +29,7 @@ export async function readOrderUserOptions(): Promise<OrderUserOption[]> {
   }
   const data = (await query(
     `SELECT userId, userName, userPhone, teamName, COUNT(*) as orderCount
-     FROM orders WHERE deleted = 0
+     FROM orders WHERE deleted = 0 AND status <> 'merged'
      GROUP BY userId, userName, userPhone, teamName
      ORDER BY MAX(createdAt) DESC`
   )) as OrderUserOption[]
@@ -41,7 +42,8 @@ export async function readOrder(id: string): Promise<OrderRow | null> {
 }
 
 export async function getOrderStats(managerId?: string): Promise<OrderStats> {
-  let whereClause = 'deleted = 0'
+  // 被合并去重的重复单不计入任何统计口径
+  let whereClause = "deleted = 0 AND status <> 'merged'"
   const params: string[] = []
   if (managerId) {
     whereClause += ' AND managerId = ?'
@@ -112,7 +114,7 @@ async function markDuplicateOrders(orders: OrderRow[]): Promise<OrderRow[]> {
   const placeholders = keys.map(() => '(?, ?)').join(', ')
   const rows = (await query(
     `SELECT userPhone, productId, COUNT(*) AS cnt FROM orders
-     WHERE deleted = 0 AND status <> 'rejected'
+     WHERE deleted = 0 AND status <> 'rejected' AND status <> 'merged'
        AND (userPhone, productId) IN (${placeholders})
      GROUP BY userPhone, productId`,
     keys.flat()
@@ -144,7 +146,7 @@ export async function getUserOrderStats(userId: string, employeeId?: string): Pr
     SUM(CASE WHEN status = 'settled' THEN 1 ELSE 0 END) as settled,
     SUM(CASE WHEN status = 'settled' THEN productPrice ELSE 0 END) as settledAmount,
     SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) as rejected
-  FROM orders WHERE deleted = 0 AND ${where}`
+  FROM orders WHERE deleted = 0 AND status <> 'merged' AND ${where}`
 
   const result = (await queryOne(sql, params)) as {
     total?: number | string
@@ -196,8 +198,36 @@ export async function writeOrders(orders: OrderRow[]): Promise<void> {
 
 export async function insertOrder(o: OrderRow): Promise<void> {
   await query(
-    `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, optionLabel, redirectUrl, userName, userPhone, teamName, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-    [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.status || 'pending']
+    `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, optionLabel, redirectUrl, userName, userPhone, teamName, status, dedupeKey, mergedIntoId, mergedAt, mergedCount, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+    [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.status || 'pending', o.dedupeKey || null, o.mergedIntoId || null, o.mergedAt || null, o.mergedCount || 0]
+  )
+}
+
+/**
+ * 按去重键查询待审核主记录（唯一索引保证同键至多一条）
+ */
+export async function findPendingOrderByDedupeKey(dedupeKey: string): Promise<OrderRow | null> {
+  if (!dedupeKey) return null
+  return queryOne<OrderRow>(
+    "SELECT * FROM orders WHERE dedupeKey = ? AND status = 'pending' AND deleted = 0 LIMIT 1",
+    [dedupeKey]
+  )
+}
+
+/**
+ * 主记录合并计数 +1（合并了几条重复单）
+ */
+export async function incrementOrderMergedCount(id: string): Promise<void> {
+  await query('UPDATE orders SET mergedCount = COALESCE(mergedCount, 0) + 1 WHERE id = ?', [id])
+}
+
+/**
+ * 将一条待审核订单标记为已合并，并指向主记录（不物理删除，保留追溯）
+ */
+export async function applyOrderMerge(orderId: string, masterId: string): Promise<void> {
+  await query(
+    "UPDATE orders SET status = 'merged', mergedIntoId = ?, mergedAt = NOW(), dedupeKey = NULL WHERE id = ?",
+    [masterId, orderId]
   )
 }
 
@@ -273,7 +303,8 @@ export async function applyOrderReview(
   stockRestoreProductId?: string
 ): Promise<boolean> {
   return withTransaction(async (conn) => {
-    const sets: string[] = ['status = ?']
+    // 审核/驳回后不再处于待审核，释放去重键，允许后续同四要素的新单重新成为主记录
+    const sets: string[] = ['status = ?', 'dedupeKey = NULL']
     const values: unknown[] = [nextStatus]
     for (const [key, val] of Object.entries(fields as Record<string, unknown>)) {
       if (key === 'id' || key === 'status' || !ORDER_MUTABLE_FIELDS.has(key)) continue
@@ -340,11 +371,12 @@ export async function applyOrderSettlement(
 }
 
 export async function deleteOrder(id: string): Promise<void> {
-  await query('UPDATE orders SET deleted = 1, deletedAt = NOW() WHERE id = ?', [id])
+  // 软删时释放去重键，避免已删除订单占用同键待审核主记录的唯一位置
+  await query('UPDATE orders SET deleted = 1, deletedAt = NOW(), dedupeKey = NULL WHERE id = ?', [id])
 }
 
-export async function restoreOrder(id: string): Promise<void> {
-  await query('UPDATE orders SET deleted = 0, deletedAt = NULL WHERE id = ?', [id])
+export async function restoreOrder(id: string, dedupeKey: string | null = null): Promise<void> {
+  await query('UPDATE orders SET deleted = 0, deletedAt = NULL, dedupeKey = ? WHERE id = ?', [dedupeKey, id])
 }
 
 /** 物理删除订单（仅回收站中已软删除且未进入结算流程的订单可被永久删除），不可恢复 */
@@ -374,7 +406,7 @@ export async function getOrdersPaginated(params: {
   page?: number
   pageSize?: number
 }): Promise<{ list: OrderRow[]; total: number }> {
-  const whereConditions: string[] = ['deleted = 0']
+  const whereConditions: string[] = ['deleted = 0', "status <> 'merged'"]
   const values: unknown[] = []
 
   if (params.userId) {
@@ -442,16 +474,9 @@ export async function getOrdersPaginated(params: {
     values.push(`${params.createdEndDate} 00:00:00`)
   }
   if (params.onlyDuplicate) {
-    // 只看重单：同客户同产品在有效订单（未删除、未驳回）中出现 ≥2 笔
-    // 与状态、关键词、经理归属等条件保持 AND 叠加；分页与 COUNT 共用同一条件
-    whereConditions.push(`status <> 'rejected'
-      AND userPhone <> '' AND productId <> ''
-      AND EXISTS (
-        SELECT 1 FROM orders dup
-        WHERE dup.deleted = 0 AND dup.id <> orders.id
-          AND dup.userPhone = orders.userPhone AND dup.productId = orders.productId
-          AND dup.status <> 'rejected'
-      )`)
+    // 只看重单：筛选被自动合并过的待审核主记录（mergedCount > 0），
+    // 与状态、关键词、做单/审核日期、经理归属等条件 AND 叠加；分页与 COUNT 共用同一条件
+    whereConditions.push('mergedCount > 0')
   }
 
   const whereClause = whereConditions.join(' AND ')

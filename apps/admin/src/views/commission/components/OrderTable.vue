@@ -32,6 +32,15 @@
         >
           {{ row.fundAccount }}
         </el-tag>
+        <!-- 已合并去重：主记录标记 + 合并条数（与用户端/经理端统一文案） -->
+        <el-tag
+          v-if="isMergedOrder(row)"
+          size="small"
+          type="success"
+          style="margin-left: 6px;"
+        >
+          {{ formatMergedOrderTag(row.mergedCount) }}
+        </el-tag>
       </template>
     </el-table-column>
     <el-table-column
@@ -182,6 +191,7 @@
 
 <script setup lang="ts">
 import { Edit } from '@element-plus/icons-vue'
+import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
 import { maskPhone, formatTime, statusTagType, statusText, getManagerTeamName, displayProductPrice, auditResultText } from '../utils'
 import type { Manager, Order } from '@promo/shared/types'
 

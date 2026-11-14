@@ -26,13 +26,40 @@ import {
   applyOrderSettlement,
   findDuplicateOrder,
   updateOrderIfStatus,
+  findPendingOrderByDedupeKey,
+  incrementOrderMergedCount,
+  applyOrderMerge,
   type OrderUserOption,
 } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
+import { buildOrderDedupeKey } from '../utils/orderDedupe.js'
 import { query } from '../db.js'
 import { DatabaseService } from './DatabaseService.js'
 import { AppError, ErrorCode, HttpStatus, throwNotFound, throwBadRequest, throwForbidden, CommissionStatus } from '@promo/shared'
 import { formatMySQLDateTime } from '../data/utils.js'
+
+// 同一去重键的下单串行执行，避免内存模式并发请求各自创建一条待审核主记录
+const dedupeLocks = new Map<string, Promise<void>>()
+
+async function withOrderDedupeLock<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = dedupeLocks.get(key) || Promise.resolve()
+  const current = previous.then(task, task)
+  const gate = current.then(() => undefined, () => undefined)
+  dedupeLocks.set(key, gate)
+  try {
+    return await current
+  } finally {
+    if (dedupeLocks.get(key) === gate) {
+      dedupeLocks.delete(key)
+    }
+  }
+}
+
+// MySQL 唯一索引冲突（orders.dedupeKey）：并发下单时由数据库兜底
+function isDuplicateOrderKeyError(error: unknown): boolean {
+  const err = error as { code?: string; errno?: number }
+  return err?.code === 'ER_DUP_ENTRY' || err?.errno === 1062
+}
 
 export interface OrderListParams {
   page?: number
@@ -306,27 +333,6 @@ export class OrderServiceImpl implements OrderService {
       throwBadRequest('请填写正确的手机号')
     }
 
-    // P1-1: 使用乐观锁扣减库存，防止并发超卖
-    // SQL 条件: WHERE stock > 0，确保不会扣成负数
-    // 注意：db.ts 的 query() 返回 rows 本身（UPDATE 为 ResultSetHeader），不可数组解构
-    let remainingStock: number
-    let stockDeducted = false
-    if (product.stock && product.stock > 0) {
-      const updateResult = (await query(
-        'UPDATE products SET stock = stock - 1, updatedAt = NOW() WHERE id = ? AND stock > 0',
-        [product.id]
-      )) as { affectedRows?: number }
-      if (!updateResult || updateResult.affectedRows === 0) {
-        // 库存已被其他请求抢光
-        throwBadRequest('库存不足，商品已被抢光', ErrorCode.INSUFFICIENT_STOCK)
-      }
-      stockDeducted = true
-      remainingStock = (product.stock || 0) - 1
-    } else {
-      // 无库存限制或无限库存
-      remainingStock = product.stock ?? -1
-    }
-
     // P0-2: 强制使用服务端传入的 userId（来自 req.user.id 或分享归因）
     // 忽略客户端传入的 userId，防止业绩污染
     // 防御兜底：controller 已 401 拦截无归属请求，此处二次防线，严禁生成无归属订单
@@ -346,7 +352,15 @@ export class OrderServiceImpl implements OrderService {
 
     const cleanRedirectUrl = (redirectUrl || '').replace(/`/g, '')
 
-    const order: OrderRow = {
+    // 待审核重复单自动合并键：产品标题 + 产品选项 + 用户姓名 + 用户手机号
+    const dedupeKey = buildOrderDedupeKey({
+      productName: product.title,
+      optionLabel: optionLabel || '',
+      userName: cleanName,
+      userPhone: cleanPhone,
+    })
+
+    const buildOrderBase = (): Omit<OrderRow, 'status'> => ({
       // O13：随机段改用 crypto.randomUUID，保留时间前缀便于人工识别
       id: `o_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 8)}`,
       productId,
@@ -361,29 +375,84 @@ export class OrderServiceImpl implements OrderService {
       userPhone: cleanPhone,
       teamName,
       sharerId: sharerId || '',
-      status: 'pending',
       createdAt: new Date().toISOString(),
-    }
-    try {
-      await insertOrder(order)
-    } catch (error) {
-      // H11：写订单失败时回补已扣减的库存，避免库存凭空丢失
-      if (stockDeducted) {
-        await query('UPDATE products SET stock = stock + 1, updatedAt = NOW() WHERE id = ?', [product.id])
+    })
+
+    // 命中同四要素待审核主记录：本次提交并入该主记录，不扣库存、不生成第二条待审核单
+    const mergeInto = async (master: OrderRow) => {
+      const mergedOrder: OrderRow = {
+        ...buildOrderBase(),
+        status: 'merged',
+        dedupeKey: null,
+        mergedIntoId: master.id,
+        mergedAt: new Date().toISOString(),
       }
-      throw error
+      await insertOrder(mergedOrder)
+      await incrementOrderMergedCount(master.id)
+      return {
+        order: { ...master, mergedCount: (master.mergedCount || 0) + 1 },
+        remainingStock: product.stock ?? -1,
+      }
     }
 
-    // O11：下单会改变库存与销量，立即失效产品详情/列表缓存，避免 5 分钟内数据不一致
-    try {
-      const cacheService = getGlobalCacheService()
-      await cacheService.delete(CacheKeys.PRODUCT_DETAIL(productId))
-      await cacheService.deletePattern('product:list:*')
-    } catch (cacheError) {
-      logger.warn('[做单] 产品缓存失效失败:', { error: (cacheError as Error).message })
-    }
+    // 同一去重键串行处理：内存模式下避免并发请求都读不到主记录而各写一条；
+    // 数据库模式另有 dedupeKey 唯一索引兜底（下方唯一键冲突分支）
+    return withOrderDedupeLock(dedupeKey, async () => {
+      const existingMaster = await findPendingOrderByDedupeKey(dedupeKey)
+      if (existingMaster) {
+        return mergeInto(existingMaster)
+      }
 
-    return { order, remainingStock }
+      // P1-1: 使用乐观锁扣减库存，防止并发超卖
+      // SQL 条件: WHERE stock > 0，确保不会扣成负数
+      // 注意：db.ts 的 query() 返回 rows 本身（UPDATE 为 ResultSetHeader），不可数组解构
+      let remainingStock: number
+      let stockDeducted = false
+      if (product.stock && product.stock > 0) {
+        const updateResult = (await query(
+          'UPDATE products SET stock = stock - 1, updatedAt = NOW() WHERE id = ? AND stock > 0',
+          [product.id]
+        )) as { affectedRows?: number }
+        if (!updateResult || updateResult.affectedRows === 0) {
+          // 库存已被其他请求抢光
+          throwBadRequest('库存不足，商品已被抢光', ErrorCode.INSUFFICIENT_STOCK)
+        }
+        stockDeducted = true
+        remainingStock = (product.stock || 0) - 1
+      } else {
+        // 无库存限制或无限库存
+        remainingStock = product.stock ?? -1
+      }
+
+      const order: OrderRow = { ...buildOrderBase(), status: 'pending', dedupeKey }
+      try {
+        await insertOrder(order)
+      } catch (error) {
+        // H11：写订单失败时回补已扣减的库存，避免库存凭空丢失
+        if (stockDeducted) {
+          await query('UPDATE products SET stock = stock + 1, updatedAt = NOW() WHERE id = ?', [product.id])
+        }
+        // 并发下单撞唯一索引：回补库存后并入已产生的主记录，保证只有一条主记录
+        if (isDuplicateOrderKeyError(error)) {
+          const racedMaster = await findPendingOrderByDedupeKey(dedupeKey)
+          if (racedMaster) {
+            return mergeInto(racedMaster)
+          }
+        }
+        throw error
+      }
+
+      // O11：下单会改变库存与销量，立即失效产品详情/列表缓存，避免 5 分钟内数据不一致
+      try {
+        const cacheService = getGlobalCacheService()
+        await cacheService.delete(CacheKeys.PRODUCT_DETAIL(productId))
+        await cacheService.deletePattern('product:list:*')
+      } catch (cacheError) {
+        logger.warn('[做单] 产品缓存失效失败:', { error: (cacheError as Error).message })
+      }
+
+      return { order, remainingStock }
+    })
   }
 
   async adminDeleteOrder(orderId: string) {
@@ -429,6 +498,42 @@ export class OrderServiceImpl implements OrderService {
 
     if (order.userId !== userId) {
       throwForbidden('无权操作此订单')
+    }
+
+    // 待审核订单恢复时重新占用去重键；若同四要素已有待审核主记录，则恢复为被合并记录
+    const dedupeKey = order.status === 'pending'
+      ? buildOrderDedupeKey({
+        productName: order.productName,
+        optionLabel: order.optionLabel,
+        userName: order.userName,
+        userPhone: order.userPhone,
+      })
+      : null
+
+    if (dedupeKey) {
+      const existingMaster = await findPendingOrderByDedupeKey(dedupeKey)
+      if (existingMaster && existingMaster.id !== orderId) {
+        await restoreOrder(orderId, null)
+        await applyOrderMerge(orderId, existingMaster.id)
+        await incrementOrderMergedCount(existingMaster.id)
+        return
+      }
+      try {
+        await restoreOrder(orderId, dedupeKey)
+        return
+      } catch (error) {
+        if (!isDuplicateOrderKeyError(error)) {
+          throw error
+        }
+        // 并发恢复撞唯一索引：回退后并入已产生的主记录
+        const racedMaster = await findPendingOrderByDedupeKey(dedupeKey)
+        await restoreOrder(orderId, null)
+        if (racedMaster && racedMaster.id !== orderId) {
+          await applyOrderMerge(orderId, racedMaster.id)
+          await incrementOrderMergedCount(racedMaster.id)
+        }
+        return
+      }
     }
 
     await restoreOrder(orderId)

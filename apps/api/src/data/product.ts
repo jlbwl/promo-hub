@@ -299,7 +299,7 @@ export async function getProductsPaginated(params: {
     if (productIds.length > 0) {
       const placeholders = productIds.map(() => '?').join(',')
       const salesResult = (await query(
-        `SELECT productId, COUNT(1) as salesCount FROM orders WHERE deleted = 0 AND productId IN (${placeholders}) GROUP BY productId`,
+        `SELECT productId, COUNT(1) as salesCount FROM orders WHERE deleted = 0 AND status <> 'merged' AND productId IN (${placeholders}) GROUP BY productId`,
         productIds
       )) as { productId: string; salesCount?: number | string }[]
       salesResult.forEach(item => {

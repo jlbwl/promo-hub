@@ -34,6 +34,13 @@
                 style="vertical-align: middle; margin-left: 4px;"
               >
                 {{ record.fundAccount }}
+              </van-tag><van-tag
+                v-if="isMergedOrder(record)"
+                type="success"
+                size="medium"
+                style="vertical-align: middle; margin-left: 4px;"
+              >
+                {{ formatMergedOrderTag(record.mergedCount) }}
               </van-tag>
             </h4>
             <div
@@ -152,6 +159,7 @@ import { reactive, ref } from 'vue'
 import { showToast } from 'vant'
 import { post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
 import { getUserId, statusType, statusLabel, formatTime, maskPhone } from '../utils'
 import {
   canDeleteOrder,

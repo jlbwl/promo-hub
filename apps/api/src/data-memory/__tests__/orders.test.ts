@@ -203,3 +203,57 @@ describe('data-memory getOrdersPaginated 多状态筛选', () => {
     expect(ids(pendingPayment.list)).toEqual(['pending_payment'])
   })
 })
+
+describe('data-memory 重复单合并去重口径', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const ids = (list: { id?: string }[]) => list.map((o) => o.id)
+
+  it('被合并掉的 merged 记录不出现在列表、统计与用户筛选项来源中', async () => {
+    mockReadFileData.mockReturnValue([
+      createOrder({ id: 'master', mergedCount: 1 }),
+      createOrder({ id: 'merged_row', status: 'merged', mergedIntoId: 'master' }),
+    ])
+
+    const list = await getOrdersPaginated({})
+    expect(ids(list.list)).toEqual(['master'])
+    expect(list.total).toBe(1)
+  })
+
+  it('onlyDuplicate 新语义：只返回被合并过的主记录', async () => {
+    mockReadFileData.mockReturnValue([
+      createOrder({ id: 'merged_master', mergedCount: 2 }),
+      createOrder({ id: 'plain_pending', mergedCount: 0 }),
+      createOrder({ id: 'merged_row', status: 'merged', mergedIntoId: 'merged_master' }),
+    ])
+
+    const result = await getOrdersPaginated({ onlyDuplicate: true })
+
+    expect(result.total).toBe(1)
+    expect(ids(result.list)).toEqual(['merged_master'])
+  })
+
+  it('onlyDuplicate 可与状态、关键词条件叠加', async () => {
+    mockReadFileData.mockReturnValue([
+      createOrder({ id: 'match', mergedCount: 1, status: 'pending', userName: '张三' }),
+      createOrder({ id: 'wrong_status', mergedCount: 1, status: 'approved', userName: '张三' }),
+      createOrder({ id: 'wrong_keyword', mergedCount: 1, status: 'pending', userName: '李四' }),
+    ])
+
+    const result = await getOrdersPaginated({ onlyDuplicate: true, status: 'pending', keyword: '张三' })
+
+    expect(result.total).toBe(1)
+    expect(ids(result.list)).toEqual(['match'])
+  })
+
+  it('没有合并记录时不报错且返回空列表', async () => {
+    mockReadFileData.mockReturnValue([createOrder({ id: 'plain', mergedCount: 0 })])
+
+    const result = await getOrdersPaginated({ onlyDuplicate: true })
+
+    expect(result.total).toBe(0)
+    expect(result.list).toEqual([])
+  })
+})

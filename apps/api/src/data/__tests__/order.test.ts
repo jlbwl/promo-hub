@@ -17,6 +17,9 @@ import {
   purgeOrder,
   getOrderStats,
   getOrdersPaginated,
+  findPendingOrderByDedupeKey,
+  incrementOrderMergedCount,
+  applyOrderMerge,
 } from '../order.js'
 
 const mockQuery = vi.mocked(query)
@@ -163,6 +166,7 @@ describe('data/order.ts', () => {
       expect(mockWithTransaction).toHaveBeenCalledTimes(1)
       const sqls = conn.query.mock.calls.map(c => String(c[0]))
       expect(sqls[0]).toContain('UPDATE orders SET status = ?')
+      expect(sqls[0]).toContain('dedupeKey = NULL')
       expect(sqls[0]).toContain('WHERE id = ? AND status = ?')
       expect(sqls[1]).toContain('INSERT INTO commissions')
       expect(sqls[2]).toContain('stock = COALESCE(stock, 0) + 1')
@@ -200,19 +204,21 @@ describe('data/order.ts', () => {
   })
 
   describe('软删除/恢复/物理删除', () => {
-    it('deleteOrder 软删除（deleted = 1）', async () => {
+    it('deleteOrder 软删除（deleted = 1）并释放去重键', async () => {
       await deleteOrder('o_1')
 
       expect(lastSql()).toContain('deleted = 1')
       expect(lastSql()).toContain('deletedAt = NOW()')
+      expect(lastSql()).toContain('dedupeKey = NULL')
       expect(lastParams()).toEqual(['o_1'])
     })
 
-    it('restoreOrder 恢复（deleted = 0）', async () => {
-      await restoreOrder('o_1')
+    it('restoreOrder 恢复（deleted = 0）并可重建去重键', async () => {
+      await restoreOrder('o_1', 'abc123')
 
       expect(lastSql()).toContain('deleted = 0')
       expect(lastSql()).toContain('deletedAt = NULL')
+      expect(lastParams()).toEqual(['abc123', 'o_1'])
     })
 
     it('purgeOrder 仅物理删除回收站中且未进入结算流程的订单', async () => {
@@ -257,6 +263,51 @@ describe('data/order.ts', () => {
       const sql = String(mockQueryOne.mock.calls[0][0])
       expect(sql).toContain('managerId = ?')
       expect(mockQueryOne.mock.calls[0][1]).toEqual(['m_1'])
+    })
+
+    it('统计口径排除被合并掉的 merged 记录', async () => {
+      mockQueryOne.mockResolvedValue({ total: 1 })
+
+      await getOrderStats()
+
+      const sql = String(mockQueryOne.mock.calls[0][0])
+      expect(sql).toContain(`status <> 'merged'`)
+      expect(sql).toContain('deleted = 0')
+    })
+  })
+
+  describe('重复单合并去重数据访问', () => {
+    it('按去重键查询待审核主记录', async () => {
+      mockQueryOne.mockResolvedValue({ id: 'o_master' })
+
+      const master = await findPendingOrderByDedupeKey('key_1')
+
+      expect(master).toEqual({ id: 'o_master' })
+      const sql = String(mockQueryOne.mock.calls[0][0])
+      expect(sql).toContain('dedupeKey = ?')
+      expect(sql).toContain(`status = 'pending'`)
+      expect(mockQueryOne.mock.calls[0][1]).toEqual(['key_1'])
+    })
+
+    it('空去重键不查询数据库', async () => {
+      expect(await findPendingOrderByDedupeKey('')).toBeNull()
+      expect(mockQueryOne).not.toHaveBeenCalled()
+    })
+
+    it('主记录合并计数 +1', async () => {
+      await incrementOrderMergedCount('o_master')
+
+      expect(lastSql()).toContain('mergedCount = COALESCE(mergedCount, 0) + 1')
+      expect(lastParams()).toEqual(['o_master'])
+    })
+
+    it('被合并记录标记 merged 并指向主记录、释放去重键', async () => {
+      await applyOrderMerge('o_dup', 'o_master')
+
+      expect(lastSql()).toContain(`status = 'merged'`)
+      expect(lastSql()).toContain('mergedIntoId = ?')
+      expect(lastSql()).toContain('dedupeKey = NULL')
+      expect(lastParams()).toEqual(['o_master', 'o_dup'])
     })
   })
 
@@ -312,17 +363,15 @@ describe('data/order.ts', () => {
       expect(countSql).toContain('deleted = 0')
     })
 
-    it('onlyDuplicate 使用非 rejected 兄弟单条件，不再要求资金流程状态', async () => {
+    it('onlyDuplicate 新语义：筛选被合并过的主记录（mergedCount > 0）', async () => {
       mockQueryOne.mockResolvedValue({ total: 0 })
 
       await getOrdersPaginated({ onlyDuplicate: true })
 
       const sql = String(mockQueryOne.mock.calls[0][0])
-      expect(sql).toContain('EXISTS')
-      expect(sql).toContain(`dup.status <> 'rejected'`)
-      expect(sql).toContain('dup.deleted = 0')
-      expect(sql).toContain(`status <> 'rejected'`)
-      expect(sql).not.toContain(`status IN ('approved','pending_payment','settled')`)
+      expect(sql).toContain('mergedCount > 0')
+      expect(sql).not.toContain('EXISTS')
+      expect(sql).not.toContain(`dup.status <> 'rejected'`)
     })
 
     it('onlyDuplicate 与状态、关键词条件 AND 叠加', async () => {
@@ -333,10 +382,21 @@ describe('data/order.ts', () => {
       const sql = String(mockQueryOne.mock.calls[0][0])
       const params = (mockQueryOne.mock.calls[0][1] || []) as unknown[]
 
+      expect(sql).toContain('mergedCount > 0')
       expect(sql).toContain('status = ?')
       expect(sql).toContain('productName LIKE ?')
       expect(params).toContain('pending')
       expect(params).toContain('%张三%')
+    })
+
+    it('列表基础条件排除已被合并掉的 merged 记录', async () => {
+      mockQueryOne.mockResolvedValue({ total: 0 })
+
+      await getOrdersPaginated({ pageSize: 10 })
+
+      const sql = String(mockQueryOne.mock.calls[0][0])
+      expect(sql).toContain(`status <> 'merged'`)
+      expect(sql).toContain('deleted = 0')
     })
 
     it('关键词同时匹配通用产品名与具体产品名（optionLabel）', async () => {

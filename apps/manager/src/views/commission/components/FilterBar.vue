@@ -102,7 +102,7 @@
         @change="emit('change')"
       />
     </div>
-    <!-- 只看重单：服务端筛选，与状态/关键词叠加 -->
+    <!-- 只看重单：服务端筛选，筛选被自动合并去重的主记录，与状态/关键词叠加 -->
     <el-checkbox
       :model-value="onlyDuplicate"
       style="margin-left: 4px;"
@@ -111,7 +111,7 @@
     >
       只看重单
     </el-checkbox>
-    <span class="duplicate-hint">同客户同产品 ≥2 笔有效订单（已驳回/已删除不计）</span>
+    <span class="duplicate-hint">筛出已被自动合并去重的订单（四要素相同的重复单已合并）</span>
     <el-button
       icon="Refresh"
       @click="emit('reset')"
@@ -236,7 +236,7 @@
           <div class="switch-text">
             <span class="field-label">只看重单</span>
             <p class="field-hint">
-              同客户同产品 ≥2 笔有效订单（已驳回/已删除不计）
+              筛出已被自动合并去重的订单（四要素相同的重复单已合并）
             </p>
           </div>
           <el-switch v-model="draftOnlyDuplicate" />
