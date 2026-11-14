@@ -146,6 +146,9 @@
   font-size: 13px;
   line-height: 1.8;
   color: var(--ink-2);
+  // 长英文、长链接、连续字符强制换行，避免只读态撑宽页面
+  overflow-wrap: anywhere;
+  word-break: break-word;
 
   // 描述图片：占满容器宽度并按原比例缩放，不裁切、不横向溢出
   :deep(img) {
@@ -157,6 +160,32 @@
     margin: 10px 0;
     border-radius: var(--r-sm);
     cursor: zoom-in;
+  }
+
+  // 表格：固定布局 + 单元格换行，宽表不撑破容器
+  :deep(table) {
+    width: 100%;
+    max-width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+  }
+
+  :deep(th),
+  :deep(td) {
+    padding: 6px 8px;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    border: 1px solid var(--line);
+  }
+
+  :deep(pre) {
+    max-width: 100%;
+    padding: 10px 12px;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    border-radius: var(--r-sm);
+    background: var(--surface-2, #f5f7fa);
   }
 
   :deep(ul) {
