@@ -51,6 +51,31 @@
         </div>
       </div>
 
+      <!-- 运营轮播卡片：纯展示，不跳转；固定 2:1 高度占位，图片加载前不产生布局跳动 -->
+      <div class="hall-banner">
+        <van-swipe
+          class="banner-swipe"
+          :autoplay="4500"
+          :duration="450"
+          :show-indicators="false"
+          @change="bannerIndex = $event"
+        >
+          <van-swipe-item
+            v-for="banner in banners"
+            :key="banner.src"
+          >
+            <img
+              class="banner-img"
+              :src="banner.src"
+              :alt="banner.alt"
+            >
+          </van-swipe-item>
+          <template #indicator>
+            <span class="banner-indicator">{{ bannerIndex + 1 }} / {{ banners.length }}</span>
+          </template>
+        </van-swipe>
+      </div>
+
       <!-- 产品列表 -->
       <div class="product-list">
         <van-list
@@ -133,6 +158,20 @@ const displayCategories = computed(() =>
  * 搜索关键词
  */
 const searchKeyword = ref('')
+
+/**
+ * 大厅轮播卡片：纯展示位，点击不跳转
+ */
+const banners = [
+  { file: 'banner-manager-autonomy.png', alt: '客户经理独立管理后台放单' },
+  { file: 'banner-commission-direct.png', alt: '佣金结算无中间环节，费用直达工作室钱包' },
+  { file: 'banner-verified-settlement.png', alt: '客户经理实名入驻，平台担保结算' }
+].map((item) => ({ ...item, src: `${import.meta.env.BASE_URL}banners/${item.file}` }))
+
+/**
+ * 当前轮播下标（用于「1 / 3」页码指示）
+ */
+const bannerIndex = ref(0)
 
 /**
  * 当前激活的分类
@@ -564,6 +603,41 @@ const onRefresh = async () => {
   :deep(.van-icon) {
     color: var(--brand);
   }
+}
+
+.hall-banner {
+  padding: 12px 14px 0;
+}
+
+.banner-swipe {
+  position: relative;
+  aspect-ratio: 2 / 1;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.banner-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.banner-indicator {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--ink-2);
+  font-size: 10px;
+  line-height: 15px;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
 }
 
 .product-list {
