@@ -56,8 +56,8 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'profile',
         name: 'Profile',
-        component: () => import('../views/ProfileView.vue'),
-        meta: { title: '个人中心', requiresAuth: true, requiresUser: true }
+        component: () => import('../views/profile/ProfileEntry.vue'),
+        meta: { title: '个人中心', requiresAuth: true, requiresUser: true, allowGuest: true }
       },
       {
         path: 'employee-profile',
@@ -101,6 +101,11 @@ router.beforeEach((to, _from, next) => {
   if (to.meta.requiresAuth === true) {
     const token = localStorage.getItem('user_token') || localStorage.getItem('employee_token')
     if (!token) {
+      // 「我的」允许访客停留：渲染访客版页面，不再跳登录
+      if (to.meta.allowGuest === true) {
+        next()
+        return
+      }
       // 访客访问收藏/佣金页：提示并留在当前页，不跳转登录页
       if (to.path === '/cart' || to.path === '/commissions') {
         setTimeout(() => {
