@@ -105,6 +105,9 @@
 
   <!-- 移动端筛选底部抽屉：条件先编辑、点「应用」再生效 -->
   <!-- 用确定高度（而非 auto）保证底部操作区始终在抽屉内可见，内容区超高时自行滚动 -->
+  <!-- append-to-body 必须保留：抽屉默认渲染在页面 DOM 内，iOS Safari 会把
+       .mobile-main（-webkit-overflow-scrolling: touch）内 position: fixed 的遮罩裁切到
+       滚动容器范围，导致抽屉底部（含「重置/应用」操作栏）被 Tabbar 上沿切断 -->
   <el-drawer
     v-model="filterDrawerVisible"
     direction="btt"
@@ -112,6 +115,7 @@
     :with-header="false"
     body-class="filter-sheet-body"
     class="filter-drawer"
+    append-to-body
   >
     <div class="filter-sheet">
       <div class="sheet-head">
@@ -162,12 +166,15 @@
         <div class="sheet-field">
           <span class="field-label">审核日期</span>
           <div class="date-fields">
+            <!-- 移动端只能点选：editable=false 让输入框 readonly，避免 iOS 弹出系统键盘遮挡日期面板 -->
             <el-date-picker
               v-model="draftStartDate"
               type="date"
               value-format="YYYY-MM-DD"
               placeholder="开始日期"
               class="date-field"
+              :editable="false"
+              popper-class="filter-date-popper"
             />
             <span class="date-sep">至</span>
             <el-date-picker
@@ -176,6 +183,8 @@
               value-format="YYYY-MM-DD"
               placeholder="结束日期"
               class="date-field"
+              :editable="false"
+              popper-class="filter-date-popper"
             />
           </div>
         </div>
@@ -479,6 +488,30 @@ const handleSheetReset = () => {
     height: 100%;
     padding: 0;
     overflow: hidden;
+  }
+}
+
+/*
+ * 移动端日期面板：抽屉内容区在 75% 高度内滚动，锚定到输入框下方会超出视口，
+ * 这里固定在视口居中，保证面板完整可见、不被底部操作栏或 Tabbar 遮挡
+ */
+.filter-date-popper {
+  position: fixed !important;
+  top: 50% !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: min(320px, calc(100vw - 16px));
+  margin: 0 !important;
+  transform: translate(-50%, -50%) !important;
+
+  .el-popper__arrow {
+    display: none;
+  }
+
+  .el-picker-panel {
+    width: 100%;
+    box-sizing: border-box;
   }
 }
 </style>
