@@ -382,5 +382,60 @@ describe('data/order.ts', () => {
       const sql = String(mockQueryOne.mock.calls[0][0])
       expect(sql).not.toContain('reviewedAt')
     })
+
+    it('做单日期按自然日边界过滤，单日与区间共用同一条件', async () => {
+      mockQueryOne.mockResolvedValue({ total: 0 })
+
+      await getOrdersPaginated({ createdStartDate: '2026-11-12', createdEndDate: '2026-11-12' })
+
+      const sql = String(mockQueryOne.mock.calls[0][0])
+      const params = (mockQueryOne.mock.calls[0][1] || []) as unknown[]
+
+      expect(sql).toContain('createdAt >= ?')
+      expect(sql).toContain('createdAt < DATE_ADD(?, INTERVAL 1 DAY)')
+      expect(params).toContain('2026-11-12 00:00:00')
+      // 未传审核日期时不会混入审核时间条件
+      expect(sql).not.toContain('reviewedAt')
+
+      mockQueryOne.mockClear()
+      await getOrdersPaginated({ createdStartDate: '2026-11-10', createdEndDate: '2026-11-12' })
+
+      const rangeParams = (mockQueryOne.mock.calls[0][1] || []) as unknown[]
+      expect(rangeParams).toContain('2026-11-10 00:00:00')
+      expect(rangeParams).toContain('2026-11-12 00:00:00') // 结束日整天覆盖
+    })
+
+    it('做单日期与审核日期、状态条件 AND 叠加', async () => {
+      mockQueryOne.mockResolvedValue({ total: 0 })
+
+      await getOrdersPaginated({
+        status: 'pending',
+        reviewedStartDate: '2026-11-12',
+        reviewedEndDate: '2026-11-12',
+        createdStartDate: '2026-11-10',
+        createdEndDate: '2026-11-12',
+        pageSize: 10,
+      })
+
+      const sql = String(mockQueryOne.mock.calls[0][0])
+      const params = (mockQueryOne.mock.calls[0][1] || []) as unknown[]
+
+      expect(sql).toContain('status = ?')
+      expect(sql).toContain('reviewedAt >= ?')
+      expect(sql).toContain('createdAt >= ?')
+      expect(sql).toContain('createdAt < DATE_ADD(?, INTERVAL 1 DAY)')
+      expect(params).toContain('pending')
+      expect(params).toContain('2026-11-10 00:00:00')
+      expect(params).toContain('2026-11-12 00:00:00')
+    })
+
+    it('未传做单日期时不追加订单创建时间条件', async () => {
+      mockQueryOne.mockResolvedValue({ total: 0 })
+
+      await getOrdersPaginated({ pageSize: 10 })
+
+      const sql = String(mockQueryOne.mock.calls[0][0])
+      expect(sql).not.toContain('createdAt >=')
+    })
   })
 })

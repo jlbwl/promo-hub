@@ -313,6 +313,31 @@ describe('order.controller', () => {
       )
     })
 
+    it('做单日期参数透传，非法值忽略', async () => {
+      vi.mocked(orderService.getOrders).mockResolvedValue(pageResult)
+      await getOrders(
+        makeReq({
+          query: {
+            createdStartDate: '2026-11-10',
+            createdEndDate: '2026-11-12',
+            reviewedStartDate: 'not-a-date',
+          },
+          user: { id: 'm_1', role: 'manager' },
+        }),
+        makeRes()
+      )
+
+      expect(orderService.getOrders).toHaveBeenCalledWith(
+        expect.objectContaining({
+          createdStartDate: '2026-11-10',
+          createdEndDate: '2026-11-12',
+        })
+      )
+      // 非法审核日期不会下传
+      const payload = vi.mocked(orderService.getOrders).mock.calls.at(-1)?.[0] as Record<string, unknown>
+      expect(payload.reviewedStartDate).toBeUndefined()
+    })
+
     it('page 参数无效应返回 400', async () => {
       const res = makeRes()
 

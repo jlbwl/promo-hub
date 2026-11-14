@@ -79,6 +79,76 @@ describe('data-memory getOrdersPaginated 审核日期筛选', () => {
   })
 })
 
+describe('data-memory getOrdersPaginated 做单日期筛选', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const withCreatedAt = (id: string, createdAt: string, overrides: Record<string, unknown> = {}) =>
+    createOrder({ id, createdAt, ...overrides })
+
+  const ids = (list: { id?: string }[]) => list.map((o) => o.id)
+
+  it('单日筛选整天覆盖：00:00:00 与 23:59:59 都命中，相邻日不命中', async () => {
+    mockReadFileData.mockReturnValue([
+      withCreatedAt('start_of_day', '2026-11-12 00:00:00'),
+      withCreatedAt('end_of_day', '2026-11-12 23:59:59'),
+      withCreatedAt('prev_day', '2026-11-11 23:59:59'),
+      withCreatedAt('next_day', '2026-11-13 00:00:00'),
+    ])
+
+    const result = await getOrdersPaginated({ createdStartDate: '2026-11-12', createdEndDate: '2026-11-12' })
+
+    expect(result.total).toBe(2)
+    expect(ids(result.list).sort()).toEqual(['end_of_day', 'start_of_day'])
+  })
+
+  it('区间筛选包含起止自然日', async () => {
+    mockReadFileData.mockReturnValue([
+      withCreatedAt('start_boundary', '2026-11-10 00:00:00'),
+      withCreatedAt('inside', '2026-11-11 12:30:00'),
+      withCreatedAt('end_boundary', '2026-11-12 23:59:59'),
+      withCreatedAt('out_of_range', '2026-11-13 00:00:00'),
+    ])
+
+    const result = await getOrdersPaginated({ createdStartDate: '2026-11-10', createdEndDate: '2026-11-12' })
+
+    expect(result.total).toBe(3)
+    expect(ids(result.list).sort()).toEqual(['end_boundary', 'inside', 'start_boundary'])
+  })
+
+  it('与状态、审核日期条件叠加，互不干扰', async () => {
+    mockReadFileData.mockReturnValue([
+      withCreatedAt('match', '2026-11-10 00:00:00', { status: 'pending', reviewedAt: '2026-11-12 09:00:00' }),
+      withCreatedAt('wrong_status', '2026-11-12 23:59:59', { status: 'approved', reviewedAt: '2026-11-12 09:00:00' }),
+      withCreatedAt('out_of_created', '2026-11-13 00:00:00', { status: 'pending', reviewedAt: '2026-11-12 09:00:00' }),
+      withCreatedAt('out_of_reviewed', '2026-11-12 10:00:00', { status: 'pending', reviewedAt: '2026-11-13 00:00:00' }),
+    ])
+
+    const result = await getOrdersPaginated({
+      status: 'pending',
+      reviewedStartDate: '2026-11-12',
+      reviewedEndDate: '2026-11-12',
+      createdStartDate: '2026-11-10',
+      createdEndDate: '2026-11-12',
+    })
+
+    expect(result.total).toBe(1)
+    expect(ids(result.list)).toEqual(['match'])
+  })
+
+  it('未传做单日期时不参与过滤', async () => {
+    mockReadFileData.mockReturnValue([
+      withCreatedAt('a', '2026-11-01 10:00:00'),
+      withCreatedAt('b', '2026-12-01 10:00:00'),
+    ])
+
+    const result = await getOrdersPaginated({})
+
+    expect(result.total).toBe(2)
+  })
+})
+
 describe('data-memory getOrdersPaginated 关键词模糊匹配', () => {
   beforeEach(() => {
     vi.clearAllMocks()
