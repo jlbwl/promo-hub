@@ -1,5 +1,213 @@
 <template>
-  <div class="profile-page">
+  <!-- 移动端：资料卡 + 功能卡片入口，修改密码表单收进弹窗 -->
+  <div
+    v-if="isMobile"
+    class="profile-mobile"
+  >
+    <!-- 信息缺失时明确告知，不用假数据顶替 -->
+    <el-alert
+      v-if="infoMissing"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="未获取到经理信息，修改密码等功能暂不可用，请重新登录"
+    />
+
+    <section class="mobile-profile-card">
+      <div class="mobile-avatar">
+        {{ managerInitial }}
+      </div>
+      <div class="mobile-identity">
+        <h3>{{ managerDisplayName }}</h3>
+        <p>渠道经理</p>
+      </div>
+    </section>
+
+    <section class="mobile-info-card">
+      <div class="mobile-info-row">
+        <span class="mobile-info-label">渠道名称</span>
+        <span class="mobile-info-value">{{ managerInfo.teamName || managerInfo.name || '未获取到' }}</span>
+      </div>
+      <div class="mobile-info-row">
+        <span class="mobile-info-label">手机号</span>
+        <span class="mobile-info-value">{{ managerInfo.phone || '未获取到' }}</span>
+      </div>
+      <div class="mobile-info-row">
+        <span class="mobile-info-label">注册时间</span>
+        <span class="mobile-info-value">{{ managerInfo.createdAt || '未获取到' }}</span>
+      </div>
+    </section>
+
+    <!-- 3 行 1 列功能卡片：整卡可点，高度 ≥44px -->
+    <section class="mobile-feature-list">
+      <button
+        type="button"
+        class="mobile-feature-card"
+        @click="passwordDialogVisible = true"
+      >
+        <span class="feature-icon">
+          <el-icon :size="18">
+            <Lock />
+          </el-icon>
+        </span>
+        <span class="feature-name">修改密码</span>
+        <el-icon class="feature-arrow">
+          <ArrowRight />
+        </el-icon>
+      </button>
+      <button
+        type="button"
+        class="mobile-feature-card"
+        @click="aboutDialogVisible = true"
+      >
+        <span class="feature-icon">
+          <el-icon :size="18">
+            <InfoFilled />
+          </el-icon>
+        </span>
+        <span class="feature-name">关于我们</span>
+        <el-icon class="feature-arrow">
+          <ArrowRight />
+        </el-icon>
+      </button>
+      <button
+        type="button"
+        class="mobile-feature-card"
+        @click="contactDialogVisible = true"
+      >
+        <span class="feature-icon">
+          <el-icon :size="18">
+            <Service />
+          </el-icon>
+        </span>
+        <span class="feature-name">联系客服</span>
+        <el-icon class="feature-arrow">
+          <ArrowRight />
+        </el-icon>
+      </button>
+    </section>
+
+    <!-- 修改密码：表单与接口行为与桌面端一致，仅改为全屏弹窗 -->
+    <el-dialog
+      v-model="passwordDialogVisible"
+      title="修改密码"
+      fullscreen
+      append-to-body
+      :close-on-click-modal="false"
+      class="profile-password-dialog"
+    >
+      <el-form
+        ref="passwordFormRef"
+        :model="passwordForm"
+        :rules="passwordRules"
+        label-position="top"
+        class="mobile-password-form"
+      >
+        <el-form-item
+          label="验证码"
+          prop="code"
+        >
+          <div class="code-row">
+            <el-input
+              v-model="passwordForm.code"
+              class="code-input"
+              placeholder="请输入验证码"
+              maxlength="6"
+            />
+            <el-button
+              type="primary"
+              class="sms-btn"
+              :disabled="smsCooldown > 0"
+              @click="handleSendSms"
+            >
+              {{ smsCooldown > 0 ? `${smsCooldown}s` : '获取验证码' }}
+            </el-button>
+          </div>
+        </el-form-item>
+        <el-form-item
+          label="新密码"
+          prop="newPassword"
+        >
+          <el-input
+            v-model="passwordForm.newPassword"
+            type="password"
+            placeholder="请输入新密码"
+            show-password
+          />
+        </el-form-item>
+        <el-form-item
+          label="确认密码"
+          prop="confirmPassword"
+        >
+          <el-input
+            v-model="passwordForm.confirmPassword"
+            type="password"
+            placeholder="请再次输入新密码"
+            show-password
+          />
+        </el-form-item>
+        <div class="mobile-password-actions">
+          <el-button
+            type="primary"
+            :loading="passwordSaving"
+            @click="handleChangePassword"
+          >
+            {{ passwordSaving ? '提交中...' : '修改密码' }}
+          </el-button>
+          <el-button @click="handleResetPassword">
+            重置
+          </el-button>
+        </div>
+      </el-form>
+    </el-dialog>
+
+    <!-- 关于我们：应用名称与版本号（版本取 apps/manager/package.json 的 version） -->
+    <el-dialog
+      v-model="aboutDialogVisible"
+      title="关于我们"
+      append-to-body
+      modal-class="profile-sheet-overlay"
+      class="profile-sheet"
+    >
+      <div class="sheet-block about-block">
+        <p class="about-name">
+          渠道经理后台
+        </p>
+        <p class="about-version">
+          版本 {{ appVersion }}
+        </p>
+        <p class="about-desc">
+          面向渠道经理的产品、订单与佣金管理后台。
+        </p>
+      </div>
+    </el-dialog>
+
+    <!-- 联系客服：沿用用户端展示的客服微信与工作时间 -->
+    <el-dialog
+      v-model="contactDialogVisible"
+      title="联系客服"
+      append-to-body
+      modal-class="profile-sheet-overlay"
+      class="profile-sheet"
+    >
+      <div class="sheet-block">
+        <p class="sheet-row">
+          <span class="sheet-label">客服微信</span>
+          <span class="sheet-value">{{ SERVICE_WECHAT }}</span>
+        </p>
+        <p class="sheet-row">
+          <span class="sheet-label">工作时间</span>
+          <span class="sheet-value">{{ SERVICE_WORK_TIME }}</span>
+        </p>
+      </div>
+    </el-dialog>
+  </div>
+
+  <!-- 桌面端：保持原有左右两栏布局 -->
+  <div
+    v-else
+    class="profile-page"
+  >
     <el-row :gutter="20">
       <!-- 左侧：经理信息 -->
       <el-col
@@ -137,12 +345,28 @@ import { logger } from '@promo/shared/utils/logger'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage, type FormInstance, type FormItemRule, type FormRules } from 'element-plus'
+import {
+  ArrowRight,
+  InfoFilled,
+  Lock,
+  Service
+} from '@element-plus/icons-vue'
 import { get, post, clearAuthStorage } from '@promo/shared/utils/request'
 import { formatDate } from '@promo/shared/utils/helpers'
 import type { Manager } from '@promo/shared/types'
+import { version as appVersion } from '../../package.json'
 import { useIsMobile } from '../composables/useIsMobile'
 
 const { isMobile } = useIsMobile()
+
+// 客服信息与用户端个人中心保持一致（apps/user/src/views/ProfileView.vue）
+const SERVICE_WECHAT = 'jlyc415'
+const SERVICE_WORK_TIME = '周一至周五 9:00-18:00'
+
+// 移动端功能弹窗
+const passwordDialogVisible = ref(false)
+const aboutDialogVisible = ref(false)
+const contactDialogVisible = ref(false)
 
 // 密码表单引用
 const passwordFormRef = ref<FormInstance>()
@@ -225,7 +449,7 @@ const fetchManagerInfo = async () => {
       if (res.data) {
         managerInfo.name = res.data.name || managerInfo.name
         managerInfo.phone = res.data.phone || managerInfo.phone
-        managerInfo.teamName = res.data.teamName || managerInfo.name
+        managerInfo.teamName = res.data.teamName || res.data.name
         managerInfo.createdAt = res.data.createdAt ? formatTime(res.data.createdAt) : ''
       }
     }
@@ -355,7 +579,169 @@ onMounted(() => {
   }
 }
 
-// 验证码行：输入框自适应，按钮保持可点宽度
+/* ===== 移动端：资料卡 + 功能卡片 ===== */
+.profile-mobile {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  :deep(.el-alert) {
+    border-radius: 12px;
+  }
+}
+
+.mobile-profile-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  background-color: #fff;
+  border-radius: 12px;
+}
+
+.mobile-avatar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background-color: #409eff;
+  color: #fff;
+  font-size: 28px;
+  font-weight: 500;
+}
+
+.mobile-identity {
+  min-width: 0;
+
+  h3 {
+    font-size: 18px;
+    color: #303133;
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  p {
+    margin-top: 4px;
+    font-size: 13px;
+    color: #909399;
+  }
+}
+
+.mobile-info-card {
+  padding: 2px 16px;
+  background-color: #fff;
+  border-radius: 12px;
+}
+
+.mobile-info-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  font-size: 14px;
+  border-bottom: 1px solid #f0f2f5;
+
+  &:last-child {
+    border-bottom: none;
+  }
+}
+
+.mobile-info-label {
+  flex: none;
+  color: #909399;
+}
+
+.mobile-info-value {
+  min-width: 0;
+  color: #303133;
+  text-align: right;
+  word-break: break-word;
+}
+
+.mobile-feature-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: #fff;
+  border-radius: 12px;
+}
+
+.mobile-feature-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 16px;
+  border: none;
+  border-bottom: 1px solid #f0f2f5;
+  background: transparent;
+  font-size: 15px;
+  color: #303133;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+
+  &:last-child {
+    border-bottom: none;
+  }
+
+  &:active {
+    background-color: #f5f7fa;
+  }
+
+  .feature-icon {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background-color: #ecf5ff;
+    color: #409eff;
+  }
+
+  .feature-name {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .feature-arrow {
+    flex: none;
+    color: #c0c4cc;
+  }
+}
+
+.mobile-password-form {
+  :deep(.el-form-item) {
+    margin-bottom: 18px;
+  }
+
+  :deep(.el-form-item__label) {
+    padding-bottom: 6px;
+    line-height: 20px;
+  }
+}
+
+.mobile-password-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+
+  .el-button {
+    flex: 1;
+    margin-left: 0;
+    min-height: 44px;
+  }
+}
+
+/* 验证码行：输入框自适应，按钮保持可点宽度 */
 .code-row {
   display: flex;
   gap: 12px;
@@ -429,6 +815,97 @@ onMounted(() => {
       width: 100%;
       min-width: 0;
     }
+  }
+}
+</style>
+
+<style lang="scss">
+/* 弹窗通过 teleport 挂到 body，需用全局样式保证生效 */
+
+/* 底部弹层：贴底、顶部圆角、预留 iOS 安全区 */
+.profile-sheet-overlay {
+  .el-overlay-dialog {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    overflow: auto;
+  }
+
+  .el-dialog.profile-sheet {
+    --el-dialog-width: 100%;
+    --el-dialog-margin-top: 0;
+
+    width: 100%;
+    max-width: 100%;
+    margin: 0 auto;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+    border-radius: 16px 16px 0 0;
+  }
+}
+
+.profile-sheet {
+  .el-dialog__header {
+    padding: 16px 16px 8px;
+  }
+
+  .el-dialog__body {
+    padding: 0 16px;
+  }
+}
+
+.sheet-block {
+  padding: 4px 0 8px;
+  font-size: 14px;
+  color: #303133;
+}
+
+.sheet-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+}
+
+.sheet-label {
+  flex: none;
+  color: #909399;
+}
+
+.sheet-value {
+  min-width: 0;
+  text-align: right;
+  word-break: break-word;
+}
+
+.about-block {
+  text-align: center;
+  padding: 8px 0 16px;
+}
+
+.about-name {
+  font-size: 18px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.about-version {
+  margin-top: 6px;
+  font-size: 13px;
+  color: #909399;
+}
+
+.about-desc {
+  margin-top: 12px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #606266;
+}
+
+/* 修改密码全屏弹窗：内容可滚动，底部让出安全区 */
+.profile-password-dialog {
+  .el-dialog__body {
+    padding: 0 16px calc(24px + env(safe-area-inset-bottom));
   }
 }
 </style>
