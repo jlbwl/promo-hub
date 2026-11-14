@@ -443,6 +443,24 @@ const posterLoading = ref(false)
 const POSTER_FONT = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif'
 
 /**
+ * 海报配色：与用户端暖米白主题（方向 A）统一，主题色调整时只改这里。
+ * 金额用更深的 #722312，保证微信内缩小显示时价格仍有足够对比度。
+ */
+const POSTER_COLORS = {
+  bgFrom: '#F8F5EF',
+  bgMid: '#F5EBD9',
+  bgTo: '#EFE0C6',
+  stripe: 'rgba(120, 92, 50, 0.05)',
+  label: '#7A6852',
+  accent: '#B4863F',
+  title: '#241C14',
+  price: '#722312',
+  card: '#FFFFFF',
+  cardLine: 'rgba(180, 134, 63, 0.45)',
+  footer: '#756A5B'
+}
+
+/**
  * 圆角矩形路径（不依赖较新的 CanvasRenderingContext2D.roundRect）
  */
 const traceRoundedRect = (
@@ -504,7 +522,7 @@ const wrapPosterText = (
 }
 
 /**
- * 用 Canvas 绘制墨金风格推广海报（750×1100），返回 PNG dataURL
+ * 用 Canvas 绘制暖米白风格推广海报（750×1100），返回 PNG dataURL
  */
 const buildPosterImage = async (): Promise<string> => {
   const W = 750
@@ -517,14 +535,14 @@ const buildPosterImage = async (): Promise<string> => {
 
   // 背景渐变与页面主视觉保持一致
   const bg = ctx.createLinearGradient(0, 0, W, H)
-  bg.addColorStop(0, '#241a12')
-  bg.addColorStop(0.55, '#3b2918')
-  bg.addColorStop(1, '#4e3520')
+  bg.addColorStop(0, POSTER_COLORS.bgFrom)
+  bg.addColorStop(0.55, POSTER_COLORS.bgMid)
+  bg.addColorStop(1, POSTER_COLORS.bgTo)
   ctx.fillStyle = bg
   ctx.fillRect(0, 0, W, H)
 
   // 斜向细纹
-  ctx.strokeStyle = 'rgba(255, 235, 205, 0.05)'
+  ctx.strokeStyle = POSTER_COLORS.stripe
   ctx.lineWidth = 2
   for (let x = -160; x < W; x += 14) {
     ctx.beginPath()
@@ -537,14 +555,14 @@ const buildPosterImage = async (): Promise<string> => {
   ctx.textBaseline = 'top'
 
   // 顶部标签与短线
-  ctx.fillStyle = 'rgba(247, 235, 216, 0.62)'
+  ctx.fillStyle = POSTER_COLORS.label
   ctx.font = `500 24px ${POSTER_FONT}`
   ctx.fillText('好物推荐', 60, 76)
-  ctx.fillStyle = '#c89a58'
+  ctx.fillStyle = POSTER_COLORS.accent
   ctx.fillRect(60, 116, 76, 4)
 
   // 标题（最多 3 行）
-  ctx.fillStyle = '#f7ebd8'
+  ctx.fillStyle = POSTER_COLORS.title
   ctx.font = `650 50px ${POSTER_FONT}`
   const titleLines = wrapPosterText(ctx, product.title || '优选产品', W - 120, 3)
   titleLines.forEach((line, idx) => {
@@ -553,19 +571,19 @@ const buildPosterImage = async (): Promise<string> => {
 
   // 价格
   const priceY = 164 + titleLines.length * 68 + 34
-  ctx.fillStyle = '#e9c58c'
+  ctx.fillStyle = POSTER_COLORS.price
   ctx.font = `600 30px ${POSTER_FONT}`
   ctx.fillText('¥', 60, priceY + 14)
   ctx.font = `750 68px ${POSTER_FONT}`
   ctx.fillText(String(product.price || '0'), 92, priceY)
 
-  // 二维码卡片
+  // 二维码卡片：白底实心，保证扫码留白不被底色吃掉
   const cardY = H - 520
   traceRoundedRect(ctx, (W - 340) / 2, cardY, 340, 340, 24)
-  ctx.fillStyle = '#fffcf5'
+  ctx.fillStyle = POSTER_COLORS.card
   ctx.fill()
   ctx.lineWidth = 2
-  ctx.strokeStyle = 'rgba(216, 176, 122, 0.6)'
+  ctx.strokeStyle = POSTER_COLORS.cardLine
   traceRoundedRect(ctx, (W - 340) / 2, cardY, 340, 340, 24)
   ctx.stroke()
 
@@ -579,7 +597,7 @@ const buildPosterImage = async (): Promise<string> => {
 
   // 底部提示
   ctx.textAlign = 'center'
-  ctx.fillStyle = 'rgba(247, 235, 216, 0.72)'
+  ctx.fillStyle = POSTER_COLORS.footer
   ctx.font = `400 24px ${POSTER_FONT}`
   ctx.fillText('微信扫码 · 立即做单', W / 2, H - 128)
 
