@@ -135,9 +135,7 @@ const goBack = () => {
 <style scoped lang="scss">
 .employee-login-page {
   min-height: 100vh;
-  background:
-    radial-gradient(900px 480px at 18% -10%, #3e2a19 0%, rgba(62, 42, 25, 0) 62%),
-    linear-gradient(168deg, #120d09 0%, #1d140d 52%, #0e0a07 100%);
+  background: var(--paper);
   display: flex;
   flex-direction: column;
   padding: 60px 20px calc(40px + env(safe-area-inset-bottom));
@@ -197,14 +195,14 @@ const goBack = () => {
 
   p {
     font-size: 12px;
-    color: #969799;
+    color: var(--muted);
     margin: 4px 0;
   }
 }
 
 .back-link {
   text-align: center;
-  color: rgba(247, 235, 216, 0.75);
+  color: var(--brand);
   font-size: 14px;
   padding: 16px;
 }

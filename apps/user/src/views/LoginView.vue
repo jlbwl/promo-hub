@@ -5,8 +5,7 @@
       <div class="logo">
         <van-icon
           name="shop-o"
-          size="64"
-          color="#E2C48E"
+          size="38"
         />
       </div>
       <h2 class="app-name">
@@ -395,61 +394,103 @@ const goEmployeeLogin = () => {
 
 <style scoped lang="scss">
 .login-page {
+  /* 浅底占位文字改用次级文字色，保证在暖米白纸底上清晰可读 */
+  --van-field-placeholder-text-color: var(--muted);
+
   min-height: 100vh;
-  background:
-    radial-gradient(900px 480px at 18% -10%, #3e2a19 0%, rgba(62, 42, 25, 0) 62%),
-    linear-gradient(168deg, #120d09 0%, #1d140d 52%, #0e0a07 100%);
+  background: var(--paper);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 0 20px calc(24px + env(safe-area-inset-bottom));
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
 }
 
 .login-header {
-  padding-top: 60px;
+  width: 100%;
+  padding: calc(52px + env(safe-area-inset-top)) 20px 26px;
   text-align: center;
-  margin-bottom: 24px;
+  background: var(--mast);
+  border-bottom: 1px solid var(--mast-bottom);
+  position: relative;
+  overflow: hidden;
 
-  .logo { margin-bottom: 12px; }
+  // 与首页主视觉、访客「我的」页一致的极淡斜纹
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(96deg, var(--stripe) 0 1px, transparent 1px 7px);
+  }
+
+  > * {
+    position: relative;
+    z-index: 1;
+  }
+
   .app-name {
     font-size: 22px;
     font-weight: 650;
     letter-spacing: 0.02em;
-    color: var(--on-dark);
+    color: var(--mast-ink);
     margin-bottom: 6px;
   }
   .app-desc {
     font-size: 12px;
-    color: rgba(247, 235, 216, 0.6);
+    color: var(--mast-muted);
   }
+}
+
+.logo {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 14px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--mast-line);
+  background: var(--mast-chip-bg);
+  color: var(--brand);
 }
 
 .login-form {
   width: 100%;
   max-width: 400px;
+  padding: 20px 20px 0;
 
   :deep(.van-tabs__nav) {
     background: transparent;
   }
 
   :deep(.van-tab) {
-    color: rgba(247, 235, 216, 0.65);
+    color: var(--muted);
     font-size: 14px;
   }
 
   :deep(.van-tab--active) {
-    color: var(--tabbar-active);
+    color: var(--brand-deep);
     font-weight: 650;
   }
 
   :deep(.van-tabs__line) {
     background: var(--gold);
+    border-radius: var(--r-full);
   }
 
   :deep(.van-cell-group--inset) {
-    border-radius: 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
     overflow: hidden;
     margin: 0;
+    box-shadow: var(--shadow-card);
+  }
+
+  // 浅底上的禁用态：保持可读，不与可用按钮糊成一片
+  :deep(.van-button--disabled) {
+    opacity: 1;
+    background: var(--surface-2);
+    border-color: var(--line);
+    color: var(--muted);
   }
 }
 
@@ -458,44 +499,44 @@ const goEmployeeLogin = () => {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 0 8px;
 }
 
 .option-item {
   display: flex;
   align-items: center;
-  background: rgba(255, 248, 236, 0.06);
-  border: 1px solid rgba(216, 176, 122, 0.18);
-  border-radius: 16px;
-  padding: 20px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 16px;
   cursor: pointer;
-  transition: all 0.3s ease;
-  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-card);
+  transition: background-color var(--duration) var(--ease), transform var(--duration) var(--ease);
 
   &:active {
-    background: rgba(255, 248, 236, 0.12);
+    background: var(--surface-2);
     transform: scale(0.98);
   }
 
+  // 右侧箭头
   :deep(.van-icon) {
-    color: var(--on-dark-muted);
+    color: var(--faint);
   }
 }
 
 .option-icon {
-  width: 56px;
-  height: 56px;
-  background: rgba(216, 176, 122, 0.18);
+  width: 52px;
+  height: 52px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--tabbar-active);
-  margin-right: 16px;
+  margin-right: 14px;
   flex-shrink: 0;
 
   :deep(.van-icon) {
-    color: var(--tabbar-active);
+    color: var(--brand);
   }
 }
 
@@ -506,26 +547,27 @@ const goEmployeeLogin = () => {
 .option-title {
   font-size: 16px;
   font-weight: 650;
-  color: var(--on-dark);
+  color: var(--ink);
   margin-bottom: 4px;
 }
 
 .option-desc {
   font-size: 12px;
-  color: rgba(247, 235, 216, 0.6);
+  color: var(--muted);
 }
 
 /* 返回按钮 */
 .back-btn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  color: var(--on-dark);
+  gap: 4px;
+  color: var(--ink-2);
   font-size: 15px;
-  padding: 8px 0 16px;
+  padding: 4px 0 14px;
   cursor: pointer;
 
   &:active {
-    opacity: 0.7;
+    opacity: 0.65;
   }
 }
 
@@ -534,41 +576,35 @@ const goEmployeeLogin = () => {
   :deep(.van-tabs__nav) {
     background: transparent;
   }
-
-  :deep(.van-tab) {
-    color: rgba(247, 235, 216, 0.65);
-    font-size: 14px;
-  }
-
-  :deep(.van-tab--active) {
-    color: var(--tabbar-active);
-    font-weight: 650;
-  }
-
-  :deep(.van-tabs__line) {
-    background: var(--gold);
-  }
 }
 
-.login-btn-wrap { margin-top: 24px; padding: 0 16px; }
+.login-btn-wrap {
+  margin-top: 22px;
+
+  :deep(.van-button--large) {
+    height: 46px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+}
 
 .login-footer {
   display: flex;
   justify-content: center;
-  padding: 12px 16px 0;
+  padding: 14px 0 0;
 
   .link-text {
     font-size: 13px;
-    color: rgba(247, 235, 216, 0.75);
+    color: var(--brand);
     cursor: pointer;
-    &:active { opacity: 0.7; }
+    &:active { opacity: 0.65; }
   }
 }
 
 .sms-tip {
   text-align: center;
   font-size: 12px;
-  color: rgba(247, 235, 216, 0.55);
-  margin-top: 8px;
+  color: var(--muted);
+  margin-top: 10px;
 }
 </style>
