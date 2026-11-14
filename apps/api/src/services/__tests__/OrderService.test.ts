@@ -396,6 +396,11 @@ describe('OrderService', () => {
       userId: 'u_own',
       employeeId: 'e_own',
       status: 'pending',
+      productName: '测试产品',
+      optionLabel: '套餐A',
+      userName: '张三',
+      userPhone: '13800000000',
+      createdAt: '2026-11-14 09:00:00',
     }
 
     beforeEach(() => {
@@ -428,13 +433,31 @@ describe('OrderService', () => {
       ] as never)
     })
 
-    it('字段映射：来源、原状态、佣金与合并时间', async () => {
+    it('主记录置顶且字段完整，其后是被合并记录（来源、原状态、佣金与合并时间）', async () => {
       const result = await orderService.getMergedOrders('o_master', { id: 'a_1', role: 'admin' })
 
       expect(result.masterOrderId).toBe('o_master')
       expect(result.mergedCount).toBe(2)
+      expect(result.totalCount).toBe(3)
+      expect(result.list).toHaveLength(3)
       expect(result.list[0]).toMatchObject({
+        id: 'o_master',
+        role: 'master',
+        source: 'manager',
+        originalStatus: 'pending',
+        productName: '测试产品',
+        optionLabel: '套餐A',
+        userName: '张三',
+        userPhone: '13800000000',
+        createdAt: '2026-11-14 09:00:00',
+        commissionAmount: null,
+      })
+      // 主记录未被合并，合并时间必须为空，由前端显示「未合并」
+      expect(result.list[0].mergedAt).toBeUndefined()
+
+      expect(result.list[1]).toMatchObject({
         id: 'o_dup_1',
+        role: 'merged',
         source: 'manager',
         originalStatus: 'pending',
         productName: '测试产品',
@@ -444,13 +467,13 @@ describe('OrderService', () => {
         commissionAmount: 12.3,
         mergedAt: '2026-11-14 10:05:00',
       })
-      expect(result.list[1]).toMatchObject({ source: 'user', commissionAmount: null })
-      expect(result.list[1].mergedAt).toBeUndefined()
+      expect(result.list[2]).toMatchObject({ id: 'o_dup_2', role: 'merged', source: 'user', commissionAmount: null })
+      expect(result.list[2].mergedAt).toBeUndefined()
     })
 
     it('管理员可查任意主记录', async () => {
       const result = await orderService.getMergedOrders('o_master', { id: 'a_other', role: 'admin' })
-      expect(result.list).toHaveLength(2)
+      expect(result.list).toHaveLength(3)
     })
 
     it('经理只能查本团队主记录，其他经理 404 且不查询明细', async () => {
@@ -461,7 +484,7 @@ describe('OrderService', () => {
 
       await expect(
         orderService.getMergedOrders('o_master', { id: 'm_own', role: 'manager' })
-      ).resolves.toMatchObject({ mergedCount: 2 })
+      ).resolves.toMatchObject({ mergedCount: 2, totalCount: 3 })
     })
 
     it('用户只能查本人订单，其他用户 404', async () => {
@@ -472,7 +495,7 @@ describe('OrderService', () => {
 
       await expect(
         orderService.getMergedOrders('o_master', { id: 'u_own', role: 'user' })
-      ).resolves.toMatchObject({ mergedCount: 2 })
+      ).resolves.toMatchObject({ mergedCount: 2, totalCount: 3 })
     })
 
     it('员工只能查本员工子账号代做的订单，同主用户其他员工 404', async () => {
@@ -483,7 +506,7 @@ describe('OrderService', () => {
 
       await expect(
         orderService.getMergedOrders('o_master', { id: 'e_own', role: 'employee', userId: 'u_own' })
-      ).resolves.toMatchObject({ mergedCount: 2 })
+      ).resolves.toMatchObject({ mergedCount: 2, totalCount: 3 })
     })
 
     it('主记录不存在或本身已被合并时返回 404', async () => {
@@ -499,12 +522,15 @@ describe('OrderService', () => {
       expect(readMergedOrders).not.toHaveBeenCalled()
     })
 
-    it('无合并子项时返回空列表而不是报错', async () => {
+    it('无合并子项时仍返回主记录而不是空列表', async () => {
       vi.mocked(readMergedOrders).mockResolvedValue([])
 
       const result = await orderService.getMergedOrders('o_master', { id: 'a_1', role: 'admin' })
 
-      expect(result).toEqual({ masterOrderId: 'o_master', mergedCount: 0, list: [] })
+      expect(result).toMatchObject({ masterOrderId: 'o_master', mergedCount: 0, totalCount: 1 })
+      expect(result.list).toHaveLength(1)
+      expect(result.list[0]).toMatchObject({ id: 'o_master', role: 'master' })
+      expect(result.list[0].mergedAt).toBeUndefined()
     })
   })
 })

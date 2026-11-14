@@ -123,29 +123,41 @@ export interface Order {
   createdAt: string
 }
 
-/** 被自动合并去重的原始订单明细（只读底账） */
+/** 合并底账中的单条角色：master = 最终保留、参与审核的主记录；merged = 被去重的重复提交 */
+export type MergedOrderRole = 'master' | 'merged'
+
+/** 合并前原始提交明细（只读底账，含主记录与被合并记录） */
 export interface MergedOrderDetail {
   id: string
+  /** master=保留的主记录，merged=被合并掉的重复单 */
+  role: MergedOrderRole
   /** 下单时间 */
   createdAt: string
   /** 来源：用户端下单 / 经理端代下单（员工子账号代下单） */
   source: 'user' | 'manager'
-  /** 合并前状态，当前合并范围只含待审核，固定为 pending */
+  /**
+   * 合并前的状态：
+   * - 被合并单固定为 pending（合并范围只含待审核）
+   * - 主记录为其当前状态（如 pending/approved），即最终生效状态
+   */
   originalStatus: string
   productName: string
   optionLabel?: string
   userName?: string
   userPhone?: string
-  /** 佣金金额（若有），被合并单未进入审核流程，通常为空 */
+  /** 佣金金额（若有）；被合并单未进入审核流程通常为空，主记录审核后可能有值 */
   commissionAmount?: number | null
-  /** 被合并时间 */
+  /** 被合并时间；主记录未发生合并，恒为空 */
   mergedAt?: string
 }
 
-/** 主记录的合并底账查询结果 */
+/** 主记录的合并底账查询结果（主记录置顶，其后为按时间升序的被合并记录） */
 export interface MergedOrderDetailResult {
   masterOrderId: string
+  /** 被合并掉的重复单数量（不含主记录） */
   mergedCount: number
+  /** 原始提交总条数 = mergedCount + 1（含主记录） */
+  totalCount: number
   list: MergedOrderDetail[]
 }
 

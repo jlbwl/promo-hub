@@ -5,9 +5,12 @@ import {
   MAX_UPLOAD_SIZE,
   ACCEPTED_IMAGE_TYPES,
   MERGED_ORDER_TAG_TEXT,
+  MERGED_ORDER_ONLY_MASTER_TEXT,
   isMergedOrder,
-  formatMergedOrderTag,
+  formatMergedOrderRoleLabel,
   formatMergedOrderSourceLabel,
+  formatMergedOrderSummary,
+  formatMergedOrderTag,
 } from '../constants'
 
 describe('constants', () => {
@@ -78,6 +81,24 @@ describe('constants', () => {
       expect(formatMergedOrderSourceLabel('manager')).toBe('经理端代下单')
       expect(formatMergedOrderSourceLabel(undefined)).toBe('用户端下单')
       expect(formatMergedOrderSourceLabel('unknown')).toBe('用户端下单')
+    })
+
+    it('合并底账角色文案：主记录保留、其余已合并', () => {
+      expect(formatMergedOrderRoleLabel('master')).toBe('保留')
+      expect(formatMergedOrderRoleLabel('merged')).toBe('已合并')
+      expect(formatMergedOrderRoleLabel(undefined)).toBe('已合并')
+    })
+
+    it('汇总文案明确写出原始提交条数与合并结果，不出现「共合并 1 条」', () => {
+      expect(formatMergedOrderSummary(2, 1)).toBe('原始提交 2 条 → 合并为 1 条（保留 1 条，已合并 1 条）')
+      expect(formatMergedOrderSummary(3, 2)).toBe('原始提交 3 条 → 合并为 1 条（保留 1 条，已合并 2 条）')
+      expect(formatMergedOrderSummary(4, 3)).toBe('原始提交 4 条 → 合并为 1 条（保留 1 条，已合并 3 条）')
+      expect(formatMergedOrderSummary(2, 1)).not.toContain('共合并')
+    })
+
+    it('仅主记录（无重复合并）时给出明确文案', () => {
+      expect(formatMergedOrderSummary(1, 0)).toBe(MERGED_ORDER_ONLY_MASTER_TEXT)
+      expect(formatMergedOrderSummary(0, 0)).toBe(MERGED_ORDER_ONLY_MASTER_TEXT)
     })
   })
 

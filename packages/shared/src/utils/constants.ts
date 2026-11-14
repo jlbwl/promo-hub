@@ -49,6 +49,34 @@ export function formatMergedOrderSourceLabel(source?: string | null): string {
 /** 合并明细空态文案 */
 export const MERGED_ORDER_EMPTY_TEXT = '暂无合并记录'
 
+/** 合并底账角色文案：主记录保留生效，其余为被去重的重复提交 */
+export const MERGED_ORDER_ROLE_LABELS: Record<'master' | 'merged', string> = {
+  master: '保留',
+  merged: '已合并',
+}
+
+/** 合并底账角色文案，未知值按被合并记录处理 */
+export function formatMergedOrderRoleLabel(role?: string | null): string {
+  return role === 'master' ? MERGED_ORDER_ROLE_LABELS.master : MERGED_ORDER_ROLE_LABELS.merged
+}
+
+/** 合并底账角色说明：三端统一，避免用户误解「只合了 1 条」 */
+export const MERGED_ORDER_ROLE_HINT = '「保留」为最终生效、参与审核的记录；「已合并」为被去重的重复提交'
+
+/** 仅主记录、没有重复合并时的文案 */
+export const MERGED_ORDER_ONLY_MASTER_TEXT = '该订单无重复合并记录，原始提交 1 条'
+
+/**
+ * 合并底账汇总文案：明确写出「原始提交 N 条 → 合并为 1 条」，
+ * 避免出现「共合并 1 条」这种与原始条数对不上的读法
+ */
+export function formatMergedOrderSummary(totalCount: number, mergedCount: number): string {
+  const merged = Number(mergedCount) || 0
+  if (merged <= 0) return MERGED_ORDER_ONLY_MASTER_TEXT
+  const total = Number(totalCount) > 0 ? Number(totalCount) : merged + 1
+  return `原始提交 ${total} 条 → 合并为 1 条（保留 1 条，已合并 ${merged} 条）`
+}
+
 /**
  * ICP 备案号：环境变量 VITE_ICP_NUMBER 未配置时的兜底值
  * 三端共用同一备案号，避免各端各写一份

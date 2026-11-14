@@ -8,6 +8,8 @@ export default defineConfig({
     alias: {
       // user 端源码存在 `@/composables/*` 自引用，需在 shared 之前精确映射，否则测试无法加载
       '@/composables/useLocalStorage': resolve(__dirname, './apps/user/src/composables/useLocalStorage'),
+      // manager 端组件同样存在 `@/composables/*` 自引用
+      '@/composables/useIsMobile': resolve(__dirname, './apps/manager/src/composables/useIsMobile'),
       '@': resolve(__dirname, './packages/shared/src'),
       '@promo/admin': resolve(__dirname, './apps/admin/src'),
       '@promo/manager': resolve(__dirname, './apps/manager/src'),

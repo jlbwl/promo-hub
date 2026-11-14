@@ -586,9 +586,11 @@ describe('order.controller', () => {
     const payload = {
       masterOrderId: 'o_1',
       mergedCount: 2,
+      totalCount: 3,
       list: [
-        { id: 'o_dup_1', source: 'user', originalStatus: 'pending', productName: '产品' },
-        { id: 'o_dup_2', source: 'manager', originalStatus: 'pending', productName: '产品' },
+        { id: 'o_1', role: 'master', source: 'user', originalStatus: 'pending', productName: '产品' },
+        { id: 'o_dup_1', role: 'merged', source: 'user', originalStatus: 'pending', productName: '产品' },
+        { id: 'o_dup_2', role: 'merged', source: 'manager', originalStatus: 'pending', productName: '产品' },
       ],
     }
 

@@ -41,7 +41,7 @@
 
       <template v-else>
         <div class="merged-summary">
-          共合并 <strong>{{ list.length }}</strong> 条
+          {{ summaryText }}
         </div>
 
         <van-empty
@@ -50,73 +50,90 @@
           image-size="72"
         />
 
-        <div
-          v-else
-          class="merged-list"
-        >
-          <div
-            v-for="item in list"
-            :key="item.id"
-            class="merged-item"
-          >
-            <div class="merged-item-head">
-              <span class="merged-item-title">{{ item.productName || '未命名产品' }}</span>
-              <van-tag
-                v-if="item.optionLabel"
-                type="primary"
-                plain
-                size="medium"
-              >
-                {{ item.optionLabel }}
-              </van-tag>
-              <van-tag
-                :type="statusType(item.originalStatus)"
-                size="medium"
-              >
-                {{ statusLabel(item.originalStatus) }}
-              </van-tag>
-            </div>
+        <template v-else>
+          <p class="merged-legend">
+            {{ MERGED_ORDER_ROLE_HINT }}
+          </p>
 
-            <div class="merged-item-row">
-              <span class="merged-item-label">单号</span>
-              <span class="merged-item-value is-mono">{{ item.id }}</span>
-            </div>
-            <div class="merged-item-row">
-              <span class="merged-item-label">下单时间</span>
-              <span class="merged-item-value">{{ formatTime(item.createdAt) }}</span>
-            </div>
-            <div class="merged-item-row">
-              <span class="merged-item-label">来源</span>
-              <span class="merged-item-value">{{ formatMergedOrderSourceLabel(item.source) }}</span>
-            </div>
-            <div class="merged-item-row">
-              <span class="merged-item-label">客户</span>
-              <span class="merged-item-value">
-                {{ item.userName || '--' }} · {{ item.userPhone ? maskPhone(item.userPhone) : '--' }}
-              </span>
-            </div>
-            <div class="merged-item-row">
-              <span class="merged-item-label">佣金</span>
-              <span class="merged-item-value">
-                {{ item.commissionAmount === null || item.commissionAmount === undefined ? '--' : `¥${Number(item.commissionAmount).toFixed(2)}` }}
-              </span>
-            </div>
-            <div class="merged-item-row">
-              <span class="merged-item-label">合并时间</span>
-              <span class="merged-item-value">{{ item.mergedAt ? formatTime(item.mergedAt) : '--' }}</span>
+          <div class="merged-list">
+            <div
+              v-for="item in list"
+              :key="item.id"
+              class="merged-item"
+              :class="{ 'is-master': item.role === 'master' }"
+            >
+              <div class="merged-item-head">
+                <van-tag
+                  :type="item.role === 'master' ? 'success' : 'default'"
+                  :plain="item.role !== 'master'"
+                  size="medium"
+                >
+                  {{ formatMergedOrderRoleLabel(item.role) }}
+                </van-tag>
+                <span class="merged-item-title">{{ item.productName || '未命名产品' }}</span>
+                <van-tag
+                  v-if="item.optionLabel"
+                  type="primary"
+                  plain
+                  size="medium"
+                >
+                  {{ item.optionLabel }}
+                </van-tag>
+                <van-tag
+                  :type="statusType(item.originalStatus)"
+                  size="medium"
+                >
+                  {{ statusLabel(item.originalStatus) }}
+                </van-tag>
+              </div>
+
+              <div class="merged-item-row">
+                <span class="merged-item-label">单号</span>
+                <span class="merged-item-value is-mono">{{ item.id }}</span>
+              </div>
+              <div class="merged-item-row">
+                <span class="merged-item-label">下单时间</span>
+                <span class="merged-item-value">{{ formatTime(item.createdAt) }}</span>
+              </div>
+              <div class="merged-item-row">
+                <span class="merged-item-label">来源</span>
+                <span class="merged-item-value">{{ formatMergedOrderSourceLabel(item.source) }}</span>
+              </div>
+              <div class="merged-item-row">
+                <span class="merged-item-label">客户</span>
+                <span class="merged-item-value">
+                  {{ item.userName || '--' }} · {{ item.userPhone ? maskPhone(item.userPhone) : '--' }}
+                </span>
+              </div>
+              <div class="merged-item-row">
+                <span class="merged-item-label">佣金</span>
+                <span class="merged-item-value">
+                  {{ item.commissionAmount === null || item.commissionAmount === undefined ? '--' : `¥${Number(item.commissionAmount).toFixed(2)}` }}
+                </span>
+              </div>
+              <div class="merged-item-row">
+                <span class="merged-item-label">合并时间</span>
+                <span class="merged-item-value">{{ mergedAtText(item) }}</span>
+              </div>
             </div>
           </div>
-        </div>
+        </template>
       </template>
     </div>
   </van-action-sheet>
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { get } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { MERGED_ORDER_EMPTY_TEXT, formatMergedOrderSourceLabel } from '@promo/shared/utils/constants'
+import {
+  MERGED_ORDER_EMPTY_TEXT,
+  MERGED_ORDER_ROLE_HINT,
+  formatMergedOrderRoleLabel,
+  formatMergedOrderSourceLabel,
+  formatMergedOrderSummary,
+} from '@promo/shared/utils/constants'
 import { formatTime, maskPhone, statusLabel, statusType } from '../utils'
 import type { MergedOrderDetail, MergedOrderDetailResult, Order } from '@promo/shared/types'
 
@@ -132,11 +149,23 @@ const emit = defineEmits<{
 const loading = ref(false)
 const loadError = ref('')
 const list = ref<MergedOrderDetail[]>([])
+const mergedCount = ref(0)
+const totalCount = ref(0)
+
+const summaryText = computed(() => formatMergedOrderSummary(totalCount.value, mergedCount.value))
+
+// 主记录本身未被合并，合并时间显示「未合并」；被合并记录缺失时用占位符，避免出现异常值
+const mergedAtText = (item: MergedOrderDetail): string => {
+  if (item.role === 'master') return '未合并'
+  return item.mergedAt ? formatTime(item.mergedAt) : '—'
+}
 
 const fetchMergedOrders = async () => {
   const order = props.order
   if (!order) {
     list.value = []
+    mergedCount.value = 0
+    totalCount.value = 0
     return
   }
 
@@ -146,6 +175,8 @@ const fetchMergedOrders = async () => {
     const res = await get<MergedOrderDetailResult>(`/orders/${order.id}/merged`)
     if (res.code === 0) {
       list.value = res.data?.list || []
+      mergedCount.value = res.data?.mergedCount || 0
+      totalCount.value = res.data?.totalCount || list.value.length
     } else {
       loadError.value = res.message || '加载失败'
     }
@@ -162,6 +193,8 @@ watch(
   ([visible]) => {
     if (!visible) return
     list.value = []
+    mergedCount.value = 0
+    totalCount.value = 0
     void fetchMergedOrders()
   },
   { immediate: true }

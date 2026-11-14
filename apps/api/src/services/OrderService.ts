@@ -251,7 +251,8 @@ export class OrderServiceImpl implements OrderService {
   }
 
   /**
-   * 主记录合并底账（只读）：返回被该主记录合并掉的原始订单
+   * 主记录合并底账（只读）：返回主记录 + 被该主记录合并掉的原始订单，
+   * 主记录置顶（role=master），便于界面标明哪条最终生效、哪条被并掉
    * 权限按角色收紧，越权与不存在统一返回 404，避免泄露订单存在性
    */
   async getMergedOrders(masterId: string, viewer: OrderViewer): Promise<MergedOrderDetailResult> {
@@ -273,25 +274,45 @@ export class OrderServiceImpl implements OrderService {
     }
 
     const rows = await readMergedOrders(masterId)
-    const list: MergedOrderDetail[] = rows.map((row) => ({
-      id: row.id,
-      createdAt: row.createdAt,
-      source: row.employeeId ? 'manager' : 'user',
-      // 合并范围仅限待审核订单，被合并前的状态固定为 pending
-      originalStatus: 'pending',
-      productName: row.productName || '',
-      optionLabel: row.optionLabel || undefined,
-      userName: row.userName || undefined,
-      userPhone: row.userPhone || undefined,
-      commissionAmount: row.commissionAmount === null || row.commissionAmount === undefined
-        ? null
-        : Number(row.commissionAmount) || 0,
-      mergedAt: row.mergedAt || undefined,
-    }))
+    const masterCommission = await readCommissionByOrderId(masterId)
+
+    // 主记录置顶：它是最终保留、参与审核的那条；其后按时间升序排列被合并的重复提交
+    const list: MergedOrderDetail[] = [
+      {
+        id: master.id,
+        role: 'master',
+        createdAt: master.createdAt,
+        source: master.employeeId ? 'manager' : 'user',
+        // 主记录展示其当前状态（待审核/已通过等），即最终生效状态
+        originalStatus: master.status,
+        productName: master.productName || '',
+        optionLabel: master.optionLabel || undefined,
+        userName: master.userName || undefined,
+        userPhone: master.userPhone || undefined,
+        commissionAmount: masterCommission ? Number(masterCommission.amount) || 0 : null,
+      },
+      ...rows.map((row): MergedOrderDetail => ({
+        id: row.id,
+        role: 'merged',
+        createdAt: row.createdAt,
+        source: row.employeeId ? 'manager' : 'user',
+        // 合并范围仅限待审核订单，被合并前的状态固定为 pending
+        originalStatus: 'pending',
+        productName: row.productName || '',
+        optionLabel: row.optionLabel || undefined,
+        userName: row.userName || undefined,
+        userPhone: row.userPhone || undefined,
+        commissionAmount: row.commissionAmount === null || row.commissionAmount === undefined
+          ? null
+          : Number(row.commissionAmount) || 0,
+        mergedAt: row.mergedAt || undefined,
+      })),
+    ]
 
     return {
       masterOrderId: masterId,
-      mergedCount: list.length,
+      mergedCount: rows.length,
+      totalCount: rows.length + 1,
       list,
     }
   }
