@@ -87,14 +87,15 @@
       </button>
     </section>
 
-    <!-- 修改密码：表单与接口行为与桌面端一致，仅改为全屏弹窗 -->
+    <!-- 修改密码：表单与接口行为与桌面端一致，仅改为居中弹窗 -->
     <el-dialog
       v-model="passwordDialogVisible"
       title="修改密码"
-      fullscreen
+      align-center
       append-to-body
-      :close-on-click-modal="false"
-      class="profile-password-dialog"
+      class="profile-dialog"
+      modal-class="profile-dialog-overlay"
+      @focusin="handleDialogFocusIn"
     >
       <el-form
         ref="passwordFormRef"
@@ -165,9 +166,10 @@
     <el-dialog
       v-model="aboutDialogVisible"
       title="关于我们"
+      align-center
       append-to-body
-      modal-class="profile-sheet-overlay"
-      class="profile-sheet"
+      class="profile-dialog"
+      modal-class="profile-dialog-overlay"
     >
       <div class="sheet-block about-block">
         <p class="about-name">
@@ -186,9 +188,10 @@
     <el-dialog
       v-model="contactDialogVisible"
       title="联系客服"
+      align-center
       append-to-body
-      modal-class="profile-sheet-overlay"
-      class="profile-sheet"
+      class="profile-dialog"
+      modal-class="profile-dialog-overlay"
     >
       <div class="sheet-block">
         <p class="sheet-row">
@@ -343,7 +346,7 @@
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ElMessage, type FormInstance, type FormItemRule, type FormRules } from 'element-plus'
 import {
   ArrowRight,
@@ -367,6 +370,42 @@ const SERVICE_WORK_TIME = '周一至周五 9:00-18:00'
 const passwordDialogVisible = ref(false)
 const aboutDialogVisible = ref(false)
 const contactDialogVisible = ref(false)
+
+// iOS 键盘弹起时 visualViewport 变小：把可用高度同步给弹窗，弹窗内部滚动而不是被键盘遮挡
+const syncDialogViewportHeight = () => {
+  const viewport = window.visualViewport
+  const height = viewport?.height ?? window.innerHeight
+  document.documentElement.style.setProperty('--profile-dialog-vp-height', `${Math.round(height)}px`)
+}
+
+const bindViewportListener = () => {
+  syncDialogViewportHeight()
+  window.visualViewport?.addEventListener('resize', syncDialogViewportHeight)
+  window.visualViewport?.addEventListener('scroll', syncDialogViewportHeight)
+}
+
+const unbindViewportListener = () => {
+  window.visualViewport?.removeEventListener('resize', syncDialogViewportHeight)
+  window.visualViewport?.removeEventListener('scroll', syncDialogViewportHeight)
+}
+
+// 任一弹窗打开时监听视口变化，全部关闭后解除
+watch(
+  [passwordDialogVisible, aboutDialogVisible, contactDialogVisible],
+  ([passwordOpen, aboutOpen, contactOpen]) => {
+    if (passwordOpen || aboutOpen || contactOpen) bindViewportListener()
+    else unbindViewportListener()
+  }
+)
+
+// 键盘弹起后把当前输入框滚到弹窗可视区域中间
+const handleDialogFocusIn = (event: FocusEvent) => {
+  const target = event.target as HTMLElement | null
+  if (!target || !['INPUT', 'TEXTAREA'].includes(target.tagName)) return
+  window.setTimeout(() => {
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, 300)
+}
 
 // 密码表单引用
 const passwordFormRef = ref<FormInstance>()
@@ -429,6 +468,7 @@ const passwordRules: FormRules = {
 
 onUnmounted(() => {
   if (smsTimer) clearInterval(smsTimer)
+  unbindViewportListener()
 })
 
 // 获取经理信息
@@ -822,34 +862,53 @@ onMounted(() => {
 <style lang="scss">
 /* 弹窗通过 teleport 挂到 body，需用全局样式保证生效 */
 
-/* 底部弹层：贴底、顶部圆角、预留 iOS 安全区 */
-.profile-sheet-overlay {
+/* 三个功能弹窗统一为屏幕居中模态：水平垂直居中、左右留边距、内容超高时内部滚动 */
+.profile-dialog-overlay {
   .el-overlay-dialog {
     display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    overflow: auto;
-  }
-
-  .el-dialog.profile-sheet {
-    --el-dialog-width: 100%;
-    --el-dialog-margin-top: 0;
-
-    width: 100%;
-    max-width: 100%;
-    margin: 0 auto;
-    padding-bottom: calc(16px + env(safe-area-inset-bottom));
-    border-radius: 16px 16px 0 0;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    overflow: hidden;
   }
 }
 
-.profile-sheet {
+.el-dialog.profile-dialog {
+  --el-dialog-width: calc(100% - 32px);
+  --el-dialog-margin-top: 0;
+
+  display: flex;
+  flex-direction: column;
+  width: min(420px, calc(100% - 32px));
+  max-width: calc(100% - 32px);
+  max-height: calc(var(--profile-dialog-vp-height, 100vh) - 32px);
+  margin: 0 auto;
+  padding: 0;
+  border-radius: 12px;
+  overflow: hidden;
+
   .el-dialog__header {
-    padding: 16px 16px 8px;
+    flex: none;
+    padding: 16px 56px 12px 20px;
+  }
+
+  .el-dialog__title {
+    font-size: 16px;
+    line-height: 24px;
+  }
+
+  /* 关闭按钮沿用 48px 触控区，仅放大图标 */
+  .el-dialog__headerbtn .el-dialog__close {
+    font-size: 20px;
   }
 
   .el-dialog__body {
-    padding: 0 16px;
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 4px 20px 20px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
   }
 }
 
@@ -900,12 +959,5 @@ onMounted(() => {
   font-size: 14px;
   line-height: 1.6;
   color: #606266;
-}
-
-/* 修改密码全屏弹窗：内容可滚动，底部让出安全区 */
-.profile-password-dialog {
-  .el-dialog__body {
-    padding: 0 16px calc(24px + env(safe-area-inset-bottom));
-  }
 }
 </style>
