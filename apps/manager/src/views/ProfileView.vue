@@ -20,21 +20,9 @@
       <div class="mobile-identity">
         <h3>{{ managerDisplayName }}</h3>
         <p>渠道经理</p>
-      </div>
-    </section>
-
-    <section class="mobile-info-card">
-      <div class="mobile-info-row">
-        <span class="mobile-info-label">渠道名称</span>
-        <span class="mobile-info-value">{{ managerInfo.teamName || managerInfo.name || '未获取到' }}</span>
-      </div>
-      <div class="mobile-info-row">
-        <span class="mobile-info-label">手机号</span>
-        <span class="mobile-info-value">{{ managerInfo.phone || '未获取到' }}</span>
-      </div>
-      <div class="mobile-info-row">
-        <span class="mobile-info-label">注册时间</span>
-        <span class="mobile-info-value">{{ managerInfo.createdAt || '未获取到' }}</span>
+        <p class="mobile-phone">
+          {{ managerInfo.phone || '未获取到' }}
+        </p>
       </div>
     </section>
 
@@ -670,38 +658,15 @@ onMounted(() => {
     font-size: 13px;
     color: #909399;
   }
-}
 
-.mobile-info-card {
-  padding: 2px 16px;
-  background-color: #fff;
-  border-radius: 12px;
-}
-
-.mobile-info-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 0;
-  font-size: 14px;
-  border-bottom: 1px solid #f0f2f5;
-
-  &:last-child {
-    border-bottom: none;
+  /* 手机号紧随角色展示：不换行、不挤压头像 */
+  .mobile-phone {
+    color: #606266;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
   }
-}
-
-.mobile-info-label {
-  flex: none;
-  color: #909399;
-}
-
-.mobile-info-value {
-  min-width: 0;
-  color: #303133;
-  text-align: right;
-  word-break: break-word;
 }
 
 .mobile-feature-list {
