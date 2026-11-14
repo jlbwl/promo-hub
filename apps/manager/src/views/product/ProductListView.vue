@@ -489,6 +489,18 @@ const loadError = ref('')
 const searchKeyword = ref('')
 const searchStatus = ref('')
 
+// 仪表盘统计入口通过 query 带入状态筛选；只接受列表支持的状态值
+const PRODUCT_STATUS_FILTERS = ['draft', 'published', 'offline']
+
+// 应用路由 query 中的状态筛选，返回是否发生变化
+const applyRouteStatusFilter = () => {
+  const queryStatus = typeof route.query.status === 'string' ? route.query.status : ''
+  const next = PRODUCT_STATUS_FILTERS.includes(queryStatus) ? queryStatus : ''
+  if (next === searchStatus.value) return false
+  searchStatus.value = next
+  return true
+}
+
 // 分类数据
 const categories = ref<ProductCategory[]>([])
 
@@ -812,6 +824,8 @@ const handleDocumentPointerDown = (event: PointerEvent) => {
 
 onMounted(() => {
   logger.debug('[ProductListView] onMounted 触发')
+  // 先应用路由带入的状态筛选，再拉取列表，避免先用默认条件请求一次
+  applyRouteStatusFilter()
   fetchCategories()
   fetchData()
   // 滚动（含列表容器）时收起，避免展开态与下拉刷新/滚动打架
@@ -829,14 +843,23 @@ watch(
   () => route.fullPath,
   (newPath) => {
     logger.debug('[ProductListView] 路由变化:', newPath)
-    if (route.path === '/products') {
-      logger.debug('[ProductListView] 触发数据重新获取')
-      // 确保每次都刷新数据
-      fetchData()
-    }
-  },
-  { immediate: true }
+    if (route.path !== '/products') return
+    // query 带入的状态与当前筛选一致时不重复请求（用户改筛选时自己会刷新）
+    if (!applyRouteStatusFilter()) return
+    pagination.page = 1
+    fetchData()
+  }
 )
+
+// 用户手动改状态筛选时同步到 URL，保证筛选可取消、刷新后仍与页面一致
+watch(searchStatus, (status) => {
+  const current = typeof route.query.status === 'string' ? route.query.status : ''
+  if (status === current) return
+  const query = { ...route.query }
+  if (status) query.status = status
+  else delete query.status
+  router.replace({ path: route.path, query })
+})
 </script>
 
 <style lang="scss" scoped>

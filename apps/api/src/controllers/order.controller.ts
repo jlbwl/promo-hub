@@ -9,6 +9,9 @@ import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
 import { readUser } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
 
+// 订单列表可筛选的状态白名单：支持逗号分隔传入多个
+const ORDER_FILTER_STATUSES = ['pending', 'approved', 'rejected', 'pending_payment', 'settled']
+
 /**
  * 解析订单归属的用户ID（用于用户端订单操作）：
  * - user/manager/admin：归属当前登录人（req.user.id）
@@ -196,6 +199,10 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
     // O7：页码收敛到上限，避免深分页 OFFSET 过大
     const clampedPage = Math.min(pageNum, MAX_PAGE)
 
+    // 状态筛选：支持逗号分隔的多状态（如 approved,pending_payment），按白名单收敛并去重
+    const rawStatuses = (typeof status === 'string' ? status : '').split(',').map((item) => item.trim()).filter(Boolean)
+    const normalizedStatus = [...new Set(rawStatuses.filter((item) => ORDER_FILTER_STATUSES.includes(item)))].join(',') || undefined
+
     // P1-7: 根据登录角色强制覆盖查询参数，防止越权访问他人订单
     const currentUser = req.user
     if (!currentUser || !currentUser.id) {
@@ -238,7 +245,7 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         userId: queryUserId,
         managerId: queryManagerId,
         employeeId: queryEmployeeId,
-        status: status as string,
+        status: normalizedStatus,
         userPhone: queryUserPhone,
         teamName: queryTeamName,
         keyword: keyword as string,
@@ -258,7 +265,7 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         userId: queryUserId,
         managerId: queryManagerId,
         employeeId: queryEmployeeId,
-        status: status as string,
+        status: normalizedStatus,
         userPhone: queryUserPhone,
         teamName: queryTeamName,
         keyword: keyword as string,

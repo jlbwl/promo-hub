@@ -11,6 +11,16 @@ export const statusTagType = orderStatusTagType
 // 订单状态中文文案
 export const statusText = orderStatusText
 
+// 「待发放」统一口径：已通过未发放（approved）+ 已进入待发放（pending_payment），
+// 与仪表盘待发放佣金 SUM(commissions.amount WHERE status='pending') 对齐
+export const PENDING_PAYMENT_STATUS_PARAM = 'approved,pending_payment'
+
+// 列表筛选值转接口 status 参数：仅「待发放」展开为多状态，其余状态保持单值
+export const toOrderListStatusParam = (status: string): string | undefined => {
+  if (!status) return undefined
+  return status === 'pending_payment' ? PENDING_PAYMENT_STATUS_PARAM : status
+}
+
 // 脱敏与时间格式化统一使用 shared 实现（北京时区，分钟级）
 export { formatTime, maskPhone, maskName } from '@promo/shared/utils/helpers'
 

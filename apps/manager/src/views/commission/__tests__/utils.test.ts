@@ -9,7 +9,7 @@ vi.mock('@promo/shared/utils/request', () => ({
 }))
 
 import { get } from '@promo/shared/utils/request'
-import { auditResultText, displayProductPrice, fetchAllOrders, formatTime, getManagerId, maskName, maskPhone, settleOrders, statusTagType, statusText, sumDisplayProductPrice, sumProductPrice } from '../utils'
+import { auditResultText, displayProductPrice, fetchAllOrders, formatTime, getManagerId, maskName, maskPhone, settleOrders, statusTagType, statusText, sumDisplayProductPrice, sumProductPrice, toOrderListStatusParam } from '../utils'
 
 beforeEach(() => {
   localStorage.clear()
@@ -32,6 +32,19 @@ describe('statusTagType / statusText', () => {
     expect(statusText('settled')).toBe('已发放')
     expect(statusText('rejected')).toBe('已驳回')
     expect(statusText('unknown')).toBe('unknown')
+  })
+})
+
+describe('toOrderListStatusParam', () => {
+  it('「待发放」展开为已通过 + 待发放的组合状态', () => {
+    expect(toOrderListStatusParam('pending_payment')).toBe('approved,pending_payment')
+  })
+
+  it('其余状态保持单值，空筛选不传参数', () => {
+    expect(toOrderListStatusParam('pending')).toBe('pending')
+    expect(toOrderListStatusParam('approved')).toBe('approved')
+    expect(toOrderListStatusParam('settled')).toBe('settled')
+    expect(toOrderListStatusParam('')).toBeUndefined()
   })
 })
 

@@ -398,8 +398,15 @@ export async function getOrdersPaginated(params: {
     values.push(params.employeeId)
   }
   if (params.status) {
-    whereConditions.push('status = ?')
-    values.push(params.status)
+    // 支持逗号分隔的多状态（如 approved,pending_payment），单状态保持原查询
+    const statuses = params.status.split(',').map((item) => item.trim()).filter(Boolean)
+    if (statuses.length === 1) {
+      whereConditions.push('status = ?')
+      values.push(statuses[0])
+    } else if (statuses.length > 1) {
+      whereConditions.push(`status IN (${statuses.map(() => '?').join(', ')})`)
+      values.push(...statuses)
+    }
   }
   if (params.managedBy) {
     whereConditions.push('managedBy = ?')

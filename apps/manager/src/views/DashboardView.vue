@@ -10,9 +10,11 @@
         :sm="12"
         :md="6"
       >
-        <el-card
-          shadow="hover"
+        <button
+          type="button"
           class="stat-card"
+          aria-label="查看产品总数明细"
+          @click="goToStats('products')"
         >
           <div class="stat-content">
             <div class="stat-info">
@@ -26,16 +28,18 @@
               <Goods />
             </el-icon>
           </div>
-        </el-card>
+        </button>
       </el-col>
       <el-col
         :xs="12"
         :sm="12"
         :md="6"
       >
-        <el-card
-          shadow="hover"
+        <button
+          type="button"
           class="stat-card"
+          aria-label="查看已发布产品明细"
+          @click="goToStats('publishedProducts')"
         >
           <div class="stat-content">
             <div class="stat-info">
@@ -49,21 +53,26 @@
               <CircleCheck />
             </el-icon>
           </div>
-        </el-card>
+        </button>
       </el-col>
       <el-col
         :xs="12"
         :sm="12"
         :md="6"
       >
-        <el-card
-          shadow="hover"
-          class="stat-card"
+        <button
+          type="button"
+          class="stat-card is-amount"
+          aria-label="查看待发放佣金明细"
+          @click="goToStats('pendingCommissions')"
         >
           <div class="stat-content">
             <div class="stat-info">
               <span class="stat-label">待发放佣金</span>
-              <el-statistic :value="stats.pendingCommissions" />
+              <el-statistic
+                :value="stats.pendingCommissions"
+                :precision="2"
+              />
             </div>
             <el-icon
               class="stat-icon"
@@ -72,21 +81,26 @@
               <Clock />
             </el-icon>
           </div>
-        </el-card>
+        </button>
       </el-col>
       <el-col
         :xs="12"
         :sm="12"
         :md="6"
       >
-        <el-card
-          shadow="hover"
-          class="stat-card"
+        <button
+          type="button"
+          class="stat-card is-amount"
+          aria-label="查看累计已结算佣金明细"
+          @click="goToStats('totalCommissions')"
         >
           <div class="stat-content">
             <div class="stat-info">
               <span class="stat-label">累计已结算佣金</span>
-              <el-statistic :value="stats.totalCommissions" />
+              <el-statistic
+                :value="stats.totalCommissions"
+                :precision="2"
+              />
             </div>
             <el-icon
               class="stat-icon"
@@ -95,7 +109,7 @@
               <Money />
             </el-icon>
           </div>
-        </el-card>
+        </button>
       </el-col>
     </el-row>
 
@@ -141,8 +155,27 @@
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
 import { reactive, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { Goods, CircleCheck, Clock, Money, Plus } from '@element-plus/icons-vue'
 import { get } from '@promo/shared/utils/request'
+
+const router = useRouter()
+
+// 四个统计项对应的明细页与筛选条件：落地后由列表页按 query 应用
+const STAT_TARGETS = {
+  products: { path: '/products', query: {} },
+  publishedProducts: { path: '/products', query: { status: 'published' } },
+  pendingCommissions: { path: '/commissions', query: { status: 'pending_payment' } },
+  totalCommissions: { path: '/commissions', query: { status: 'settled' } },
+} as const
+
+type StatKey = keyof typeof STAT_TARGETS
+
+// 点击统计卡片跳转到对应列表并套用筛选
+const goToStats = (key: StatKey) => {
+  const target = STAT_TARGETS[key]
+  router.push({ path: target.path, query: { ...target.query } })
+}
 
 // 获取当前经理 ID
 const getManagerId = () => {
@@ -196,8 +229,35 @@ onMounted(() => {
     margin-bottom: 20px;
   }
 
+  /* 统计项改为按钮：保留原卡片视觉，整卡可点，hover/focus 可见 */
   .stat-card {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
     margin-bottom: 16px;
+    padding: 20px;
+    border: 1px solid var(--el-border-color-light, #e4e7ed);
+    border-radius: 4px;
+    background-color: #fff;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: box-shadow 0.2s, border-color 0.2s;
+
+    &:hover {
+      border-color: var(--el-border-color-lighter, #ebeef5);
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
+    }
+
+    &:active {
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.08);
+    }
+
+    &:focus-visible {
+      outline: 2px solid #409eff;
+      outline-offset: 2px;
+    }
 
     .stat-content {
       display: flex;
@@ -243,10 +303,7 @@ onMounted(() => {
 
     .stat-card {
       margin-bottom: 10px;
-
-      :deep(.el-card__body) {
-        padding: 12px;
-      }
+      padding: 12px;
 
       .stat-content {
         .stat-info {
@@ -269,6 +326,12 @@ onMounted(() => {
           border-radius: 10px;
           font-size: 20px;
         }
+      }
+
+      /* 金额保留两位小数后字符更长，窄屏按可用宽度缩小字号避免溢出卡片 */
+      &.is-amount .stat-content :deep(.el-statistic__content) {
+        font-size: 15px;
+        font-variant-numeric: tabular-nums;
       }
     }
 

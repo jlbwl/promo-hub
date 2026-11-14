@@ -3,7 +3,7 @@ import { getErrorMessage } from '@promo/shared/utils/errors'
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { get, put } from '@promo/shared/utils/request'
-import { getManagerId } from '../utils'
+import { getManagerId, toOrderListStatusParam } from '../utils'
 import type { Order, OrderStats, PaginatedResponse } from '@promo/shared/types'
 
 /**
@@ -73,7 +73,7 @@ export function useCommissionList() {
         page: pagination.page,
         pageSize: pagination.pageSize,
         managerId: getManagerId() || undefined,
-        status: filterStatus.value || undefined,
+        status: toOrderListStatusParam(filterStatus.value),
         keyword: filterKeyword.value || undefined,
         reviewedStartDate: filterReviewDateRange.value?.[0],
         reviewedEndDate: filterReviewDateRange.value?.[1],
@@ -149,7 +149,7 @@ export function useCommissionList() {
         const conflict = err.data.conflict
         await ElMessageBox.confirm(
           `客户「${conflict.userName || '未知'}」已有同产品订单：${conflict.productName || ''} · ¥${conflict.productPrice || 0} · ${statusLabels[conflict.status || ''] || conflict.status || ''}${conflict.createdAt ? `（${conflict.createdAt}）` : ''}。是否仍要审核通过？`,
-          '重单提醒',
+          '同客户同产品提醒',
           { confirmButtonText: '仍要通过', cancelButtonText: '取消', type: 'warning' }
         )
         await submitApprove(true)

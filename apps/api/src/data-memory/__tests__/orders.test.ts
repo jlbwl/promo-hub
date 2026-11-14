@@ -166,3 +166,40 @@ describe('data-memory getOrdersPaginated 关键词模糊匹配', () => {
     expect(notMatched.total).toBe(0)
   })
 })
+
+describe('data-memory getOrdersPaginated 多状态筛选', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const withStatus = (id: string, status: string) => createOrder({ id, status })
+  const ids = (list: { id?: string }[]) => list.map((o) => o.id)
+
+  it('逗号分隔的待发放组合返回 approved + pending_payment 并集', async () => {
+    mockReadFileData.mockReturnValue([
+      withStatus('approved', 'approved'),
+      withStatus('pending_payment', 'pending_payment'),
+      withStatus('pending', 'pending'),
+      withStatus('settled', 'settled'),
+      withStatus('rejected', 'rejected'),
+    ])
+
+    const result = await getOrdersPaginated({ status: 'approved,pending_payment' })
+
+    expect(result.total).toBe(2)
+    expect(ids(result.list)).toEqual(['approved', 'pending_payment'])
+  })
+
+  it('单状态筛选行为保持不变', async () => {
+    mockReadFileData.mockReturnValue([
+      withStatus('approved', 'approved'),
+      withStatus('pending_payment', 'pending_payment'),
+    ])
+
+    const approved = await getOrdersPaginated({ status: 'approved' })
+    const pendingPayment = await getOrdersPaginated({ status: 'pending_payment' })
+
+    expect(ids(approved.list)).toEqual(['approved'])
+    expect(ids(pendingPayment.list)).toEqual(['pending_payment'])
+  })
+})

@@ -55,7 +55,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import StatCards from './components/StatCards.vue'
 import FilterBar from './components/FilterBar.vue'
@@ -88,6 +89,38 @@ const {
 
 const paymentDialogRef = ref<{ open: () => void } | null>(null)
 const statDetailDialogRef = ref<{ open: (status: string, title: string) => void } | null>(null)
+
+const route = useRoute()
+const router = useRouter()
+
+// 仪表盘统计入口通过 query 带入状态筛选；只接受列表支持的状态值
+const COMMISSION_STATUS_FILTERS = ['pending', 'approved', 'pending_payment', 'settled']
+
+const applyRouteStatusFilter = () => {
+  const queryStatus = typeof route.query.status === 'string' ? route.query.status : ''
+  const next = COMMISSION_STATUS_FILTERS.includes(queryStatus) ? queryStatus : ''
+  if (next === filterStatus.value) return false
+  filterStatus.value = next
+  return true
+}
+
+// 首次进入先套用 query，保证 composable 的 onMounted 首次请求就带上筛选
+applyRouteStatusFilter()
+
+// 直接改地址栏 query 时同步筛选并刷新
+watch(() => route.query.status, () => {
+  if (applyRouteStatusFilter()) handleFilterChange()
+})
+
+// 用户手动改状态筛选时同步到 URL，保证筛选可取消、刷新后仍与页面一致
+watch(filterStatus, (status) => {
+  const current = typeof route.query.status === 'string' ? route.query.status : ''
+  if (status === current) return
+  const query = { ...route.query }
+  if (status) query.status = status
+  else delete query.status
+  router.replace({ path: route.path, query })
+})
 
 // 打开统计明细弹窗
 const openStatDetail = (status: string, title: string) => statDetailDialogRef.value?.open(status, title)

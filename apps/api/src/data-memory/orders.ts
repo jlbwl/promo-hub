@@ -125,7 +125,9 @@ export async function getOrdersPaginated(params: {
     orders = orders.filter((o) => o.employeeId === params.employeeId)
   }
   if (params.status) {
-    orders = orders.filter((o) => o.status === params.status)
+    // 支持逗号分隔的多状态（如 approved,pending_payment），与数据库查询保持一致
+    const statuses = params.status.split(',').map((item) => item.trim()).filter(Boolean)
+    orders = orders.filter((o) => statuses.includes(o.status))
   }
   if (params.managedBy) {
     orders = orders.filter((o) => o.managedBy === params.managedBy)
