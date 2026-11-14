@@ -1,5 +1,6 @@
 import type { OrderStats, User } from '@promo/shared'
 import { readFileData, writeFileData } from './_shared.js'
+import { readCommissions } from './commissions.js'
 import type { OrderRow } from './types.js'
 
 // ============ Orders ============
@@ -73,6 +74,51 @@ export async function applyOrderMerge(orderId: string, masterId: string): Promis
   await writeOrders(orders.map((o) => (o.id === orderId
     ? { ...o, status: 'merged' as const, mergedIntoId: masterId, mergedAt: new Date().toISOString(), dedupeKey: null }
     : o)))
+}
+
+/** 被合并行的只读底账行（用于主记录合并明细接口） */
+export interface MergedOrderMemoryRow {
+  id: string
+  productName: string | null
+  optionLabel: string | null
+  userName: string | null
+  userPhone: string | null
+  status: string
+  employeeId: string | null
+  createdAt: string
+  mergedAt: string | null
+  commissionAmount: number | null
+}
+
+/** 查询主记录被合并掉的原始订单（只读，不参与列表/统计） */
+export async function readMergedOrders(masterId: string): Promise<MergedOrderMemoryRow[]> {
+  const orders = await readFileData<OrderRow>('orders')
+  const commissions = await readCommissions()
+  const amountByOrderId = new Map<string, number>()
+  for (const commission of commissions) {
+    if (commission.orderId) {
+      amountByOrderId.set(commission.orderId, Number(commission.amount) || 0)
+    }
+  }
+
+  return orders
+    .filter((o) => !o.deleted && o.status === 'merged' && o.mergedIntoId === masterId)
+    .sort((a, b) => {
+      const diff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+      return diff !== 0 ? diff : a.id.localeCompare(b.id)
+    })
+    .map((o) => ({
+      id: o.id,
+      productName: o.productName || null,
+      optionLabel: o.optionLabel || null,
+      userName: o.userName || null,
+      userPhone: o.userPhone || null,
+      status: o.status,
+      employeeId: o.employeeId || null,
+      createdAt: o.createdAt,
+      mergedAt: o.mergedAt || null,
+      commissionAmount: amountByOrderId.get(o.id) ?? null,
+    }))
 }
 
 export async function deleteOrder(id: string): Promise<void> {

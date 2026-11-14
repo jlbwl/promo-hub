@@ -100,39 +100,6 @@ export async function findDuplicateOrder(
 }
 
 /**
- * M1：批量标记列表中的重单（同客户手机号 + 同产品，有效订单 ≥2 笔）
- */
-async function markDuplicateOrders(orders: OrderRow[]): Promise<OrderRow[]> {
-  const keys: [string, string][] = []
-  for (const order of orders) {
-    if (order.userPhone && order.productId) {
-      keys.push([order.userPhone, order.productId])
-    }
-  }
-  if (keys.length === 0) return orders
-
-  const placeholders = keys.map(() => '(?, ?)').join(', ')
-  const rows = (await query(
-    `SELECT userPhone, productId, COUNT(*) AS cnt FROM orders
-     WHERE deleted = 0 AND status <> 'rejected' AND status <> 'merged'
-       AND (userPhone, productId) IN (${placeholders})
-     GROUP BY userPhone, productId`,
-    keys.flat()
-  )) as { userPhone: string; productId: string; cnt: number | string }[]
-
-  const counts = new Map<string, number>()
-  rows.forEach((row) => counts.set(`${row.userPhone}::${row.productId}`, Number(row.cnt) || 0))
-
-  return orders.map((order) => {
-    const key = order.userPhone && order.productId ? `${order.userPhone}::${order.productId}` : ''
-    const validCount = key ? (counts.get(key) || 0) : 0
-    // 同客户同产品有效订单 ≥2 笔即视为重单（已驳回/已删除不计，仅提示不阻断）
-    const duplicate = order.status !== 'rejected' && validCount >= 2
-    return { ...order, duplicate }
-  })
-}
-
-/**
  * 用户/员工维度的订单统计（M26）：直接聚合 SQL，避免读取全部订单后在内存过滤
  */
 export async function getUserOrderStats(userId: string, employeeId?: string): Promise<OrderStats> {
@@ -229,6 +196,37 @@ export async function applyOrderMerge(orderId: string, masterId: string): Promis
     "UPDATE orders SET status = 'merged', mergedIntoId = ?, mergedAt = NOW(), dedupeKey = NULL WHERE id = ?",
     [masterId, orderId]
   )
+}
+
+/** 被合并行的只读底账行（用于主记录合并明细接口） */
+export interface MergedOrderRow {
+  id: string
+  productName: string | null
+  optionLabel: string | null
+  userName: string | null
+  userPhone: string | null
+  status: string
+  employeeId: string | null
+  createdAt: string
+  mergedAt: string | null
+  commissionAmount: number | string | null
+}
+
+/**
+ * 查询主记录被合并掉的原始订单（只读，不参与列表/统计）
+ * 仅返回 status='merged' 且未软删、mergedIntoId 指向该主记录的行
+ */
+export async function readMergedOrders(masterId: string): Promise<MergedOrderRow[]> {
+  return (await query(
+    `SELECT o.id, o.productName, o.optionLabel, o.userName, o.userPhone, o.status,
+            o.employeeId, o.createdAt, o.mergedAt,
+            c.amount AS commissionAmount
+     FROM orders o
+     LEFT JOIN commissions c ON c.orderId = o.id
+     WHERE o.mergedIntoId = ? AND o.status = 'merged' AND o.deleted = 0
+     ORDER BY o.createdAt ASC, o.id ASC`,
+    [masterId]
+  )) as MergedOrderRow[]
 }
 
 /**
@@ -522,10 +520,7 @@ export async function getOrdersPaginated(params: {
       teamName: order.teamName || usersMap.get(order.userId) || '',
     }))
 
-    // M1：标记同客户同产品的重单（不阻断，仅用于列表提示）
-    const list = await markDuplicateOrders(normalized)
-
-    return { list, total }
+    return { list: normalized, total }
   } catch (error) {
     logger.error('[订单查询] 数据库错误:', { error: getErrorMessage(error) })
     const err = new Error('获取订单列表失败') as Error & { code?: number }

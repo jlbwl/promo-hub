@@ -24,7 +24,8 @@ vi.mock('../../data/index.js', () => ({
   updateOrderIfStatus: vi.fn(),
   findPendingOrderByDedupeKey: vi.fn().mockResolvedValue(null),
   incrementOrderMergedCount: vi.fn(),
-  applyOrderMerge: vi.fn().mockResolvedValue(undefined)
+  applyOrderMerge: vi.fn().mockResolvedValue(undefined),
+  readMergedOrders: vi.fn().mockResolvedValue([])
 }))
 
 // Mock 数据库连接（订单创建的库存扣减 SQL）
@@ -45,7 +46,8 @@ import {
   applyOrderSettlement,
   updateOrderIfStatus,
   findPendingOrderByDedupeKey,
-  incrementOrderMergedCount
+  incrementOrderMergedCount,
+  readMergedOrders
 } from '../../data/index.js'
 import { query } from '../../db.js'
 
@@ -384,6 +386,125 @@ describe('OrderService', () => {
         orderService.settleOrder('o1', { action: 'paid', operator: admin })
       ).rejects.toMatchObject({ code: 400, message: '仅待付款的订单可确认结算' })
       expect(applyOrderSettlement).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('getMergedOrders 合并底账与权限边界', () => {
+    const master = {
+      id: 'o_master',
+      managerId: 'm_own',
+      userId: 'u_own',
+      employeeId: 'e_own',
+      status: 'pending',
+    }
+
+    beforeEach(() => {
+      vi.mocked(readOrder).mockResolvedValue(master as never)
+      vi.mocked(readMergedOrders).mockResolvedValue([
+        {
+          id: 'o_dup_1',
+          productName: '测试产品',
+          optionLabel: '套餐A',
+          userName: '张三',
+          userPhone: '13800000000',
+          status: 'merged',
+          employeeId: 'e_own',
+          createdAt: '2026-11-14 10:00:00',
+          mergedAt: '2026-11-14 10:05:00',
+          commissionAmount: '12.30',
+        },
+        {
+          id: 'o_dup_2',
+          productName: '测试产品',
+          optionLabel: null,
+          userName: '张三',
+          userPhone: '13800000000',
+          status: 'merged',
+          employeeId: null,
+          createdAt: '2026-11-14 10:01:00',
+          mergedAt: null,
+          commissionAmount: null,
+        },
+      ] as never)
+    })
+
+    it('字段映射：来源、原状态、佣金与合并时间', async () => {
+      const result = await orderService.getMergedOrders('o_master', { id: 'a_1', role: 'admin' })
+
+      expect(result.masterOrderId).toBe('o_master')
+      expect(result.mergedCount).toBe(2)
+      expect(result.list[0]).toMatchObject({
+        id: 'o_dup_1',
+        source: 'manager',
+        originalStatus: 'pending',
+        productName: '测试产品',
+        optionLabel: '套餐A',
+        userName: '张三',
+        userPhone: '13800000000',
+        commissionAmount: 12.3,
+        mergedAt: '2026-11-14 10:05:00',
+      })
+      expect(result.list[1]).toMatchObject({ source: 'user', commissionAmount: null })
+      expect(result.list[1].mergedAt).toBeUndefined()
+    })
+
+    it('管理员可查任意主记录', async () => {
+      const result = await orderService.getMergedOrders('o_master', { id: 'a_other', role: 'admin' })
+      expect(result.list).toHaveLength(2)
+    })
+
+    it('经理只能查本团队主记录，其他经理 404 且不查询明细', async () => {
+      await expect(
+        orderService.getMergedOrders('o_master', { id: 'm_other', role: 'manager' })
+      ).rejects.toMatchObject({ code: 404, statusCode: 404, message: '订单不存在' })
+      expect(readMergedOrders).not.toHaveBeenCalled()
+
+      await expect(
+        orderService.getMergedOrders('o_master', { id: 'm_own', role: 'manager' })
+      ).resolves.toMatchObject({ mergedCount: 2 })
+    })
+
+    it('用户只能查本人订单，其他用户 404', async () => {
+      await expect(
+        orderService.getMergedOrders('o_master', { id: 'u_other', role: 'user' })
+      ).rejects.toMatchObject({ code: 404, statusCode: 404 })
+      expect(readMergedOrders).not.toHaveBeenCalled()
+
+      await expect(
+        orderService.getMergedOrders('o_master', { id: 'u_own', role: 'user' })
+      ).resolves.toMatchObject({ mergedCount: 2 })
+    })
+
+    it('员工只能查本员工子账号代做的订单，同主用户其他员工 404', async () => {
+      await expect(
+        orderService.getMergedOrders('o_master', { id: 'e_other', role: 'employee', userId: 'u_own' })
+      ).rejects.toMatchObject({ code: 404, statusCode: 404 })
+      expect(readMergedOrders).not.toHaveBeenCalled()
+
+      await expect(
+        orderService.getMergedOrders('o_master', { id: 'e_own', role: 'employee', userId: 'u_own' })
+      ).resolves.toMatchObject({ mergedCount: 2 })
+    })
+
+    it('主记录不存在或本身已被合并时返回 404', async () => {
+      vi.mocked(readOrder).mockResolvedValue(null)
+      await expect(
+        orderService.getMergedOrders('o_missing', { id: 'a_1', role: 'admin' })
+      ).rejects.toMatchObject({ code: 404, statusCode: 404 })
+
+      vi.mocked(readOrder).mockResolvedValue({ ...master, status: 'merged' } as never)
+      await expect(
+        orderService.getMergedOrders('o_master', { id: 'a_1', role: 'admin' })
+      ).rejects.toMatchObject({ code: 404, statusCode: 404 })
+      expect(readMergedOrders).not.toHaveBeenCalled()
+    })
+
+    it('无合并子项时返回空列表而不是报错', async () => {
+      vi.mocked(readMergedOrders).mockResolvedValue([])
+
+      const result = await orderService.getMergedOrders('o_master', { id: 'a_1', role: 'admin' })
+
+      expect(result).toEqual({ masterOrderId: 'o_master', mergedCount: 0, list: [] })
     })
   })
 })

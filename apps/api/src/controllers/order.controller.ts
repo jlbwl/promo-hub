@@ -4,6 +4,7 @@ import { AppError, getErrorMessage } from '@promo/shared'
 import { sendSuccess, sendError, sendPagination, sendServerError } from '../utils/response.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
 import { orderService } from '../services/index.js'
+import type { OrderViewer } from '../services/OrderService.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
 import { readUser } from '../data/index.js'
@@ -282,6 +283,34 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
   } catch (error) {
     logger.error('[获取订单] 错误:', { error: getErrorMessage(error) })
     sendError(res, getErrorMessage(error, '获取失败'), 500)
+  }
+}
+
+/**
+ * 获取主记录被合并掉的原始订单（只读底账）
+ * 权限边界：
+ * - admin：全部
+ * - manager：仅本团队主记录
+ * - user：仅本人订单
+ * - employee：仅本员工子账号代做的订单
+ * 越权与不存在统一返回 404，不泄露订单存在性
+ */
+export const getMergedOrders = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const currentUser = req.user
+    if (!currentUser || !currentUser.id) {
+      return sendError(res, '未登录', 401)
+    }
+
+    const viewer: OrderViewer = {
+      id: currentUser.id,
+      role: currentUser.role,
+      ...(currentUser.role === 'employee' ? { userId: currentUser.userId } : {}),
+    }
+    const data = await orderService.getMergedOrders(req.params.id as string, viewer)
+    sendSuccess(res, data, 'success')
+  } catch (error) {
+    sendServerError(res, error, '获取合并记录失败')
   }
 }
 

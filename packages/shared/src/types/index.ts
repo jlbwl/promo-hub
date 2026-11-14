@@ -118,11 +118,35 @@ export interface Order {
   mergedAt?: string
   /** 待审核去重键（仅 pending 主记录持有，审核/驳回/删除后清空） */
   dedupeKey?: string | null
-  /** M1：同客户同产品存在多笔资金流程订单时由服务端标记 */
-  duplicate?: boolean
   deleted?: boolean
   deletedAt?: string
   createdAt: string
+}
+
+/** 被自动合并去重的原始订单明细（只读底账） */
+export interface MergedOrderDetail {
+  id: string
+  /** 下单时间 */
+  createdAt: string
+  /** 来源：用户端下单 / 经理端代下单（员工子账号代下单） */
+  source: 'user' | 'manager'
+  /** 合并前状态，当前合并范围只含待审核，固定为 pending */
+  originalStatus: string
+  productName: string
+  optionLabel?: string
+  userName?: string
+  userPhone?: string
+  /** 佣金金额（若有），被合并单未进入审核流程，通常为空 */
+  commissionAmount?: number | null
+  /** 被合并时间 */
+  mergedAt?: string
+}
+
+/** 主记录的合并底账查询结果 */
+export interface MergedOrderDetailResult {
+  masterOrderId: string
+  mergedCount: number
+  list: MergedOrderDetail[]
 }
 
 // ============ 购物车相关 ============

@@ -311,58 +311,7 @@ describe('data/order.ts', () => {
     })
   })
 
-  describe('getOrdersPaginated 重单判定与筛选', () => {
-    const order = (overrides: Record<string, unknown> = {}) => ({
-      id: 'o_1',
-      userId: '',
-      productId: 'p_1',
-      userPhone: '13800000000',
-      productName: '产品',
-      productPrice: 10,
-      status: 'pending',
-      teamName: '',
-      userName: '客户',
-      createdAt: '2026-01-01 00:00:00',
-      ...overrides,
-    }) as never
-
-    it('两笔待审核同客户同产品订单均被标记为重单', async () => {
-      mockQueryOne.mockResolvedValue({ total: 2 })
-      mockQuery.mockResolvedValueOnce([order({ id: 'o_1' }), order({ id: 'o_2' })])
-      mockQuery.mockResolvedValueOnce([
-        { userPhone: '13800000000', productId: 'p_1', cnt: 2 },
-      ])
-
-      const result = await getOrdersPaginated({ onlyDuplicate: true, pageSize: 10 })
-
-      expect(result.list.map(o => o.duplicate)).toEqual([true, true])
-    })
-
-    it('单笔订单不命中重单', async () => {
-      mockQueryOne.mockResolvedValue({ total: 1 })
-      mockQuery.mockResolvedValueOnce([order({ id: 'o_1' })])
-      mockQuery.mockResolvedValueOnce([])
-
-      const result = await getOrdersPaginated({ pageSize: 10 })
-
-      expect(result.list[0].duplicate).toBe(false)
-    })
-
-    it('已驳回订单不标记重单，标记 COUNT 排除 rejected 与已删除', async () => {
-      mockQueryOne.mockResolvedValue({ total: 1 })
-      mockQuery.mockResolvedValueOnce([order({ id: 'o_r', status: 'rejected' })])
-      mockQuery.mockResolvedValueOnce([
-        { userPhone: '13800000000', productId: 'p_1', cnt: 2 },
-      ])
-
-      const result = await getOrdersPaginated({ pageSize: 10 })
-      const countSql = String(mockQuery.mock.calls[1][0])
-
-      expect(result.list[0].duplicate).toBe(false)
-      expect(countSql).toContain(`status <> 'rejected'`)
-      expect(countSql).toContain('deleted = 0')
-    })
-
+  describe('getOrdersPaginated 合并去重筛选', () => {
     it('onlyDuplicate 新语义：筛选被合并过的主记录（mergedCount > 0）', async () => {
       mockQueryOne.mockResolvedValue({ total: 0 })
 

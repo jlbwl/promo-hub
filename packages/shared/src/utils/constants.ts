@@ -30,3 +30,21 @@ export function formatMergedOrderTag(mergedCount?: number | null): string {
   const count = Number(mergedCount || 0)
   return count > 0 ? `${MERGED_ORDER_TAG_TEXT} · ${count} 条` : MERGED_ORDER_TAG_TEXT
 }
+
+/**
+ * 被合并记录来源：三端统一文案
+ * - user：用户端下单（含分享链接访客单）
+ * - manager：经理端代下单（当前由员工子账号代下单落库）
+ */
+export const MERGED_ORDER_SOURCE_LABELS: Record<'user' | 'manager', string> = {
+  user: '用户端下单',
+  manager: '经理端代下单',
+}
+
+/** 合并明细来源文案，未知值回退为用户端下单 */
+export function formatMergedOrderSourceLabel(source?: string | null): string {
+  return source === 'manager' ? MERGED_ORDER_SOURCE_LABELS.manager : MERGED_ORDER_SOURCE_LABELS.user
+}
+
+/** 合并明细空态文案 */
+export const MERGED_ORDER_EMPTY_TEXT = '暂无合并记录'

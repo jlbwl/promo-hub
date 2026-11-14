@@ -7,6 +7,7 @@ import {
   MERGED_ORDER_TAG_TEXT,
   isMergedOrder,
   formatMergedOrderTag,
+  formatMergedOrderSourceLabel,
 } from '../constants'
 
 describe('constants', () => {
@@ -70,6 +71,13 @@ describe('constants', () => {
       expect(formatMergedOrderTag(2)).toBe('已合并去重 · 2 条')
       expect(formatMergedOrderTag(1)).toBe('已合并去重 · 1 条')
       expect(formatMergedOrderTag(0)).toBe('已合并去重')
+    })
+
+    it('合并明细来源文案三端统一，未知值回退用户端下单', () => {
+      expect(formatMergedOrderSourceLabel('user')).toBe('用户端下单')
+      expect(formatMergedOrderSourceLabel('manager')).toBe('经理端代下单')
+      expect(formatMergedOrderSourceLabel(undefined)).toBe('用户端下单')
+      expect(formatMergedOrderSourceLabel('unknown')).toBe('用户端下单')
     })
   })
 

@@ -4,6 +4,7 @@ import { orderCreateLimiter } from '../middleware/rateLimit.js'
 import {
   createOrder,
   getOrders,
+  getMergedOrders,
   getOrderUserOptions,
   adminDeleteOrder,
   deleteUserOrder,
@@ -22,6 +23,8 @@ const router: Router = Router()
 router.post('/orders', orderCreateLimiter, createOrder)
 // 订单列表 - 所有已登录用户均可（controller 层根据 role 强制过滤）
 router.get('/orders', requireAuth, getOrders)
+// 主记录合并底账 - 只读，按角色收紧到本团队/本人订单，越权返回 404
+router.get('/orders/:id/merged', requireAuth, getMergedOrders)
 // 订单中"用户+团队名称"去重组合（管理员筛选用户下拉选项）
 router.get('/orders/user-options', requireAdmin, getOrderUserOptions)
 // 管理员删除订单

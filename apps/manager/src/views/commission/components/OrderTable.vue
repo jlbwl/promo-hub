@@ -74,23 +74,20 @@
               >
                 {{ row.fundAccount }}
               </el-tag>
-              <!-- 已合并去重：主记录标记 + 合并条数，代表四要素相同的重复单已被自动合并 -->
-              <el-tag
+              <!-- 已合并去重：可点击查看被合并的原始记录（只读） -->
+              <button
                 v-if="isMergedOrder(row)"
-                size="small"
-                type="success"
+                type="button"
+                class="merged-tag"
+                @click.stop="emit('show-merged', row)"
               >
-                {{ formatMergedOrderTag(row.mergedCount) }}
-              </el-tag>
-              <!-- 同客户同产品：M1 兄弟单提示，与四要素合并去重不是同一口径 -->
-              <el-tag
-                v-if="row.duplicate"
-                size="small"
-                type="warning"
-                effect="plain"
-              >
-                同客户同产品
-              </el-tag>
+                <el-tag
+                  size="small"
+                  type="success"
+                >
+                  {{ formatMergedOrderTag(row.mergedCount) }}
+                </el-tag>
+              </button>
             </h4>
             <div
               v-if="row.userName || row.userPhone"
@@ -214,25 +211,21 @@
           >
             {{ row.fundAccount }}
           </el-tag>
-          <!-- 已合并去重：主记录标记 + 合并条数，代表四要素相同的重复单已被自动合并 -->
-          <el-tag
+          <!-- 已合并去重：可点击查看被合并的原始记录（只读） -->
+          <button
             v-if="isMergedOrder(row)"
-            size="small"
-            type="success"
+            type="button"
+            class="merged-tag"
             style="margin-left: 6px;"
+            @click.stop="emit('show-merged', row)"
           >
-            {{ formatMergedOrderTag(row.mergedCount) }}
-          </el-tag>
-          <!-- 同客户同产品：M1 兄弟单提示，与四要素合并去重不是同一口径 -->
-          <el-tag
-            v-if="row.duplicate"
-            size="small"
-            type="warning"
-            effect="plain"
-            style="margin-left: 6px;"
-          >
-            同客户同产品
-          </el-tag>
+            <el-tag
+              size="small"
+              type="success"
+            >
+              {{ formatMergedOrderTag(row.mergedCount) }}
+            </el-tag>
+          </button>
         </template>
       </el-table-column>
       <el-table-column
@@ -395,6 +388,7 @@ const emit = defineEmits<{
   approve: [row: Order]
   reject: [row: Order]
   'add-to-payment': [row: Order]
+  'show-merged': [row: Order]
 }>()
 
 const { isMobile } = useIsMobile()
@@ -643,6 +637,24 @@ onMounted(() => {
 
   :deep(.el-pager li) {
     margin: 0 2px;
+  }
+}
+
+// 「已合并去重」标签可点击：保留 el-tag 视觉，按钮只做点击热区
+.merged-tag {
+  display: inline-flex;
+  padding: 0;
+  font: inherit;
+  line-height: 1;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+
+  &:focus-visible {
+    outline: 2px solid var(--el-color-success, #67c23a);
+    outline-offset: 2px;
+    border-radius: 4px;
   }
 }
 </style>

@@ -43,6 +43,13 @@
       @approve="handleApprove"
       @reject="handleReject"
       @add-to-payment="handleAddToPayment"
+      @show-merged="handleShowMerged"
+    />
+
+    <!-- 合并前原始记录（只读底账） -->
+    <MergedOrdersDialog
+      v-model="mergedDialogVisible"
+      :order="mergedOrder"
     />
 
     <!-- 弹窗组 -->
@@ -63,9 +70,11 @@ import FilterBar from './components/FilterBar.vue'
 import OrderTable from './components/OrderTable.vue'
 import PaymentDialog from './components/PaymentDialog.vue'
 import StatDetailDialog from './components/StatDetailDialog.vue'
+import MergedOrdersDialog from './components/MergedOrdersDialog.vue'
 import PullRefreshHint from '@/components/PullRefreshHint.vue'
 import { usePullToRefresh } from '@/composables/usePullToRefresh'
 import { useCommissionList } from './composables/useCommissionList'
+import type { Order } from '@promo/shared/types'
 
 const {
   loading,
@@ -89,6 +98,14 @@ const {
 
 const paymentDialogRef = ref<{ open: () => void } | null>(null)
 const statDetailDialogRef = ref<{ open: (status: string, title: string) => void } | null>(null)
+
+// 合并前原始记录弹窗（只读，不做任何审核/删除/还原操作）
+const mergedDialogVisible = ref(false)
+const mergedOrder = ref<Order | null>(null)
+const handleShowMerged = (row: Order) => {
+  mergedOrder.value = row
+  mergedDialogVisible.value = true
+}
 
 const route = useRoute()
 const router = useRouter()

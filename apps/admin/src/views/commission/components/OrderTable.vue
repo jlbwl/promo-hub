@@ -32,15 +32,21 @@
         >
           {{ row.fundAccount }}
         </el-tag>
-        <!-- 已合并去重：主记录标记 + 合并条数（与用户端/经理端统一文案） -->
-        <el-tag
+        <!-- 已合并去重：可点击查看被合并的原始记录（只读） -->
+        <button
           v-if="isMergedOrder(row)"
-          size="small"
-          type="success"
+          type="button"
+          class="merged-tag"
           style="margin-left: 6px;"
+          @click.stop="emit('show-merged', row)"
         >
-          {{ formatMergedOrderTag(row.mergedCount) }}
-        </el-tag>
+          <el-tag
+            size="small"
+            type="success"
+          >
+            {{ formatMergedOrderTag(row.mergedCount) }}
+          </el-tag>
+        </button>
       </template>
     </el-table-column>
     <el-table-column
@@ -210,6 +216,7 @@ const emit = defineEmits<{
   'page-change': []
   'edit-team': [row: Order]
   delete: [row: Order]
+  'show-merged': [row: Order]
 }>()
 
 // 根据经理 ID 获取渠道名称
@@ -256,6 +263,24 @@ const teamNameOf = (managerId: string) => getManagerTeamName(props.managers, man
 @media (max-width: 768px) {
   .pagination-container {
     justify-content: center;
+  }
+}
+
+// 「已合并去重」标签可点击：保留 el-tag 视觉，按钮只做点击热区
+.merged-tag {
+  display: inline-flex;
+  padding: 0;
+  font: inherit;
+  line-height: 1;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+
+  &:focus-visible {
+    outline: 2px solid var(--el-color-success, #67c23a);
+    outline-offset: 2px;
+    border-radius: 4px;
   }
 }
 </style>

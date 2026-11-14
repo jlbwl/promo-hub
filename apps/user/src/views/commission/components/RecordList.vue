@@ -34,14 +34,20 @@
                 style="vertical-align: middle; margin-left: 4px;"
               >
                 {{ record.fundAccount }}
-              </van-tag><van-tag
+              </van-tag><button
                 v-if="isMergedOrder(record)"
-                type="success"
-                size="medium"
-                style="vertical-align: middle; margin-left: 4px;"
+                type="button"
+                class="merged-tag"
+                @click.stop="emit('show-merged', record)"
               >
-                {{ formatMergedOrderTag(record.mergedCount) }}
-              </van-tag>
+                <van-tag
+                  type="success"
+                  size="medium"
+                  style="vertical-align: middle;"
+                >
+                  {{ formatMergedOrderTag(record.mergedCount) }}
+                </van-tag>
+              </button>
             </h4>
             <div
               v-if="record.userName || record.userPhone"
@@ -182,6 +188,7 @@ const emit = defineEmits<{
   retry: []
   deleted: [record: Order]
   'fund-submitted': [record: Order, fundAccount: string]
+  'show-merged': [record: Order]
 }>()
 
 // 正在确认删除的记录ID列表（两步删除确认）
@@ -499,5 +506,25 @@ const handleDelete = async (record: Order) => {
 
 .fund-input::placeholder {
   color: var(--faint);
+}
+
+// 「已合并去重」标签可点击：保留 van-tag 视觉，按钮只做点击热区
+.merged-tag {
+  display: inline-flex;
+  vertical-align: middle;
+  padding: 0;
+  margin-left: 4px;
+  font: inherit;
+  line-height: 1;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+
+  &:focus-visible {
+    outline: 2px solid #07c160;
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
 }
 </style>

@@ -67,8 +67,15 @@
         @retry="retryLoad"
         @deleted="handleDeleted"
         @fund-submitted="handleFundSubmitted"
+        @show-merged="openMergedOrders"
       />
     </van-pull-refresh>
+
+    <!-- 合并前原始记录（只读底账） -->
+    <MergedOrdersSheet
+      v-model:show="showMergedOrders"
+      :order="mergedOrder"
+    />
 
     <!-- 回收站弹窗 -->
     <RecycleBinSheet
@@ -81,9 +88,11 @@
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue'
 import OverviewCard from './commission/components/OverviewCard.vue'
 import RecordList from './commission/components/RecordList.vue'
 import RecycleBinSheet from './commission/components/RecycleBinSheet.vue'
+import MergedOrdersSheet from './commission/components/MergedOrdersSheet.vue'
 import { useCommission } from './commission/composables/useCommission'
 import type { Order } from '@promo/shared/types'
 
@@ -105,6 +114,14 @@ const {
   handleRestore,
   handlePurge,
 } = useCommission()
+
+// 合并前原始记录弹层（只读，不做任何审核/删除/还原操作）
+const showMergedOrders = ref(false)
+const mergedOrder = ref<Order | null>(null)
+const openMergedOrders = (record: Order) => {
+  mergedOrder.value = record
+  showMergedOrders.value = true
+}
 
 // 删除成功后：从列表中移除记录并更新统计
 const handleDeleted = (record: Order) => {

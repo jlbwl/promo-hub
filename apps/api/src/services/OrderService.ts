@@ -29,6 +29,7 @@ import {
   findPendingOrderByDedupeKey,
   incrementOrderMergedCount,
   applyOrderMerge,
+  readMergedOrders,
   type OrderUserOption,
 } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
@@ -36,6 +37,7 @@ import { buildOrderDedupeKey } from '../utils/orderDedupe.js'
 import { query } from '../db.js'
 import { DatabaseService } from './DatabaseService.js'
 import { AppError, ErrorCode, HttpStatus, throwNotFound, throwBadRequest, throwForbidden, CommissionStatus } from '@promo/shared'
+import type { MergedOrderDetail, MergedOrderDetailResult } from '@promo/shared'
 import { formatMySQLDateTime } from '../data/utils.js'
 
 // 同一去重键的下单串行执行，避免内存模式并发请求各自创建一条待审核主记录
@@ -105,6 +107,14 @@ export interface OrderOperator {
   role: 'admin' | 'manager' | 'user' | 'employee'
 }
 
+/** 合并底账查询者身份：按角色收紧数据边界，越权统一按不存在处理 */
+export interface OrderViewer {
+  id: string
+  role: 'admin' | 'manager' | 'user' | 'employee'
+  /** employee 角色关联的主用户 ID */
+  userId?: string
+}
+
 export interface OrderReviewParams {
   action: 'approve' | 'reject'
   reason?: string
@@ -122,6 +132,8 @@ export interface OrderService {
   getOrders(params: OrderListParams): Promise<{ list: OrderRow[]; total: number }>
 
   getOrderUserOptions(): Promise<OrderUserOption[]>
+
+  getMergedOrders(masterId: string, viewer: OrderViewer): Promise<MergedOrderDetailResult>
 
   createOrder(orderData: OrderCreateData): Promise<{ order: OrderRow; remainingStock: number }>
 
@@ -236,6 +248,52 @@ export class OrderServiceImpl implements OrderService {
 
   async getOrderUserOptions() {
     return await readOrderUserOptions()
+  }
+
+  /**
+   * 主记录合并底账（只读）：返回被该主记录合并掉的原始订单
+   * 权限按角色收紧，越权与不存在统一返回 404，避免泄露订单存在性
+   */
+  async getMergedOrders(masterId: string, viewer: OrderViewer): Promise<MergedOrderDetailResult> {
+    const master = await readOrder(masterId)
+    if (!master || master.status === 'merged') {
+      throwNotFound('订单不存在')
+    }
+
+    const canView =
+      viewer.role === 'admin' ||
+      (viewer.role === 'manager' && master.managerId === viewer.id) ||
+      (viewer.role === 'user' && master.userId === viewer.id) ||
+      (viewer.role === 'employee' &&
+        !!viewer.userId &&
+        master.userId === viewer.userId &&
+        master.employeeId === viewer.id)
+    if (!canView) {
+      throwNotFound('订单不存在')
+    }
+
+    const rows = await readMergedOrders(masterId)
+    const list: MergedOrderDetail[] = rows.map((row) => ({
+      id: row.id,
+      createdAt: row.createdAt,
+      source: row.employeeId ? 'manager' : 'user',
+      // 合并范围仅限待审核订单，被合并前的状态固定为 pending
+      originalStatus: 'pending',
+      productName: row.productName || '',
+      optionLabel: row.optionLabel || undefined,
+      userName: row.userName || undefined,
+      userPhone: row.userPhone || undefined,
+      commissionAmount: row.commissionAmount === null || row.commissionAmount === undefined
+        ? null
+        : Number(row.commissionAmount) || 0,
+      mergedAt: row.mergedAt || undefined,
+    }))
+
+    return {
+      masterOrderId: masterId,
+      mergedCount: list.length,
+      list,
+    }
   }
 
   async createOrder(orderData: OrderCreateData) {

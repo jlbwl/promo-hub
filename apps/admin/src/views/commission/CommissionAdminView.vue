@@ -30,6 +30,13 @@
       @page-change="fetchData"
       @edit-team="openEditTeamName"
       @delete="openDelete"
+      @show-merged="openMergedOrders"
+    />
+
+    <!-- 合并前原始记录（只读底账） -->
+    <MergedOrdersDialog
+      v-model="mergedDialogVisible"
+      :order="mergedOrder"
     />
 
     <!-- 弹窗组 -->
@@ -56,6 +63,7 @@ import OrderTable from './components/OrderTable.vue'
 import EditTeamNameDialog from './components/EditTeamNameDialog.vue'
 import DeleteOrderDialog from './components/DeleteOrderDialog.vue'
 import StatDetailDialog from './components/StatDetailDialog.vue'
+import MergedOrdersDialog from './components/MergedOrdersDialog.vue'
 import { useCommissionAdmin } from './composables/useCommissionAdmin'
 import type { Order } from '@promo/shared/types'
 
@@ -86,6 +94,14 @@ const openStatDetail = (status: string, title: string) => statDetailDialogRef.va
 const openEditTeamName = (row: Order) => editTeamNameDialogRef.value?.open(row)
 // 打开删除确认弹窗
 const openDelete = (row: Order) => deleteDialogRef.value?.open(row)
+
+// 合并前原始记录弹窗（只读，不做任何审核/删除/还原操作）
+const mergedDialogVisible = ref(false)
+const mergedOrder = ref<Order | null>(null)
+const openMergedOrders = (row: Order) => {
+  mergedOrder.value = row
+  mergedDialogVisible.value = true
+}
 </script>
 
 <style lang="scss" scoped>

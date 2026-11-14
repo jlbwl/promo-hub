@@ -17,6 +17,7 @@ vi.mock('../../services/index.js', () => ({
   orderService: {
     createOrder: vi.fn(),
     getOrders: vi.fn(),
+    getMergedOrders: vi.fn(),
     getOrderUserOptions: vi.fn(),
     adminDeleteOrder: vi.fn(),
     deleteUserOrder: vi.fn(),
@@ -42,9 +43,11 @@ vi.mock('../../data-memory.js', () => ({
 import { orderService } from '../../services/index.js'
 import { insertOperationLog } from '../../data/index.js'
 import { getOrdersPaginated, type OrderRow } from '../../data-memory.js'
+import { AppError } from '@promo/shared'
 import {
   createOrder,
   getOrders,
+  getMergedOrders,
   adminDeleteOrder,
   deleteUserOrder,
   restoreUserOrder,
@@ -576,6 +579,82 @@ describe('order.controller', () => {
         action: 'pending_payment',
       })
       expect(jsonPayload(res).message).toBe('已添加到待发放')
+    })
+  })
+
+  describe('getMergedOrders 合并底账接口', () => {
+    const payload = {
+      masterOrderId: 'o_1',
+      mergedCount: 2,
+      list: [
+        { id: 'o_dup_1', source: 'user', originalStatus: 'pending', productName: '产品' },
+        { id: 'o_dup_2', source: 'manager', originalStatus: 'pending', productName: '产品' },
+      ],
+    }
+
+    it('管理员 viewer 仅带角色，成功返回明细', async () => {
+      vi.mocked(orderService.getMergedOrders).mockResolvedValue(payload as never)
+      const res = makeRes()
+
+      await getMergedOrders(
+        makeReq({ params: { id: 'o_1' }, user: { id: 'a_1', role: 'admin' } }),
+        res
+      )
+
+      expect(orderService.getMergedOrders).toHaveBeenCalledWith('o_1', { id: 'a_1', role: 'admin' })
+      expect(jsonPayload(res)).toMatchObject({ code: 0, data: payload })
+    })
+
+    it('员工 viewer 透传关联主用户 ID', async () => {
+      vi.mocked(orderService.getMergedOrders).mockResolvedValue(payload as never)
+      const res = makeRes()
+
+      await getMergedOrders(
+        makeReq({ params: { id: 'o_1' }, user: { id: 'e_1', role: 'employee', userId: 'u_boss' } }),
+        res
+      )
+
+      expect(orderService.getMergedOrders).toHaveBeenCalledWith('o_1', {
+        id: 'e_1',
+        role: 'employee',
+        userId: 'u_boss',
+      })
+    })
+
+    it('未登录返回 401 且不查询服务', async () => {
+      const res = makeRes()
+
+      await getMergedOrders(makeReq({ params: { id: 'o_1' } }), res)
+
+      expect(res.status).toHaveBeenCalledWith(401)
+      expect(orderService.getMergedOrders).not.toHaveBeenCalled()
+    })
+
+    it('越权 404 原样透传，不改成 403', async () => {
+      vi.mocked(orderService.getMergedOrders).mockRejectedValue(new AppError('订单不存在', 404, 404))
+      const res = makeRes()
+
+      await getMergedOrders(
+        makeReq({ params: { id: 'o_1' }, user: { id: 'm_other', role: 'manager' } }),
+        res
+      )
+
+      expect(res.status).toHaveBeenCalledWith(404)
+      expect(jsonPayload(res)).toMatchObject({ code: 404, message: '订单不存在' })
+    })
+
+    it('无合并子项返回空列表（200）', async () => {
+      const empty = { masterOrderId: 'o_1', mergedCount: 0, list: [] }
+      vi.mocked(orderService.getMergedOrders).mockResolvedValue(empty as never)
+      const res = makeRes()
+
+      await getMergedOrders(
+        makeReq({ params: { id: 'o_1' }, user: { id: 'u_1', role: 'user' } }),
+        res
+      )
+
+      expect(res.status).not.toHaveBeenCalledWith(404)
+      expect(jsonPayload(res)).toMatchObject({ code: 0, data: empty })
     })
   })
 })
