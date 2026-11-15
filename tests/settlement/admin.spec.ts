@@ -1,0 +1,184 @@
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import {
+  createState,
+  installSettlementMocks,
+  makeBatch,
+  makeItem,
+  seedDetail,
+  type MockState,
+} from './mock'
+
+const ADMIN_BASE = 'http://localhost:3001/admin'
+const now = '2026-11-15 10:00:00'
+
+async function loginAsAdmin(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem('admin_token', 'dev-preview-token')
+    localStorage.setItem('admin_info', JSON.stringify({
+      id: 'a-1',
+      name: '平台管理员',
+      phone: '13700000000',
+      role: 'admin',
+    }))
+  })
+}
+
+function seedAdmin(state: MockState) {
+  seedDetail(
+    state,
+    makeBatch({
+      id: 'b-review',
+      batchNo: 'JS20261115021',
+      status: 'funded_pending_review',
+      fundingAmountCents: 20000,
+      fundingAccount: '招商银行 6225****1234',
+      fundingRegisteredAt: now,
+    }),
+    [makeItem({ id: 'i-21', batchId: 'b-review' }), makeItem({ id: 'i-22', batchId: 'b-review', orderId: 'o-2' })]
+  )
+  seedDetail(
+    state,
+    makeBatch({
+      id: 'b-pay',
+      batchNo: 'JS20261115022',
+      status: 'funded',
+      fundingAmountCents: 20000,
+      fundingAccount: '招商银行 6225****1234',
+      fundingRegisteredAt: now,
+      fundingConfirmedAt: now,
+    }),
+    [makeItem({ id: 'i-31', batchId: 'b-pay' }), makeItem({ id: 'i-32', batchId: 'b-pay', orderId: 'o-2' })]
+  )
+  seedDetail(
+    state,
+    makeBatch({
+      id: 'b-paid',
+      batchNo: 'JS20261115023',
+      status: 'paying',
+      fundingAmountCents: 20000,
+      paidItemCount: 1,
+      confirmedItemCount: 0,
+    }),
+    [
+      makeItem({ id: 'i-41', batchId: 'b-paid', status: 'paid', paidAmountCents: 10000, paidAt: now, paymentMethod: '微信转账' }),
+      makeItem({ id: 'i-42', batchId: 'b-paid', orderId: 'o-2' }),
+    ]
+  )
+  seedDetail(
+    state,
+    makeBatch({ id: 'b-clean', batchNo: 'JS20261115024', status: 'pending_funding' }),
+    [makeItem({ id: 'i-51', batchId: 'b-clean' }), makeItem({ id: 'i-52', batchId: 'b-clean', orderId: 'o-2' })]
+  )
+}
+
+test.describe('管理端 1440', () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+
+  let state: MockState
+
+  test.beforeEach(async ({ page }) => {
+    state = createState()
+    seedAdmin(state)
+    await loginAsAdmin(page)
+    await installSettlementMocks(page, state)
+  })
+
+  test('批次列表/筛选与复核通过', async ({ page }) => {
+    await page.goto(`${ADMIN_BASE}/settlements`)
+    await expect(page.getByRole('heading', { name: '线下结算' })).toBeVisible()
+    await expect(page.locator('.el-table__body-wrapper tbody tr')).toHaveCount(4)
+
+    await page.locator('.filter-bar .el-select').first().click()
+    await page.getByRole('option', { name: '一队' }).click()
+    await expect.poll(() => state.calls.some((call) => call.path.includes('managerId=m-1'))).toBe(true)
+
+    await page.goto(`${ADMIN_BASE}/settlements/b-review`)
+    await expect(page.locator('.detail-header h3')).toHaveText('JS20261115021')
+    await page.getByRole('button', { name: '复核通过' }).click()
+    const messageBox = page.locator('.el-message-box')
+    await expect(messageBox).toContainText('¥200.00')
+    await messageBox.getByRole('button', { name: '确认收款' }).click()
+    await expect(page.locator('.el-message').last()).toContainText('已确认收款')
+    await expect(page.locator('.detail-header .el-tag').first()).toHaveText('已收款')
+    expect(state.calls.some((call) => call.path.endsWith('/funding/confirm'))).toBe(true)
+  })
+
+  test('驳回付款必须填写原因并在详情回显', async ({ page }) => {
+    await page.goto(`${ADMIN_BASE}/settlements/b-review`)
+    await page.getByRole('button', { name: '驳回付款' }).click()
+    const messageBox = page.locator('.el-message-box')
+    await messageBox.locator('input').fill('金额不符')
+    await messageBox.getByRole('button', { name: '确认驳回' }).click()
+    await expect(page.locator('.el-message').last()).toContainText('已驳回')
+    await expect(page.locator('.detail-header .el-tag').first()).toHaveText('待付款')
+    await expect(page.getByText('上次复核被驳回：金额不符')).toBeVisible()
+  })
+
+  test('登记打款 → 到账确认 → 代传凭证', async ({ page }) => {
+    await page.goto(`${ADMIN_BASE}/settlements/b-pay`)
+    const firstRow = page.locator('.el-table__body-wrapper tbody tr').first()
+    await firstRow.getByRole('button', { name: '登记打款' }).click()
+    const dialog = page.locator('.el-dialog').filter({ hasText: '登记打款（平台 → 推广者）' })
+    await expect(dialog.locator('input[type=number]')).toHaveValue('100.00')
+    await dialog.getByRole('button', { name: '确认登记' }).click()
+    await expect(page.locator('.el-message').last()).toContainText('打款登记成功')
+
+    const paidRow = page.locator('.el-table__body-wrapper tbody tr').first()
+    await expect(paidRow).toContainText('已打款')
+    await paidRow.getByRole('button', { name: '确认到账' }).click()
+    await page.locator('.el-message-box').getByRole('button', { name: '确认到账' }).click()
+    await expect(page.locator('.el-message').last()).toContainText('到账确认成功')
+    await expect(page.locator('.el-table__body-wrapper tbody tr').first()).toContainText('已到账')
+
+    await page.locator('.voucher-upload input[type=file]').setInputFiles({
+      name: 'admin-upload.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('fake-pdf'),
+    })
+    await expect(page.locator('.el-message').last()).toContainText('凭证上传成功')
+    await expect(page.locator('.voucher-item').filter({ hasText: 'admin-upload.pdf' })).toBeVisible()
+  })
+
+  test('取消批次：有打款未确认时禁用并提示，干净批次可取消；导出对账', async ({ page }) => {
+    await page.goto(`${ADMIN_BASE}/settlements/b-paid`)
+    const cancelButton = page.getByRole('button', { name: '取消批次' })
+    await expect(cancelButton).toBeDisabled()
+    await cancelButton.locator('xpath=ancestor::span[1]').hover()
+    await expect(page.getByText('批次内已有打款未确认的明细，不能取消').first()).toBeVisible()
+
+    await page.goto(`${ADMIN_BASE}/settlements/b-clean`)
+    const cleanCancel = page.getByRole('button', { name: '取消批次' })
+    await expect(cleanCancel).toBeEnabled()
+    await cleanCancel.click()
+    const prompt = page.locator('.el-message-box')
+    await prompt.locator('input').fill('经理重新组批')
+    await prompt.getByRole('button', { name: '确认取消批次' }).click()
+    await expect(page.locator('.el-message').last()).toContainText('批次已取消')
+    await expect(page.locator('.detail-header .el-tag').first()).toHaveText('已取消')
+    await expect(page.getByText('批次已取消；原因：经理重新组批')).toBeVisible()
+
+    const [batchCsv] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: '导出对账单' }).click(),
+    ])
+    expect(batchCsv.suggestedFilename()).toContain('对账单.csv')
+
+    await page.goto(`${ADMIN_BASE}/settlements`)
+    const [itemsCsv] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: '导出明细' }).click(),
+    ])
+    expect(itemsCsv.suggestedFilename()).toContain('结算明细')
+
+    await page.getByRole('button', { name: '对账汇总' }).click()
+    const reconDialog = page.locator('.el-dialog').filter({ hasText: '对账汇总' })
+    await expect(reconDialog.locator('.recon-item').first()).toContainText('批次数')
+    await expect(reconDialog.locator('.el-table__body-wrapper tbody tr')).toHaveCount(1)
+    const [reconCsv] = await Promise.all([
+      page.waitForEvent('download'),
+      reconDialog.getByRole('button', { name: '导出对账汇总' }).click(),
+    ])
+    expect(reconCsv.suggestedFilename()).toContain('结算对账汇总')
+  })
+})
