@@ -233,6 +233,13 @@ function createRequest(): AxiosInstance {
         config.params = { ...(config.params ?? {}), _t: Date.now() }
       }
 
+      // FormData（凭证上传等）必须让浏览器写 multipart boundary，
+      // 不能沿用实例默认的 application/json，否则会被序列化成 {"file":{}} 导致后端收不到文件
+      if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+        const headers = config.headers as unknown as { delete?: (key: string) => void }
+        headers.delete?.('Content-Type')
+      }
+
       // 自动携带 CSRF token（从 cookie 中读取）
       if (typeof document !== 'undefined') {
         const csrfToken = document.cookie

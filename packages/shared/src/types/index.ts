@@ -245,6 +245,136 @@ export interface RefreshTokenResult {
   refreshToken: string
 }
 
+// ============ 线下结算记账闭环（一期） ============
+/** 批次状态：pending_funding → funded_pending_review → funded → paying/completed，另有 partial / canceled */
+export type SettlementBatchStatus =
+  | 'pending_funding'
+  | 'funded_pending_review'
+  | 'funded'
+  | 'paying'
+  | 'partial'
+  | 'completed'
+  | 'canceled'
+
+/** 明细状态 */
+export type SettlementItemStatus = 'pending' | 'paid' | 'confirmed' | 'failed' | 'canceled'
+
+/** 凭证用途：经理→平台 付款凭证 / 平台→推广者 打款凭证 */
+export type SettlementVoucherScope = 'batch_funding' | 'item_payout'
+
+/** 金额字段统一为整数分（*Cents），前端只做展示换算，不做二次计算落库 */
+export interface SettlementBatch {
+  id: string
+  batchNo: string
+  managerId: string
+  managerNameSnapshot: string
+  status: SettlementBatchStatus
+  totalPayableCents: number
+  itemCount: number
+  paidItemCount: number
+  confirmedItemCount: number
+  fundingAmountCents: number | null
+  fundingAccount: string
+  fundingVoucherNo: string
+  fundingRegisteredAt: string | null
+  fundingConfirmedAt: string | null
+  fundingReviewRemark: string
+  cancelReason: string
+  createdAt: string
+  completedAt: string | null
+}
+
+export interface SettlementItem {
+  id: string
+  batchId: string
+  orderId: string
+  userId: string
+  payeeNameSnapshot: string
+  payeePhoneSnapshot: string
+  payeeAccountSnapshot: string
+  productNameSnapshot: string
+  grossAmountCents: number
+  feeCents: number
+  payableAmountCents: number
+  paidAmountCents: number
+  status: SettlementItemStatus
+  paymentMethod: string
+  payoutVoucherNo: string
+  paidAt: string | null
+  confirmedAt: string | null
+  /** active 为空表示该明细已被取消（批次取消时释放订单） */
+  active: boolean | null
+  /** 明细列表接口额外返回 */
+  batchNo?: string
+  managerId?: string
+}
+
+export interface SettlementVoucher {
+  id: string
+  scope: SettlementVoucherScope
+  batchId: string
+  itemId: string
+  fileName: string
+  mime: string
+  size: number
+  uploadedAt: string
+  reviewStatus: 'pending' | 'approved' | 'rejected'
+  /** 后端返回的是鉴权下载地址，前端必须用 blob 请求，不能直接当静态 URL 使用 */
+  fileUrl: string
+}
+
+/** 可入批订单（已通过、未入批、已填写收款账号） */
+export interface SettlementCandidate {
+  id: string
+  userId: string
+  managerId: string
+  productName: string
+  optionLabel?: string
+  productPrice: number
+  userName: string
+  userPhone: string
+  teamName: string
+  fundAccount: string
+  status: string
+  payoutBatchId: string | null
+  reviewedAt: string | null
+  createdAt: string
+  commissionId: string | null
+  commissionAmount: number | null
+  commissionStatus: string | null
+}
+
+export interface SettlementBatchDetail {
+  batch: SettlementBatch
+  items: SettlementItem[]
+  vouchers: SettlementVoucher[]
+}
+
+export interface SettlementReconciliationRow {
+  managerId: string
+  managerNameSnapshot: string
+  batchCount: number
+  itemCount: number
+  totalPayableCents: number
+  fundingConfirmedCents: number
+  paidCents: number
+  confirmedCents: number
+}
+
+export interface SettlementReconciliation {
+  summary: {
+    batchCount: number
+    itemCount: number
+    totalPayableCents: number
+    fundingConfirmedCents: number
+    paidCents: number
+    confirmedCents: number
+    failedCount: number
+    canceledCount: number
+  }
+  byManager: SettlementReconciliationRow[]
+}
+
 // ============ 订单统计 ============
 export interface OrderStats {
   total: number

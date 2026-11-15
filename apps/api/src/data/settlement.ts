@@ -1,0 +1,1124 @@
+import { query, queryOne, withTransaction } from '../db.js'
+import { formatMySQLDateTime } from './utils.js'
+
+/**
+ * 线下结算记账闭环 · 数据访问层
+ *
+ * 约定：
+ * - 金额一律使用整数分（bigint），数据库返回值可能为字符串，消费方用 Number() 收敛。
+ * - 所有会改变状态的写入都带 WHERE status = 期望值，禁止先查后改。
+ * - 事务内失败通过 TxAbort 抛出以触发回滚，再在事务外转成可判定的结果。
+ */
+
+type TxConn = Parameters<Parameters<typeof withTransaction>[0]>[0]
+
+export interface SettlementBatchRow {
+  id: string
+  batchNo: string
+  managerId: string
+  managerNameSnapshot: string
+  status: string
+  totalPayableCents: number | string
+  itemCount: number | string
+  paidItemCount: number | string
+  confirmedItemCount: number | string
+  fundingAmountCents: number | string | null
+  fundingAccount: string
+  fundingVoucherNo: string
+  fundingRegisteredBy: string
+  fundingRegisteredAt: string | null
+  fundingConfirmedBy: string | null
+  fundingConfirmedAt: string | null
+  fundingReviewRemark: string
+  idempotencyKey: string
+  requestHash: string
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+  completedAt: string | null
+  canceledAt: string | null
+  canceledBy: string
+  cancelReason: string
+  remark: string
+  accountingPeriod: string | null
+  isBackfill: number | boolean
+  confirmedAt: string | null
+  approvalStatus: string | null
+  approvedBy: string | null
+  approvedAt: string | null
+}
+
+export interface SettlementItemRow {
+  id: string
+  batchId: string
+  orderId: string
+  commissionId: string
+  userId: string
+  payeeNameSnapshot: string
+  payeePhoneSnapshot: string
+  payeeAccountSnapshot: string
+  productNameSnapshot: string
+  grossAmountCents: number | string
+  feeCents: number | string
+  payableAmountCents: number | string
+  paidAmountCents: number | string
+  status: string
+  paymentMethod: string
+  payoutVoucherNo: string
+  paidAt: string | null
+  paidBy: string
+  confirmedAt: string | null
+  confirmedBy: string
+  failureReason: string
+  cancelReason: string
+  active: number | null
+  createdAt: string
+  updatedAt: string
+  accountingPeriod: string | null
+  adjustedAmountCents: number | string
+  isBackfill: number | boolean
+}
+
+export interface SettlementVoucherRow {
+  id: string
+  scope: string
+  batchId: string
+  itemId: string
+  fileUrl: string
+  storageKey: string
+  fileHash: string
+  fileName: string
+  mime: string
+  size: number | string
+  uploadedBy: string
+  uploadedAt: string
+  reviewStatus: string
+  reviewedBy: string
+  reviewedAt: string | null
+  rejectReason: string
+}
+
+export interface SettlementOrderRow {
+  id: string
+  userId: string | null
+  managerId: string | null
+  productName: string | null
+  optionLabel: string | null
+  productPrice: number | string | null
+  userName: string | null
+  userPhone: string | null
+  teamName: string | null
+  fundAccount: string | null
+  status: string
+  payoutBatchId: string | null
+  reviewedAt: string | null
+  createdAt: string
+}
+
+export interface SettlementCommissionRow {
+  id: string
+  orderId: string
+  status: string
+  amount: number | string | null
+}
+
+export interface SettlementCandidateRow extends SettlementOrderRow {
+  commissionId: string | null
+  commissionAmount: number | string | null
+  commissionStatus: string | null
+}
+
+function isDuplicateKeyError(error: unknown, indexName?: string): boolean {
+  const err = error as { code?: string; errno?: number; message?: string }
+  if (err?.code !== 'ER_DUP_ENTRY' && err?.errno !== 1062) return false
+  if (!indexName) return true
+  return String(err?.message || '').includes(indexName)
+}
+
+class TxAbort extends Error {
+  constructor(
+    public readonly reason: string,
+    public readonly orderId?: string
+  ) {
+    super(reason)
+    this.name = 'TxAbort'
+  }
+}
+
+async function execUpdate(conn: TxConn, sql: string, params: unknown[]): Promise<number> {
+  const [result] = await conn.query(sql, params)
+  return Number((result as { affectedRows?: number }).affectedRows || 0)
+}
+
+async function nextBatchNo(conn: TxConn): Promise<string> {
+  const now = formatMySQLDateTime(new Date()) || ''
+  const prefix = `ST${now.slice(0, 10).replace(/-/g, '')}`
+  const [rows] = await conn.query(
+    'SELECT batchNo FROM settlement_batches WHERE batchNo LIKE ? ORDER BY batchNo DESC LIMIT 1 FOR UPDATE',
+    [`${prefix}%`]
+  )
+  const last = (rows as Array<{ batchNo?: string }>)[0]?.batchNo
+  const seq = last ? Number(last.slice(prefix.length)) + 1 : 1
+  return `${prefix}${String(Number.isFinite(seq) ? seq : 1).padStart(6, '0')}`
+}
+
+async function readBatchForUpdate(conn: TxConn, batchId: string): Promise<SettlementBatchRow | null> {
+  const [rows] = await conn.query('SELECT * FROM settlement_batches WHERE id = ? FOR UPDATE', [batchId])
+  return ((rows as SettlementBatchRow[])[0] as SettlementBatchRow | undefined) || null
+}
+
+async function readItemForUpdate(conn: TxConn, itemId: string): Promise<SettlementItemRow | null> {
+  const [rows] = await conn.query('SELECT * FROM settlement_items WHERE id = ? FOR UPDATE', [itemId])
+  return ((rows as SettlementItemRow[])[0] as SettlementItemRow | undefined) || null
+}
+
+interface BatchCounters {
+  itemCount: number
+  paidItemCount: number
+  confirmedItemCount: number
+  unsettledCount: number
+}
+
+/** 按明细实际状态回填批次计数（避免并发下计数器漂移） */
+async function refreshBatchCounters(conn: TxConn, batchId: string): Promise<BatchCounters> {
+  const [rows] = await conn.query(
+    `SELECT COUNT(*) AS itemCount,
+            SUM(CASE WHEN status IN ('paid','confirmed') THEN 1 ELSE 0 END) AS paidItemCount,
+            SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) AS confirmedItemCount,
+            SUM(CASE WHEN status IN ('pending','paid') THEN 1 ELSE 0 END) AS unsettledCount
+     FROM settlement_items WHERE batchId = ?`,
+    [batchId]
+  )
+  const row = (rows as Array<Record<string, unknown>>)[0] || {}
+  const counters: BatchCounters = {
+    itemCount: Number(row.itemCount) || 0,
+    paidItemCount: Number(row.paidItemCount) || 0,
+    confirmedItemCount: Number(row.confirmedItemCount) || 0,
+    unsettledCount: Number(row.unsettledCount) || 0,
+  }
+  await conn.query(
+    'UPDATE settlement_batches SET itemCount = ?, paidItemCount = ?, confirmedItemCount = ?, updatedAt = NOW() WHERE id = ?',
+    [counters.itemCount, counters.paidItemCount, counters.confirmedItemCount, batchId]
+  )
+  return counters
+}
+
+// ============================================
+// 查询
+// ============================================
+
+export async function readSettlementBatch(id: string): Promise<SettlementBatchRow | null> {
+  return queryOne<SettlementBatchRow>('SELECT * FROM settlement_batches WHERE id = ?', [id])
+}
+
+export async function readSettlementBatchByIdempotencyKey(
+  key: string
+): Promise<SettlementBatchRow | null> {
+  return queryOne<SettlementBatchRow>(
+    'SELECT * FROM settlement_batches WHERE idempotencyKey = ? LIMIT 1',
+    [key]
+  )
+}
+
+export async function readSettlementItemsByBatch(batchId: string): Promise<SettlementItemRow[]> {
+  return (await query(
+    'SELECT * FROM settlement_items WHERE batchId = ? ORDER BY createdAt ASC, id ASC',
+    [batchId]
+  )) as SettlementItemRow[]
+}
+
+export async function readSettlementItem(id: string): Promise<SettlementItemRow | null> {
+  return queryOne<SettlementItemRow>('SELECT * FROM settlement_items WHERE id = ?', [id])
+}
+
+export async function readSettlementVouchersByBatch(batchId: string): Promise<SettlementVoucherRow[]> {
+  return (await query(
+    'SELECT * FROM settlement_vouchers WHERE batchId = ? ORDER BY uploadedAt ASC, id ASC',
+    [batchId]
+  )) as SettlementVoucherRow[]
+}
+
+export async function readSettlementVoucher(id: string): Promise<SettlementVoucherRow | null> {
+  return queryOne<SettlementVoucherRow>('SELECT * FROM settlement_vouchers WHERE id = ?', [id])
+}
+
+export async function readSettlementVoucherByHash(
+  scope: string,
+  batchId: string,
+  itemId: string,
+  fileHash: string
+): Promise<SettlementVoucherRow | null> {
+  return queryOne<SettlementVoucherRow>(
+    `SELECT * FROM settlement_vouchers
+     WHERE scope = ? AND batchId = ? AND itemId = ? AND fileHash = ? LIMIT 1`,
+    [scope, batchId, itemId, fileHash]
+  )
+}
+
+export async function readOrdersForSettlement(ids: string[]): Promise<SettlementOrderRow[]> {
+  if (ids.length === 0) return []
+  const placeholders = ids.map(() => '?').join(', ')
+  return (await query(
+    `SELECT id, userId, managerId, productName, optionLabel, productPrice, userName, userPhone,
+            teamName, fundAccount, status, payoutBatchId, reviewedAt, createdAt
+     FROM orders WHERE id IN (${placeholders}) AND deleted = 0`,
+    ids
+  )) as SettlementOrderRow[]
+}
+
+export async function readCommissionsByOrderIds(
+  orderIds: string[]
+): Promise<SettlementCommissionRow[]> {
+  if (orderIds.length === 0) return []
+  const placeholders = orderIds.map(() => '?').join(', ')
+  return (await query(
+    `SELECT id, orderId, status, amount FROM commissions WHERE orderId IN (${placeholders})`,
+    orderIds
+  )) as SettlementCommissionRow[]
+}
+
+export interface SettlementCandidateParams {
+  managerId?: string
+  keyword?: string
+  page?: number
+  pageSize?: number
+}
+
+export async function readSettlementCandidates(
+  params: SettlementCandidateParams
+): Promise<{ list: SettlementCandidateRow[]; total: number }> {
+  const where: string[] = [
+    'o.deleted = 0',
+    "o.status = 'approved'",
+    "(o.payoutBatchId IS NULL OR o.payoutBatchId = '')",
+    "o.fundAccount IS NOT NULL AND o.fundAccount <> ''",
+  ]
+  const values: unknown[] = []
+  if (params.managerId) {
+    where.push('o.managerId = ?')
+    values.push(params.managerId)
+  }
+  if (params.keyword) {
+    where.push('(o.productName LIKE ? OR o.userName LIKE ? OR o.userPhone LIKE ? OR o.id LIKE ?)')
+    const like = `%${params.keyword}%`
+    values.push(like, like, like, like)
+  }
+  const whereClause = where.join(' AND ')
+  const page = Math.max(1, params.page || 1)
+  const pageSize = Math.min(100, Math.max(1, params.pageSize || 50))
+
+  const countRow = await queryOne<{ total?: number | string }>(
+    `SELECT COUNT(1) AS total FROM orders o WHERE ${whereClause}`,
+    values
+  )
+  const total = Number(countRow?.total) || 0
+  if (total === 0) return { list: [], total }
+
+  const list = (await query(
+    `SELECT o.id, o.userId, o.managerId, o.productName, o.optionLabel, o.productPrice,
+            o.userName, o.userPhone, o.teamName, o.fundAccount, o.status, o.payoutBatchId,
+            o.reviewedAt, o.createdAt,
+            c.id AS commissionId, c.amount AS commissionAmount, c.status AS commissionStatus
+     FROM orders o
+     LEFT JOIN commissions c ON c.orderId = o.id
+     WHERE ${whereClause}
+     ORDER BY o.reviewedAt DESC, o.createdAt DESC
+     LIMIT ? OFFSET ?`,
+    [...values, pageSize, (page - 1) * pageSize]
+  )) as SettlementCandidateRow[]
+
+  return { list, total }
+}
+
+export interface SettlementBatchListParams {
+  managerId?: string
+  status?: string
+  keyword?: string
+  startDate?: string
+  endDate?: string
+  page?: number
+  pageSize?: number
+}
+
+export async function listSettlementBatches(
+  params: SettlementBatchListParams
+): Promise<{ list: SettlementBatchRow[]; total: number }> {
+  const where: string[] = ['1 = 1']
+  const values: unknown[] = []
+  if (params.managerId) {
+    where.push('managerId = ?')
+    values.push(params.managerId)
+  }
+  if (params.status) {
+    const statuses = params.status.split(',').map((s) => s.trim()).filter(Boolean)
+    if (statuses.length > 0) {
+      where.push(`status IN (${statuses.map(() => '?').join(', ')})`)
+      values.push(...statuses)
+    }
+  }
+  if (params.keyword) {
+    where.push('(batchNo LIKE ? OR managerNameSnapshot LIKE ?)')
+    const like = `%${params.keyword}%`
+    values.push(like, like)
+  }
+  if (params.startDate) {
+    where.push('createdAt >= ?')
+    values.push(`${params.startDate} 00:00:00`)
+  }
+  if (params.endDate) {
+    where.push('createdAt < DATE_ADD(?, INTERVAL 1 DAY)')
+    values.push(`${params.endDate} 00:00:00`)
+  }
+  const whereClause = where.join(' AND ')
+  const page = Math.max(1, params.page || 1)
+  const pageSize = Math.min(100, Math.max(1, params.pageSize || 20))
+
+  const countRow = await queryOne<{ total?: number | string }>(
+    `SELECT COUNT(1) AS total FROM settlement_batches WHERE ${whereClause}`,
+    values
+  )
+  const total = Number(countRow?.total) || 0
+  if (total === 0) return { list: [], total }
+
+  const list = (await query(
+    `SELECT * FROM settlement_batches WHERE ${whereClause}
+     ORDER BY createdAt DESC LIMIT ? OFFSET ?`,
+    [...values, pageSize, (page - 1) * pageSize]
+  )) as SettlementBatchRow[]
+  return { list, total }
+}
+
+export interface SettlementItemListParams {
+  batchId?: string
+  managerId?: string
+  status?: string
+  keyword?: string
+  startDate?: string
+  endDate?: string
+  page?: number
+  pageSize?: number
+  forExport?: boolean
+}
+
+export async function listSettlementItems(
+  params: SettlementItemListParams
+): Promise<{ list: Array<SettlementItemRow & { batchNo: string; managerId: string }>; total: number }> {
+  const where: string[] = ['1 = 1']
+  const values: unknown[] = []
+  if (params.batchId) {
+    where.push('i.batchId = ?')
+    values.push(params.batchId)
+  }
+  if (params.managerId) {
+    where.push('b.managerId = ?')
+    values.push(params.managerId)
+  }
+  if (params.status) {
+    const statuses = params.status.split(',').map((s) => s.trim()).filter(Boolean)
+    if (statuses.length > 0) {
+      where.push(`i.status IN (${statuses.map(() => '?').join(', ')})`)
+      values.push(...statuses)
+    }
+  }
+  if (params.keyword) {
+    where.push('(b.batchNo LIKE ? OR i.orderId LIKE ? OR i.payeeNameSnapshot LIKE ?)')
+    const like = `%${params.keyword}%`
+    values.push(like, like, like)
+  }
+  if (params.startDate) {
+    where.push('i.createdAt >= ?')
+    values.push(`${params.startDate} 00:00:00`)
+  }
+  if (params.endDate) {
+    where.push('i.createdAt < DATE_ADD(?, INTERVAL 1 DAY)')
+    values.push(`${params.endDate} 00:00:00`)
+  }
+  const whereClause = where.join(' AND ')
+  const page = Math.max(1, params.page || 1)
+  const pageSize = params.forExport ? 5000 : Math.min(100, Math.max(1, params.pageSize || 20))
+
+  const countRow = await queryOne<{ total?: number | string }>(
+    `SELECT COUNT(1) AS total FROM settlement_items i
+     JOIN settlement_batches b ON b.id = i.batchId WHERE ${whereClause}`,
+    values
+  )
+  const total = Number(countRow?.total) || 0
+  if (total === 0) return { list: [], total }
+
+  const list = (await query(
+    `SELECT i.*, b.batchNo AS batchNo, b.managerId AS managerId
+     FROM settlement_items i
+     JOIN settlement_batches b ON b.id = i.batchId
+     WHERE ${whereClause}
+     ORDER BY i.createdAt DESC LIMIT ? OFFSET ?`,
+    [...values, pageSize, (page - 1) * pageSize]
+  )) as Array<SettlementItemRow & { batchNo: string; managerId: string }>
+  return { list, total }
+}
+
+// ============================================
+// 写入
+// ============================================
+
+export interface CreateBatchInput {
+  id: string
+  managerId: string
+  managerNameSnapshot: string
+  totalPayableCents: number
+  itemCount: number
+  idempotencyKey: string
+  requestHash: string
+  createdBy: string
+  remark: string
+  items: Array<{
+    id: string
+    orderId: string
+    commissionId: string
+    userId: string
+    payeeNameSnapshot: string
+    payeePhoneSnapshot: string
+    payeeAccountSnapshot: string
+    productNameSnapshot: string
+    grossAmountCents: number
+    feeCents: number
+    payableAmountCents: number
+  }>
+}
+
+export type CreateBatchTxResult =
+  | { ok: true; batchNo: string }
+  | {
+      ok: false
+      reason:
+        | 'IDEMPOTENCY_CONFLICT'
+        | 'BATCH_NO_CONFLICT'
+        | 'ORDER_STATE_CONFLICT'
+        | 'ORDER_ALREADY_IN_BATCH'
+      orderId?: string
+    }
+
+/**
+ * 创建批次（事务）：
+ * 1. 批次号按当天序列生成（唯一索引兜底）
+ * 2. 订单 approved → pending_payment 条件更新，并写入 payoutBatchId
+ * 3. 写明细快照；唯一索引 (orderId, active) 兜底并发重复入批
+ */
+export async function createSettlementBatchTx(input: CreateBatchInput): Promise<CreateBatchTxResult> {
+  const now = formatMySQLDateTime(new Date()) || ''
+  try {
+    const batchNo = await withTransaction(async (conn) => {
+      const no = await nextBatchNo(conn)
+      try {
+        await conn.query(
+          `INSERT INTO settlement_batches
+            (id, batchNo, managerId, managerNameSnapshot, status, totalPayableCents, itemCount,
+             idempotencyKey, requestHash, createdBy, remark, createdAt, updatedAt)
+           VALUES (?, ?, ?, ?, 'pending_funding', ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            input.id,
+            no,
+            input.managerId,
+            input.managerNameSnapshot,
+            input.totalPayableCents,
+            input.itemCount,
+            input.idempotencyKey,
+            input.requestHash,
+            input.createdBy,
+            input.remark,
+            now,
+            now,
+          ]
+        )
+      } catch (error) {
+        if (isDuplicateKeyError(error, 'uniq_settlement_batches_idempotency')) {
+          throw new TxAbort('IDEMPOTENCY_CONFLICT')
+        }
+        if (isDuplicateKeyError(error, 'uniq_settlement_batches_batch_no')) {
+          throw new TxAbort('BATCH_NO_CONFLICT')
+        }
+        throw error
+      }
+
+      for (const item of input.items) {
+        const affected = await execUpdate(
+          conn,
+          `UPDATE orders
+           SET status = 'pending_payment', addedToPaymentAt = ?, payoutBatchId = ?, updatedAt = NOW()
+           WHERE id = ? AND status = 'approved'
+             AND (payoutBatchId IS NULL OR payoutBatchId = '')`,
+          [now, input.id, item.orderId]
+        )
+        if (affected === 0) {
+          throw new TxAbort('ORDER_STATE_CONFLICT', item.orderId)
+        }
+
+        try {
+          await conn.query(
+            `INSERT INTO settlement_items
+              (id, batchId, orderId, commissionId, userId, payeeNameSnapshot, payeePhoneSnapshot,
+               payeeAccountSnapshot, productNameSnapshot, grossAmountCents, feeCents,
+               payableAmountCents, paidAmountCents, status, active, createdAt, updatedAt)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'pending', 1, ?, ?)`,
+            [
+              item.id,
+              input.id,
+              item.orderId,
+              item.commissionId,
+              item.userId,
+              item.payeeNameSnapshot,
+              item.payeePhoneSnapshot,
+              item.payeeAccountSnapshot,
+              item.productNameSnapshot,
+              item.grossAmountCents,
+              item.feeCents,
+              item.payableAmountCents,
+              now,
+              now,
+            ]
+          )
+        } catch (error) {
+          if (isDuplicateKeyError(error, 'uniq_settlement_items_order_active')) {
+            throw new TxAbort('ORDER_ALREADY_IN_BATCH', item.orderId)
+          }
+          if (isDuplicateKeyError(error, 'uniq_settlement_items_batch_order')) {
+            throw new TxAbort('ORDER_ALREADY_IN_BATCH', item.orderId)
+          }
+          throw error
+        }
+      }
+      return no
+    })
+    return { ok: true, batchNo }
+  } catch (error) {
+    if (error instanceof TxAbort) {
+      return {
+        ok: false,
+        reason: error.reason as
+          | 'IDEMPOTENCY_CONFLICT'
+          | 'BATCH_NO_CONFLICT'
+          | 'ORDER_STATE_CONFLICT'
+          | 'ORDER_ALREADY_IN_BATCH',
+        orderId: error.orderId,
+      }
+    }
+    throw error
+  }
+}
+
+export interface RegisterFundingInput {
+  amountCents: number
+  fundingAccount: string
+  fundingVoucherNo: string
+  operatorId: string
+  fundingRegisteredAt: string
+}
+
+/** 登记「已付平台」：仅 pending_funding 可写，状态条件更新防重复提交 */
+export async function registerSettlementFunding(
+  batchId: string,
+  input: RegisterFundingInput
+): Promise<boolean> {
+  const result = (await query(
+    `UPDATE settlement_batches
+     SET fundingAmountCents = ?, fundingAccount = ?, fundingVoucherNo = ?,
+         fundingRegisteredBy = ?, fundingRegisteredAt = ?,
+         fundingReviewRemark = '', status = 'funded_pending_review', updatedAt = NOW()
+     WHERE id = ? AND status = 'pending_funding'`,
+    [
+      input.amountCents,
+      input.fundingAccount,
+      input.fundingVoucherNo,
+      input.operatorId,
+      input.fundingRegisteredAt,
+      batchId,
+    ]
+  )) as { affectedRows?: number }
+  return Number(result?.affectedRows || 0) > 0
+}
+
+export type ReviewFundingResult = 'ok' | 'STATUS_CONFLICT'
+
+/**
+ * 平台复核收款：approve → funded；reject → 退回 pending_funding。
+ * 同步更新批次级凭证复核状态。
+ */
+export async function reviewSettlementFunding(
+  batchId: string,
+  action: 'approve' | 'reject',
+  operatorId: string,
+  remark: string
+): Promise<ReviewFundingResult> {
+  const now = formatMySQLDateTime(new Date()) || ''
+  try {
+    await withTransaction(async (conn) => {
+      const nextStatus = action === 'approve' ? 'funded' : 'pending_funding'
+      const affected = await execUpdate(
+        conn,
+        `UPDATE settlement_batches
+         SET status = ?, fundingConfirmedBy = ?, fundingConfirmedAt = ?,
+             fundingReviewRemark = ?, updatedAt = NOW()
+         WHERE id = ? AND status = 'funded_pending_review'`,
+        [
+          nextStatus,
+          action === 'approve' ? operatorId : null,
+          action === 'approve' ? now : null,
+          remark,
+          batchId,
+        ]
+      )
+      if (affected === 0) throw new TxAbort('STATUS_CONFLICT')
+
+      await conn.query(
+        `UPDATE settlement_vouchers
+         SET reviewStatus = ?, reviewedBy = ?, reviewedAt = ?, rejectReason = ?
+         WHERE batchId = ? AND scope = 'batch_funding' AND reviewStatus = 'pending'`,
+        [action === 'approve' ? 'approved' : 'rejected', operatorId, now, action === 'reject' ? remark : '', batchId]
+      )
+    })
+    return 'ok'
+  } catch (error) {
+    if (error instanceof TxAbort) return error.reason as ReviewFundingResult
+    throw error
+  }
+}
+
+export interface ApplyItemPaymentInput {
+  itemId: string
+  amountCents: number
+  paymentMethod: string
+  payoutVoucherNo: string
+  paidAt: string
+  paidBy: string
+}
+
+export type ApplyItemPaymentResult =
+  | { ok: true; item: SettlementItemRow }
+  | {
+      ok: false
+      reason: 'NOT_FOUND' | 'STATUS_CONFLICT' | 'BATCH_NOT_FUNDED' | 'OVERPAY'
+      item?: SettlementItemRow
+    }
+
+/**
+ * 登记「平台 → 推广者」打款（支持部分打款）：
+ * 金额累计写入 paidAmountCents，累计到应付金额时明细转 paid。
+ * UPDATE 带累计上限条件，超额/并发重复提交不会写入。
+ */
+export async function applySettlementItemPayment(
+  input: ApplyItemPaymentInput
+): Promise<ApplyItemPaymentResult> {
+  try {
+    const item = await withTransaction(async (conn) => {
+      const current = await readItemForUpdate(conn, input.itemId)
+      if (!current || current.active === null) throw new TxAbort('NOT_FOUND')
+      if (!['pending', 'failed'].includes(current.status)) throw new TxAbort('STATUS_CONFLICT', current.id)
+
+      const batch = await readBatchForUpdate(conn, current.batchId)
+      if (!batch) throw new TxAbort('NOT_FOUND')
+      if (!['funded', 'paying', 'partial'].includes(batch.status)) {
+        throw new TxAbort('BATCH_NOT_FUNDED')
+      }
+
+      const payable = Number(current.payableAmountCents) || 0
+      const paid = Number(current.paidAmountCents) || 0
+      const nextPaid = paid + input.amountCents
+      if (nextPaid > payable) throw new TxAbort('OVERPAY', current.id)
+
+      const nextStatus = nextPaid >= payable ? 'paid' : 'pending'
+      const affected = await execUpdate(
+        conn,
+        `UPDATE settlement_items
+         SET paidAmountCents = paidAmountCents + ?, status = ?, paymentMethod = ?,
+             payoutVoucherNo = ?, paidAt = ?, paidBy = ?, failureReason = '', updatedAt = NOW()
+         WHERE id = ? AND status IN ('pending','failed')`,
+        [
+          input.amountCents,
+          nextStatus,
+          input.paymentMethod,
+          input.payoutVoucherNo,
+          input.paidAt,
+          input.paidBy,
+          input.itemId,
+        ]
+      )
+      if (affected === 0) throw new TxAbort('STATUS_CONFLICT', current.id)
+
+      if (nextStatus === 'paid') {
+        await conn.query(
+          `UPDATE settlement_vouchers
+           SET reviewStatus = 'approved', reviewedBy = ?, reviewedAt = NOW()
+           WHERE batchId = ? AND itemId = ? AND scope = 'item_payout' AND reviewStatus = 'pending'`,
+          [input.paidBy, current.batchId, current.id]
+        )
+      }
+
+      await conn.query(
+        `UPDATE settlement_batches SET status = 'paying', updatedAt = NOW()
+         WHERE id = ? AND status IN ('funded','paying','partial')`,
+        [current.batchId]
+      )
+      await refreshBatchCounters(conn, current.batchId)
+
+      const [rows] = await conn.query('SELECT * FROM settlement_items WHERE id = ?', [input.itemId])
+      return (rows as SettlementItemRow[])[0]
+    })
+    return { ok: true, item }
+  } catch (error) {
+    if (error instanceof TxAbort) {
+      const item = await readSettlementItem(input.itemId)
+      return {
+        ok: false,
+        reason: error.reason as 'NOT_FOUND' | 'STATUS_CONFLICT' | 'BATCH_NOT_FUNDED' | 'OVERPAY',
+        ...(item ? { item } : {}),
+      }
+    }
+    throw error
+  }
+}
+
+export type ConfirmItemResult =
+  | { ok: true; item: SettlementItemRow; batchStatus: string }
+  | {
+      ok: false
+      reason: 'NOT_FOUND' | 'STATUS_CONFLICT' | 'ORDER_STATE_CONFLICT'
+      item?: SettlementItemRow
+    }
+
+/**
+ * 确认到账（事务）：明细 confirmed + 订单 settled + 佣金 paid + 批次进度回填。
+ * 重复确认直接返回已确认结果，不重复执行结算。
+ */
+export async function confirmSettlementItem(
+  itemId: string,
+  operatorId: string
+): Promise<ConfirmItemResult> {
+  const now = formatMySQLDateTime(new Date()) || ''
+  try {
+    const result = await withTransaction(async (conn) => {
+      const current = await readItemForUpdate(conn, itemId)
+      if (!current) throw new TxAbort('NOT_FOUND')
+      if (current.status === 'confirmed') {
+        return { item: current, batchStatus: 'unchanged' }
+      }
+      if (current.status !== 'paid') throw new TxAbort('STATUS_CONFLICT', current.id)
+
+      const affected = await execUpdate(
+        conn,
+        `UPDATE settlement_items
+         SET status = 'confirmed', confirmedAt = ?, confirmedBy = ?, updatedAt = NOW()
+         WHERE id = ? AND status = 'paid'`,
+        [now, operatorId, itemId]
+      )
+      if (affected === 0) throw new TxAbort('STATUS_CONFLICT', current.id)
+
+      const orderAffected = await execUpdate(
+        conn,
+        `UPDATE orders SET status = 'settled', settledAt = ?, updatedAt = NOW()
+         WHERE id = ? AND status = 'pending_payment' AND payoutBatchId = ?`,
+        [now, current.orderId, current.batchId]
+      )
+      if (orderAffected === 0) throw new TxAbort('ORDER_STATE_CONFLICT', current.orderId)
+
+      if (current.commissionId) {
+        await conn.query(
+          `UPDATE commissions SET status = 'paid', paidAt = ?
+           WHERE id = ? AND status <> 'paid'`,
+          [now, current.commissionId]
+        )
+      } else {
+        await conn.query(
+          `UPDATE commissions SET status = 'paid', paidAt = ?
+           WHERE orderId = ? AND status <> 'paid'`,
+          [now, current.orderId]
+        )
+      }
+
+      const counters = await refreshBatchCounters(conn, current.batchId)
+      let batchStatus: string
+      if (counters.itemCount > 0 && counters.confirmedItemCount === counters.itemCount) {
+        batchStatus = 'completed'
+        await conn.query(
+          `UPDATE settlement_batches
+           SET status = 'completed', completedAt = ?, confirmedAt = ?, updatedAt = NOW()
+           WHERE id = ?`,
+          [now, now, current.batchId]
+        )
+      } else if (counters.unsettledCount === 0) {
+        batchStatus = 'partial'
+        await conn.query(
+          `UPDATE settlement_batches SET status = 'partial', updatedAt = NOW() WHERE id = ?`,
+          [current.batchId]
+        )
+      } else {
+        batchStatus = 'paying'
+        await conn.query(
+          `UPDATE settlement_batches SET status = 'paying', updatedAt = NOW()
+           WHERE id = ? AND status NOT IN ('completed','canceled')`,
+          [current.batchId]
+        )
+      }
+
+      const [rows] = await conn.query('SELECT * FROM settlement_items WHERE id = ?', [itemId])
+      return { item: (rows as SettlementItemRow[])[0], batchStatus }
+    })
+    return { ok: true, item: result.item, batchStatus: result.batchStatus }
+  } catch (error) {
+    if (error instanceof TxAbort) {
+      const item = await readSettlementItem(itemId)
+      return {
+        ok: false,
+        reason: error.reason as 'NOT_FOUND' | 'STATUS_CONFLICT' | 'ORDER_STATE_CONFLICT',
+        ...(item ? { item } : {}),
+      }
+    }
+    throw error
+  }
+}
+
+export type CancelBatchResult =
+  | { ok: true; releasedOrders: number }
+  | {
+      ok: false
+      reason: 'NOT_FOUND' | 'STATUS_CONFLICT' | 'HAS_CONFIRMED_ITEMS' | 'HAS_PAID_ITEMS'
+    }
+
+/**
+ * 取消批次（事务）：
+ * - 有已确认到账 / 已打款未确认的明细时拒绝，避免钱已动而账被释放
+ * - 未终态明细置 canceled、active=NULL
+ * - 订单 pending_payment → approved 并清空 payoutBatchId（仅此场景允许该回退）
+ */
+export async function cancelSettlementBatch(
+  batchId: string,
+  operatorId: string,
+  reason: string
+): Promise<CancelBatchResult> {
+  const now = formatMySQLDateTime(new Date()) || ''
+  try {
+    const released = await withTransaction(async (conn) => {
+      const batch = await readBatchForUpdate(conn, batchId)
+      if (!batch) throw new TxAbort('NOT_FOUND')
+      if (['completed', 'canceled'].includes(batch.status)) throw new TxAbort('STATUS_CONFLICT')
+
+      const [countRows] = await conn.query(
+        `SELECT
+           SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) AS confirmedCount,
+           SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paidCount
+         FROM settlement_items WHERE batchId = ?`,
+        [batchId]
+      )
+      const counts = (countRows as Array<Record<string, unknown>>)[0] || {}
+      if (Number(counts.confirmedCount) > 0) throw new TxAbort('HAS_CONFIRMED_ITEMS')
+      if (Number(counts.paidCount) > 0) throw new TxAbort('HAS_PAID_ITEMS')
+
+      await execUpdate(
+        conn,
+        `UPDATE settlement_items
+         SET status = 'canceled', active = NULL, cancelReason = ?, updatedAt = NOW()
+         WHERE batchId = ? AND status IN ('pending','failed') AND active = 1`,
+        [reason, batchId]
+      )
+
+      const releasedOrders = await execUpdate(
+        conn,
+        `UPDATE orders
+         SET status = 'approved', payoutBatchId = NULL, addedToPaymentAt = NULL, updatedAt = NOW()
+         WHERE payoutBatchId = ? AND status = 'pending_payment'`,
+        [batchId]
+      )
+
+      await conn.query(
+        `UPDATE settlement_batches
+         SET status = 'canceled', canceledBy = ?, cancelReason = ?, canceledAt = ?, updatedAt = NOW()
+         WHERE id = ?`,
+        [operatorId, reason, now, batchId]
+      )
+      await refreshBatchCounters(conn, batchId)
+      return releasedOrders
+    })
+    return { ok: true, releasedOrders: released }
+  } catch (error) {
+    if (error instanceof TxAbort) {
+      return {
+        ok: false,
+        reason: error.reason as 'NOT_FOUND' | 'STATUS_CONFLICT' | 'HAS_CONFIRMED_ITEMS' | 'HAS_PAID_ITEMS',
+      }
+    }
+    throw error
+  }
+}
+
+export interface InsertVoucherInput {
+  id: string
+  scope: string
+  batchId: string
+  itemId: string
+  fileUrl: string
+  storageKey: string
+  fileHash: string
+  fileName: string
+  mime: string
+  size: number
+  uploadedBy: string
+}
+
+/** 写入凭证；唯一索引 (scope,batchId,itemId,fileHash) 命中时返回 DUPLICATE */
+export async function insertSettlementVoucher(
+  input: InsertVoucherInput
+): Promise<{ ok: true } | { ok: false; reason: 'DUPLICATE' }> {
+  try {
+    await query(
+      `INSERT INTO settlement_vouchers
+        (id, scope, batchId, itemId, fileUrl, storageKey, fileHash, fileName, mime, size,
+         uploadedBy, uploadedAt, reviewStatus)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), 'pending')`,
+      [
+        input.id,
+        input.scope,
+        input.batchId,
+        input.itemId,
+        input.fileUrl,
+        input.storageKey,
+        input.fileHash,
+        input.fileName,
+        input.mime,
+        input.size,
+        input.uploadedBy,
+      ]
+    )
+    return { ok: true }
+  } catch (error) {
+    if (isDuplicateKeyError(error, 'uniq_settlement_vouchers_dedupe')) {
+      return { ok: false, reason: 'DUPLICATE' }
+    }
+    throw error
+  }
+}
+
+// ============================================
+// 对账汇总
+// ============================================
+
+export interface SettlementReconciliationParams {
+  managerId?: string
+  startDate?: string
+  endDate?: string
+}
+
+export interface SettlementReconciliationSummary {
+  batchCount: number
+  itemCount: number
+  totalPayableCents: number
+  fundingConfirmedCents: number
+  paidCents: number
+  confirmedCents: number
+  failedCount: number
+  canceledCount: number
+}
+
+export interface SettlementReconciliationRow {
+  managerId: string
+  managerNameSnapshot: string
+  batchCount: number
+  itemCount: number
+  totalPayableCents: number
+  fundingConfirmedCents: number
+  paidCents: number
+  confirmedCents: number
+}
+
+export interface SettlementReconciliationResult {
+  summary: SettlementReconciliationSummary
+  byManager: SettlementReconciliationRow[]
+}
+
+export async function getSettlementReconciliation(
+  params: SettlementReconciliationParams
+): Promise<SettlementReconciliationResult> {
+  const where: string[] = ['1 = 1']
+  const values: unknown[] = []
+  if (params.managerId) {
+    where.push('b.managerId = ?')
+    values.push(params.managerId)
+  }
+  if (params.startDate) {
+    where.push('b.createdAt >= ?')
+    values.push(`${params.startDate} 00:00:00`)
+  }
+  if (params.endDate) {
+    where.push('b.createdAt < DATE_ADD(?, INTERVAL 1 DAY)')
+    values.push(`${params.endDate} 00:00:00`)
+  }
+  const whereClause = where.join(' AND ')
+
+  const batchRow = await queryOne<{
+    batchCount?: number | string
+    totalPayableCents?: number | string
+    fundingConfirmedCents?: number | string
+  }>(
+    `SELECT COUNT(*) AS batchCount,
+            COALESCE(SUM(b.totalPayableCents), 0) AS totalPayableCents,
+            COALESCE(SUM(CASE WHEN b.fundingConfirmedAt IS NOT NULL
+                              THEN COALESCE(b.fundingAmountCents, 0) ELSE 0 END), 0) AS fundingConfirmedCents
+     FROM settlement_batches b WHERE ${whereClause}`,
+    values
+  )
+
+  const itemRow = await queryOne<{
+    itemCount?: number | string
+    paidCents?: number | string
+    confirmedCents?: number | string
+    failedCount?: number | string
+    canceledCount?: number | string
+  }>(
+    `SELECT COUNT(*) AS itemCount,
+            COALESCE(SUM(i.paidAmountCents), 0) AS paidCents,
+            COALESCE(SUM(CASE WHEN i.status = 'confirmed' THEN i.paidAmountCents ELSE 0 END), 0) AS confirmedCents,
+            SUM(CASE WHEN i.status = 'failed' THEN 1 ELSE 0 END) AS failedCount,
+            SUM(CASE WHEN i.status = 'canceled' THEN 1 ELSE 0 END) AS canceledCount
+     FROM settlement_items i
+     JOIN settlement_batches b ON b.id = i.batchId
+     WHERE ${whereClause}`,
+    values
+  )
+
+  const byManager = (await query(
+    `SELECT b.managerId, b.managerNameSnapshot,
+            COUNT(DISTINCT b.id) AS batchCount,
+            COUNT(i.id) AS itemCount,
+            COALESCE(SUM(b.totalPayableCents), 0) AS totalPayableCents,
+            COALESCE(SUM(CASE WHEN b.fundingConfirmedAt IS NOT NULL
+                              THEN COALESCE(b.fundingAmountCents, 0) ELSE 0 END), 0) AS fundingConfirmedCents,
+            COALESCE(SUM(i.paidAmountCents), 0) AS paidCents,
+            COALESCE(SUM(CASE WHEN i.status = 'confirmed' THEN i.paidAmountCents ELSE 0 END), 0) AS confirmedCents
+     FROM settlement_batches b
+     LEFT JOIN settlement_items i ON i.batchId = b.id
+     WHERE ${whereClause}
+     GROUP BY b.managerId, b.managerNameSnapshot
+     ORDER BY totalPayableCents DESC`,
+    values
+  )) as Array<Record<string, unknown>>
+
+  return {
+    summary: {
+      batchCount: Number(batchRow?.batchCount) || 0,
+      itemCount: Number(itemRow?.itemCount) || 0,
+      totalPayableCents: Number(batchRow?.totalPayableCents) || 0,
+      fundingConfirmedCents: Number(batchRow?.fundingConfirmedCents) || 0,
+      paidCents: Number(itemRow?.paidCents) || 0,
+      confirmedCents: Number(itemRow?.confirmedCents) || 0,
+      failedCount: Number(itemRow?.failedCount) || 0,
+      canceledCount: Number(itemRow?.canceledCount) || 0,
+    },
+    byManager: byManager.map((row) => ({
+      managerId: String(row.managerId || ''),
+      managerNameSnapshot: String(row.managerNameSnapshot || ''),
+      batchCount: Number(row.batchCount) || 0,
+      itemCount: Number(row.itemCount) || 0,
+      totalPayableCents: Number(row.totalPayableCents) || 0,
+      fundingConfirmedCents: Number(row.fundingConfirmedCents) || 0,
+      paidCents: Number(row.paidCents) || 0,
+      confirmedCents: Number(row.confirmedCents) || 0,
+    })),
+  }
+}

@@ -12,6 +12,7 @@ import authRoutes from './auth.routes.js'
 import qrcodeRoutes from './qrcode.routes.js'
 import shareRoutes from './share.routes.js'
 import ocrRoutes from './ocr.routes.js'
+import settlementRoutes from './settlement.routes.js'
 
 const router: Router = Router()
 
@@ -29,5 +30,6 @@ router.use(statsRoutes)
 router.use(qrcodeRoutes)
 router.use(shareRoutes)
 router.use(ocrRoutes)
+router.use(settlementRoutes)
 
 export default router

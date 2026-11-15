@@ -1,0 +1,400 @@
+import { createHash } from 'node:crypto'
+import { createReadStream, existsSync } from 'node:fs'
+import { readFile, unlink } from 'node:fs/promises'
+import { basename } from 'node:path'
+import type { Request, Response } from 'express'
+import { AppError, getErrorMessage, throwNotFound } from '@promo/shared'
+import { sendSuccess, sendError, sendServerError } from '../utils/response.js'
+import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
+import { logAdminOperation } from '../utils/auditLog.js'
+import { resolveSettlementVoucherPath } from '../utils/settlementVoucherStorage.js'
+import { settlementService, type SettlementOperator } from '../services/SettlementService.js'
+import logger from '../utils/logger.js'
+
+function currentOperator(req: Request): SettlementOperator {
+  const user = req.user
+  if (!user?.id) {
+    throw new AppError('未登录或会话已过期', 401, 401)
+  }
+  return { id: user.id, role: user.role }
+}
+
+function sendSettlementError(res: Response, error: unknown, fallback: string): void {
+  if (error instanceof AppError) {
+    sendError(res, error.message, error.code, error.statusCode, error.details ?? null)
+    return
+  }
+  sendServerError(res, error, fallback)
+}
+
+function parsePositiveInt(value: unknown, fallback: number, max: number): number {
+  const parsed = Number.parseInt(String(value ?? ''), 10)
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallback
+  return Math.min(parsed, max)
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function pathParam(value: string | string[]): string {
+  return Array.isArray(value) ? value[0] || '' : value
+}
+
+async function sha256File(filePath: string): Promise<string> {
+  const buffer = await readFile(filePath)
+  return createHash('sha256').update(buffer).digest('hex')
+}
+
+async function removeFileQuietly(filePath: string): Promise<void> {
+  try {
+    await unlink(filePath)
+  } catch {
+    // 清理失败不影响主流程
+  }
+}
+
+/** 可入批订单 */
+export const getSettlementCandidates = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await settlementService.getCandidates(
+      {
+        managerId: optionalString(req.query.managerId),
+        keyword: optionalString(req.query.keyword),
+        page: parsePositiveInt(req.query.page, 1, MAX_PAGE),
+        pageSize: parsePositiveInt(req.query.pageSize, 50, MAX_PAGE_SIZE),
+      },
+      currentOperator(req)
+    )
+    sendSuccess(res, result)
+  } catch (error) {
+    sendSettlementError(res, error, '查询可入批订单失败')
+  }
+}
+
+/** 创建结算批次（必须带 Idempotency-Key） */
+export const createSettlementBatch = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const body = req.body as { orderIds?: unknown; remark?: unknown; idempotencyKey?: unknown }
+    const headerKey = req.header('Idempotency-Key') || ''
+    const orderIds = Array.isArray(body.orderIds) ? body.orderIds.map((id) => String(id)) : []
+    const result = await settlementService.createBatch(
+      {
+        orderIds,
+        remark: optionalString(body.remark),
+        idempotencyKey: headerKey || optionalString(body.idempotencyKey) || '',
+      },
+      currentOperator(req)
+    )
+    const batch = result.batch as { id?: string; batchNo?: string; managerNameSnapshot?: string }
+    await logAdminOperation(req, {
+      operationType: 'create',
+      targetType: 'settlement',
+      targetId: batch?.id || '',
+      targetName: batch?.batchNo || '结算批次',
+      detail: `创建结算批次，经理：${batch?.managerNameSnapshot || '-'}`,
+    })
+    sendSuccess(res, result, result.replayed ? '批次已存在（幂等重放）' : '批次创建成功')
+  } catch (error) {
+    sendSettlementError(res, error, '创建结算批次失败')
+  }
+}
+
+/** 批次列表 */
+export const listSettlementBatches = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await settlementService.listBatches(
+      {
+        managerId: optionalString(req.query.managerId),
+        status: optionalString(req.query.status),
+        keyword: optionalString(req.query.keyword),
+        startDate: optionalString(req.query.startDate),
+        endDate: optionalString(req.query.endDate),
+        page: parsePositiveInt(req.query.page, 1, MAX_PAGE),
+        pageSize: parsePositiveInt(req.query.pageSize, 20, MAX_PAGE_SIZE),
+      },
+      currentOperator(req)
+    )
+    sendSuccess(res, result)
+  } catch (error) {
+    sendSettlementError(res, error, '查询结算批次失败')
+  }
+}
+
+/** 批次详情（含明细与凭证） */
+export const getSettlementBatch = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await settlementService.getBatchDetail(pathParam(req.params.id), currentOperator(req))
+    sendSuccess(res, result)
+  } catch (error) {
+    sendSettlementError(res, error, '查询结算批次详情失败')
+  }
+}
+
+/** 登记录入「经理已付平台」 */
+export const registerSettlementFunding = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const body = req.body as Record<string, unknown>
+    const result = await settlementService.registerFunding(
+      pathParam(req.params.id),
+      {
+        amount: body.amount as string | number | undefined,
+        amountCents: body.amountCents as number | undefined,
+        fundingAccount: String(body.fundingAccount || ''),
+        fundingVoucherNo: optionalString(body.fundingVoucherNo),
+        voucherId: optionalString(body.voucherId),
+      },
+      currentOperator(req)
+    )
+    const batch = result.batch as { batchNo?: string }
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'settlement',
+      targetId: pathParam(req.params.id),
+      targetName: batch?.batchNo || '结算批次',
+      detail: '登记经理付款到平台',
+    })
+    sendSuccess(res, result, '付款登记成功，待平台复核')
+  } catch (error) {
+    sendSettlementError(res, error, '登记付款失败')
+  }
+}
+
+/** 平台复核收款（仅管理员） */
+export const reviewSettlementFunding = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const body = req.body as { action?: unknown; remark?: unknown }
+    const action = body.action === 'reject' ? 'reject' : 'approve'
+    const result = await settlementService.reviewFunding(
+      pathParam(req.params.id),
+      action,
+      String(body.remark || ''),
+      currentOperator(req)
+    )
+    const batch = result.batch as { batchNo?: string }
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'settlement',
+      targetId: pathParam(req.params.id),
+      targetName: batch?.batchNo || '结算批次',
+      detail: action === 'approve' ? '复核确认收到经理款项' : '复核驳回经理付款',
+    })
+    sendSuccess(res, result, action === 'approve' ? '已确认收款' : '已驳回')
+  } catch (error) {
+    sendSettlementError(res, error, '复核付款失败')
+  }
+}
+
+/** 登记「平台已付推广者」（支持部分打款） */
+export const paySettlementItem = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const body = req.body as Record<string, unknown>
+    const result = await settlementService.payItem(
+      pathParam(req.params.id),
+      {
+        amount: body.amount as string | number | undefined,
+        amountCents: body.amountCents as number | undefined,
+        paymentMethod: optionalString(body.paymentMethod),
+        payoutVoucherNo: optionalString(body.payoutVoucherNo),
+        paidAt: optionalString(body.paidAt),
+        voucherId: optionalString(body.voucherId),
+      },
+      currentOperator(req)
+    )
+    const item = result.item as { orderId?: string }
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'settlement',
+      targetId: pathParam(req.params.id),
+      targetName: `明细 ${item?.orderId || pathParam(req.params.id)}`,
+      detail: '登记打款给推广者',
+    })
+    sendSuccess(res, result, '打款登记成功')
+  } catch (error) {
+    sendSettlementError(res, error, '登记打款失败')
+  }
+}
+
+/** 确认到账（仅管理员），触发订单 settled */
+export const confirmSettlementItem = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await settlementService.confirmItem(pathParam(req.params.id), currentOperator(req))
+    const item = result.item as { orderId?: string }
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'settlement',
+      targetId: pathParam(req.params.id),
+      targetName: `明细 ${item?.orderId || pathParam(req.params.id)}`,
+      detail: '确认推广者到账',
+    })
+    sendSuccess(res, result, '到账确认成功')
+  } catch (error) {
+    sendSettlementError(res, error, '确认到账失败')
+  }
+}
+
+/** 取消批次（仅管理员），释放订单回 approved */
+export const cancelSettlementBatch = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const body = req.body as { reason?: unknown }
+    const result = await settlementService.cancelBatch(
+      pathParam(req.params.id),
+      String(body.reason || ''),
+      currentOperator(req)
+    )
+    const batch = result.batch as { batchNo?: string }
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'settlement',
+      targetId: pathParam(req.params.id),
+      targetName: batch?.batchNo || '结算批次',
+      reason: String(body.reason || ''),
+      detail: `取消批次，释放订单 ${result.releasedOrders} 笔`,
+    })
+    sendSuccess(res, result, '批次已取消')
+  } catch (error) {
+    sendSettlementError(res, error, '取消批次失败')
+  }
+}
+
+/** 明细列表 */
+export const listSettlementItems = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await settlementService.listItems(
+      {
+        batchId: optionalString(req.query.batchId),
+        managerId: optionalString(req.query.managerId),
+        status: optionalString(req.query.status),
+        keyword: optionalString(req.query.keyword),
+        startDate: optionalString(req.query.startDate),
+        endDate: optionalString(req.query.endDate),
+        page: parsePositiveInt(req.query.page, 1, MAX_PAGE),
+        pageSize: parsePositiveInt(req.query.pageSize, 20, MAX_PAGE_SIZE),
+      },
+      currentOperator(req)
+    )
+    sendSuccess(res, result)
+  } catch (error) {
+    sendSettlementError(res, error, '查询结算明细失败')
+  }
+}
+
+/** 导出批次对账单（经理→平台） */
+export const exportSettlementBatch = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const operator = currentOperator(req)
+    const csv = await settlementService.exportBatchCsv(pathParam(req.params.id), operator)
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+    res.setHeader('Content-Disposition', 'attachment; filename="settlement-batch.csv"')
+    res.send(csv)
+  } catch (error) {
+    sendSettlementError(res, error, '导出批次对账单失败')
+  }
+}
+
+/** 导出明细（平台→推广者） */
+export const exportSettlementItems = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const operator = currentOperator(req)
+    const csv = await settlementService.exportItemsCsv(
+      {
+        batchId: optionalString(req.query.batchId),
+        managerId: optionalString(req.query.managerId),
+        status: optionalString(req.query.status),
+        keyword: optionalString(req.query.keyword),
+        startDate: optionalString(req.query.startDate),
+        endDate: optionalString(req.query.endDate),
+      },
+      operator
+    )
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+    res.setHeader('Content-Disposition', 'attachment; filename="settlement-items.csv"')
+    res.send(csv)
+  } catch (error) {
+    sendSettlementError(res, error, '导出结算明细失败')
+  }
+}
+
+/** 两段账汇总（仅管理员） */
+export const getSettlementReconciliation = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await settlementService.getReconciliation(
+      {
+        managerId: optionalString(req.query.managerId),
+        startDate: optionalString(req.query.startDate),
+        endDate: optionalString(req.query.endDate),
+      },
+      currentOperator(req)
+    )
+    sendSuccess(res, result)
+  } catch (error) {
+    sendSettlementError(res, error, '查询对账汇总失败')
+  }
+}
+
+/** 上传凭证（私有目录，鉴权下载） */
+export const uploadSettlementVoucher = async (req: Request, res: Response): Promise<void> => {
+  const file = req.file
+  if (!file) {
+    sendError(res, '请上传凭证文件（支持 JPG/PNG/WebP/PDF）', 400, 400, {
+      reason: 'UNSUPPORTED_TYPE',
+    })
+    return
+  }
+  try {
+    const fileHash = await sha256File(file.path)
+    const body = req.body as { scope?: unknown; itemId?: unknown }
+    const result = await settlementService.uploadVoucher(
+      pathParam(req.params.id),
+      {
+        scope: optionalString(body.scope),
+        itemId: optionalString(body.itemId),
+        storageKey: basename(file.filename),
+        fileName: file.originalname,
+        mime: file.mimetype,
+        size: file.size,
+        fileHash,
+      },
+      currentOperator(req)
+    )
+    if (result.reused) {
+      await removeFileQuietly(file.path)
+    }
+    sendSuccess(res, result.voucher, result.reused ? '凭证已存在，返回已有记录' : '凭证上传成功')
+  } catch (error) {
+    await removeFileQuietly(file.path)
+    logger.warn('[settlement] 凭证上传失败', { error: getErrorMessage(error, 'upload failed') })
+    sendSettlementError(res, error, '凭证上传失败')
+  }
+}
+
+/** 鉴权下载凭证，不暴露存储路径 */
+export const downloadSettlementVoucher = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const voucher = await settlementService.getVoucherForDownload(
+      pathParam(req.params.id),
+      currentOperator(req)
+    )
+    const filePath = resolveSettlementVoucherPath(voucher.storageKey)
+    if (!filePath || !existsSync(filePath)) {
+      throwNotFound('凭证文件不存在')
+    }
+    res.setHeader('Content-Type', voucher.mime || 'application/octet-stream')
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename*=UTF-8''${encodeURIComponent(voucher.fileName || 'voucher')}`
+    )
+    const stream = createReadStream(filePath)
+    stream.on('error', (error) => {
+      logger.error('[settlement] 凭证读取失败', { error: getErrorMessage(error, 'read failed') })
+      if (!res.headersSent) {
+        sendError(res, '凭证文件读取失败', 500)
+      } else {
+        res.end()
+      }
+    })
+    stream.pipe(res)
+  } catch (error) {
+    sendSettlementError(res, error, '下载凭证失败')
+  }
+}

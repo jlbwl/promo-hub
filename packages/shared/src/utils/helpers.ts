@@ -10,6 +10,31 @@ export function formatMoney(value: number): string {
   }).format(value)
 }
 
+/** 整数分 → 展示金额（固定两位小数，不用货币符号，表格/导出对齐用） */
+export function formatCents(cents: number | null | undefined): string {
+  const value = Number(cents) || 0
+  return (value / 100).toFixed(2)
+}
+
+/** 整数分 → 带 ¥ 前缀的展示金额，金额统一到分 */
+export function formatCentsWithSymbol(cents: number | null | undefined): string {
+  return `¥${formatCents(cents)}`
+}
+
+/** 整数分 → 后端入参（元，字符串，避免浮点误差） */
+export function centsToYuanInput(cents: number | null | undefined): string {
+  return formatCents(cents)
+}
+
+/** 用户输入的元（字符串/数字）→ 整数分；格式非法返回 null */
+export function yuanToCents(value: string | number | null | undefined): number | null {
+  if (value === null || value === undefined) return null
+  const text = String(value).trim()
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) return null
+  const [whole, fraction = ''] = text.split('.')
+  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
+}
+
 /** 格式化日期（北京时区 UTC+8） */
 export function formatDate(date: string | Date, format = 'YYYY-MM-DD HH:mm:ss'): string {
   const d = new Date(date)

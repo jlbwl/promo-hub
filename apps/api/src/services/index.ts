@@ -9,5 +9,6 @@ export { managerService, type ManagerService } from './ManagerService.js'
 export { CacheService, CacheKeys, CacheTTL, getCacheService, initCacheService, closeCacheService } from './cache/index.js'
 export { ConfigService, type AppConfig } from './ConfigService.js'
 export { DatabaseService } from './DatabaseService.js'
+export { SettlementService, settlementService } from './SettlementService.js'
 
 // 注意：DI 相关工具（resolve, initContainer）请从 ./container.js 导入

@@ -85,3 +85,73 @@ export const DEFAULT_ICP_NUMBER = '豫ICP备2026039429号'
 
 /** 工信部备案查询地址 */
 export const ICP_FILING_URL = 'https://beian.miit.gov.cn/'
+
+// ============ 线下结算记账闭环（一期） ============
+
+/** 批次状态文案与标签色（manager / admin 共用，避免两端漂移） */
+export const SETTLEMENT_BATCH_STATUS: Record<
+  string,
+  { label: string; tag: 'primary' | 'success' | 'warning' | 'info' | 'danger' }
+> = {
+  pending_funding: { label: '待付款', tag: 'warning' },
+  funded_pending_review: { label: '待复核', tag: 'primary' },
+  funded: { label: '已收款', tag: 'success' },
+  paying: { label: '打款中', tag: 'primary' },
+  partial: { label: '部分打款', tag: 'warning' },
+  completed: { label: '已完成', tag: 'success' },
+  canceled: { label: '已取消', tag: 'info' },
+}
+
+/** 明细状态文案与标签色 */
+export const SETTLEMENT_ITEM_STATUS: Record<
+  string,
+  { label: string; tag: 'primary' | 'success' | 'warning' | 'info' | 'danger' }
+> = {
+  pending: { label: '待打款', tag: 'warning' },
+  paid: { label: '已打款', tag: 'primary' },
+  confirmed: { label: '已到账', tag: 'success' },
+  failed: { label: '打款失败', tag: 'danger' },
+  canceled: { label: '已取消', tag: 'info' },
+}
+
+/** 批次筛选下拉（按主流程顺序） */
+export const SETTLEMENT_BATCH_STATUS_OPTIONS = [
+  'pending_funding',
+  'funded_pending_review',
+  'funded',
+  'paying',
+  'partial',
+  'completed',
+  'canceled',
+].map((value) => ({ value, label: SETTLEMENT_BATCH_STATUS[value].label }))
+
+/**
+ * 后端 409 的 details.reason → 用户可读提示
+ * 服务端 message 是兜底，这里只在能给出更具体操作指引时覆盖
+ */
+export const SETTLEMENT_ERROR_MESSAGES: Record<string, string> = {
+  ORDER_ALREADY_IN_BATCH: '所选订单中有已被其他批次占用的，请刷新列表后重试',
+  ORDER_NOT_ELIGIBLE: '所选订单状态已变化（需为「已通过」），请刷新列表后重试',
+  ORDER_NOT_FOUND: '部分订单已不存在，请刷新列表后重试',
+  AMOUNT_MISMATCH: '付款金额与批次应付总额不一致，请按应付金额登记',
+  FUND_ACCOUNT_MISSING: '存在未填写收款账号的订单，补全后才能入批',
+  COMMISSION_NOT_READY: '存在佣金记录未就绪的订单，暂不能入批',
+  MIXED_MANAGERS: '所选订单属于不同经理，不能合并为同一批次',
+  BATCH_LIMIT_EXCEEDED: '单个批次订单数超出上限，请拆分为多个批次',
+  BATCH_NO_CONFLICT: '批次号生成冲突，请重新提交',
+  BATCH_NOT_FUNDED: '批次尚未确认收到经理款项，暂时不能登记打款',
+  BATCH_HAS_PAID_ITEMS: '批次内已有打款未确认的明细，不能取消',
+  BATCH_HAS_CONFIRMED_ITEMS: '批次内已有确认到账的明细，不能取消',
+  OVERPAY: '打款金额超过该笔剩余应付金额，请核对后重填',
+  ITEM_ALREADY_CONFIRMED: '该笔已确认到账，不能重复打款',
+  INVALID_ITEM_STATUS: '明细状态已变化，请刷新后重试',
+  INVALID_BATCH_STATUS: '批次状态已变化，请刷新后重试',
+  IDEMPOTENCY_KEY_REUSED: '本次提交与历史请求冲突，请刷新后重试',
+  VOUCHER_CONFLICT: '凭证写入冲突，请重新上传',
+  ORDER_STATE_CONFLICT: '订单状态不是「待打款」，无法确认到账',
+}
+
+/** 批次状态筛选的逗号参数（完全匹配 SQL IN） */
+export function toSettlementStatusParam(status?: string): string | undefined {
+  return status && status.trim() ? status.trim() : undefined
+}
