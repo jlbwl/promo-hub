@@ -157,14 +157,29 @@
       />
     </MobileFilterDrawer>
 
-    <el-table
-      v-loading="loading"
-      :data="list"
-      border
-      stripe
-      empty-text="暂无结算批次"
-      style="width: 100%;"
-    >
+    <LoadFailed
+      v-if="loadError && list.length === 0"
+      message="结算批次加载失败"
+      :retrying="loading"
+      @retry="fetchBatchesData"
+    />
+    <template v-else>
+      <LoadFailed
+        v-if="loadError"
+        compact
+        message="刷新失败，当前显示的是上次数据"
+        :retrying="loading"
+        @retry="fetchBatchesData"
+      />
+
+      <el-table
+        v-loading="loading"
+        :data="list"
+        border
+        stripe
+        empty-text="暂无结算批次"
+        style="width: 100%;"
+      >
       <el-table-column
         prop="batchNo"
         label="批次号"
@@ -260,6 +275,7 @@
         @current-change="fetchBatchesData"
       />
     </div>
+    </template>
 
     <!-- 对账汇总：经理维度 + 平台维度 -->
     <el-dialog
@@ -445,6 +461,8 @@ const paginationLayout = computed(() =>
 )
 
 const loading = ref(false)
+// 批次列表是否加载失败：失败时展示失败态与重试入口
+const loadError = ref(false)
 const exporting = ref(false)
 const list = ref<SettlementBatch[]>([])
 const pagination = reactive({ page: 1, pageSize: 20, total: 0 })
@@ -482,6 +500,7 @@ const fetchManagers = async () => {
 
 const fetchBatchesData = async () => {
   loading.value = true
+  loadError.value = false
   try {
     const result = await fetchBatches({
       managerId: filterManager.value || undefined,
@@ -495,6 +514,7 @@ const fetchBatchesData = async () => {
     list.value = result.list || []
     pagination.total = result.total || 0
   } catch (error) {
+    loadError.value = true
     showSettlementError(error, '获取结算批次失败')
   } finally {
     loading.value = false

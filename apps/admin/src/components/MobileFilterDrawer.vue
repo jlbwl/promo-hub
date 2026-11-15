@@ -70,7 +70,10 @@ defineExpose({ open, close })
 <style lang="scss">
 // 抽屉 teleport 到 body，样式不能 scoped
 .mobile-filter-drawer {
-  max-height: 88vh;
+  /* 键盘弹起时整体上移并按遮挡高度收缩，确定/重置按钮始终可见。
+     bottom 需覆盖 Element Plus 的 .el-drawer.btt { bottom: 0 } */
+  bottom: var(--admin-keyboard-height, 0px) !important;
+  max-height: calc(88vh - var(--admin-keyboard-height, 0px));
 
   .el-drawer__header {
     margin-bottom: 0;

@@ -13,6 +13,8 @@ import type { PaginatedResponse, Product, ProductCategory } from '@promo/shared/
 export function useCategoryAdmin() {
   // 加载状态
   const loading = ref(false)
+  // 是否加载失败：失败时展示失败态与重试入口
+  const loadError = ref(false)
 
   // 表格数据
   const tableData = ref<ProductCategory[]>([])
@@ -20,10 +22,12 @@ export function useCategoryAdmin() {
   // 加载数据
   const loadData = async () => {
     loading.value = true
+    loadError.value = false
     try {
       const res = await get<{ list: ProductCategory[] }>('/categories', { includeArchived: 'true' })
       tableData.value = res.data?.list || []
     } catch (error) {
+      loadError.value = true
       ElMessage.error(getErrorMessage(error, '获取数据失败'))
     } finally {
       loading.value = false
@@ -122,6 +126,7 @@ export function useCategoryAdmin() {
 
   return {
     loading,
+    loadError,
     tableData,
     loadData,
     handleToggleStatus,

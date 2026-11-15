@@ -35,6 +35,8 @@ export function useCustomerAdmin() {
   const searchPayMethod = ref('')
   const searchStatus = ref('')
   const loading = ref(false)
+  // 是否加载失败：失败时展示失败态与重试入口
+  const loadError = ref(false)
 
   // 视图切换：默认表格，用户选择写入 localStorage
   const viewMode = ref<CustomerViewMode>(readCustomerViewMode())
@@ -71,6 +73,7 @@ export function useCustomerAdmin() {
 
   const loadData = async () => {
     loading.value = true
+    loadError.value = false
     try {
       const params: Record<string, string | number | undefined> = {
         ...buildFilters(),
@@ -88,6 +91,7 @@ export function useCustomerAdmin() {
       tableData.value = res.data?.list || []
       pagination.total = res.data?.total || 0
     } catch (error) {
+      loadError.value = true
       ElMessage.error(getErrorMessage(error, '获取客户列表失败'))
     } finally {
       loading.value = false
@@ -215,6 +219,7 @@ export function useCustomerAdmin() {
     searchPayMethod,
     searchStatus,
     loading,
+    loadError,
     pagination,
     pageSizes,
     tableData,

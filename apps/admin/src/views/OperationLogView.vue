@@ -258,7 +258,21 @@
     </el-card>
 
     <el-card>
-      <div class="table-scroll">
+      <LoadFailed
+        v-if="loadError && tableData.length === 0"
+        message="操作日志加载失败"
+        :retrying="loading"
+        @retry="fetchLogs"
+      />
+      <template v-else>
+        <LoadFailed
+          v-if="loadError"
+          compact
+          message="刷新失败，当前显示的是上次数据"
+          :retrying="loading"
+          @retry="fetchLogs"
+        />
+        <div class="table-scroll">
         <el-table
           v-loading="loading"
           :data="tableData"
@@ -378,6 +392,7 @@
           @current-change="fetchLogs"
         />
       </div>
+      </template>
     </el-card>
 
     <!-- 详情弹窗 -->
@@ -528,6 +543,8 @@ const paginationLayout = computed(() =>
   isMobile.value ? 'prev, pager, next' : 'total, sizes, prev, pager, next',
 )
 const loading = ref(false)
+// 日志列表是否加载失败：失败时展示失败态与重试入口
+const loadError = ref(false)
 const exporting = ref(false)
 const tableData = ref<OperationLogRow[]>([])
 const adminOptions = ref<AdminOption[]>([])
@@ -636,6 +653,7 @@ const buildFilterParams = () => {
 
 const fetchLogs = async () => {
   loading.value = true
+  loadError.value = false
   try {
     const params = {
       page: pagination.page,
@@ -649,6 +667,7 @@ const fetchLogs = async () => {
       pagination.total = res.data?.total || 0
     }
   } catch (error) {
+    loadError.value = true
     ElMessage.error(getErrorMessage(error, '获取日志失败'))
   } finally {
     loading.value = false

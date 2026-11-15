@@ -11,6 +11,8 @@ export function useManagerList() {
   const searchKeyword = ref('')
   // 加载状态
   const loading = ref(false)
+  // 是否加载失败：失败时展示失败态与重试入口
+  const loadError = ref(false)
 
   // 表格数据
   const tableData = ref<Manager[]>([])
@@ -53,10 +55,12 @@ export function useManagerList() {
   // 加载数据
   const loadData = async () => {
     loading.value = true
+    loadError.value = false
     try {
       const res = await get<Manager[]>('/managers')
       tableData.value = res.data || []
     } catch (error) {
+      loadError.value = true
       ElMessage.error(getErrorMessage(error, '获取数据失败'))
     } finally {
       loading.value = false
@@ -155,6 +159,7 @@ export function useManagerList() {
   return {
     searchKeyword,
     loading,
+    loadError,
     filteredData,
     addDialogVisible,
     addLoading,

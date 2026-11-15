@@ -9,12 +9,27 @@
     />
 
     <!-- 分类表格 -->
-    <CategoryTable
-      :loading="loading"
-      :data="tableData"
-      @edit="openEditDialog"
-      @toggle-status="handleToggleStatus"
+    <LoadFailed
+      v-if="loadError && tableData.length === 0"
+      message="分类列表加载失败"
+      :retrying="loading"
+      @retry="loadData"
     />
+    <template v-else>
+      <LoadFailed
+        v-if="loadError"
+        compact
+        message="刷新失败，当前显示的是上次数据"
+        :retrying="loading"
+        @retry="loadData"
+      />
+      <CategoryTable
+        :loading="loading"
+        :data="tableData"
+        @edit="openEditDialog"
+        @toggle-status="handleToggleStatus"
+      />
+    </template>
 
     <!-- 弹窗组 -->
     <CategoryEditDialog
@@ -36,6 +51,7 @@ import type { ProductCategory } from '@promo/shared/types'
 
 const {
   loading,
+  loadError,
   tableData,
   loadData,
   handleToggleStatus,

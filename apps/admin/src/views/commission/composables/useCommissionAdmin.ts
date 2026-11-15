@@ -27,6 +27,8 @@ interface OrderQueryParams {
  */
 export function useCommissionAdmin() {
   const loading = ref(false)
+  // 订单列表是否加载失败：失败时展示失败态与重试入口
+  const loadError = ref(false)
   const filterStatus = ref('')
   const filterManager = ref('')
   const filterTeam = ref('')
@@ -76,6 +78,7 @@ export function useCommissionAdmin() {
 
   const fetchData = async () => {
     loading.value = true
+    loadError.value = false
     try {
       const params: OrderQueryParams = { page: pagination.page, pageSize: pagination.pageSize }
       if (filterStatus.value) params.status = filterStatus.value
@@ -90,7 +93,7 @@ export function useCommissionAdmin() {
       }
       const res = await get<PaginatedResponse<Order>>('/orders', params)
       if (res.data) { tableData.value = res.data.list || []; pagination.total = res.data.total || 0 }
-    } catch (e) { ElMessage.error(getErrorMessage(e, '获取失败')) }
+    } catch (e) { loadError.value = true; ElMessage.error(getErrorMessage(e, '获取失败')) }
     finally { loading.value = false }
   }
 
@@ -103,6 +106,7 @@ export function useCommissionAdmin() {
 
   return {
     loading,
+    loadError,
     filterStatus,
     filterManager,
     filterTeam,

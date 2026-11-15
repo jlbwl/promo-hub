@@ -48,7 +48,21 @@
       shadow="never"
       style="margin-top: 16px;"
     >
-      <div class="table-scroll">
+      <LoadFailed
+        v-if="loadError && filteredData.length === 0"
+        message="渠道列表加载失败"
+        :retrying="loading"
+        @retry="loadData"
+      />
+      <template v-else>
+        <LoadFailed
+          v-if="loadError"
+          compact
+          message="刷新失败，当前显示的是上次数据"
+          :retrying="loading"
+          @retry="loadData"
+        />
+        <div class="table-scroll">
         <el-table
           v-loading="loading"
           :data="filteredData"
@@ -125,7 +139,8 @@
             </template>
           </el-table-column>
         </el-table>
-      </div>
+        </div>
+      </template>
     </el-card>
 
     <!-- 添加经理弹窗 -->
@@ -284,6 +299,7 @@ const formatTime = (iso: string) => formatTimeBase(iso, '--')
 const {
   searchKeyword,
   loading,
+  loadError,
   filteredData,
   addDialogVisible,
   addLoading,

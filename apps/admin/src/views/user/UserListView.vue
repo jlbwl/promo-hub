@@ -105,8 +105,22 @@
       shadow="never"
       style="margin-top: 16px;"
     >
-      <div class="table-scroll">
-        <el-table
+      <LoadFailed
+        v-if="loadError && tableData.length === 0"
+        message="用户列表加载失败"
+        :retrying="loading"
+        @retry="loadData"
+      />
+      <template v-else>
+        <LoadFailed
+          v-if="loadError"
+          compact
+          message="刷新失败，当前显示的是上次数据"
+          :retrying="loading"
+          @retry="loadData"
+        />
+        <div class="table-scroll">
+          <el-table
           v-loading="loading"
           :data="tableData"
           stripe
@@ -215,26 +229,27 @@
             </template>
           </el-table-column>
         </el-table>
-      </div>
+        </div>
 
-      <!-- 分页 -->
-      <div class="pagination-wrapper">
-        <span
-          v-if="isMobile"
-          class="pagination-total"
-        >共 {{ pagination.total }} 条</span>
-        <el-pagination
-          v-model:current-page="pagination.page"
-          v-model:page-size="pagination.pageSize"
-          :page-sizes="[10, 20, 50, 100]"
-          :total="pagination.total"
-          :layout="paginationLayout"
-          :pager-count="isMobile ? 5 : 7"
-          :size="isMobile ? 'small' : 'default'"
-          @size-change="handleSearch"
-          @current-change="loadData"
-        />
-      </div>
+        <!-- 分页 -->
+        <div class="pagination-wrapper">
+          <span
+            v-if="isMobile"
+            class="pagination-total"
+          >共 {{ pagination.total }} 条</span>
+          <el-pagination
+            v-model:current-page="pagination.page"
+            v-model:page-size="pagination.pageSize"
+            :page-sizes="[10, 20, 50, 100]"
+            :total="pagination.total"
+            :layout="paginationLayout"
+            :pager-count="isMobile ? 5 : 7"
+            :size="isMobile ? 'small' : 'default'"
+            @size-change="handleSearch"
+            @current-change="loadData"
+          />
+        </div>
+      </template>
     </el-card>
 
     <!-- 修改团队名称弹窗 -->
@@ -344,6 +359,7 @@ const {
   searchKeyword,
   searchStatus,
   loading,
+  loadError,
   tableData,
   pagination,
   teamNameDialogVisible,

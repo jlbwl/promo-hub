@@ -19,34 +19,51 @@
       @reset="handleReset"
     />
 
-    <!-- 数据表格与分页（移动端切换为卡片形态） -->
-    <OrderTable
-      v-if="!isMobile"
-      v-model:page="pagination.page"
-      v-model:page-size="pagination.pageSize"
-      :loading="loading"
-      :data="tableData"
-      :managers="managers"
-      :total="pagination.total"
-      @page-change="fetchData"
-      @edit-team="openEditTeamName"
-      @delete="openDelete"
-      @show-merged="openMergedOrders"
+    <!-- 加载失败：无数据时整块失败态，有旧数据时顶部提示可重试 -->
+    <LoadFailed
+      v-if="loadError && tableData.length === 0"
+      message="佣金订单加载失败"
+      :retrying="loading"
+      @retry="fetchData"
     />
+    <template v-else>
+      <LoadFailed
+        v-if="loadError"
+        compact
+        message="刷新失败，当前显示的是上次数据"
+        :retrying="loading"
+        @retry="fetchData"
+      />
 
-    <OrderCardList
-      v-else
-      v-model:page="pagination.page"
-      v-model:page-size="pagination.pageSize"
-      :loading="loading"
-      :data="tableData"
-      :managers="managers"
-      :total="pagination.total"
-      @page-change="fetchData"
-      @edit-team="openEditTeamName"
-      @delete="openDelete"
-      @show-merged="openMergedOrders"
-    />
+      <!-- 数据表格与分页（移动端切换为卡片形态） -->
+      <OrderTable
+        v-if="!isMobile"
+        v-model:page="pagination.page"
+        v-model:page-size="pagination.pageSize"
+        :loading="loading"
+        :data="tableData"
+        :managers="managers"
+        :total="pagination.total"
+        @page-change="fetchData"
+        @edit-team="openEditTeamName"
+        @delete="openDelete"
+        @show-merged="openMergedOrders"
+      />
+
+      <OrderCardList
+        v-else
+        v-model:page="pagination.page"
+        v-model:page-size="pagination.pageSize"
+        :loading="loading"
+        :data="tableData"
+        :managers="managers"
+        :total="pagination.total"
+        @page-change="fetchData"
+        @edit-team="openEditTeamName"
+        @delete="openDelete"
+        @show-merged="openMergedOrders"
+      />
+    </template>
 
     <!-- 合并前原始记录（只读底账） -->
     <MergedOrdersDialog
@@ -89,6 +106,7 @@ const { isMobile } = useIsMobile()
 
 const {
   loading,
+  loadError,
   filterStatus,
   filterManager,
   filterTeam,

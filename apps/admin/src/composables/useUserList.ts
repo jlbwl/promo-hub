@@ -24,6 +24,8 @@ export function useUserList() {
   const searchStatus = ref<number | ''>('')
   // 加载状态
   const loading = ref(false)
+  // 是否加载失败：失败时展示失败态与重试入口，避免空白列表
+  const loadError = ref(false)
 
   // 分页配置
   const pagination = reactive({
@@ -38,6 +40,7 @@ export function useUserList() {
   // 加载数据
   const loadData = async () => {
     loading.value = true
+    loadError.value = false
     try {
       const res = await get<PaginatedResponse<UserItem>>('/users', {
         page: pagination.page,
@@ -49,6 +52,7 @@ export function useUserList() {
       tableData.value = list || []
       pagination.total = total || 0
     } catch (error) {
+      loadError.value = true
       ElMessage.error(getErrorMessage(error, '获取数据失败'))
     } finally {
       loading.value = false
@@ -136,6 +140,7 @@ export function useUserList() {
     searchKeyword,
     searchStatus,
     loading,
+    loadError,
     pagination,
     tableData,
     teamNameDialogVisible,

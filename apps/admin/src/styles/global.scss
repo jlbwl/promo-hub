@@ -9,6 +9,8 @@
 :root {
   --admin-safe-top: env(safe-area-inset-top, 0px);
   --admin-safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* 软键盘遮挡高度：由 useKeyboardInset 实时写入，未弹键盘时为 0px */
+  --admin-keyboard-height: 0px;
 }
 
 html, body, #app {
@@ -142,11 +144,12 @@ html, body, #app {
     padding-right: 8px;
   }
 
-  /* 普通弹窗：宽度受容器约束，高度受视口约束，内容区内部滚动 */
+  /* 普通弹窗：宽度受容器约束，高度受视口约束，内容区内部滚动；
+     键盘弹起时再减去遮挡高度，底部按钮始终露在键盘上方 */
   .el-dialog {
     width: calc(100% - 24px) !important;
     max-width: calc(100% - 24px);
-    max-height: calc(100dvh - 24px - var(--admin-safe-top));
+    max-height: calc(100dvh - 24px - var(--admin-safe-top) - var(--admin-keyboard-height));
     margin: 12px auto !important;
     border-radius: 12px;
     display: flex;
@@ -175,12 +178,12 @@ html, body, #app {
     flex-shrink: 0;
   }
 
-  /* 复杂弹窗（宽表/上传/统计下钻）移动端全屏 */
+  /* 复杂弹窗（宽表/上传/统计下钻）移动端全屏；键盘弹起时按遮挡高度收缩 */
   .el-dialog.mobile-fullscreen-dialog {
     width: 100% !important;
     max-width: 100%;
-    height: 100dvh;
-    max-height: 100dvh;
+    height: calc(100dvh - var(--admin-keyboard-height));
+    max-height: calc(100dvh - var(--admin-keyboard-height));
     margin: 0 !important;
     border-radius: 0;
   }
@@ -267,12 +270,12 @@ html, body, #app {
   }
 }
 
-/* 横屏窄高（如 812×375）：弹窗按 dvh 收口，底部按钮不被裁切 */
+/* 横屏窄高（如 812×375）：弹窗按 dvh 收口，底部按钮不被裁切；键盘弹起时同步让位 */
 @media (orientation: landscape) and (max-height: 480px) {
   .el-dialog {
     display: flex;
     flex-direction: column;
-    max-height: calc(100dvh - 8px);
+    max-height: calc(100dvh - 8px - var(--admin-keyboard-height));
     margin: 4px auto !important;
   }
 

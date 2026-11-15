@@ -59,6 +59,7 @@ declare module 'vue' {
     ElTooltip: typeof import('element-plus/es')['ElTooltip']
     ElUpload: typeof import('element-plus/es')['ElUpload']
     IcpFooter: typeof import('./components/IcpFooter.vue')['default']
+    LoadFailed: typeof import('./components/LoadFailed.vue')['default']
     MobileFilterDrawer: typeof import('./components/MobileFilterDrawer.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']

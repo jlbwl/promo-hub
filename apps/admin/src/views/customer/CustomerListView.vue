@@ -14,42 +14,58 @@
       @template="downloadTemplate"
     />
 
-    <CustomerTable
-      v-if="viewMode === 'table'"
-      :data="tableData"
-      :loading="loading"
-      @edit="openEditDialog"
-      @delete="handleDelete"
-      @sort-change="handleSortChange"
+    <LoadFailed
+      v-if="loadError && tableData.length === 0"
+      message="客户列表加载失败"
+      :retrying="loading"
+      @retry="loadData"
     />
-
-    <CustomerCardGrid
-      v-else
-      :data="tableData"
-      :loading="loading"
-      @edit="openEditDialog"
-      @delete="handleDelete"
-      @replace-qrcode="replaceQrcode"
-    />
-
-    <div class="customer-pagination">
-      <span
-        v-if="isMobile"
-        class="pagination-total"
-      >共 {{ pagination.total }} 条</span>
-      <el-pagination
-        :current-page="pagination.page"
-        :page-size="pagination.pageSize"
-        :total="pagination.total"
-        :page-sizes="pageSizes"
-        :layout="paginationLayout"
-        :pager-count="isMobile ? 5 : 7"
-        :size="isMobile ? 'small' : 'default'"
-        background
-        @current-change="handlePageChange"
-        @size-change="handleSizeChange"
+    <template v-else>
+      <LoadFailed
+        v-if="loadError"
+        compact
+        message="刷新失败，当前显示的是上次数据"
+        :retrying="loading"
+        @retry="loadData"
       />
-    </div>
+
+      <CustomerTable
+        v-if="viewMode === 'table'"
+        :data="tableData"
+        :loading="loading"
+        @edit="openEditDialog"
+        @delete="handleDelete"
+        @sort-change="handleSortChange"
+      />
+
+      <CustomerCardGrid
+        v-else
+        :data="tableData"
+        :loading="loading"
+        @edit="openEditDialog"
+        @delete="handleDelete"
+        @replace-qrcode="replaceQrcode"
+      />
+
+      <div class="customer-pagination">
+        <span
+          v-if="isMobile"
+          class="pagination-total"
+        >共 {{ pagination.total }} 条</span>
+        <el-pagination
+          :current-page="pagination.page"
+          :page-size="pagination.pageSize"
+          :total="pagination.total"
+          :page-sizes="pageSizes"
+          :layout="paginationLayout"
+          :pager-count="isMobile ? 5 : 7"
+          :size="isMobile ? 'small' : 'default'"
+          background
+          @current-change="handlePageChange"
+          @size-change="handleSizeChange"
+        />
+      </div>
+    </template>
 
     <CustomerFormDialog
       ref="formDialogRef"
@@ -87,6 +103,7 @@ const {
   searchPayMethod,
   searchStatus,
   loading,
+  loadError,
   pagination,
   pageSizes,
   tableData,
