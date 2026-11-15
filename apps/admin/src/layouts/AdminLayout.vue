@@ -1,21 +1,32 @@
 <template>
   <div class="admin-layout-wrapper">
     <!-- 移动端侧边栏遮罩 -->
-    <div
-      v-if="sidebarVisible"
-      class="sidebar-mask"
-      @click="sidebarVisible = false"
-    />
+    <transition name="mask-fade">
+      <div
+        v-if="sidebarVisible && isMobile"
+        class="sidebar-mask"
+        @click="closeSidebar"
+      />
+    </transition>
 
     <el-container class="admin-layout">
       <!-- 左侧导航栏 -->
       <el-aside
-        :width="isMobile ? (sidebarVisible ? '220px' : '0px') : '220px'"
+        width="220px"
         class="admin-aside"
-        :class="{ 'aside-visible': sidebarVisible && isMobile }"
+        :class="{ 'aside-visible': sidebarVisible }"
       >
         <div class="logo">
           <h2>管理后台</h2>
+          <el-button
+            v-if="isMobile"
+            class="aside-close"
+            circle
+            aria-label="关闭侧边栏"
+            @click="closeSidebar"
+          >
+            <el-icon><Close /></el-icon>
+          </el-button>
         </div>
         <el-menu
           :default-active="activeMenu"
@@ -71,11 +82,13 @@
           <div class="header-left">
             <el-button
               v-if="isMobile"
-              icon="Menu"
               class="menu-btn"
-              aria-label="切换侧边栏"
-              @click="sidebarVisible = !sidebarVisible"
-            />
+              aria-label="展开侧边栏"
+              :aria-expanded="sidebarVisible"
+              @click="toggleSidebar"
+            >
+              <el-icon><MenuIcon /></el-icon>
+            </el-button>
             <span class="page-title">{{ pageTitle }}</span>
           </div>
           <div class="header-right">
@@ -103,9 +116,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Odometer, User, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin } from '@element-plus/icons-vue'
+import { Odometer, User, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin, Menu as MenuIcon, Close } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
 import IcpFooter from '../components/IcpFooter.vue'
@@ -127,6 +140,14 @@ const pageTitle = computed(() => (route.meta.title as string) || '管理后台')
 const { isMobile } = useIsMobile()
 const sidebarVisible = ref(false)
 
+// 移动端抽屉的展开/收起
+const toggleSidebar = () => {
+  sidebarVisible.value = !sidebarVisible.value
+}
+const closeSidebar = () => {
+  sidebarVisible.value = false
+}
+
 // 回到桌面宽度时关闭移动端侧栏，避免遮罩残留
 watch(isMobile, (mobile) => {
   if (!mobile) {
@@ -134,9 +155,36 @@ watch(isMobile, (mobile) => {
   }
 })
 
+// 移动端路由切换后自动收起侧栏
+watch(() => route.path, () => {
+  if (isMobile.value) {
+    closeSidebar()
+  }
+})
+
+// 抽屉展开时锁定页面滚动，收起或卸载时恢复
+const syncBodyScrollLock = () => {
+  document.body.style.overflow = sidebarVisible.value && isMobile.value ? 'hidden' : ''
+}
+watch([sidebarVisible, isMobile], syncBodyScrollLock)
+
+// ESC 关闭移动端抽屉
+const handleKeydown = (event: KeyboardEvent) => {
+  if (event.key === 'Escape' && sidebarVisible.value && isMobile.value) {
+    closeSidebar()
+  }
+}
+onMounted(() => {
+  window.addEventListener('keydown', handleKeydown)
+})
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  document.body.style.overflow = ''
+})
+
 const handleMenuSelect = () => {
   if (isMobile.value) {
-    sidebarVisible.value = false
+    closeSidebar()
   }
 }
 
@@ -187,15 +235,27 @@ const handleLogout = async () => {
   bottom: 0;
   background-color: rgba(0, 0, 0, 0.5);
   z-index: 100;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mask-fade-enter-active,
+.mask-fade-leave-active {
+  transition: opacity 0.25s ease;
+}
+
+.mask-fade-enter-from,
+.mask-fade-leave-to {
+  opacity: 0;
 }
 
 .admin-aside {
   background-color: #304156;
   overflow-y: auto;
-  transition: width 0.3s ease;
+  -webkit-overflow-scrolling: touch;
   flex-shrink: 0;
 
   .logo {
+    position: relative;
     height: 60px;
     display: flex;
     align-items: center;
@@ -267,12 +327,40 @@ const handleLogout = async () => {
     left: 0;
     bottom: 0;
     z-index: 101;
-    width: 0;
-    overflow: hidden;
+    width: 220px;
+    max-width: 80vw;
+    overflow-x: hidden;
+    overflow-y: auto;
     padding-bottom: env(safe-area-inset-bottom, 0px);
+    box-shadow: 2px 0 12px rgba(0, 0, 0, 0.2);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform 0.25s ease, visibility 0.25s ease;
 
     &.aside-visible {
-      width: 220px;
+      transform: translateX(0);
+      visibility: visible;
+    }
+
+    .logo {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      height: calc(60px + env(safe-area-inset-top, 0px));
+      padding-top: env(safe-area-inset-top, 0px);
+
+      .aside-close {
+        position: absolute;
+        top: 50%;
+        right: 8px;
+        width: 44px;
+        height: 44px;
+        min-height: 44px;
+        color: #fff;
+        background-color: transparent;
+        border-color: rgba(255, 255, 255, 0.3);
+        transform: translateY(-50%);
+      }
     }
   }
 
