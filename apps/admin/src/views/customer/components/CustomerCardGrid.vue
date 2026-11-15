@@ -1,6 +1,14 @@
 <template>
-  <div v-loading="loading" class="customer-card-grid">
-    <div v-if="data.length === 0" class="card-grid-empty">暂无客户数据</div>
+  <div
+    v-loading="loading && data.length > 0"
+    class="customer-card-grid"
+  >
+    <SkeletonList
+      v-if="loading && data.length === 0"
+      :rows="3"
+      variant="media"
+    />
+    <div v-else-if="data.length === 0" class="card-grid-empty">暂无客户数据</div>
     <div v-else class="customer-grid">
       <div v-for="row in data" :key="row.id" class="customer-card">
         <div class="card-header">
@@ -66,6 +74,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { CustomerItem } from '../utils'
+import SkeletonList from '../../../components/SkeletonList.vue'
 
 defineProps<{
   data: CustomerItem[]

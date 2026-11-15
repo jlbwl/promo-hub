@@ -412,7 +412,14 @@ defineExpose({ open })
   }
 
   .payment-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
     justify-content: center;
+    margin-top: 8px;
+    padding: 8px 0 calc(8px + env(safe-area-inset-bottom, 0px));
+    background-color: #fff;
+    border-top: 1px solid #ebeef5;
   }
 }
 </style>

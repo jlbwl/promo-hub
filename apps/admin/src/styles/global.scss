@@ -229,4 +229,60 @@ html, body, #app {
       font-size: 20px;
     }
   }
+
+  /* iOS 聚焦不放大：输入类控件字号不低于 16px */
+  .el-input__inner,
+  .el-textarea__inner,
+  .el-select__input {
+    font-size: 16px;
+  }
+
+  /* 金额：等宽数字、不换行，避免窄屏折行或裁切 */
+  .amount,
+  .price,
+  .settle-amount,
+  .pay-amounts {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* 长 ID、账号、产品名不撑破卡片 */
+  .target-id,
+  .info-value,
+  .product-name {
+    word-break: break-all;
+  }
+
+  /* 触屏按压反馈：卡片按下时有可见底色变化 */
+  .order-card:active,
+  .customer-card:active {
+    background-color: #f5f7fa;
+  }
+}
+
+/* 触屏设备去掉表格行的粘滞 hover 高亮 */
+@media (hover: none) {
+  .el-table__body tr:hover > td.el-table__cell {
+    background-color: transparent;
+  }
+}
+
+/* 横屏窄高（如 812×375）：弹窗按 dvh 收口，底部按钮不被裁切 */
+@media (orientation: landscape) and (max-height: 480px) {
+  .el-dialog {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 8px);
+    margin: 4px auto !important;
+  }
+
+  .el-dialog__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .el-dialog__footer {
+    flex-shrink: 0;
+  }
 }

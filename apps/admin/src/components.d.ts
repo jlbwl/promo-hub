@@ -62,6 +62,7 @@ declare module 'vue' {
     MobileFilterDrawer: typeof import('./components/MobileFilterDrawer.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    SkeletonList: typeof import('./components/SkeletonList.vue')['default']
   }
   export interface GlobalDirectives {
     vLoading: typeof import('element-plus/es')['ElLoadingDirective']

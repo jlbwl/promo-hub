@@ -1,11 +1,15 @@
 <template>
   <!-- 移动端卡片视图：字段与桌面表格一一对应，操作全部可达 -->
   <div
-    v-loading="loading"
+    v-loading="loading && data.length > 0"
     class="order-card-list"
   >
+    <SkeletonList
+      v-if="loading && data.length === 0"
+      :rows="3"
+    />
     <div
-      v-if="data.length === 0"
+      v-else-if="data.length === 0"
       class="card-grid-empty"
     >
       暂无佣金订单
@@ -150,6 +154,7 @@
 import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
 import { maskPhone, formatTime, statusTagType, statusText, getManagerTeamName, displayProductPrice, auditResultText } from '../utils'
 import type { Manager, Order } from '@promo/shared/types'
+import SkeletonList from '../../../components/SkeletonList.vue'
 
 const props = defineProps<{
   loading: boolean
