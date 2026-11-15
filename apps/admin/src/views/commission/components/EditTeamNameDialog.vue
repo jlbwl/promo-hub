@@ -4,6 +4,7 @@
     v-model="visible"
     title="编辑团队名称"
     width="420px"
+    append-to-body
     :close-on-click-modal="false"
   >
     <div class="edit-team-name-content">

@@ -6,6 +6,11 @@
   box-sizing: border-box;
 }
 
+:root {
+  --admin-safe-top: env(safe-area-inset-top, 0px);
+  --admin-safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
 html, body, #app {
   height: 100%;
   font-family: 'Helvetica Neue', Helvetica, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
@@ -22,6 +27,76 @@ html, body, #app {
 @media (max-width: 768px) {
   html {
     font-size: 14px;
+  }
+
+  body {
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  .el-button,
+  .el-checkbox,
+  .el-radio,
+  .el-switch {
+    touch-action: manipulation;
+  }
+
+  /* 44px 触控热区基线：实心按钮 44px，表格内文本按钮 40px，避免行高失控 */
+  .el-button:not(.is-text):not(.is-link) {
+    min-height: 44px;
+  }
+
+  .el-button.is-text,
+  .el-button.is-link {
+    min-height: 40px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .el-button.is-circle {
+    width: 44px;
+    height: 44px;
+  }
+
+  .el-input__wrapper,
+  .el-select__wrapper {
+    min-height: 44px;
+  }
+
+  .el-textarea__inner {
+    min-height: 88px;
+  }
+
+  .el-checkbox,
+  .el-radio,
+  .el-switch {
+    min-height: 44px;
+  }
+
+  .el-switch {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .el-tabs__item {
+    min-height: 44px;
+  }
+
+  /* 页面容器宽度约束：任何内容不得撑破主区域 */
+  .el-container,
+  .el-main,
+  .el-card,
+  .el-card__body,
+  .table-scroll,
+  .el-table {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .table-scroll {
+    width: 100%;
   }
 
   .el-table {
@@ -55,14 +130,20 @@ html, body, #app {
     padding-right: 8px;
   }
 
+  /* 普通弹窗：宽度受容器约束，高度受视口约束，内容区内部滚动 */
   .el-dialog {
-    width: 90% !important;
-    margin: 10px auto !important;
+    width: calc(100% - 24px) !important;
+    max-width: calc(100% - 24px);
+    max-height: calc(100dvh - 24px - var(--admin-safe-top));
+    margin: 12px auto !important;
     border-radius: 12px;
+    display: flex;
+    flex-direction: column;
   }
 
   .el-dialog__header {
     padding: 16px 20px;
+    flex-shrink: 0;
   }
 
   .el-dialog__title {
@@ -71,10 +152,46 @@ html, body, #app {
 
   .el-dialog__body {
     padding: 16px 20px;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .el-dialog__footer {
-    padding: 12px 20px;
+    padding: 12px 20px calc(12px + var(--admin-safe-bottom));
+    flex-shrink: 0;
+  }
+
+  /* 复杂弹窗（宽表/上传/统计下钻）移动端全屏 */
+  .el-dialog.mobile-fullscreen-dialog {
+    width: 100% !important;
+    max-width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0 !important;
+    border-radius: 0;
+  }
+
+  .el-dialog.mobile-fullscreen-dialog .el-dialog__header {
+    padding-top: calc(16px + var(--admin-safe-top));
+  }
+
+  .el-dialog.mobile-fullscreen-dialog .el-dialog__body {
+    padding-bottom: calc(16px + var(--admin-safe-bottom));
+  }
+
+  /* 抽屉：不超出视口，底部避让安全区 */
+  .el-drawer {
+    max-width: 100vw;
+  }
+
+  .el-drawer__footer {
+    padding-bottom: calc(12px + var(--admin-safe-bottom));
+  }
+
+  .el-overlay-dialog {
+    overscroll-behavior: contain;
   }
 
   .el-input,

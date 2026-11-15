@@ -297,10 +297,33 @@ const handleSmsLogin = async () => {
 
 @media (max-width: 768px) {
   .login-container {
-    padding: 15px;
+    height: auto;
+    min-height: 100dvh;
+    overflow-y: auto;
+    align-items: flex-start;
+    padding: calc(32px + var(--admin-safe-top)) 15px calc(20px + var(--admin-safe-bottom));
   }
 
   .login-card {
+    border-radius: 10px;
+
+    :deep(.el-card__body) {
+      padding: 16px;
+    }
+
+    :deep(.el-input__wrapper) {
+      min-height: 48px;
+    }
+
+    :deep(.el-input__inner) {
+      font-size: 16px;
+    }
+
+    .login-btn {
+      min-height: 48px;
+      font-size: 16px;
+    }
+
     .login-header {
       h2 {
         font-size: 20px;
@@ -310,7 +333,12 @@ const handleSmsLogin = async () => {
 
   .login-tabs {
     :deep(.el-tabs__item) {
-      font-size: 13px;
+      min-height: 48px;
+      font-size: 14px;
+    }
+
+    :deep(.el-form-item) {
+      margin-bottom: 18px;
     }
   }
 }

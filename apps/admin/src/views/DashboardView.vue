@@ -71,6 +71,8 @@
       v-model="productDialogVisible"
       title="上架产品列表"
       width="900px"
+      class="mobile-fullscreen-dialog"
+      append-to-body
       destroy-on-close
     >
       <div
@@ -211,6 +213,7 @@
       v-model="offlineResultVisible"
       title="整改建议"
       width="500px"
+      append-to-body
     >
       <div class="offline-result">
         <el-result

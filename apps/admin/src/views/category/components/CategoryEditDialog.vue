@@ -4,6 +4,7 @@
     v-model="dialogVisible"
     :title="isEdit ? '编辑分类' : '添加分类'"
     width="450px"
+    append-to-body
     @close="resetForm"
   >
     <el-form

@@ -103,12 +103,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Odometer, User, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
 import IcpFooter from '../components/IcpFooter.vue'
+import { useIsMobile } from '../composables/useIsMobile'
 
 const route = useRoute()
 const router = useRouter()
@@ -123,15 +124,15 @@ const activeMenu = computed(() => route.path)
 const pageTitle = computed(() => (route.meta.title as string) || '管理后台')
 
 // 是否是移动端
-const isMobile = ref(false)
+const { isMobile } = useIsMobile()
 const sidebarVisible = ref(false)
 
-const checkMobile = () => {
-  isMobile.value = window.innerWidth <= 768
-  if (!isMobile.value) {
+// 回到桌面宽度时关闭移动端侧栏，避免遮罩残留
+watch(isMobile, (mobile) => {
+  if (!mobile) {
     sidebarVisible.value = false
   }
-}
+})
 
 const handleMenuSelect = () => {
   if (isMobile.value) {
@@ -162,24 +163,20 @@ const handleLogout = async () => {
   router.push('/login')
 }
 
-onMounted(() => {
-  checkMobile()
-  window.addEventListener('resize', checkMobile)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('resize', checkMobile)
-})
 </script>
 
 <style lang="scss" scoped>
 .admin-layout-wrapper {
   height: 100%;
+  height: 100dvh;
   position: relative;
+  overflow: hidden;
 }
 
 .admin-layout {
   height: 100%;
+  height: 100dvh;
+  min-width: 0;
 }
 
 .sidebar-mask {
@@ -259,6 +256,8 @@ onUnmounted(() => {
   background-color: #f5f7fa;
   padding: 20px;
   overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
 }
 
 @media (max-width: 768px) {
@@ -270,6 +269,7 @@ onUnmounted(() => {
     z-index: 101;
     width: 0;
     overflow: hidden;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
 
     &.aside-visible {
       width: 220px;
@@ -277,20 +277,35 @@ onUnmounted(() => {
   }
 
   .admin-header {
-    padding: 0 15px;
+    height: 56px;
+    padding: 0 12px;
 
     .header-left {
+      gap: 8px;
+      min-width: 0;
+
       .menu-btn {
-        display: block;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        min-height: 44px;
+        flex-shrink: 0;
+        margin-left: -8px;
       }
 
       .page-title {
         font-size: 14px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
     }
 
     .header-right {
       gap: 10px;
+      flex-shrink: 0;
 
       .admin-name {
         display: none;

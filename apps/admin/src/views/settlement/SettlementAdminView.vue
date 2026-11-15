@@ -169,12 +169,18 @@
     </el-table>
 
     <div class="pagination-container">
+      <span
+        v-if="isMobile"
+        class="pagination-total"
+      >共 {{ pagination.total }} 条</span>
       <el-pagination
         v-model:current-page="pagination.page"
         v-model:page-size="pagination.pageSize"
         :page-sizes="[10, 20, 50]"
         :total="pagination.total"
-        layout="total, sizes, prev, pager, next"
+        :layout="paginationLayout"
+        :pager-count="isMobile ? 5 : 7"
+        :size="isMobile ? 'small' : 'default'"
         background
         @size-change="handleFilterChange"
         @current-change="fetchBatchesData"
@@ -186,6 +192,7 @@
       v-model="reconciliationVisible"
       title="对账汇总"
       width="860px"
+      class="mobile-fullscreen-dialog"
       append-to-body
     >
       <div class="recon-filter">
@@ -340,7 +347,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { get } from '@promo/shared/utils/request'
 import { formatCents, formatCentsWithSymbol } from '@promo/shared/utils/helpers'
@@ -352,8 +359,14 @@ import type {
 } from '@promo/shared/types'
 import { exportItemsCsv, fetchBatches, fetchReconciliation, saveBlob } from './api'
 import { batchStatusTag, batchStatusText, showSettlementError } from './utils'
+import { useIsMobile } from '../../composables/useIsMobile'
 
 const router = useRouter()
+const { isMobile } = useIsMobile()
+// 移动端隐藏每页条数，避免分页器超出视口
+const paginationLayout = computed(() =>
+  isMobile.value ? 'prev, pager, next' : 'total, sizes, prev, pager, next',
+)
 
 const loading = ref(false)
 const exporting = ref(false)
@@ -570,6 +583,21 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+@media (max-width: 768px) {
+  .pagination-container {
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    justify-content: center;
+    overflow-x: auto;
+
+    .pagination-total {
+      font-size: 12px;
+      color: #909399;
+    }
+  }
 }
 
 .recon-filter {

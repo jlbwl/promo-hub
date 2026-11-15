@@ -4,6 +4,8 @@
     v-model="visible"
     :title="title"
     width="1100px"
+    class="mobile-fullscreen-dialog"
+    append-to-body
     destroy-on-close
   >
     <div

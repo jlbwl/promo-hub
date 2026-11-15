@@ -27,9 +27,9 @@
         >
           <el-input
             v-model="securityForm.phoneCode"
+            class="code-input"
             placeholder="请输入验证码"
             maxlength="6"
-            style="width: 200px;"
           >
             <template #append>
               <el-button
@@ -214,6 +214,10 @@ onMounted(() => {
   max-width: 800px;
 }
 
+.code-input {
+  width: 200px;
+}
+
 @media (max-width: 768px) {
   .settings-view {
     max-width: 100%;
@@ -243,7 +247,8 @@ onMounted(() => {
       margin-left: 90px !important;
     }
 
-    :deep(.el-input) {
+    :deep(.el-input),
+    .code-input {
       width: 100%;
     }
 

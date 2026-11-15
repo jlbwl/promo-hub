@@ -133,6 +133,7 @@
       v-model="addDialogVisible"
       title="添加渠道"
       width="450px"
+      append-to-body
       @close="resetAddForm"
     >
       <el-form
@@ -191,6 +192,7 @@
       v-model="teamNameDialogVisible"
       title="修改渠道名称"
       width="400px"
+      append-to-body
     >
       <el-form
         :model="teamNameForm"
@@ -229,6 +231,7 @@
       v-model="deleteSmsDialogVisible"
       title="安全验证"
       width="400px"
+      append-to-body
     >
       <el-form
         :model="{ smsCode: smsCode }"

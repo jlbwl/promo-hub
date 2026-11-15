@@ -232,12 +232,18 @@
       </div>
 
       <div class="pagination-container">
+        <span
+          v-if="isMobile"
+          class="pagination-total"
+        >共 {{ pagination.total }} 条</span>
         <el-pagination
           v-model:current-page="pagination.page"
           v-model:page-size="pagination.pageSize"
           :page-sizes="[10, 20, 50]"
           :total="pagination.total"
-          layout="total, sizes, prev, pager, next"
+          :layout="paginationLayout"
+          :pager-count="isMobile ? 5 : 7"
+          :size="isMobile ? 'small' : 'default'"
           background
           @size-change="handleSearch"
           @current-change="fetchLogs"
@@ -250,6 +256,8 @@
       v-model="detailVisible"
       title="操作详情"
       width="640px"
+      class="mobile-fullscreen-dialog"
+      append-to-body
     >
       <div
         v-if="currentLog"
@@ -380,8 +388,14 @@ import { ElMessage } from 'element-plus'
 import { get, getBlob } from '@promo/shared/utils/request'
 import { formatDate } from '@promo/shared/utils/helpers'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { useIsMobile } from '../composables/useIsMobile'
 
 const router = useRouter()
+const { isMobile } = useIsMobile()
+// 移动端隐藏每页条数，避免分页器超出视口
+const paginationLayout = computed(() =>
+  isMobile.value ? 'prev, pager, next' : 'total, sizes, prev, pager, next',
+)
 const loading = ref(false)
 const exporting = ref(false)
 const tableData = ref<OperationLogRow[]>([])
@@ -865,7 +879,15 @@ loadAdminOptions()
     }
 
     .pagination-container {
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
       justify-content: center;
+
+      .pagination-total {
+        font-size: 12px;
+        color: #909399;
+      }
     }
 
     .detail-content {

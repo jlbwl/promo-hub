@@ -33,12 +33,18 @@
     />
 
     <div class="customer-pagination">
+      <span
+        v-if="isMobile"
+        class="pagination-total"
+      >共 {{ pagination.total }} 条</span>
       <el-pagination
         :current-page="pagination.page"
         :page-size="pagination.pageSize"
         :total="pagination.total"
         :page-sizes="pageSizes"
-        layout="total, sizes, prev, pager, next, jumper"
+        :layout="paginationLayout"
+        :pager-count="isMobile ? 5 : 7"
+        :size="isMobile ? 'small' : 'default'"
         background
         @current-change="handlePageChange"
         @size-change="handleSizeChange"
@@ -73,6 +79,7 @@ import CustomerFormDialog from './components/CustomerFormDialog.vue'
 import CustomerImportDialog from './components/CustomerImportDialog.vue'
 import CustomerQrcodeUploadDialog from './components/CustomerQrcodeUploadDialog.vue'
 import { useCustomerAdmin } from './composables/useCustomerAdmin'
+import { useIsMobile } from '../../composables/useIsMobile'
 import type { CustomerItem, CustomerViewMode } from './utils'
 
 const {
@@ -95,6 +102,12 @@ const {
   exportCustomers,
   downloadTemplate,
 } = useCustomerAdmin()
+
+const { isMobile } = useIsMobile()
+// 移动端隐藏每页条数与跳页，避免分页器超出视口
+const paginationLayout = computed(() =>
+  isMobile.value ? 'prev, pager, next' : 'total, sizes, prev, pager, next, jumper',
+)
 
 const formDialogRef = ref<{ open: (row?: CustomerItem) => void } | null>(null)
 const importDialogRef = ref<{ open: () => void } | null>(null)
@@ -138,7 +151,15 @@ const handleSizeChange = (pageSize: number) => {
   }
 
   .customer-pagination {
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
     justify-content: center;
+
+    .pagination-total {
+      font-size: 12px;
+      color: #909399;
+    }
   }
 }
 </style>

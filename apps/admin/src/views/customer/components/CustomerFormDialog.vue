@@ -3,6 +3,7 @@
     v-model="visible"
     :title="editingId ? '编辑客户' : '新增客户'"
     width="520px"
+    append-to-body
     destroy-on-close
     @closed="handleClosed"
   >

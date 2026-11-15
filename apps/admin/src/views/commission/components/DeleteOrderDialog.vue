@@ -4,6 +4,7 @@
     v-model="visible"
     title="删除确认"
     width="480px"
+    append-to-body
     :close-on-click-modal="false"
     @close="close"
   >

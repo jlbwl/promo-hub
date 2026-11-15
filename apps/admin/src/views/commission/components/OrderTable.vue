@@ -180,12 +180,18 @@
 
   <!-- 分页 -->
   <div class="pagination-container">
+    <span
+      v-if="isMobile"
+      class="pagination-total"
+    >共 {{ total }} 条</span>
     <el-pagination
       :current-page="page"
       :page-size="pageSize"
       :page-sizes="[10, 20, 50]"
       :total="total"
-      layout="total, sizes, prev, pager, next"
+      :layout="paginationLayout"
+      :pager-count="isMobile ? 5 : 7"
+      :size="isMobile ? 'small' : 'default'"
       background
       @update:current-page="emit('update:page', $event)"
       @update:page-size="emit('update:pageSize', $event)"
@@ -196,10 +202,18 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Edit } from '@element-plus/icons-vue'
 import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
 import { maskPhone, formatTime, statusTagType, statusText, getManagerTeamName, displayProductPrice, auditResultText } from '../utils'
+import { useIsMobile } from '../../../composables/useIsMobile'
 import type { Manager, Order } from '@promo/shared/types'
+
+const { isMobile } = useIsMobile()
+// 移动端隐藏每页条数，避免分页器超出视口
+const paginationLayout = computed(() =>
+  isMobile.value ? 'prev, pager, next' : 'total, sizes, prev, pager, next',
+)
 
 const props = defineProps<{
   loading: boolean
@@ -262,7 +276,15 @@ const teamNameOf = (managerId: string) => getManagerTeamName(props.managers, man
 
 @media (max-width: 768px) {
   .pagination-container {
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
     justify-content: center;
+
+    .pagination-total {
+      font-size: 12px;
+      color: #909399;
+    }
   }
 }
 

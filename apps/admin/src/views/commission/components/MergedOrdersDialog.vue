@@ -6,7 +6,7 @@
     width="720px"
     append-to-body
     destroy-on-close
-    class="merged-orders-dialog"
+    class="merged-orders-dialog mobile-fullscreen-dialog"
     body-class="merged-orders-body"
     @update:model-value="emit('update:modelValue', $event)"
   >

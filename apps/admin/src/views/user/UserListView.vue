@@ -171,14 +171,20 @@
 
       <!-- 分页 -->
       <div class="pagination-wrapper">
+        <span
+          v-if="isMobile"
+          class="pagination-total"
+        >共 {{ pagination.total }} 条</span>
         <el-pagination
           v-model:current-page="pagination.page"
           v-model:page-size="pagination.pageSize"
           :page-sizes="[10, 20, 50, 100]"
           :total="pagination.total"
-          layout="total, sizes, prev, pager, next, jumper"
+          :layout="paginationLayout"
+          :pager-count="isMobile ? 5 : 7"
+          :size="isMobile ? 'small' : 'default'"
           @size-change="handleSearch"
-          @current-change="handleSearch"
+          @current-change="loadData"
         />
       </div>
     </el-card>
@@ -188,6 +194,7 @@
       v-model="teamNameDialogVisible"
       title="修改团队名称"
       width="400px"
+      append-to-body
     >
       <el-form
         :model="teamNameForm"
@@ -226,6 +233,7 @@
       v-model="deleteSmsDialogVisible"
       title="安全验证"
       width="400px"
+      append-to-body
     >
       <el-form
         :model="{ smsCode: smsCode }"
@@ -268,9 +276,16 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
 import { formatTime as formatTimeBase } from '@promo/shared/utils/helpers'
 import { useUserList } from '../../composables/useUserList'
+import { useIsMobile } from '../../composables/useIsMobile'
+
+const { isMobile } = useIsMobile()
+// 移动端隐藏每页条数与跳页，避免分页器超出视口
+const paginationLayout = computed(() =>
+  isMobile.value ? 'prev, pager, next' : 'total, sizes, prev, pager, next, jumper',
+)
 
 // 格式化时间（shared 统一北京时区实现；空值可自定义文案，如"从未登录"）
 const formatTime = (iso?: string, emptyText = '--') => formatTimeBase(iso, emptyText)

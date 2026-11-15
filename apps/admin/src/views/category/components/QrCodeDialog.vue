@@ -4,6 +4,8 @@
     v-model="qrCodeDialogVisible"
     title="网址转二维码"
     width="800px"
+    class="mobile-fullscreen-dialog"
+    append-to-body
     @close="resetQrCodeForm"
   >
     <el-form

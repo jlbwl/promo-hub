@@ -3,6 +3,8 @@
     v-model="visible"
     title="批量上传收款码"
     width="780px"
+    class="mobile-fullscreen-dialog"
+    append-to-body
     destroy-on-close
     @closed="reset"
   >

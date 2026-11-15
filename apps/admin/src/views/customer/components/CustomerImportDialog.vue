@@ -3,6 +3,8 @@
     v-model="visible"
     title="批量导入客户"
     width="760px"
+    class="mobile-fullscreen-dialog"
+    append-to-body
     destroy-on-close
     @closed="reset"
   >
