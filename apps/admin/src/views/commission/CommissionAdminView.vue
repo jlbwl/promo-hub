@@ -19,8 +19,23 @@
       @reset="handleReset"
     />
 
-    <!-- 数据表格与分页 -->
+    <!-- 数据表格与分页（移动端切换为卡片形态） -->
     <OrderTable
+      v-if="!isMobile"
+      v-model:page="pagination.page"
+      v-model:page-size="pagination.pageSize"
+      :loading="loading"
+      :data="tableData"
+      :managers="managers"
+      :total="pagination.total"
+      @page-change="fetchData"
+      @edit-team="openEditTeamName"
+      @delete="openDelete"
+      @show-merged="openMergedOrders"
+    />
+
+    <OrderCardList
+      v-else
       v-model:page="pagination.page"
       v-model:page-size="pagination.pageSize"
       :loading="loading"
@@ -60,12 +75,17 @@ import { ref } from 'vue'
 import StatCards from './components/StatCards.vue'
 import FilterBar from './components/FilterBar.vue'
 import OrderTable from './components/OrderTable.vue'
+import OrderCardList from './components/OrderCardList.vue'
 import EditTeamNameDialog from './components/EditTeamNameDialog.vue'
 import DeleteOrderDialog from './components/DeleteOrderDialog.vue'
 import StatDetailDialog from './components/StatDetailDialog.vue'
 import MergedOrdersDialog from './components/MergedOrdersDialog.vue'
 import { useCommissionAdmin } from './composables/useCommissionAdmin'
+import { useIsMobile } from '../../composables/useIsMobile'
 import type { Order } from '@promo/shared/types'
+
+// 移动端切换为卡片形态，桌面端保持表格
+const { isMobile } = useIsMobile()
 
 const {
   loading,
