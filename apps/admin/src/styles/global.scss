@@ -60,6 +60,18 @@ html, body, #app {
     height: 44px;
   }
 
+  /* 移动端筛选触发条：与筛选抽屉（MobileFilterDrawer）配合使用 */
+  .mobile-filter-bar {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+
+    .mobile-filter-btn {
+      flex: 1;
+      margin-left: 0;
+    }
+  }
+
   .el-input__wrapper,
   .el-select__wrapper {
     min-height: 44px;

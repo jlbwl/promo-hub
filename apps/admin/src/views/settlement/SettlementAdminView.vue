@@ -25,7 +25,11 @@
       </div>
     </div>
 
-    <div class="filter-bar">
+    <!-- 桌面端：内联筛选，保持原样 -->
+    <div
+      v-if="!isMobile"
+      class="filter-bar"
+    >
       <el-select
         v-model="filterManager"
         placeholder="全部经理"
@@ -82,6 +86,76 @@
         重置
       </el-button>
     </div>
+
+    <!-- 移动端：筛选收进抽屉 -->
+    <div
+      v-else
+      class="mobile-filter-bar settlement-filter-bar"
+    >
+      <el-button
+        icon="Filter"
+        class="mobile-filter-btn"
+        @click="openFilterDrawer"
+      >
+        筛选
+      </el-button>
+    </div>
+
+    <MobileFilterDrawer
+      v-if="isMobile"
+      ref="filterDrawer"
+      @confirm="handleDrawerConfirm"
+      @reset="handleDrawerReset"
+    >
+      <el-select
+        v-model="filterManager"
+        placeholder="全部经理"
+        clearable
+        filterable
+      >
+        <el-option
+          v-for="manager in managers"
+          :key="manager.id"
+          :label="manager.teamName || manager.name || manager.id"
+          :value="manager.id"
+        />
+      </el-select>
+      <el-select
+        v-model="filterStatus"
+        placeholder="全部状态"
+        clearable
+      >
+        <el-option
+          v-for="option in SETTLEMENT_BATCH_STATUS_OPTIONS"
+          :key="option.value"
+          :label="option.label"
+          :value="option.value"
+        />
+      </el-select>
+      <el-input
+        v-model="filterKeyword"
+        placeholder="批次号 / 经理"
+        clearable
+      />
+      <el-date-picker
+        v-model="drawerStartDate"
+        type="date"
+        value-format="YYYY-MM-DD"
+        placeholder="开始日期"
+        :editable="false"
+        popper-class="admin-date-popper"
+        clearable
+      />
+      <el-date-picker
+        v-model="drawerEndDate"
+        type="date"
+        value-format="YYYY-MM-DD"
+        placeholder="结束日期"
+        :editable="false"
+        popper-class="admin-date-popper"
+        clearable
+      />
+    </MobileFilterDrawer>
 
     <el-table
       v-loading="loading"
@@ -360,9 +434,11 @@ import type {
 import { exportItemsCsv, fetchBatches, fetchReconciliation, saveBlob } from './api'
 import { batchStatusTag, batchStatusText, showSettlementError } from './utils'
 import { useIsMobile } from '../../composables/useIsMobile'
+import MobileFilterDrawer from '../../components/MobileFilterDrawer.vue'
 
 const router = useRouter()
 const { isMobile } = useIsMobile()
+const filterDrawer = ref<InstanceType<typeof MobileFilterDrawer> | null>(null)
 // 移动端隐藏每页条数，避免分页器超出视口
 const paginationLayout = computed(() =>
   isMobile.value ? 'prev, pager, next' : 'total, sizes, prev, pager, next',
@@ -436,6 +512,31 @@ const handleReset = () => {
   filterKeyword.value = ''
   filterDateRange.value = null
   handleFilterChange()
+}
+
+// 移动端筛选抽屉：日期拆成起止两个单日选择，避免范围面板在窄屏被裁切
+const drawerStartDate = ref('')
+const drawerEndDate = ref('')
+
+const openFilterDrawer = () => {
+  drawerStartDate.value = filterDateRange.value?.[0] || ''
+  drawerEndDate.value = filterDateRange.value?.[1] || ''
+  filterDrawer.value?.open()
+}
+
+const handleDrawerConfirm = () => {
+  filterDateRange.value = drawerStartDate.value || drawerEndDate.value
+    ? [drawerStartDate.value, drawerEndDate.value].filter(Boolean)
+    : null
+  handleFilterChange()
+}
+
+// 移动端筛选抽屉重置：清空条件后刷新并收起抽屉
+const handleDrawerReset = () => {
+  drawerStartDate.value = ''
+  drawerEndDate.value = ''
+  handleReset()
+  filterDrawer.value?.close()
 }
 
 const openDetail = (row: SettlementBatch) => {
@@ -560,6 +661,10 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-bottom: 12px;
+}
+
+.settlement-filter-bar {
   margin-bottom: 12px;
 }
 

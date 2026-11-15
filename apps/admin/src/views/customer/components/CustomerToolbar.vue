@@ -1,7 +1,8 @@
 <template>
   <el-card shadow="never" class="customer-toolbar">
     <div class="toolbar-row">
-      <div class="filters">
+      <!-- 桌面端：内联筛选，保持原样 -->
+      <div v-if="!isMobile" class="filters">
         <el-input
           v-model="keyword"
           class="keyword-input"
@@ -47,6 +48,17 @@
         </el-button>
       </div>
 
+      <!-- 移动端：筛选收进抽屉，操作按钮仍在工具栏可见 -->
+      <div v-else class="mobile-filter-bar">
+        <el-button
+          icon="Filter"
+          class="mobile-filter-btn"
+          @click="filterDrawer?.open()"
+        >
+          筛选
+        </el-button>
+      </div>
+
       <div class="actions">
         <el-radio-group v-model="viewMode" class="view-mode-switch">
           <el-radio-button value="table">
@@ -73,11 +85,52 @@
         </el-button>
       </div>
     </div>
+
+    <MobileFilterDrawer
+      v-if="isMobile"
+      ref="filterDrawer"
+      @confirm="emit('search')"
+      @reset="handleReset"
+    >
+      <el-input
+        v-model="keyword"
+        placeholder="搜索群号简称、对接人、卡号/备注"
+        prefix-icon="Search"
+        clearable
+      />
+      <el-select
+        v-model="payMethod"
+        placeholder="收款方式"
+        clearable
+      >
+        <el-option
+          v-for="item in PAY_METHOD_OPTIONS"
+          :key="item.value"
+          :label="item.label"
+          :value="item.value"
+        />
+      </el-select>
+      <el-select
+        v-model="status"
+        placeholder="状态"
+        clearable
+      >
+        <el-option
+          v-for="item in STATUS_OPTIONS"
+          :key="item.value"
+          :label="item.label"
+          :value="item.value"
+        />
+      </el-select>
+    </MobileFilterDrawer>
   </el-card>
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue'
 import { PAY_METHOD_OPTIONS, STATUS_OPTIONS, type CustomerViewMode } from '../utils'
+import MobileFilterDrawer from '../../../components/MobileFilterDrawer.vue'
+import { useIsMobile } from '../../../composables/useIsMobile'
 
 const keyword = defineModel<string>('keyword', { default: '' })
 const payMethod = defineModel<string>('payMethod', { default: '' })
@@ -93,6 +146,14 @@ const emit = defineEmits<{
   export: []
   template: []
 }>()
+
+const { isMobile } = useIsMobile()
+const filterDrawer = ref<InstanceType<typeof MobileFilterDrawer> | null>(null)
+
+const handleReset = () => {
+  emit('reset')
+  filterDrawer.value?.close()
+}
 </script>
 
 <style lang="scss" scoped>
@@ -134,12 +195,10 @@ const emit = defineEmits<{
 
 @media (max-width: 768px) {
   .customer-toolbar {
-    .keyword-input,
-    .filter-select {
+    .mobile-filter-bar {
       width: 100%;
     }
 
-    .filters,
     .actions {
       width: 100%;
     }

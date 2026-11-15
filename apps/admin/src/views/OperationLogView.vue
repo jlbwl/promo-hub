@@ -1,7 +1,11 @@
 <template>
   <div class="operation-log">
     <el-card class="search-card">
-      <div class="search-form">
+      <!-- 桌面端：内联筛选，保持原样 -->
+      <div
+        v-if="!isMobile"
+        class="search-form"
+      >
         <el-form
           :inline="true"
           :model="searchForm"
@@ -126,6 +130,131 @@
           </el-form-item>
         </el-form>
       </div>
+
+      <!-- 移动端：筛选收进抽屉，导出按钮保持可见 -->
+      <div
+        v-else
+        class="mobile-filter-bar"
+      >
+        <el-button
+          icon="Filter"
+          class="mobile-filter-btn"
+          @click="openFilterDrawer"
+        >
+          筛选
+        </el-button>
+        <el-button
+          :loading="exporting"
+          @click="handleExport"
+        >
+          导出 CSV
+        </el-button>
+      </div>
+
+      <MobileFilterDrawer
+        v-if="isMobile"
+        ref="filterDrawer"
+        @confirm="handleDrawerConfirm"
+        @reset="handleDrawerReset"
+      >
+        <el-date-picker
+          v-model="drawerStartDate"
+          type="date"
+          value-format="YYYY-MM-DD"
+          placeholder="开始日期"
+          :editable="false"
+          popper-class="admin-date-popper"
+          clearable
+        />
+        <el-date-picker
+          v-model="drawerEndDate"
+          type="date"
+          value-format="YYYY-MM-DD"
+          placeholder="结束日期"
+          :editable="false"
+          popper-class="admin-date-popper"
+          clearable
+        />
+        <el-select
+          v-model="searchForm.operationType"
+          placeholder="操作类型"
+        >
+          <el-option
+            label="全部"
+            value=""
+          />
+          <el-option
+            label="创建"
+            value="create"
+          />
+          <el-option
+            label="更新"
+            value="update"
+          />
+          <el-option
+            label="删除"
+            value="delete"
+          />
+          <el-option
+            label="下架"
+            value="offline"
+          />
+        </el-select>
+        <el-select
+          v-model="searchForm.targetType"
+          placeholder="目标类型"
+        >
+          <el-option
+            label="全部"
+            value=""
+          />
+          <el-option
+            label="订单"
+            value="order"
+          />
+          <el-option
+            label="产品"
+            value="product"
+          />
+          <el-option
+            label="用户"
+            value="user"
+          />
+          <el-option
+            label="渠道经理"
+            value="manager"
+          />
+          <el-option
+            label="分类"
+            value="category"
+          />
+          <el-option
+            label="二维码"
+            value="qrcode"
+          />
+          <el-option
+            label="管理员"
+            value="admin"
+          />
+        </el-select>
+        <el-select
+          v-model="searchForm.adminId"
+          placeholder="操作人"
+          clearable
+        >
+          <el-option
+            v-for="item in adminOptions"
+            :key="item.id"
+            :label="item.name"
+            :value="item.id"
+          />
+        </el-select>
+        <el-input
+          v-model="searchForm.keyword"
+          placeholder="目标名称 / 目标ID"
+          clearable
+        />
+      </MobileFilterDrawer>
     </el-card>
 
     <el-card>
@@ -389,9 +518,11 @@ import { get, getBlob } from '@promo/shared/utils/request'
 import { formatDate } from '@promo/shared/utils/helpers'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { useIsMobile } from '../composables/useIsMobile'
+import MobileFilterDrawer from '../components/MobileFilterDrawer.vue'
 
 const router = useRouter()
 const { isMobile } = useIsMobile()
+const filterDrawer = ref<InstanceType<typeof MobileFilterDrawer> | null>(null)
 // 移动端隐藏每页条数，避免分页器超出视口
 const paginationLayout = computed(() =>
   isMobile.value ? 'prev, pager, next' : 'total, sizes, prev, pager, next',
@@ -577,6 +708,32 @@ const resetForm = () => {
   searchForm.keyword = ''
   pagination.page = 1
   fetchLogs()
+}
+
+// 移动端筛选抽屉：日期拆成起止两个单日选择，避免范围面板在窄屏被裁切
+const drawerStartDate = ref('')
+const drawerEndDate = ref('')
+
+const openFilterDrawer = () => {
+  drawerStartDate.value = searchForm.dateRange?.[0] || ''
+  drawerEndDate.value = searchForm.dateRange?.[1] || ''
+  filterDrawer.value?.open()
+}
+
+const handleDrawerConfirm = () => {
+  const start = drawerStartDate.value
+  const end = drawerEndDate.value
+  // 只选一端时另一端留空，buildFilterParams 会跳过空值
+  searchForm.dateRange = start || end ? ([start, end] as [string, string]) : null
+  handleSearch()
+}
+
+// 移动端筛选抽屉重置：清空条件后刷新并收起抽屉
+const handleDrawerReset = () => {
+  drawerStartDate.value = ''
+  drawerEndDate.value = ''
+  resetForm()
+  filterDrawer.value?.close()
 }
 
 const showDetail = (row: OperationLogRow) => {
