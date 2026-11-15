@@ -254,4 +254,32 @@ const doLogout = async () => {
     background: transparent;
   }
 }
+
+// 桌面 / 宽屏：设置类页面收窄居中，避免卡片被拉到整屏宽度
+@include desktop {
+  .profile-page :deep(.user-header) {
+    padding: 40px 24px 44px;
+  }
+
+  .profile-page :deep(.user-info) {
+    max-width: 640px;
+    margin: 0 auto;
+  }
+
+  .profile-page :deep(.stats-card) {
+    max-width: 640px;
+    margin-right: auto;
+    margin-left: auto;
+  }
+
+  .profile-page :deep(.func-group) {
+    max-width: 640px;
+    margin: 10px auto 0;
+  }
+
+  .profile-page .logout-wrap {
+    max-width: 640px;
+    margin: 20px auto 0;
+  }
+}
 </style>

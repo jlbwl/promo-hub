@@ -119,3 +119,31 @@ img {
   padding-bottom: constant(safe-area-inset-bottom, 0px) !important;
   padding-bottom: env(safe-area-inset-bottom, 0px) !important;
 }
+
+// ============ 桌面 / 宽屏适配（>= 769px） ============
+// 移动端（<= 768px）不加任何覆盖规则，保持原有观感
+@include desktop {
+  // 底部 Tab 栏收窄居中：避免 4 个 Tab 被摊满整屏，仍保持底部导航形态
+  .van-tabbar.van-tabbar--fixed {
+    left: 0;
+    right: 0;
+    box-sizing: border-box;
+    width: 560px;
+    max-width: 100%;
+    margin: 0 auto;
+    border-right: 1px solid var(--tabbar-line);
+    border-left: 1px solid var(--tabbar-line);
+    border-radius: 16px 16px 0 0;
+  }
+
+  // 底部弹层（回收站 / 合并前记录 / 做单信息表单）改为居中模态，不再贴着屏幕底边
+  .van-popup.van-popup--bottom {
+    top: 12vh;
+    bottom: auto;
+    left: 50%;
+    width: 560px;
+    max-height: 76vh;
+    margin-left: -280px;
+    border-radius: var(--r-lg);
+  }
+}

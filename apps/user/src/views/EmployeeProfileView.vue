@@ -240,4 +240,24 @@ const doLogout = async () => {
     background: transparent;
   }
 }
+
+// 桌面 / 宽屏：个人中心收窄居中
+@include desktop {
+  .user-header {
+    padding: 40px 24px 44px;
+  }
+
+  .user-info {
+    max-width: 640px;
+    margin: 0 auto;
+  }
+
+  .main-account-card,
+  .expire-card,
+  .logout-wrap {
+    max-width: 640px;
+    margin-right: auto;
+    margin-left: auto;
+  }
+}
 </style>

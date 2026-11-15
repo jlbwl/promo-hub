@@ -649,4 +649,36 @@ const onRefresh = async () => {
   grid-template-columns: repeat(2, 1fr);
   gap: 9px;
 }
+
+// 桌面 / 宽屏：内容限宽居中，产品列表按可用宽度自适应多列
+@include desktop {
+  .home-mast {
+    padding: 16px 24px 18px;
+  }
+
+  .mast-inner,
+  .hall-banner,
+  .product-list {
+    max-width: 1200px;
+    margin: 0 auto;
+  }
+
+  .hall-banner {
+    padding: 16px 24px 0;
+  }
+
+  // 宽屏下 2:1 横幅会占满首屏，压扁到 3:1
+  .banner-swipe {
+    aspect-ratio: 3 / 1;
+  }
+
+  .product-list {
+    padding: 16px 24px;
+  }
+
+  .product-grid {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 16px;
+  }
+}
 </style>

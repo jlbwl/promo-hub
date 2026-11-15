@@ -478,4 +478,48 @@ onMounted(() => {
   font-size: 11px;
   color: var(--brand-deep);
 }
+
+// 桌面 / 宽屏：列表限宽居中，固定操作条跟随内容宽度
+@include desktop {
+  .cart-mast {
+    padding: 14px 24px 16px;
+  }
+
+  .mast-inner {
+    max-width: 880px;
+    margin: 0 auto;
+  }
+
+  .cart-content {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 16px 24px calc(16px + env(safe-area-inset-bottom));
+
+    &.has-batch-bar {
+      padding-bottom: calc(80px + env(safe-area-inset-bottom));
+    }
+  }
+
+  .cart-list {
+    gap: 12px;
+  }
+
+  .batch-bar {
+    right: auto;
+    left: 50%;
+    width: min(880px, calc(100vw - 48px));
+    transform: translateX(-50%);
+    border: 1px solid var(--line);
+    border-bottom: none;
+    border-radius: var(--r-md) var(--r-md) 0 0;
+  }
+
+  .employee-tip {
+    right: auto;
+    left: 50%;
+    width: min(880px, calc(100vw - 48px));
+    transform: translateX(-50%);
+    bottom: calc(80px + env(safe-area-inset-bottom));
+  }
+}
 </style>

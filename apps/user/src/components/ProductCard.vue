@@ -147,6 +147,20 @@ const handleAddToCart = () => {
     background-color: var(--surface-2);
     color: var(--faint);
   }
+
+  // 桌面 / 宽屏：卡片变宽后固定 100px 封面会被严重压扁，改为按比例展示
+  @include desktop {
+    height: auto;
+    aspect-ratio: 4 / 3;
+
+    :deep(.van-image) {
+      height: 100% !important;
+    }
+
+    .image-error {
+      height: 100%;
+    }
+  }
 }
 
 .category-tag {

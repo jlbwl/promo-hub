@@ -330,3 +330,53 @@
     text-align: center;
   }
 }
+
+// 桌面 / 宽屏：主体改双栏（产品描述 + 产品选项），顶部导航与底部操作栏跟随内容宽度
+@include desktop {
+  :deep(.van-nav-bar__content) {
+    max-width: 1180px;
+    margin: 0 auto;
+  }
+
+  .detail-mast {
+    padding: 0 24px 20px;
+  }
+
+  .product-info {
+    max-width: 1180px;
+    margin: 0 auto;
+  }
+
+  .detail-body {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 16px;
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 16px 24px 0;
+  }
+
+  .product-desc {
+    flex: 1 1 520px;
+    min-width: 0;
+  }
+
+  // 选项区在宽屏下固定为侧栏，滚动描述时保持可见
+  .option-section {
+    position: sticky;
+    top: 78px;
+    flex: 0 1 400px;
+  }
+
+  :deep(.van-action-bar) {
+    right: auto;
+    left: 50%;
+    width: min(1180px, calc(100vw - 48px));
+    transform: translateX(-50%);
+    border: 1px solid var(--line);
+    border-bottom: none;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    box-shadow: 0 -10px 24px -22px rgba(80, 60, 35, 0.5);
+  }
+}

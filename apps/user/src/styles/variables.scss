@@ -14,3 +14,10 @@ $text-secondary: #756a5b;
 // 背景色
 $bg-color: #f8f5ef;
 $white: #ffffff;
+
+// 桌面断点：与全端统一的移动断点 max-width: 768px 互为补集，不引入第二套断点体系
+@mixin desktop {
+  @media (min-width: 769px) {
+    @content;
+  }
+}

@@ -169,4 +169,22 @@ const handleContactService = () => {
     font-weight: 500;
   }
 }
+
+// 桌面 / 宽屏：访客「我的」收窄居中
+@include desktop {
+  .guest-mast {
+    padding: 40px 24px 28px;
+  }
+
+  .guest-mast > * {
+    max-width: 640px;
+    margin-right: auto;
+    margin-left: auto;
+  }
+
+  .guest-group {
+    max-width: 640px;
+    margin: 10px auto 0;
+  }
+}
 </style>

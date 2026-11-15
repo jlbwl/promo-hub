@@ -225,4 +225,33 @@ const handleFundSubmitted = (record: Order, fundAccount: string) => {
 .commission-page :deep(.van-tab--active) {
   font-weight: 650;
 }
+
+// 桌面 / 宽屏：主视觉、概览卡、Tab 与记录列表统一限宽居中
+@include desktop {
+  .commission-mast {
+    padding: 14px 24px 16px;
+  }
+
+  .mast-inner {
+    max-width: 1180px;
+    margin: 0 auto;
+  }
+
+  .commission-page :deep(.commission-overview) {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 16px 24px 4px;
+  }
+
+  .commission-page :deep(.van-tabs__wrap) {
+    max-width: 1180px;
+    margin: 0 auto;
+  }
+
+  .commission-page :deep(.record-list) {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 12px 24px 0;
+  }
+}
 </style>
