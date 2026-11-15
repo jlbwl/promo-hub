@@ -61,6 +61,7 @@ declare module 'vue' {
     IcpFooter: typeof import('./components/IcpFooter.vue')['default']
     LoadFailed: typeof import('./components/LoadFailed.vue')['default']
     MobileFilterDrawer: typeof import('./components/MobileFilterDrawer.vue')['default']
+    PullRefreshHint: typeof import('./components/PullRefreshHint.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SkeletonList: typeof import('./components/SkeletonList.vue')['default']

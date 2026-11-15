@@ -1,5 +1,17 @@
 <template>
-  <div class="category-manage">
+  <div
+    ref="pageRef"
+    class="category-manage"
+  >
+    <!-- 移动端下拉刷新指示器（桌面端不显示、也不注册手势） -->
+    <PullRefreshHint
+      v-if="isMobile"
+      :offset="offset"
+      :text="hintText"
+      :dragging="pulling"
+      :refreshing="refreshing"
+    />
+
     <!-- 工具栏 -->
     <CategoryToolbar
       @add="openAddDialog"
@@ -8,7 +20,7 @@
       @refresh="loadData"
     />
 
-    <!-- 分类表格 -->
+    <!-- 分类表格（移动端切换为单列卡片） -->
     <LoadFailed
       v-if="loadError && tableData.length === 0"
       message="分类列表加载失败"
@@ -24,6 +36,14 @@
         @retry="loadData"
       />
       <CategoryTable
+        v-if="!isMobile"
+        :loading="loading"
+        :data="tableData"
+        @edit="openEditDialog"
+        @toggle-status="handleToggleStatus"
+      />
+      <CategoryCardList
+        v-else
         :loading="loading"
         :data="tableData"
         @edit="openEditDialog"
@@ -44,9 +64,13 @@
 import { ref } from 'vue'
 import CategoryToolbar from './components/CategoryToolbar.vue'
 import CategoryTable from './components/CategoryTable.vue'
+import CategoryCardList from './components/CategoryCardList.vue'
 import CategoryEditDialog from './components/CategoryEditDialog.vue'
 import QrCodeDialog from './components/QrCodeDialog.vue'
+import PullRefreshHint from '../../components/PullRefreshHint.vue'
 import { useCategoryAdmin } from './composables/useCategoryAdmin'
+import { useIsMobile } from '../../composables/useIsMobile'
+import { usePullToRefresh } from '../../composables/usePullToRefresh'
 import type { ProductCategory } from '@promo/shared/types'
 
 const {
@@ -57,6 +81,11 @@ const {
   handleToggleStatus,
   exportProducts,
 } = useCategoryAdmin()
+
+// 移动端切换为单列卡片，并支持下拉刷新；桌面端保持表格与刷新按钮
+const { isMobile } = useIsMobile()
+const pageRef = ref<HTMLElement | null>(null)
+const { offset, pulling, refreshing, hintText } = usePullToRefresh(loadData, pageRef)
 
 const editDialogRef = ref<{ open: (row?: ProductCategory) => void } | null>(null)
 const qrCodeDialogRef = ref<{ open: () => void; dataUrl: string } | null>(null)
