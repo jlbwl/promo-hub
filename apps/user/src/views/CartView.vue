@@ -504,8 +504,10 @@ onMounted(() => {
     gap: 12px;
   }
 
+  // 桌面端底部 Tabbar 已隐藏，操作条直接贴底
   .batch-bar {
     right: auto;
+    bottom: 0;
     left: 50%;
     width: min(880px, calc(100vw - 48px));
     transform: translateX(-50%);
@@ -516,10 +518,10 @@ onMounted(() => {
 
   .employee-tip {
     right: auto;
+    bottom: calc(66px + env(safe-area-inset-bottom));
     left: 50%;
     width: min(880px, calc(100vw - 48px));
     transform: translateX(-50%);
-    bottom: calc(80px + env(safe-area-inset-bottom));
   }
 }
 </style>

@@ -1,5 +1,30 @@
 <template>
   <div class="tabbar-layout">
+    <!-- 桌面端顶部导航（>=769px 显示，替代底部 Tabbar；与底部 Tab 使用同一套路由/图标/文案） -->
+    <header
+      v-show="!isProductDetail"
+      class="desktop-nav"
+    >
+      <nav class="desktop-nav__inner">
+        <button
+          v-for="item in navItems"
+          :key="item.name"
+          type="button"
+          class="desktop-nav__item"
+          :class="{ 'desktop-nav__item--active': desktopActive === item.name }"
+          @click="onNavClick(item)"
+        >
+          <van-icon :name="item.icon" />
+          <span>{{ item.label }}</span>
+          <van-badge
+            v-if="item.name === 'cart' && cartCount > 0"
+            :content="cartCount"
+            class="desktop-nav__badge"
+          />
+        </button>
+      </nav>
+    </header>
+
     <!-- 主内容区域 -->
     <div class="tabbar-content">
       <router-view />
@@ -56,7 +81,7 @@
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog } from 'vant'
 import { get } from '@promo/shared/utils/request'
 import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
@@ -110,6 +135,7 @@ onBeforeUnmount(() => {
 
 // 获取当前路由
 const route = useRoute()
+const router = useRouter()
 
 // 是否为产品详情页
 const isProductDetail = computed(() => route.path.startsWith('/product'))
@@ -141,6 +167,41 @@ const onBeforeTabChange = (name: string | number) => {
     return false
   }
   return true
+}
+
+// 桌面顶部导航项：与底部 Tab 的路由、图标、文案、可见条件保持一致
+const navItems = computed(() => {
+  const items = [{ name: 'home', label: '产品大厅', icon: 'home-o', path: '/home' }]
+  if (isLoggedIn.value) {
+    items.push({ name: 'cart', label: '收藏', icon: 'star-o', path: '/cart' })
+    items.push({ name: 'commissions', label: '佣金', icon: 'gold-coin', path: '/commissions' })
+  }
+  items.push(
+    isEmployee.value
+      ? { name: 'employee-profile', label: '员工中心', icon: 'user-o', path: '/employee-profile' }
+      : { name: 'profile', label: '我的', icon: 'user-o', path: '/profile' }
+  )
+  return items
+})
+
+// 桌面顶部导航选中态：按路由推导（与 van-tabbar 的 route 模式一致）
+const desktopActive = computed(() => {
+  const path = route.path
+  if (path.startsWith('/home') || path.startsWith('/product')) return 'home'
+  if (path.startsWith('/cart')) return 'cart'
+  if (path.startsWith('/commissions')) return 'commissions'
+  if (path.startsWith('/profile') || path.startsWith('/employee-profile')) {
+    return isEmployee.value ? 'employee-profile' : 'profile'
+  }
+  return ''
+})
+
+// 桌面顶部导航点击：沿用底部 Tab 的访客拦截逻辑与跳转行为
+const onNavClick = (item: { name: string; path: string }) => {
+  if (!onBeforeTabChange(item.name)) return
+  if (route.path === item.path) return
+  activeTab.value = item.name
+  router.push(item.path)
 }
 
 // 监听路由变化，同步更新 Tab 激活状态
@@ -186,5 +247,82 @@ watch(
 // 选中图标带一点点品牌暖光
 :deep(.van-tabbar-item--active .van-icon) {
   filter: drop-shadow(0 0 6px var(--tabbar-glow));
+}
+
+// 桌面顶部导航：默认不渲染占位，仅 >=769px 显示
+.desktop-nav {
+  display: none;
+}
+
+@include desktop {
+  .desktop-nav {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    height: 64px;
+    padding: 0 24px;
+    background: var(--paper);
+    border-bottom: 1px solid var(--line);
+    box-shadow: 0 8px 20px -24px rgba(80, 60, 35, 0.6);
+  }
+
+  // 与内容版心（1200）对齐
+  .desktop-nav__inner {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    max-width: 1200px;
+    height: 100%;
+    margin: 0 auto;
+  }
+
+  .desktop-nav__item {
+    display: inline-flex;
+    position: relative;
+    align-items: center;
+    gap: 6px;
+    height: 100%;
+    padding: 0 14px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 14px;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    transition: color 0.2s ease;
+
+    .van-icon {
+      font-size: 17px;
+    }
+
+    &:hover {
+      color: var(--brand-deep);
+    }
+  }
+
+  .desktop-nav__item--active {
+    color: var(--brand-deep);
+    font-weight: 650;
+
+    &::after {
+      content: '';
+      position: absolute;
+      right: 14px;
+      bottom: 0;
+      left: 14px;
+      height: 2px;
+      border-radius: 2px 2px 0 0;
+      background: var(--brand);
+    }
+
+    .van-icon {
+      filter: drop-shadow(0 0 6px var(--tabbar-glow));
+    }
+  }
+
+  .desktop-nav__badge {
+    margin-left: 2px;
+  }
 }
 </style>
