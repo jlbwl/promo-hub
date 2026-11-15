@@ -162,4 +162,20 @@ a {
     height: 32px;
     line-height: 32px;
   }
+
+  /* 结算弹层（生成批次 / 登记付款 / 登记打款）：内部滚动，按钮始终可见 */
+  .settle-dialog {
+    width: 92% !important;
+    max-width: 480px;
+    margin-top: 0 !important;
+
+    .el-dialog__body {
+      max-height: 66vh;
+      overflow-y: auto;
+    }
+
+    .el-dialog__footer {
+      padding-bottom: calc(12px + env(safe-area-inset-bottom));
+    }
+  }
 }

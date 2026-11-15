@@ -8,6 +8,7 @@
 # 环境变量（由 ssh-action 的 envs 传入）：
 #   DEPLOY_DIR / CERT_DIR / DOMAIN_NAMES / SSL_CERT_PATH / SSL_KEY_PATH / ACME_ROOT / API_URL / GIT_SHA
 #   以及写入 .env 用的 DB_* / JWT_SECRET / ALIBABA_* / ALIYUN_OCR_* / REDIS_* / DATA_DIR
+#   / SETTLEMENT_VOUCHER_DIR（结算凭证目录，必须在发布目录之外）
 # 注意：敏感变量的取值只在本进程环境里存在，写盘后必须 unset（见「3.5」），
 #      否则 dotenv 不覆盖已存在变量，会把 CI 的 secret 顶进服务器 .env 的人工配置。
 
@@ -115,7 +116,7 @@ fi
 PERSIST_DATA_DIR="${DATA_DIR:-$DEPLOY_DIR/data}"
 case "$PERSIST_DATA_DIR" in
   "$DEPLOY_DIR/api"|"$DEPLOY_DIR/api/"*)
-    echo "⚠️ 传入的 DATA_DIR 指向发布目录 api 内（$PERSIST_DATA_DIR），会随部署被覆盖，改用 $DEPLOY_DIR/data"
+    echo "⚠️ 传入的 DATA_DIR 指向发布目录 api 内（${PERSIST_DATA_DIR}），会随部署被覆盖，改用 $DEPLOY_DIR/data"
     PERSIST_DATA_DIR="$DEPLOY_DIR/data" ;;
 esac
 PERSIST_UPLOAD_DIR="$PERSIST_DATA_DIR/uploads"
@@ -129,12 +130,28 @@ if [ -d "$LEGACY_UPLOAD_DIR" ]; then
   PERSIST_COUNT=$(find "$PERSIST_UPLOAD_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')
   echo "✅ 上传目录迁移：旧目录 $LEGACY_COUNT 个文件 / 持久目录 $PERSIST_COUNT 个文件（不覆盖、不删除源文件）"
   if [ "$PERSIST_COUNT" -lt "$LEGACY_COUNT" ]; then
-    echo "❌ 迁移后持久目录文件数少于旧目录（$PERSIST_COUNT < $LEGACY_COUNT），中止部署，请人工核对"
+    echo "❌ 迁移后持久目录文件数少于旧目录（${PERSIST_COUNT} < ${LEGACY_COUNT}），中止部署，请人工核对"
     exit 1
   fi
 else
-  echo "ℹ️ 旧上传目录不存在，跳过迁移（持久目录：$PERSIST_UPLOAD_DIR）"
+  echo "ℹ️ 旧上传目录不存在，跳过迁移（持久目录：${PERSIST_UPLOAD_DIR}）"
 fi
+
+# =======================
+# 2.10 结算凭证目录（发布目录之外）
+# 背景：结算凭证含银行流水与收款账户，只允许鉴权下载，且不能随 api 目录被 scp 替换。
+# 新位置：/www/wwwroot/promo-settlement-data/vouchers（与 promo-hub 同级，任何发布步骤都不会删除它）。
+# 这里只解析与建目录，.env 的幂等写入在「3.3」。
+# =======================
+DEFAULT_VOUCHER_DIR="/www/wwwroot/promo-settlement-data/vouchers"
+PERSIST_VOUCHER_DIR="${SETTLEMENT_VOUCHER_DIR:-$DEFAULT_VOUCHER_DIR}"
+case "$PERSIST_VOUCHER_DIR" in
+  "$DEPLOY_DIR"|"$DEPLOY_DIR"/*)
+    echo "⚠️ 传入的 SETTLEMENT_VOUCHER_DIR 指向发布目录内（${PERSIST_VOUCHER_DIR}），会随发布被覆盖，改用 $DEFAULT_VOUCHER_DIR"
+    PERSIST_VOUCHER_DIR="$DEFAULT_VOUCHER_DIR" ;;
+esac
+mkdir -p "$PERSIST_VOUCHER_DIR"
+echo "✅ 结算凭证目录就绪（持久）：$PERSIST_VOUCHER_DIR"
 
 # =======================
 # 3. 检查并创建 .env（仅在不存在时）
@@ -266,6 +283,30 @@ else
 fi
 
 # =======================
+# 3.3 把 .env 的 SETTLEMENT_VOUCHER_DIR 收敛到发布目录之外（幂等 + 备份）
+# .env 默认「存在即不覆盖」，但旧 .env 可能缺这个键，或仍指向 api 内；
+# 这里只改这一行，改写前备份，校验失败即中止，避免凭证写进会被发布删除的目录。
+# =======================
+CURRENT_VOUCHER_DIR=$(grep -E '^SETTLEMENT_VOUCHER_DIR=' "$ENV_FILE" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
+if [ "$CURRENT_VOUCHER_DIR" = "$PERSIST_VOUCHER_DIR" ]; then
+  echo "✅ .env 的 SETTLEMENT_VOUCHER_DIR 已是发布目录之外：$PERSIST_VOUCHER_DIR"
+else
+  cp -a "$ENV_FILE" "$ENV_FILE.bak.voucher.$(date +%Y%m%d_%H%M%S)"
+  if grep -qE '^SETTLEMENT_VOUCHER_DIR=' "$ENV_FILE"; then
+    sed -i "s|^SETTLEMENT_VOUCHER_DIR=.*|SETTLEMENT_VOUCHER_DIR=$PERSIST_VOUCHER_DIR|" "$ENV_FILE"
+  else
+    printf 'SETTLEMENT_VOUCHER_DIR=%s\n' "$PERSIST_VOUCHER_DIR" >> "$ENV_FILE"
+  fi
+  chmod 600 "$ENV_FILE"
+  if ! grep -qxE "SETTLEMENT_VOUCHER_DIR=$PERSIST_VOUCHER_DIR" "$ENV_FILE"; then
+    echo "❌ .env 的 SETTLEMENT_VOUCHER_DIR 更新失败，中止部署"
+    exit 1
+  fi
+  echo "✅ .env 的 SETTLEMENT_VOUCHER_DIR 已更新：${CURRENT_VOUCHER_DIR:-<空>} -> $PERSIST_VOUCHER_DIR"
+fi
+mkdir -p "$PERSIST_VOUCHER_DIR"
+
+# =======================
 # 3.5 创建上传目录
 # =======================
 echo "📁 创建上传目录..."
@@ -277,7 +318,7 @@ unset DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME \
       ALIBABA_CLOUD_ACCESS_KEY_ID ALIBABA_CLOUD_ACCESS_KEY_SECRET \
       ALIBABA_CLOUD_SMS_SIGN_NAME ALIBABA_CLOUD_SMS_TEMPLATE_CODE \
       ALIYUN_OCR_ACCESS_KEY_ID ALIYUN_OCR_ACCESS_KEY_SECRET ALIYUN_OCR_ENDPOINT \
-      REDIS_HOST REDIS_PORT REDIS_PASSWORD REDIS_DB DATA_DIR 2>/dev/null || true
+      REDIS_HOST REDIS_PORT REDIS_PASSWORD REDIS_DB DATA_DIR SETTLEMENT_VOUCHER_DIR 2>/dev/null || true
 CURRENT_DATA_DIR=$(cat "$ENV_FILE" 2>/dev/null | grep -E '^DATA_DIR=' | head -n 1 | cut -d= -f2- || true)
 CURRENT_DATA_DIR="${CURRENT_DATA_DIR:-$PERSIST_DATA_DIR}"
 mkdir -p "$CURRENT_DATA_DIR/uploads/covers" "$CURRENT_DATA_DIR/uploads/qrcodes"
@@ -295,7 +336,7 @@ if [ -f "$NGINX_CONF" ]; then
     cp -a "$NGINX_CONF" "$NGINX_BAK"
     sed -i "s|alias $LEGACY_UPLOAD_DIR/;|alias $CURRENT_DATA_DIR/uploads/;|g" "$NGINX_CONF"
     if nginx -t >/dev/null 2>&1; then
-      echo "✅ Nginx /uploads 别名已切换到：$CURRENT_DATA_DIR/uploads（备份 $NGINX_BAK）"
+      echo "✅ Nginx /uploads 别名已切换到：${CURRENT_DATA_DIR}/uploads（备份 $NGINX_BAK）"
     else
       cp -a "$NGINX_BAK" "$NGINX_CONF"
       echo "❌ 修改 Nginx 别名后 nginx -t 失败，已还原配置并中止部署"
@@ -345,13 +386,13 @@ else
 
   LEFT_OVER=$(grep -oE '[$][{][A-Za-z_]+[}]' "$TMP_CONF" | sort -u | tr '\n' ' ')
   if [ -n "$LEFT_OVER" ]; then
-    echo "❌ Nginx 模板渲染失败，仍有未替换占位符：$LEFT_OVER，中止部署"
+    echo "❌ Nginx 模板渲染失败，仍有未替换占位符：${LEFT_OVER}，中止部署"
     rm -f "$TMP_CONF"
     exit 1
   fi
   for SNIPPET in "listen 443" "server_name $DOMAIN_NAMES" "ssl_certificate " "ssl_certificate_key " "location /api/"; do
     if ! grep -qF "$SNIPPET" "$TMP_CONF"; then
-      echo "❌ 渲染结果缺少关键片段：$SNIPPET，中止部署"
+      echo "❌ 渲染结果缺少关键片段：${SNIPPET}，中止部署"
       rm -f "$TMP_CONF"
       exit 1
     fi

@@ -393,6 +393,23 @@ jobs:
               echo "✅ uploads 快照完成（来源 $UPLOADS_SRC）"
             fi
 
+            # 2.5) 结算凭证：位于发布目录之外（默认 /www/wwwroot/promo-settlement-data/vouchers），
+            #      scp 替换 api 目录不会影响它；这里按 .env 的 SETTLEMENT_VOUCHER_DIR 打一份快照，
+            #      与 rollback.sh 的恢复逻辑保持一致（回滚时仅在目标目录为空才恢复，不覆盖新凭证）。
+            VOUCHER_DIR=$(grep -E '^SETTLEMENT_VOUCHER_DIR=' "$DEPLOY_DIR/api/.env" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
+            VOUCHER_DIR="${VOUCHER_DIR:-/www/wwwroot/promo-settlement-data/vouchers}"
+            case "$VOUCHER_DIR" in
+              "$DEPLOY_DIR"|"$DEPLOY_DIR"/*)
+                echo "⚠️ SETTLEMENT_VOUCHER_DIR 指向发布目录内（$VOUCHER_DIR），跳过结算凭证快照" ;;
+              *)
+                if [ -d "$VOUCHER_DIR" ] && [ -n "$(find "$VOUCHER_DIR" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+                  tar czf "$SNAP/settlement-vouchers.tar.gz" -C "$(dirname "$VOUCHER_DIR")" "$(basename "$VOUCHER_DIR")"
+                  tar -tzf "$SNAP/settlement-vouchers.tar.gz" > /dev/null
+                  chmod 600 "$SNAP/settlement-vouchers.tar.gz"
+                  echo "✅ 结算凭证快照完成（来源 $VOUCHER_DIR）"
+                fi ;;
+            esac
+
             # 3) API 产物（排除可重建的 node_modules 与运行时数据）
             mkdir -p "$SNAP/api"
             tar cf - -C "$DEPLOY_DIR/api" --exclude=node_modules --exclude=data --exclude=.env . | tar xf - -C "$SNAP/api"

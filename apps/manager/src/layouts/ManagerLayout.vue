@@ -171,6 +171,7 @@ import {
   Odometer,
   Goods,
   Money,
+  Wallet,
   User,
   Fold,
   Expand,
@@ -200,6 +201,7 @@ const menuItems = [
   { path: '/dashboard', label: '仪表盘', icon: Odometer },
   { path: '/products', label: '产品管理', icon: Goods },
   { path: '/commissions', label: '佣金管理', icon: Money },
+  { path: '/settlements', label: '结算管理', icon: Wallet },
   { path: '/profile', label: '个人中心', icon: User },
 ]
 

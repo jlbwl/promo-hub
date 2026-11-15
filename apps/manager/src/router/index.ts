@@ -9,6 +9,8 @@ const DashboardView = () => import('@/views/DashboardView.vue')
 const ProductListView = () => import('@/views/product/ProductListView.vue')
 const ProductEditView = () => import('@/views/product/ProductEditView.vue')
 const CommissionListView = () => import('@/views/commission/CommissionListView.vue')
+const SettlementListView = () => import('@/views/settlement/SettlementListView.vue')
+const SettlementDetailView = () => import('@/views/settlement/SettlementDetailView.vue')
 const ProfileView = () => import('@/views/ProfileView.vue')
 
 // 路由配置
@@ -54,6 +56,18 @@ const routes: RouteRecordRaw[] = [
         name: 'CommissionList',
         component: CommissionListView,
         meta: { title: '佣金管理' }
+      },
+      {
+        path: 'settlements',
+        name: 'SettlementList',
+        component: SettlementListView,
+        meta: { title: '结算管理' }
+      },
+      {
+        path: 'settlements/:id',
+        name: 'SettlementDetail',
+        component: SettlementDetailView,
+        meta: { title: '结算批次详情' }
       },
       {
         path: 'profile',

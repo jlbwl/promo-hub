@@ -12,6 +12,8 @@ rm -f /var/www/html/index.html /usr/share/nginx/html/index.html 2>/dev/null || t
 
 # 创建目录（上传目录在发布目录之外，避免部署覆盖丢图）
 mkdir -p "${DEPLOY_DIR}/data/uploads"
+# 结算凭证同样放在发布目录之外（私有文件，只走鉴权下载）
+mkdir -p /www/wwwroot/promo-settlement-data/vouchers
 cd "${DEPLOY_DIR}/api"
 
 # 创建 package.json
@@ -21,6 +23,7 @@ PKGEOF
 
 # 创建 .env 文件
 cat > .env << 'ENVEOF'
+SETTLEMENT_VOUCHER_DIR=/www/wwwroot/promo-settlement-data/vouchers
 ENVEOF
 
 # 数据库修复

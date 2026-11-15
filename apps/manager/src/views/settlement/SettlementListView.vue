@@ -1,0 +1,414 @@
+<template>
+  <div
+    class="settlement-page"
+    :class="{ 'has-mobile-bar': showMobileBar }"
+  >
+    <el-tabs
+      v-model="activeTab"
+      class="settlement-tabs"
+      @tab-change="handleTabChange"
+    >
+      <!-- ===== 待结算订单 → 生成批次 ===== -->
+      <el-tab-pane
+        label="待结算订单"
+        name="candidates"
+      >
+        <div class="settlement-toolbar">
+          <el-input
+            v-model="candidateKeyword"
+            placeholder="搜索产品 / 客户 / 手机号 / 订单号"
+            clearable
+            class="toolbar-search"
+            @keyup.enter="handleCandidateFilterChange"
+            @clear="handleCandidateFilterChange"
+          />
+          <el-button
+            type="primary"
+            plain
+            @click="handleCandidateFilterChange"
+          >
+            查询
+          </el-button>
+          <span class="toolbar-tip">
+            仅展示「已通过」、已填收款账号且未加入批次的订单
+          </span>
+        </div>
+
+        <CandidateTable
+          ref="candidateTableRef"
+          v-model:selected="selectedIds"
+          v-model:page="candidatePagination.page"
+          v-model:page-size="candidatePagination.pageSize"
+          :loading="candidateLoading"
+          :data="candidateList"
+          :total="candidatePagination.total"
+          :load-error="candidateError"
+          @page-change="fetchCandidates"
+        />
+
+        <!-- 桌面端：随列表展示生成入口 -->
+        <div
+          v-if="!isMobile"
+          class="candidate-footer"
+        >
+          <span class="candidate-footer-text">
+            已选 {{ selectedIds.length }} 笔，合计 {{ formatCentsWithSymbol(selectedTotalCents) }}
+          </span>
+          <el-button
+            type="primary"
+            :disabled="selectedIds.length === 0"
+            @click="createVisible = true"
+          >
+            生成结算批次
+          </el-button>
+        </div>
+      </el-tab-pane>
+
+      <!-- ===== 结算批次 ===== -->
+      <el-tab-pane
+        label="结算批次"
+        name="batches"
+      >
+        <div class="settlement-toolbar is-wrap">
+          <el-select
+            v-model="batchStatus"
+            placeholder="全部状态"
+            clearable
+            class="toolbar-select"
+            @change="handleBatchFilterChange"
+          >
+            <el-option
+              v-for="option in SETTLEMENT_BATCH_STATUS_OPTIONS"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+          <el-input
+            v-model="batchKeyword"
+            placeholder="搜索批次号 / 经理"
+            clearable
+            class="toolbar-search"
+            @keyup.enter="handleBatchFilterChange"
+            @clear="handleBatchFilterChange"
+          />
+          <el-date-picker
+            v-model="batchDateRange"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            class="toolbar-date"
+            @change="handleBatchFilterChange"
+          />
+          <el-button
+            type="primary"
+            plain
+            @click="handleBatchFilterChange"
+          >
+            查询
+          </el-button>
+        </div>
+
+        <BatchTable
+          v-model:page="batchPagination.page"
+          v-model:page-size="batchPagination.pageSize"
+          :loading="batchLoading"
+          :data="batchList"
+          :total="batchPagination.total"
+          :load-error="batchError"
+          @page-change="fetchBatches"
+          @view="openBatch"
+        />
+      </el-tab-pane>
+    </el-tabs>
+
+    <!-- 移动端底部操作区：44px 触控 + 安全区 -->
+    <div
+      v-if="showMobileBar"
+      class="mobile-batch-bar"
+    >
+      <div class="mobile-batch-summary">
+        <span>已选 {{ selectedIds.length }} 笔</span>
+        <strong>{{ formatCentsWithSymbol(selectedTotalCents) }}</strong>
+      </div>
+      <el-button
+        type="primary"
+        @click="createVisible = true"
+      >
+        生成批次
+      </el-button>
+    </div>
+
+    <CreateBatchDialog
+      v-model="createVisible"
+      :order-ids="selectedIds"
+      :total-cents="selectedTotalCents"
+      @success="handleCreated"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { formatCentsWithSymbol } from '@promo/shared/utils/helpers'
+import { SETTLEMENT_BATCH_STATUS_OPTIONS } from '@promo/shared/utils/constants'
+import type { SettlementBatch, SettlementCandidate } from '@promo/shared/types'
+import CandidateTable from './components/CandidateTable.vue'
+import BatchTable from './components/BatchTable.vue'
+import CreateBatchDialog from './components/CreateBatchDialog.vue'
+import { fetchBatches as fetchBatchesApi, fetchCandidates as fetchCandidatesApi } from './api'
+import { showSettlementError } from './utils'
+import { useIsMobile } from '@/composables/useIsMobile'
+
+const route = useRoute()
+const router = useRouter()
+const { isMobile } = useIsMobile()
+
+type TabName = 'candidates' | 'batches'
+const activeTab = ref<TabName>(route.query.tab === 'batches' ? 'batches' : 'candidates')
+
+// ===== 待结算订单 =====
+const candidateKeyword = ref('')
+const candidateLoading = ref(false)
+const candidateError = ref('')
+const candidateList = ref<SettlementCandidate[]>([])
+const candidatePagination = reactive({ page: 1, pageSize: 10, total: 0 })
+const selectedIds = ref<string[]>([])
+const candidateTableRef = ref<{ clearSelection: () => void } | null>(null)
+
+const selectedTotalCents = computed(() =>
+  candidateList.value
+    .filter((row) => selectedIds.value.includes(row.id))
+    .reduce((sum, row) => sum + Math.round((Number(row.productPrice) || 0) * 100), 0)
+)
+
+const showMobileBar = computed(
+  () => isMobile.value && activeTab.value === 'candidates' && selectedIds.value.length > 0
+)
+
+const fetchCandidates = async () => {
+  candidateLoading.value = true
+  try {
+    const result = await fetchCandidatesApi({
+      keyword: candidateKeyword.value.trim() || undefined,
+      page: candidatePagination.page,
+      pageSize: candidatePagination.pageSize,
+    })
+    candidateList.value = result.list || []
+    candidatePagination.total = result.total || 0
+    candidateError.value = ''
+    // 防止筛选后页码越界停留在空页
+    const lastPage = Math.max(1, Math.ceil(candidatePagination.total / candidatePagination.pageSize))
+    if (candidatePagination.page > lastPage) {
+      candidatePagination.page = lastPage
+      await fetchCandidates()
+    }
+  } catch (error) {
+    candidateError.value = showSettlementError(error, '获取待结算订单失败')
+  } finally {
+    candidateLoading.value = false
+  }
+}
+
+const handleCandidateFilterChange = () => {
+  candidatePagination.page = 1
+  clearSelection()
+  fetchCandidates()
+}
+
+const clearSelection = () => {
+  selectedIds.value = []
+  candidateTableRef.value?.clearSelection()
+}
+
+// ===== 结算批次 =====
+const batchStatus = ref('')
+const batchKeyword = ref('')
+const batchDateRange = ref<string[] | null>(null)
+const batchLoading = ref(false)
+const batchError = ref('')
+const batchList = ref<SettlementBatch[]>([])
+const batchPagination = reactive({ page: 1, pageSize: 10, total: 0 })
+
+const fetchBatches = async () => {
+  batchLoading.value = true
+  try {
+    const result = await fetchBatchesApi({
+      status: batchStatus.value || undefined,
+      keyword: batchKeyword.value.trim() || undefined,
+      startDate: batchDateRange.value?.[0],
+      endDate: batchDateRange.value?.[1],
+      page: batchPagination.page,
+      pageSize: batchPagination.pageSize,
+    })
+    batchList.value = result.list || []
+    batchPagination.total = result.total || 0
+    batchError.value = ''
+    const lastPage = Math.max(1, Math.ceil(batchPagination.total / batchPagination.pageSize))
+    if (batchPagination.page > lastPage) {
+      batchPagination.page = lastPage
+      await fetchBatches()
+    }
+  } catch (error) {
+    batchError.value = showSettlementError(error, '获取结算批次失败')
+  } finally {
+    batchLoading.value = false
+  }
+}
+
+const handleBatchFilterChange = () => {
+  batchPagination.page = 1
+  fetchBatches()
+}
+
+// ===== 交互 =====
+const createVisible = ref(false)
+
+const openBatch = (row: SettlementBatch) => {
+  router.push(`/settlements/${row.id}`)
+}
+
+const handleCreated = (batchId: string) => {
+  clearSelection()
+  router.push(`/settlements/${batchId}`)
+}
+
+const handleTabChange = (name: string | number) => {
+  if (name === 'candidates') {
+    fetchCandidates()
+  } else {
+    fetchBatches()
+  }
+}
+
+// 切换页签同步到 URL，刷新后停留在当前页签
+watch(activeTab, (tab) => {
+  const query = { ...route.query }
+  if (tab === 'batches') query.tab = 'batches'
+  else delete query.tab
+  router.replace({ path: route.path, query })
+})
+
+// 翻页/改每页条数后清空勾选，保证「合计」与当前展示一致
+watch(() => [candidatePagination.page, candidatePagination.pageSize], clearSelection)
+
+onMounted(() => {
+  fetchCandidates()
+  fetchBatches()
+})
+</script>
+
+<style lang="scss" scoped>
+.settlement-page {
+  padding-bottom: 8px;
+}
+
+.settlement-tabs {
+  :deep(.el-tabs__header) {
+    margin-bottom: 12px;
+  }
+}
+
+.settlement-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+
+  &.is-wrap {
+    flex-wrap: wrap;
+  }
+}
+
+.toolbar-search {
+  max-width: 300px;
+}
+
+.toolbar-select {
+  width: 140px;
+}
+
+.toolbar-date {
+  max-width: 280px;
+}
+
+.toolbar-tip {
+  font-size: 12px;
+  color: #909399;
+}
+
+.candidate-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.candidate-footer-text {
+  font-size: 13px;
+  color: #606266;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 移动端底部操作区：贴底 + 安全区 + 44px 触控
+   移动端布局里 Tabbar 在文档流底部（56px），操作区抬到它上方，避免遮挡 */
+.mobile-batch-bar {
+  position: fixed;
+  right: 0;
+  bottom: calc(56px + env(safe-area-inset-bottom));
+  left: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: #ffffff;
+  box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.06);
+
+  :deep(.el-button) {
+    flex: none;
+    min-width: 110px;
+    min-height: 44px;
+    margin-left: 0;
+  }
+}
+
+.mobile-batch-summary {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: #909399;
+
+  strong {
+    font-size: 16px;
+    color: #303133;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.has-mobile-bar {
+  padding-bottom: 80px;
+}
+
+@media (max-width: 768px) {
+  .settlement-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .toolbar-search,
+  .toolbar-select,
+  .toolbar-date {
+    max-width: none;
+    width: 100%;
+  }
+
+  .toolbar-tip {
+    width: 100%;
+  }
+}
+</style>

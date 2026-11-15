@@ -6,6 +6,7 @@
 #     ├── REVISION          上一次成功部署的 commit SHA
 #     ├── api.env          当时的 .env
 #     ├── uploads.tar.gz   当时的 data/uploads
+#     ├── settlement-vouchers.tar.gz  当时的结算凭证（发布目录之外，仅目标为空时恢复）
 #     ├── api/             API 代码（不含 node_modules / data / .env）
 #     ├── admin/ manager/ user/   当时的前端目录
 #     └── shared/          当时的 @promo/shared 产物
@@ -70,10 +71,30 @@ RB_DATA_DIR=$(grep -E '^DATA_DIR=' "$API_DIR/.env" 2>/dev/null | head -n 1 | cut
 RB_DATA_DIR="${RB_DATA_DIR:-$DEPLOY_DIR/data}"
 RB_DATA_DIR="${RB_DATA_DIR%/}"
 if [ "$RB_DATA_DIR" = "$DEPLOY_DIR/api/data" ]; then
-  echo "⚠️ .env 的 DATA_DIR 仍指向发布目录内（$RB_DATA_DIR），下次部署会收敛到 $DEPLOY_DIR/data"
+  echo "⚠️ .env 的 DATA_DIR 仍指向发布目录内（${RB_DATA_DIR}），下次部署会收敛到 $DEPLOY_DIR/data"
 fi
 mkdir -p "$RB_DATA_DIR/uploads/covers" "$RB_DATA_DIR/uploads/qrcodes"
 echo "✅ 上传目录就绪（持久）：$RB_DATA_DIR/uploads"
+
+# 0.6) 结算凭证同样在发布目录之外（默认 /www/wwwroot/promo-settlement-data/vouchers），
+#      回滚只恢复代码，绝不删除或覆盖线上凭证；快照里的凭证包仅在目标为空时恢复。
+RB_VOUCHER_DIR=$(grep -E '^SETTLEMENT_VOUCHER_DIR=' "$API_DIR/.env" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
+RB_VOUCHER_DIR="${RB_VOUCHER_DIR:-/www/wwwroot/promo-settlement-data/vouchers}"
+RB_VOUCHER_DIR="${RB_VOUCHER_DIR%/}"
+case "$RB_VOUCHER_DIR" in
+  "$DEPLOY_DIR"|"$DEPLOY_DIR"/*)
+    echo "⚠️ .env 的 SETTLEMENT_VOUCHER_DIR 指向发布目录内（${RB_VOUCHER_DIR}），下次部署会收敛到 /www/wwwroot/promo-settlement-data/vouchers" ;;
+esac
+mkdir -p "$RB_VOUCHER_DIR"
+if [ -f "$SNAP/settlement-vouchers.tar.gz" ]; then
+  if [ -z "$(find "$RB_VOUCHER_DIR" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+    tar xzf "$SNAP/settlement-vouchers.tar.gz" -C "$(dirname "$RB_VOUCHER_DIR")"
+    echo "✅ 结算凭证已从快照恢复到空目录：$RB_VOUCHER_DIR"
+  else
+    echo "ℹ️ 结算凭证目录非空，跳过快照恢复（避免覆盖回滚前新上传的凭证）"
+  fi
+fi
+echo "✅ 结算凭证目录就绪（持久）：$RB_VOUCHER_DIR"
 
 # 1) 恢复 shared（API 通过 node_modules/@promo/shared 软链依赖它）
 if [ -d "$SNAP/shared" ]; then
