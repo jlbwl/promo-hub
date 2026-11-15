@@ -93,3 +93,26 @@ describe('订单加载失败', () => {
     expect(api.records.value).toHaveLength(1)
   })
 })
+
+describe('数据分页', () => {
+  it('按每页 10 条请求，翻页后整页替换', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/orders/stats') {
+        return Promise.resolve({ code: 0, message: 'ok', data: {} })
+      }
+      return Promise.resolve({ code: 0, message: 'ok', data: { list: [order], total: 11 } })
+    })
+
+    mountHost()
+    await flushPromises()
+
+    expect(mockGet).toHaveBeenCalledWith('/orders', expect.objectContaining({ page: 1, pageSize: 10 }))
+    expect(api.total.value).toBe(11)
+
+    await api.changePage(2)
+
+    expect(mockGet).toHaveBeenCalledWith('/orders', expect.objectContaining({ page: 2, pageSize: 10 }))
+    expect(api.page.value).toBe(2)
+    expect(api.records.value).toHaveLength(1)
+  })
+})

@@ -57,13 +57,16 @@
         />
       </van-tabs>
 
-      <!-- 订单记录列表 -->
+      <!-- 订单记录列表（每页 10 条，底部翻页） -->
       <RecordList
-        v-model:loading="loading"
-        :finished="finished"
-        :error="loadError"
+        ref="recordListRef"
         :records="records"
-        @load="loadRecords"
+        :loading="loading"
+        :error="loadError"
+        :page="page"
+        :total="total"
+        :page-size="pageSize"
+        @page-change="handlePageChange"
         @retry="retryLoad"
         @deleted="handleDeleted"
         @fund-submitted="handleFundSubmitted"
@@ -99,14 +102,16 @@ import type { Order } from '@promo/shared/types'
 const {
   activeTab,
   loading,
-  finished,
   loadError,
   refreshing,
   overview,
   records,
+  page,
+  pageSize,
+  total,
   showRecycleBin,
   deletedOrders,
-  loadRecords,
+  changePage,
   retryLoad,
   refreshData,
   onTabChange,
@@ -114,6 +119,15 @@ const {
   handleRestore,
   handlePurge,
 } = useCommission()
+
+// 列表容器引用：翻页后回到列表顶部，避免停留在上一页底部
+const recordListRef = ref<{ $el: HTMLElement } | null>(null)
+
+// 切换页码：拉取目标页后回到列表顶部
+const handlePageChange = async (target: number) => {
+  await changePage(target)
+  recordListRef.value?.$el?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+}
 
 // 合并前原始记录弹层（只读，不做任何审核/删除/还原操作）
 const showMergedOrders = ref(false)
@@ -128,6 +142,11 @@ const handleDeleted = (record: Order) => {
   const index = records.value.findIndex(r => r.id === record.id)
   if (index > -1) {
     records.value.splice(index, 1)
+  }
+  // 分页总数同步减少；本页被删空时回退上一页
+  if (total.value > 0) total.value--
+  if (records.value.length === 0 && page.value > 1) {
+    changePage(page.value - 1)
   }
   // 更新统计
   overview.total--

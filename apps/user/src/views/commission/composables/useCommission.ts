@@ -1,5 +1,5 @@
 import { logger } from '@promo/shared/utils/logger'
-import { ref, reactive, onMounted, onActivated } from 'vue'
+import { ref, reactive, computed, onMounted, onActivated } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
 import { get, post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -15,7 +15,6 @@ export function useCommission() {
 
   // 加载状态
   const loading = ref(false)
-  const finished = ref(false)
 
   // 订单加载失败状态：用于呈现可重试的错误态，避免被误认为「暂无记录」
   const loadError = ref(false)
@@ -23,9 +22,11 @@ export function useCommission() {
   // 下拉刷新状态
   const refreshing = ref(false)
 
-  // 分页
+  // 分页：每页 10 条，切页时整页替换（不再滚动追加）
+  const pageSize = 10
   const page = ref(1)
-  const pageSize = 20
+  const total = ref(0)
+  const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
   // 佣金概览数据
   const overview = reactive({
@@ -96,17 +97,12 @@ export function useCommission() {
     overview.rejected = data.rejected || 0
   }
 
-  // 加载订单记录
-  // reset=true 用于切换 Tab/下拉刷新/重新初始化：作为一次新查询，不因已有请求而跳过
-  const loadRecords = async (reset = false): Promise<boolean> => {
-    // 分页追加请求：已有请求未完成时忽略，避免重复请求叠加
-    if (!reset && inFlightCount > 0) {
-      return true
-    }
-    if (reset) {
-      querySeq += 1
-    }
+  // 加载订单记录（单页）
+  // targetPage：要加载的页码，默认当前页；成功后就地替换列表并同步 total
+  const loadRecords = async (targetPage = page.value): Promise<boolean> => {
+    querySeq += 1
     const seq = querySeq
+    loading.value = true
     inFlightCount += 1
     try {
       const params: {
@@ -116,7 +112,7 @@ export function useCommission() {
         userId?: string
         status?: string
       } = {
-        page: page.value,
+        page: targetPage,
         pageSize,
       }
 
@@ -131,22 +127,19 @@ export function useCommission() {
       }
 
       const res = await get<{ list: Order[]; total: number }>('/orders', params)
-      // 请求期间切换了 Tab/刷新，丢弃过期响应，避免旧 Tab 数据写入新列表
+      // 请求期间切换了 Tab/页码/刷新，丢弃过期响应
       if (seq !== querySeq) {
         return true
       }
       if (res.data) {
-        const { list, total } = res.data
-        if (page.value === 1) {
-          records.value = list || []
-          loadError.value = false
-        } else {
-          records.value.push(...(list || []))
-        }
-        if (records.value.length >= total) {
-          finished.value = true
-        }
-        page.value++
+        records.value = res.data.list || []
+        total.value = res.data.total || 0
+        page.value = targetPage
+        loadError.value = false
+      }
+      // 当前页因数据变化被清空（例如删除了本页最后一条）：回退到上一页
+      if (records.value.length === 0 && targetPage > 1) {
+        return loadRecords(targetPage - 1)
       }
       return true
     } catch (error) {
@@ -155,10 +148,9 @@ export function useCommission() {
         return true
       }
       logger.error('获取订单失败:', error)
-      // 首屏/切 Tab 后无任何数据时进入错误态；追加失败保持可继续滚动重试
-      if (page.value === 1 && records.value.length === 0) {
+      // 无任何数据时进入错误态，避免被误认为「暂无做单记录」
+      if (records.value.length === 0) {
         loadError.value = true
-        finished.value = true
       }
       return false
     } finally {
@@ -167,6 +159,14 @@ export function useCommission() {
         loading.value = false
       }
     }
+  }
+
+  // 切换页码：越界或与当前页相同则忽略
+  const changePage = (target: number): Promise<boolean> => {
+    if (target === page.value || target < 1 || target > pageCount.value) {
+      return Promise.resolve(true)
+    }
+    return loadRecords(target)
   }
 
   // 打开回收站
@@ -250,34 +250,29 @@ export function useCommission() {
     }
   }
 
-  // Tab 切换：重置分页并强制发起新查询，不因上一条请求未完成而跳过
+  // Tab 切换：回到第一页重新查询
   const onTabChange = () => {
     page.value = 1
     records.value = []
-    finished.value = false
-    loading.value = true
+    total.value = 0
     loadError.value = false
-    loadRecords(true)
+    loadRecords(1)
   }
 
   // 初始化加载
   const initData = () => {
     page.value = 1
     records.value = []
-    finished.value = false
+    total.value = 0
     loadError.value = false
     loadStats()
-    loadRecords(true)
+    loadRecords(1)
   }
 
-  // 加载失败后重试
+  // 加载失败后重试：重试当前页
   const retryLoad = async (): Promise<boolean> => {
-    page.value = 1
-    records.value = []
-    finished.value = false
     loadError.value = false
-    loading.value = true
-    return loadRecords(true)
+    return loadRecords(page.value)
   }
 
   // 下拉刷新：重新请求统计数据与第一页订单，失败时保留已展示的数据
@@ -286,17 +281,8 @@ export function useCommission() {
       refreshing.value = false
       return
     }
-    const prevPage = page.value
-    const prevFinished = finished.value
-    page.value = 1
-    finished.value = false
-    const [statsOk, recordsOk] = await Promise.all([loadStats(true), loadRecords(true)])
+    const [statsOk, recordsOk] = await Promise.all([loadStats(true), loadRecords(1)])
     if (!statsOk || !recordsOk) {
-      // 订单请求失败时恢复分页状态，避免列表被误判为「没有更多了」
-      if (!recordsOk) {
-        page.value = prevPage
-        finished.value = prevFinished
-      }
       showToast('刷新失败，请稍后重试')
     }
     refreshing.value = false
@@ -320,15 +306,19 @@ export function useCommission() {
   return {
     activeTab,
     loading,
-    finished,
     loadError,
     refreshing,
     overview,
     records,
+    page,
+    pageSize,
+    total,
+    pageCount,
     showRecycleBin,
     handlePurge,
     deletedOrders,
     loadRecords,
+    changePage,
     retryLoad,
     refreshData,
     onTabChange,

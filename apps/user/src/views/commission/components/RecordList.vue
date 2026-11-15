@@ -1,13 +1,7 @@
 <template>
-  <!-- 订单记录列表 -->
-  <van-list
-    :loading="loading"
-    :finished="finished"
-    :finished-text="error ? '' : '没有更多了'"
-    @update:loading="emit('update:loading', $event)"
-    @load="emit('load')"
-  >
-    <div class="record-list">
+  <!-- 订单记录列表（每页 10 条，底部翻页） -->
+  <div class="record-list">
+    <div class="record-items">
       <van-swipe-cell
         v-for="record in records"
         :key="record.id"
@@ -136,6 +130,16 @@
       </van-swipe-cell>
     </div>
 
+    <!-- 首屏加载中 -->
+    <van-loading
+      v-if="loading && records.length === 0"
+      class="record-loading"
+      size="20"
+      vertical
+    >
+      加载中...
+    </van-loading>
+
     <!-- 加载失败：独立错误态，避免与「暂无做单记录」混淆 -->
     <van-empty
       v-if="!loading && error && records.length === 0"
@@ -156,7 +160,21 @@
       v-else-if="!loading && records.length === 0"
       description="暂无做单记录"
     />
-  </van-list>
+
+    <!-- 分页：每页 10 条 -->
+    <div
+      v-if="total > pageSize"
+      class="record-pager"
+    >
+      <span class="record-pager__hint">共 {{ total }} 条</span>
+      <van-pagination
+        :model-value="page"
+        :total-items="total"
+        :items-per-page="pageSize"
+        @update:model-value="onPageChange"
+      />
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -175,21 +193,28 @@ import {
 import type { Order } from '@promo/shared/types'
 import type { SwipeCellInstance } from 'vant'
 
-defineProps<{
+const props = defineProps<{
   records: Order[]
   loading: boolean
-  finished: boolean
   error?: boolean
+  page: number
+  total: number
+  pageSize: number
 }>()
 
 const emit = defineEmits<{
-  'update:loading': [value: boolean]
-  load: []
+  'page-change': [page: number]
   retry: []
   deleted: [record: Order]
   'fund-submitted': [record: Order, fundAccount: string]
   'show-merged': [record: Order]
 }>()
+
+// 翻页：交给父组件按页码拉取，避免重复触发当前页
+const onPageChange = (target: number) => {
+  if (target === props.page) return
+  emit('page-change', target)
+}
 
 // 正在确认删除的记录ID列表（两步删除确认）
 const confirmingIds = ref<string[]>([])
@@ -370,6 +395,39 @@ const handleDelete = async (record: Order) => {
 // 记录列表
 .record-list {
   padding: 8px 14px 0;
+}
+
+// 首屏加载中
+.record-loading {
+  padding: 28px 0 12px;
+}
+
+// 分页条：左侧总数，右侧 Vant 分页器（与移动端列表惯用形态一致）
+.record-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 2px 18px;
+
+  &__hint {
+    flex-shrink: 0;
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  :deep(.van-pagination) {
+    flex: 1;
+    min-width: 0;
+    justify-content: flex-end;
+  }
+
+  :deep(.van-pagination__item) {
+    min-width: 30px;
+    height: 30px;
+    font-size: 13px;
+  }
 }
 
 .record-card {

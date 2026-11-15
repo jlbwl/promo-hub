@@ -12,12 +12,6 @@ vi.mock('vant', () => ({
   showToast: vi.fn(),
 }))
 
-const VanListStub = defineComponent({
-  setup(_, { slots }) {
-    return () => h('div', slots.default?.())
-  },
-})
-
 const VanSwipeCellStub = defineComponent({
   setup(_, { slots }) {
     return () => h('div', [slots.default?.(), h('div', { class: 'right-slot' }, slots.right?.())])
@@ -52,15 +46,18 @@ const mountList = (status: Order['status']) =>
     props: {
       records: [createOrder(status)],
       loading: false,
-      finished: true,
+      page: 1,
+      total: 1,
+      pageSize: 10,
     },
     global: {
       stubs: {
-        'van-list': VanListStub,
         'van-swipe-cell': VanSwipeCellStub,
         'van-button': VanButtonStub,
         'van-tag': VanTagStub,
         'van-empty': true,
+        'van-loading': true,
+        'van-pagination': true,
       },
     },
   })
