@@ -148,13 +148,19 @@ const handleAddToCart = () => {
     color: var(--faint);
   }
 
-  // 桌面 / 宽屏：卡片变宽后固定 100px 封面会被严重压扁，改为按比例展示
+  // 桌面 / 宽屏：封面原图规格为 800x400（2:1），容器按同比例展示，避免裁切
   @include desktop {
     height: auto;
-    aspect-ratio: 4 / 3;
+    aspect-ratio: 2 / 1;
+    background: var(--surface-2);
 
     :deep(.van-image) {
       height: 100% !important;
+    }
+
+    // 非 2:1 的历史/外链封面不裁主体，留边由容器底色承接
+    :deep(.van-image__img) {
+      object-fit: contain !important;
     }
 
     .image-error {
