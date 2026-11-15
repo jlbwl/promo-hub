@@ -85,6 +85,11 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '操作日志' }
       }
     ]
+  },
+  {
+    // 兜底：历史错误链接（如 /admin/admin/dashboard）不再白屏，回到仪表盘
+    path: '/:pathMatch(.*)*',
+    redirect: '/dashboard'
   }
 ]
 

@@ -74,6 +74,21 @@ function getLoginPath(pathname: string): string {
 }
 
 /**
+ * 去掉应用基路径，得到 router 内部路径。
+ * 浏览器 pathname 含基路径（如 /admin/dashboard），而 redirect 必须是 router 内部路径，
+ * 否则登录页会再次拼接基路径，产生 /admin/admin/dashboard。
+ */
+function toRouterPath(pathname: string): string {
+  const base = import.meta.env?.BASE_URL || '/'
+  if (!base || base === '/') return pathname
+  const baseWithSlash = base.endsWith('/') ? base : `${base}/`
+  const baseWithoutSlash = baseWithSlash.slice(0, -1)
+  if (pathname === baseWithoutSlash) return '/'
+  if (!pathname.startsWith(baseWithSlash)) return pathname
+  return pathname.slice(baseWithoutSlash.length)
+}
+
+/**
  * 会话彻底失效：清理登录态并引导登录，不再整页刷新（避免丢失表单与刷新循环）
  */
 function handleSessionExpired(): void {
@@ -88,7 +103,9 @@ function handleSessionExpired(): void {
   if (typeof window === 'undefined') return
   const { pathname, search } = window.location
   if (pathname.includes('/login')) return
-  window.location.replace(`${getLoginPath(pathname)}?redirect=${encodeURIComponent(pathname + search)}`)
+  // redirect 只带 router 内部路径，登录页会自行处理基路径拼接
+  const redirect = toRouterPath(pathname) + search
+  window.location.replace(`${getLoginPath(pathname)}?redirect=${encodeURIComponent(redirect)}`)
 }
 
 /**

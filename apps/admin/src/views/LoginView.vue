@@ -122,6 +122,29 @@ import { getErrorMessage } from '@promo/shared/utils/errors'
 const router = useRouter()
 const route = useRoute()
 
+// 应用基路径（生产为 /admin/），用于识别历史 redirect 中残留的基路径
+const APP_BASE = import.meta.env.BASE_URL.endsWith('/')
+  ? import.meta.env.BASE_URL
+  : `${import.meta.env.BASE_URL}/`
+const BASE_WITHOUT_SLASH = APP_BASE.replace(/\/$/, '')
+
+/**
+ * 登录后跳转目标：只接受站内路径。
+ * 历史链接可能把基路径写进 redirect（如 /admin/dashboard），
+ * 这里统一剥掉基路径再交给 router，避免基路径被二次拼接成 /admin/admin/dashboard。
+ */
+const resolveRedirect = (raw: unknown): string => {
+  const target = typeof raw === 'string' ? raw : ''
+  if (!target.startsWith('/') || target.startsWith('//')) return '/dashboard'
+  if (APP_BASE !== '/') {
+    if (target === BASE_WITHOUT_SLASH) return '/dashboard'
+    if (target.startsWith(APP_BASE)) {
+      return target.slice(BASE_WITHOUT_SLASH.length) || '/dashboard'
+    }
+  }
+  return target
+}
+
 const loginTab = ref('password')
 const loading = ref(false)
 
@@ -182,8 +205,7 @@ const handlePasswordLogin = async () => {
           localStorage.setItem('admin_refresh_token', res.data.refreshToken)
         }
         ElMessage.success('登录成功')
-        const redirect = (route.query.redirect as string) || '/dashboard'
-        router.push(redirect)
+        router.push(resolveRedirect(route.query.redirect))
       }
     } catch (error) {
       ElMessage.error(getErrorMessage(error, '登录失败，请重试'))
@@ -234,8 +256,7 @@ const handleSmsLogin = async () => {
           localStorage.setItem('admin_refresh_token', res.data.refreshToken)
         }
         ElMessage.success('登录成功')
-        const redirect = (route.query.redirect as string) || '/dashboard'
-        router.push(redirect)
+        router.push(resolveRedirect(route.query.redirect))
       }
     } catch (error) {
       ElMessage.error(getErrorMessage(error, '登录失败'))
