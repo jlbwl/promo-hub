@@ -17,14 +17,17 @@
       class="item-info"
       @click="handleItemClick"
     >
-      <van-image
+      <div
         v-if="props.item.coverImage"
-        :src="props.item.coverImage"
-        width="80"
-        height="80"
-        fit="cover"
-        round
-      />
+        class="item-cover"
+      >
+        <van-image
+          :src="props.item.coverImage"
+          width="100%"
+          height="100%"
+          fit="contain"
+        />
+      </div>
       <div
         v-else
         class="no-image"
@@ -145,9 +148,26 @@ const handleItemClick = () => {
     flex: none;
   }
 
+  // 封面原图统一 800x400（2:1），容器同比例；非 2:1 的图用 contain 完整显示
+  .item-cover {
+    flex: none;
+    width: 96px;
+    aspect-ratio: 2 / 1;
+    overflow: hidden;
+    border-radius: 8px;
+    background: var(--surface-2);
+
+    :deep(.van-image) {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  }
+
   .no-image {
-    width: 80px;
-    height: 80px;
+    flex: none;
+    width: 96px;
+    aspect-ratio: 2 / 1;
     border-radius: 8px;
     background: var(--surface-2);
     display: flex;
