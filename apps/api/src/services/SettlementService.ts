@@ -275,9 +275,11 @@ export class SettlementService {
       conflict('MIXED_MANAGERS', '所选订单属于不同经理，不能合并为同一批次')
     }
 
-    const notEligible = orders.filter((order) => order.status !== 'approved').map((order) => order.id)
+    const notEligible = orders
+      .filter((order) => order.status !== 'approved' && order.status !== 'pending_payment')
+      .map((order) => order.id)
     if (notEligible.length > 0) {
-      conflict('ORDER_NOT_ELIGIBLE', '存在状态不是「已通过」的订单', { orderIds: notEligible })
+      conflict('ORDER_NOT_ELIGIBLE', '存在状态不是「已通过 / 待发放」的订单', { orderIds: notEligible })
     }
     const alreadyInBatch = orders
       .filter((order) => !!order.payoutBatchId)

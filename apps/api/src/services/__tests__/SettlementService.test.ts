@@ -140,6 +140,41 @@ describe('SettlementService', () => {
     expect(txInput.items[0].grossAmountCents).toBe(9950)
   })
 
+  it('待发放且未入批的订单可以生成批次', async () => {
+    dataMocks.readOrdersForSettlement.mockResolvedValue([
+      { ...approvedOrder, status: 'pending_payment' },
+    ])
+    dataMocks.readCommissionsByOrderIds.mockResolvedValue([
+      { id: 'c1', orderId: 'o1', status: 'pending', amount: '99.50' },
+    ])
+    dataMocks.readManager.mockResolvedValue({ id: 'm1', name: '张经理', teamName: '一队' })
+    dataMocks.readSettlementBatchByIdempotencyKey
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(batchRow)
+    dataMocks.createSettlementBatchTx.mockResolvedValue({
+      ok: true,
+      batchNo: 'ST20261115000001',
+    })
+
+    await service.createBatch({ orderIds: ['o1'], remark: '', idempotencyKey: 'k1' }, manager)
+
+    expect(dataMocks.createSettlementBatchTx).toHaveBeenCalledTimes(1)
+  })
+
+  it('已结算订单不允许再入批', async () => {
+    dataMocks.readOrdersForSettlement.mockResolvedValue([
+      { ...approvedOrder, status: 'settled' },
+    ])
+
+    await expect(
+      service.createBatch({ orderIds: ['o1'], remark: '', idempotencyKey: 'k1' }, manager)
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      details: { reason: 'ORDER_NOT_ELIGIBLE' },
+    })
+    expect(dataMocks.createSettlementBatchTx).not.toHaveBeenCalled()
+  })
+
   it('幂等键重复提交且请求一致时返回原批次，不重复创建', async () => {
     const hash = computeCreateRequestHash(['o1'], '')
     dataMocks.readSettlementBatchByIdempotencyKey.mockResolvedValue({

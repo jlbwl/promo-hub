@@ -582,6 +582,13 @@ export const settleOrder = async (req: Request, res: Response): Promise<void> =>
       return sendError(res, '无效的结算操作', 400)
     }
 
+    // 发放统一走结算批次：逐笔「确认结算」会让订单绕过批次、凭证与到账确认，故直接拒绝
+    if (action === 'paid') {
+      return sendError(res, '请通过结算批次完成发放', 409, 409, {
+        reason: 'USE_SETTLEMENT_BATCH',
+      })
+    }
+
     // 归属校验：经理只能操作本团队订单（service 层依据 operator 判定）
     const order = await orderService.settleOrder(orderId, {
       action,
@@ -597,19 +604,18 @@ export const settleOrder = async (req: Request, res: Response): Promise<void> =>
       targetId: order.id,
       targetName: `${customer} · ${order.productName || '未命名产品'} · ${amount}`,
       detail: buildAuditDetail({
-        summary: `${action === 'pending_payment' ? '加入待发放' : '确认结算'} ${order.id}`,
+        summary: `加入待发放 ${order.id}`,
         meta: {
           订单号: order.id,
           客户: customer,
           产品: order.productName || '-',
           金额: amount,
-          结算动作: action === 'pending_payment' ? '加入待发放' : '确认结算',
+          结算动作: '加入待发放',
         },
       }),
     })
 
-    const message = action === 'pending_payment' ? '已添加到待发放' : '已结算'
-    sendSuccess(res, null, message)
+    sendSuccess(res, null, '已添加到待发放')
   } catch (error) {
     sendServerError(res, error, '结算失败')
   }

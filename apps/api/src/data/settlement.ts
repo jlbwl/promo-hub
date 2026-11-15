@@ -287,9 +287,10 @@ export interface SettlementCandidateParams {
 export async function readSettlementCandidates(
   params: SettlementCandidateParams
 ): Promise<{ list: SettlementCandidateRow[]; total: number }> {
+  // 「已通过」与「待发放」都允许入批：待发放只代表经理已标记待付款，尚未进入任何批次
   const where: string[] = [
     'o.deleted = 0',
-    "o.status = 'approved'",
+    "o.status IN ('approved', 'pending_payment')",
     "(o.payoutBatchId IS NULL OR o.payoutBatchId = '')",
     "o.fundAccount IS NOT NULL AND o.fundAccount <> ''",
   ]
@@ -543,8 +544,9 @@ export async function createSettlementBatchTx(input: CreateBatchInput): Promise<
         const affected = await execUpdate(
           conn,
           `UPDATE orders
-           SET status = 'pending_payment', addedToPaymentAt = ?, payoutBatchId = ?, updatedAt = NOW()
-           WHERE id = ? AND status = 'approved'
+           SET status = 'pending_payment', addedToPaymentAt = COALESCE(addedToPaymentAt, ?),
+               payoutBatchId = ?, updatedAt = NOW()
+           WHERE id = ? AND status IN ('approved', 'pending_payment')
              AND (payoutBatchId IS NULL OR payoutBatchId = '')`,
           [now, input.id, item.orderId]
         )

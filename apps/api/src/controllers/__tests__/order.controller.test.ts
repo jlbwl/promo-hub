@@ -580,6 +580,19 @@ describe('order.controller', () => {
       })
       expect(jsonPayload(res).message).toBe('已添加到待发放')
     })
+
+    it('逐笔确认结算被拒绝，必须走结算批次', async () => {
+      const res = makeRes()
+
+      await settleOrder(
+        makeReq({ params: { id: 'o_1' }, body: { action: 'paid' } }),
+        res
+      )
+
+      expect(res.status).toHaveBeenCalledWith(409)
+      expect(jsonPayload(res).data?.reason).toBe('USE_SETTLEMENT_BATCH')
+      expect(orderService.settleOrder).not.toHaveBeenCalled()
+    })
   })
 
   describe('getMergedOrders 合并底账接口', () => {
