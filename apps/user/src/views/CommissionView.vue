@@ -18,45 +18,25 @@
       </div>
     </div>
 
-    <!-- 页面内容（下拉刷新：概览 + 订单列表） -->
+    <!-- 概览与状态筛选置于下拉刷新之外：筛选条需要吸顶（下拉刷新容器自带 overflow: hidden 会破坏 sticky） -->
+    <OverviewCard :overview="overview" />
+
+    <!-- 状态筛选：与产品大厅分类胶囊保持同一形态 -->
+    <div class="status-bar">
+      <div class="status-inner">
+        <CategoryList
+          :categories="statusCategories"
+          :active-category="activeTab"
+          @select="selectStatus"
+        />
+      </div>
+    </div>
+
+    <!-- 订单记录（下拉刷新：刷新概览与列表） -->
     <van-pull-refresh
       v-model="refreshing"
       @refresh="refreshData"
     >
-      <OverviewCard :overview="overview" />
-
-      <!-- Tab 切换 -->
-      <van-tabs
-        v-model:active="activeTab"
-        sticky
-        @change="onTabChange"
-      >
-        <van-tab
-          title="全部"
-          name="all"
-        />
-        <van-tab
-          title="待审核"
-          name="pending"
-        />
-        <van-tab
-          title="已通过"
-          name="approved"
-        />
-        <van-tab
-          title="待发放"
-          name="pending_payment"
-        />
-        <van-tab
-          title="已发放"
-          name="settled"
-        />
-        <van-tab
-          title="已驳回"
-          name="rejected"
-        />
-      </van-tabs>
-
       <!-- 订单记录列表（每页 10 条，底部翻页） -->
       <RecordList
         ref="recordListRef"
@@ -92,6 +72,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import CategoryList from '../components/CategoryList.vue'
 import OverviewCard from './commission/components/OverviewCard.vue'
 import RecordList from './commission/components/RecordList.vue'
 import RecycleBinSheet from './commission/components/RecycleBinSheet.vue'
@@ -122,6 +103,23 @@ const {
 
 // 列表容器引用：翻页后回到列表顶部，避免停留在上一页底部
 const recordListRef = ref<{ $el: HTMLElement } | null>(null)
+
+// 状态筛选项：与产品大厅分类胶囊共用同一组件与样式，仅数据源不同
+const statusCategories = [
+  { id: 'all', name: '全部', value: 'all' },
+  { id: 'pending', name: '待审核', value: 'pending' },
+  { id: 'approved', name: '已通过', value: 'approved' },
+  { id: 'pending_payment', name: '待发放', value: 'pending_payment' },
+  { id: 'settled', name: '已发放', value: 'settled' },
+  { id: 'rejected', name: '已驳回', value: 'rejected' },
+]
+
+// 切换状态：与原先 van-tabs 的 change 行为一致（重置到第一页重新查询）
+const selectStatus = (status: string) => {
+  if (status === activeTab.value) return
+  activeTab.value = status
+  onTabChange()
+}
 
 // 切换页码：拉取目标页后回到列表顶部
 const handlePageChange = async (target: number) => {
@@ -228,21 +226,23 @@ const handleFundSubmitted = (record: Order, fundAccount: string) => {
   }
 }
 
-.commission-page :deep(.van-tabs__wrap) {
+// 翻页回到列表顶部时避开吸顶的筛选条
+.commission-page :deep(.record-list) {
+  scroll-margin-top: 48px;
+}
+
+// 状态筛选条：延续原 Tab 的吸顶与分隔线，胶囊本身沿用 CategoryList 的形态
+.status-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 0 14px 8px;
+  background: var(--paper);
   border-bottom: 1px solid var(--line-soft);
 }
 
-.commission-page :deep(.van-tabs__nav) {
-  padding: 0 6px;
-}
-
-.commission-page :deep(.van-tab) {
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.commission-page :deep(.van-tab--active) {
-  font-weight: 650;
+.status-inner {
+  padding: 0;
 }
 
 // 桌面 / 宽屏：主视觉、概览卡、Tab 与记录列表统一限宽居中
@@ -262,7 +262,11 @@ const handleFundSubmitted = (record: Order, fundAccount: string) => {
     padding: 16px 24px 4px;
   }
 
-  .commission-page :deep(.van-tabs__wrap) {
+  .status-bar {
+    padding: 0 24px 8px;
+  }
+
+  .status-inner {
     max-width: 1180px;
     margin: 0 auto;
   }
