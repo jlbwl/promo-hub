@@ -7,6 +7,7 @@
     :fullscreen="isMobile"
     class="stat-detail-dialog"
     body-class="stat-detail-body"
+    append-to-body
     destroy-on-close
   >
     <div class="stat-dialog-content">

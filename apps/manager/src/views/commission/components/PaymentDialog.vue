@@ -7,6 +7,7 @@
     :fullscreen="isMobile"
     class="payment-dialog"
     body-class="payment-dialog-body"
+    append-to-body
     destroy-on-close
   >
     <!-- 待付款列表 -->
