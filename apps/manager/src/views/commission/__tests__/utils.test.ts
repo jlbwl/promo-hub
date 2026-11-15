@@ -9,7 +9,7 @@ vi.mock('@promo/shared/utils/request', () => ({
 }))
 
 import { get } from '@promo/shared/utils/request'
-import { auditResultText, displayProductPrice, fetchAllOrders, formatTime, getManagerId, maskName, maskPhone, settleOrders, statusTagType, statusText, sumDisplayProductPrice, sumProductPrice, toOrderListStatusParam } from '../utils'
+import { auditResultText, displayProductPrice, fetchAllOrders, formatTime, getManagerId, maskName, maskPhone, statusTagType, statusText, sumDisplayProductPrice, toOrderListStatusParam } from '../utils'
 
 beforeEach(() => {
   localStorage.clear()
@@ -171,37 +171,6 @@ describe('fetchAllOrders', () => {
   })
 })
 
-describe('settleOrders / sumProductPrice', () => {
-  const orders = [
-    { id: 'o1', productPrice: 100 } as Order,
-    { id: 'o2', productPrice: 50 } as Order,
-    { id: 'o3', productPrice: '30' as unknown as number } as Order,
-  ]
-
-  it('逐笔结算，单笔失败不中断，并分别返回成功与失败明细', async () => {
-    const settle = vi.fn(async (order: Order) => {
-      if (order.id === 'o2') throw new Error('boom')
-    })
-
-    const result = await settleOrders(orders, settle)
-
-    expect(settle).toHaveBeenCalledTimes(3)
-    expect(result.settled.map(o => o.id)).toEqual(['o1', 'o3'])
-    expect(result.failed.map(o => o.id)).toEqual(['o2'])
-    // 合计只统计成功部分
-    expect(sumProductPrice(result.settled)).toBe(130)
-    expect(sumProductPrice(result.failed)).toBe(50)
-  })
-
-  it('全部成功时失败清单为空', async () => {
-    const result = await settleOrders(orders, async () => undefined)
-
-    expect(result.failed).toEqual([])
-    expect(result.settled).toHaveLength(3)
-    expect(sumProductPrice(result.settled)).toBe(180)
-  })
-})
-
 describe('displayProductPrice / sumDisplayProductPrice 金额口径', () => {
   it('驳回单按 0 展示，其他状态保留原推广费', () => {
     expect(displayProductPrice({ id: 'o1', status: 'settled', productPrice: 100 } as Order)).toBe(100)
@@ -217,11 +186,6 @@ describe('displayProductPrice / sumDisplayProductPrice 金额口径', () => {
     ]
 
     expect(sumDisplayProductPrice(mergedOrders)).toBe(130)
-  })
-
-  it('sumProductPrice 对非法金额按 0 处理', () => {
-    expect(sumProductPrice([{ id: 'x', productPrice: 'abc' as unknown as number } as Order])).toBe(0)
-    expect(sumProductPrice([])).toBe(0)
   })
 })
 

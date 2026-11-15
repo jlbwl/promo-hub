@@ -83,31 +83,6 @@ export async function fetchAllOrders(params: { managerId?: string; status?: stri
 }
 
 /**
- * 逐笔执行结算，单笔失败不中断，返回成功与失败明细
- * 失败明细用于界面展示与重试，避免“只提示成功数量”导致漏单不可见
- */
-export async function settleOrders(
-  orders: Order[],
-  settle: (order: Order) => Promise<unknown>
-): Promise<{ settled: Order[]; failed: Order[] }> {
-  const settled: Order[] = []
-  const failed: Order[] = []
-  for (const order of orders) {
-    try {
-      await settle(order)
-      settled.push(order)
-    } catch {
-      failed.push(order)
-    }
-  }
-  return { settled, failed }
-}
-
-/** 订单推广费合计（金额口径：只传入需要统计的订单） */
-export const sumProductPrice = (orders: Order[]): number =>
-  orders.reduce((sum, order) => sum + (Number(order.productPrice) || 0), 0)
-
-/**
  * 展示用推广费：驳回单按 0 展示（不改数据库原值），
  * 主列表与已发放明细合计统一走此口径，避免驳回单计入已发放金额
  */

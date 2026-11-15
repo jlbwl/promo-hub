@@ -64,7 +64,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import StatCards from './components/StatCards.vue'
 import FilterBar from './components/FilterBar.vue'
 import OrderTable from './components/OrderTable.vue'
@@ -142,12 +141,8 @@ watch(filterStatus, (status) => {
 // 打开统计明细弹窗
 const openStatDetail = (status: string, title: string) => statDetailDialogRef.value?.open(status, title)
 
-// 打开待发放结算弹窗
+// 打开「待发放 · 生成结算批次」弹窗；是否可入批由弹窗按结算候选实时判断
 const openPaymentDialog = () => {
-  if (stats.pendingPayment === 0) {
-    ElMessage.info('暂无待付款订单')
-    return
-  }
   paymentDialogRef.value?.open()
 }
 
