@@ -190,6 +190,8 @@ describe('OrderService', () => {
       expect(vi.mocked(insertOrder).mock.calls[0][0]).toEqual(
         expect.objectContaining({ status: 'merged', mergedIntoId: 'o_master' })
       )
+      // 写入 MySQL DATETIME 的合并时间必须是 YYYY-MM-DD HH:mm:ss，不能是 ISO 8601
+      expect(vi.mocked(insertOrder).mock.calls[0][0].mergedAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
       expect(incrementOrderMergedCount).toHaveBeenCalledWith('o_master')
       expect(result.order.id).toBe('o_master')
       expect(result.order.mergedCount).toBe(2)

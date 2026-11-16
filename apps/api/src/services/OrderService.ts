@@ -464,7 +464,8 @@ export class OrderServiceImpl implements OrderService {
         status: 'merged',
         dedupeKey: null,
         mergedIntoId: master.id,
-        mergedAt: new Date().toISOString(),
+        // MySQL DATETIME 不接受 ISO 8601（带 T/Z），按北京时间格式化为 YYYY-MM-DD HH:mm:ss
+        mergedAt: formatMySQLDateTime(new Date()) ?? undefined,
       }
       await insertOrder(mergedOrder)
       await incrementOrderMergedCount(master.id)
