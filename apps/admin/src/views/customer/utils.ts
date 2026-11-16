@@ -13,6 +13,8 @@ export interface CustomerItem {
   cardNo: string
   qrCodeUrl?: string
   hasQrCode: boolean
+  /** 无法与团队管理名单对应（未绑定/用户不存在/团队名不一致），过渡期后需手动删除 */
+  isTemporary?: boolean
   searchCount: number
   status: string
   statusLabel: string

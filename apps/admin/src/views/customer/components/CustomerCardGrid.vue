@@ -22,6 +22,7 @@
         v-for="row in data"
         :key="row.id"
         class="customer-card"
+        :class="{ 'is-temporary': row.isTemporary }"
       >
         <div class="card-header">
           <div class="card-title">
@@ -31,6 +32,15 @@
               size="small"
             >
               {{ row.payMethodLabel }}
+            </el-tag>
+            <el-tag
+              v-if="row.isTemporary"
+              class="temporary-tag"
+              type="warning"
+              size="small"
+              title="未匹配到团队管理中的团队，过渡期内可手动删除"
+            >
+              临时数据
             </el-tag>
           </div>
         </div>
@@ -190,6 +200,15 @@ const handleFileChange = (event: Event): void => {
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
+/* 临时数据卡：与标签同一 warning 色系，扫一眼即可区分 */
+.customer-card.is-temporary {
+  border-color: var(--el-color-warning-light-5);
+
+  .card-header {
+    background: var(--el-color-warning-light-9);
+  }
+}
+
 .card-title {
   display: flex;
   align-items: center;
@@ -309,6 +328,16 @@ const handleFileChange = (event: Event): void => {
 
   .card-title {
     gap: 6px;
+  }
+
+  /* 临时数据卡多一个标签：移动端让团队名独占一行，避免名称被挤到只剩省略号 */
+  .customer-card.is-temporary .card-title {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .customer-card.is-temporary .group-name {
+    flex: 1 1 100%;
   }
 
   .group-name {

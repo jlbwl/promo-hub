@@ -77,6 +77,19 @@ describe('CustomerCardGrid', () => {
     expect(wrapper.find('.tag-stub').text()).toBe('微信')
   })
 
+  it('临时数据卡打「临时数据」标签并加卡片标识，正常卡不打', () => {
+    const wrapper = mountGrid([
+      makeCustomer({ id: 'cust_temp', isTemporary: true }),
+      makeCustomer({ id: 'cust_ok', isTemporary: false }),
+    ])
+
+    const cards = wrapper.findAll('.customer-card')
+    expect(cards[0].classes()).toContain('is-temporary')
+    expect(cards[0].text()).toContain('临时数据')
+    expect(cards[1].classes()).not.toContain('is-temporary')
+    expect(cards[1].text()).not.toContain('临时数据')
+  })
+
   it('有收款码时渲染缩略图，并使用 contain 避免裁掉二维码边缘', () => {
     const wrapper = mountGrid([makeCustomer({ qrCodeUrl: '/uploads/qrcodes/qr_1.jpg', hasQrCode: true })])
 

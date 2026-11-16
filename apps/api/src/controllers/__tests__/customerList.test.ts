@@ -15,6 +15,7 @@ vi.mock('../../data/index.js', () => ({
   updateCustomer: vi.fn(),
   deleteCustomer: vi.fn(),
   applyCustomerImport: vi.fn(),
+  readTeamNamesByIds: vi.fn(),
 }))
 vi.mock('../../utils/imageProcessor.js', () => ({ validateImageFile: vi.fn() }))
 vi.mock('../../utils/auditLog.js', () => ({ logAdminOperation: vi.fn() }))
@@ -23,10 +24,11 @@ vi.mock('../../utils/logger.js', () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), logError: vi.fn() },
 }))
 
-import { readCustomersPaged } from '../../data/index.js'
+import { readCustomersPaged, readTeamNamesByIds } from '../../data/index.js'
 import { getCustomers } from '../customer.controller.js'
 
 const mockReadCustomersPaged = vi.mocked(readCustomersPaged)
+const mockReadTeamNamesByIds = vi.mocked(readTeamNamesByIds)
 
 const makeRes = () => {
   const res = { status: vi.fn(), json: vi.fn() }
@@ -54,6 +56,7 @@ const customerRecord = {
 beforeEach(() => {
   vi.clearAllMocks()
   mockReadCustomersPaged.mockResolvedValue({ list: [customerRecord], total: 1 })
+  mockReadTeamNamesByIds.mockResolvedValue(new Map())
 })
 
 describe('GET /admin/customers', () => {
@@ -107,5 +110,29 @@ describe('GET /admin/customers', () => {
     const body = res.json.mock.calls[0][0]
     expect(body.data.list[0].qrCodeUrl).toBe('')
     expect(body.data.list[0].hasQrCode).toBe(false)
+  })
+
+  it('临时数据判定：未绑定/用户不存在/团队名不一致为 true，名称一致为 false', async () => {
+    mockReadCustomersPaged.mockResolvedValue({
+      list: [
+        { ...customerRecord, id: 'c1', teamUserId: '' },
+        { ...customerRecord, id: 'c2', teamUserId: 'u_ok' },
+        { ...customerRecord, id: 'c3', teamUserId: 'u_missing' },
+        { ...customerRecord, id: 'c4', teamUserId: 'u_renamed' },
+      ],
+      total: 4,
+    })
+    mockReadTeamNamesByIds.mockResolvedValue(
+      new Map([
+        ['u_ok', '10302032云帆科技'],
+        ['u_renamed', '改过的团队名'],
+      ])
+    )
+    const res = makeRes()
+    await getCustomers(makeReq({}), res, vi.fn())
+
+    const list = res.json.mock.calls[0][0].data.list as Array<{ isTemporary: boolean }>
+    expect(list.map((item) => item.isTemporary)).toEqual([true, false, true, true])
+    expect(mockReadTeamNamesByIds).toHaveBeenCalledWith(['', 'u_ok', 'u_missing', 'u_renamed'])
   })
 })

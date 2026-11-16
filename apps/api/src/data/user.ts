@@ -92,6 +92,21 @@ export async function readUser(id: string): Promise<UserRecord | null> {
   return { ...row, loginMethods: deserialize<string>(row.loginMethods) || ['sms'] }
 }
 
+/**
+ * 批量读取团队用户的当前团队名称（管理端判定「临时数据」用）。
+ * 返回 id → teamName；查不到的 id（用户已删除）不会出现在 Map 中。
+ */
+export async function readTeamNamesByIds(ids: string[]): Promise<Map<string, string>> {
+  const unique = Array.from(new Set(ids.filter(Boolean)))
+  if (unique.length === 0) return new Map()
+  const placeholders = unique.map(() => '?').join(', ')
+  const rows = (await query(
+    `SELECT id, teamName FROM users WHERE id IN (${placeholders})`,
+    unique
+  )) as Array<{ id: string; teamName: string | null }>
+  return new Map(rows.map((row) => [row.id, row.teamName || '']))
+}
+
 // 列值构造辅助：columns 与 values 严格一一对应（排除 createdAt/updatedAt 这类 NOW() 列）
 function buildUserColumns(u: UserRow): { columns: string[]; values: unknown[] } {
   const columns = ['phone', 'password', 'nickname', 'teamName', 'status', 'alipayUserId', 'wechatOpenId', 'loginMethods']

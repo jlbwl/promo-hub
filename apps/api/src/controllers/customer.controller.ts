@@ -16,6 +16,7 @@ import {
   updateCustomer,
   deleteCustomer,
   applyCustomerImport,
+  readTeamNamesByIds,
   type CustomerListParams,
   type CustomerRecord,
 } from '../data/index.js'
@@ -27,6 +28,7 @@ import {
   PAY_METHOD_LABELS,
   type ImportMode,
 } from '../utils/customerImport.js'
+import { teamNameKeyOf } from '../services/TeamNameService.js'
 
 const CUSTOMER_STATUSES = new Set(['active', 'disabled'])
 const STATUS_LABELS: Record<string, string> = { active: '启用', disabled: '停用' }
@@ -103,7 +105,17 @@ function validatePayload(body: Record<string, unknown>): CustomerPayload {
   }
 }
 
-function toListItem(customer: CustomerRecord) {
+/**
+ * 「临时数据」判定：卡片未绑定团队用户、绑定的用户已不存在，
+ * 或用户当前团队名与卡片团队名不一致（按团队名比较键归一化），都视为对不上团队名单。
+ */
+function isTemporaryCard(customer: CustomerRecord, teamName?: string): boolean {
+  if (!customer.teamUserId) return true
+  if (teamName === undefined) return true
+  return teamNameKeyOf(teamName) !== teamNameKeyOf(customer.groupName)
+}
+
+function toListItem(customer: CustomerRecord, isTemporary: boolean) {
   return {
     id: customer.id,
     groupName: customer.groupName,
@@ -113,6 +125,7 @@ function toListItem(customer: CustomerRecord) {
     cardNo: customer.cardNo,
     qrCodeUrl: customer.qrCodeUrl || '',
     hasQrCode: !!customer.qrCodeUrl,
+    isTemporary,
     searchCount: customer.searchCount,
     status: customer.status,
     statusLabel: statusLabel(customer.status),
@@ -131,11 +144,23 @@ export const getCustomers = asyncHandler(
     const page = Number(req.query.page) || 1
     const pageSize = Number(req.query.pageSize) || 10
     const result = await readCustomersPaged({ ...readFilters(req), page, pageSize })
+    // 一次批量读取本页卡片绑定的团队用户，避免逐卡查询
+    const teamNames = await readTeamNamesByIds(
+      result.list.map((customer) => customer.teamUserId || '')
+    )
 
     sendSuccess(
       res,
       {
-        list: result.list.map(toListItem),
+        list: result.list.map((customer) =>
+          toListItem(
+            customer,
+            isTemporaryCard(
+              customer,
+              customer.teamUserId ? teamNames.get(customer.teamUserId) : undefined
+            )
+          )
+        ),
         total: result.total,
         page,
         pageSize,
