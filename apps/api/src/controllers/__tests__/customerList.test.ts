@@ -125,6 +125,7 @@ describe('GET /admin/customers', () => {
         {
           ...customerRecord,
           qrCodeUrl: '',
+          alipayAccount: '15903634400',
           alipayQrFileId: 'pqf_a',
           wechatQrFileId: 'pqf_w',
         },
@@ -140,6 +141,7 @@ describe('GET /admin/customers', () => {
 
     const item = res.json.mock.calls[0][0].data.list[0]
     expect(item).toMatchObject({
+      alipayAccount: '15903634400',
       alipayQrUrl: '/uploads/qrcodes/qr_a.png',
       wechatQrUrl: '/uploads/qrcodes/qr_w.png',
       hasQrCode: true,

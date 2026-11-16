@@ -51,6 +51,10 @@
             <span class="info-value">{{ row.contactName || '-' }}</span>
           </div>
           <div class="info-row">
+            <span>支付宝号:</span>
+            <span class="info-value">{{ row.alipayAccount || '-' }}</span>
+          </div>
+          <div class="info-row">
             <span>备注/卡号:</span>
             <span class="info-value">{{ row.cardNo || '-' }}</span>
           </div>

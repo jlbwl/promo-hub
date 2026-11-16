@@ -100,6 +100,21 @@ describe('CustomerCardGrid', () => {
     expect(wrapper.text()).not.toContain('未上传收款码')
   })
 
+  it('展示团队填写的支付宝号码', () => {
+    const wrapper = mountGrid([makeCustomer({ alipayAccount: '15903634400' })])
+
+    expect(wrapper.text()).toContain('支付宝号:')
+    expect(wrapper.text()).toContain('15903634400')
+  })
+
+  it('没有支付宝号码时该行显示横线', () => {
+    const wrapper = mountGrid([makeCustomer()])
+    const row = wrapper.findAll('.info-row').find((node) => node.text().includes('支付宝号:'))
+
+    expect(row).toBeTruthy()
+    expect(row!.find('.info-value').text()).toBe('-')
+  })
+
   it('用户端上传的支付宝/微信收款码分别渲染，各占一半区域', () => {
     const wrapper = mountGrid([
       makeCustomer({

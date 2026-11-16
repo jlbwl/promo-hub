@@ -11,6 +11,8 @@ export interface CustomerItem {
   payMethod: string
   payMethodLabel: string
   cardNo: string
+  /** 团队在用户端填写的支付宝号码 */
+  alipayAccount?: string
   qrCodeUrl?: string
   /** 团队在用户端上传的支付宝/微信收款码地址 */
   alipayQrUrl?: string

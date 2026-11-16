@@ -138,6 +138,8 @@ function toListItem(
     payMethod: customer.payMethod,
     payMethodLabel: payMethodLabel(customer.payMethod),
     cardNo: customer.cardNo,
+    // 用户端填写的支付宝号码，管理端卡片直接展示
+    alipayAccount: customer.alipayAccount || '',
     // 旧字段：历史导入/管理端换码写入的单个收款码
     qrCodeUrl: customer.qrCodeUrl || '',
     // 团队在用户端自行上传的两个收款码
