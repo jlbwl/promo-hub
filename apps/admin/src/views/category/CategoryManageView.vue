@@ -16,6 +16,7 @@
     <CategoryToolbar
       @add="openAddDialog"
       @export-products="handleExport"
+      @export-image="handleExportImage"
       @show-qr="openQrCodeDialog"
       @refresh="loadData"
     />
@@ -80,6 +81,7 @@ const {
   loadData,
   handleToggleStatus,
   exportProducts,
+  exportProductsImage,
 } = useCategoryAdmin()
 
 // 移动端切换为单列卡片，并支持下拉刷新；桌面端保持表格与刷新按钮
@@ -98,6 +100,8 @@ const openEditDialog = (row: ProductCategory) => editDialogRef.value?.open(row)
 const openQrCodeDialog = () => qrCodeDialogRef.value?.open()
 // 一键派单导出（弹窗内当前生成的二维码作为默认二维码获取失败时的回退）
 const handleExport = () => exportProducts(qrCodeDialogRef.value?.dataUrl || '')
+// 一键派单导出图片：与表格导出同一批数据
+const handleExportImage = () => exportProductsImage()
 </script>
 
 <style lang="scss" scoped>

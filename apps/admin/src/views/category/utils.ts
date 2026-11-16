@@ -22,6 +22,13 @@ export interface QrCodeItem {
 // 格式化时间（shared 统一北京时区实现，秒级）
 export const formatTime = (iso: string) => (iso ? formatDate(iso) : '--')
 
+// 派单表标题日期：次日（与渠道方确认的版式一致）
+export const getNextDayStr = (): string => {
+  const nextDay = new Date()
+  nextDay.setDate(nextDay.getDate() + 1)
+  return `${nextDay.getFullYear()}-${String(nextDay.getMonth() + 1).padStart(2, '0')}-${String(nextDay.getDate()).padStart(2, '0')}`
+}
+
 // 导出前清洗产品描述：去除所有 HTML 标签（含 img/br/p 等），只保留纯文字
 export const stripHtmlTags = (html: string): string =>
   html
@@ -95,19 +102,34 @@ export const addTextToQrCode = async (qrCodeDataUrl: string, topText: string, ce
   })
 }
 
+// 派单表列名：表格导出与图片导出共用，保证两份文件列一致
+export const DISPATCH_HEADERS = ['产品分类', '产品名称', '推广费', '产品描述']
+
+// 派单数据行：表格导出与图片导出共用同一口径（分类名映射、清洗描述、按分类排序）
+export interface DispatchRow {
+  categoryName: string
+  title: string
+  price: number
+  description: string
+}
+
+export const buildDispatchRows = (products: Product[], categories: ProductCategory[]): DispatchRow[] => {
+  const categoryMap = new Map(categories.map(c => [c.value, c.name]))
+  return products
+    .map((product: Product) => ({
+      categoryName: categoryMap.get(product.category) || product.category || '未分类',
+      title: product.title,
+      price: product.price,
+      description: stripHtmlTags(product.description || '')
+    }))
+    .sort((a, b) => a.categoryName.localeCompare(b.categoryName, 'zh-CN'))
+}
+
 // 构建派单表工作簿：声明行、标题行、按分类分组的表头与数据行、列宽
 export const createDispatchWorkbook = async (products: Product[], categories: ProductCategory[]): Promise<ExcelJS.Workbook> => {
   const exceljsModule = await import('exceljs')
-  const categoryMap = new Map(categories.map(c => [c.value, c.name]))
 
-  const mappedProducts = products.map((product: Product) => ({
-    categoryName: categoryMap.get(product.category) || product.category || '未分类',
-    title: product.title,
-    price: product.price,
-    description: stripHtmlTags(product.description || '')
-  }))
-
-  mappedProducts.sort((a, b) => a.categoryName.localeCompare(b.categoryName, 'zh-CN'))
+  const mappedProducts = buildDispatchRows(products, categories)
 
   const groupedProducts = mappedProducts.reduce((acc, product) => {
     if (!acc[product.categoryName]) {
@@ -137,7 +159,7 @@ export const createDispatchWorkbook = async (products: Product[], categories: Pr
   })
 
   // 「更新备注」列在产品数据模型中没有来源（Product 无备注字段），已移除
-  const headers = ['产品分类', '产品名称', '推广费', '产品描述']
+  const headers = DISPATCH_HEADERS
 
   const declaration = '声明：填写人需承诺所填信息已获授权，不侵犯他人合法权益；您提交的个人信息仅用于本次收集审核，我们承诺会严格保护您的隐私，不得将信息用于审核以外的任何用途，审核完毕也会定时删除清理。提交数据即表示您已充分理解并同意本条款，请自觉履行公民隐私保护义务，共同维护良好网络生态。'
   const declarationRow = worksheet.addRow([declaration])
@@ -156,9 +178,7 @@ export const createDispatchWorkbook = async (products: Product[], categories: Pr
   })
   declarationRow.height = 46
 
-  const nextDay = new Date()
-  nextDay.setDate(nextDay.getDate() + 1)
-  const nextDayStr = `${nextDay.getFullYear()}-${String(nextDay.getMonth() + 1).padStart(2, '0')}-${String(nextDay.getDate()).padStart(2, '0')}`
+  const nextDayStr = getNextDayStr()
   // 标题只保留日期，与渠道方确认的版式一致
   const titleRow = worksheet.addRow([`金卢比网络派单表（${nextDayStr}）`])
   worksheet.mergeCells('A2:D2')
@@ -406,4 +426,186 @@ export const downloadWorkbook = async (workbook: ExcelJS.Workbook, fileName: str
   a.click()
   document.body.removeChild(a)
   URL.revokeObjectURL(url)
+}
+
+// 触发 dataUrl 文件下载（图片导出用）
+export const downloadDataUrl = (dataUrl: string, fileName: string) => {
+  const a = document.createElement('a')
+  a.href = dataUrl
+  a.download = fileName
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+}
+
+/**
+ * 生成派单表图片（PNG dataUrl）：列名与数据行同表格导出（DISPATCH_HEADERS / buildDispatchRows），
+ * 长文本自动换行、超出最大行数用省略号，分类列仅在该分类首行显示（对应表格的合并单元格）
+ */
+export const createDispatchImageDataUrl = (products: Product[], categories: ProductCategory[]): string => {
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return ''
+
+  const rows = buildDispatchRows(products, categories)
+  const headers = DISPATCH_HEADERS
+
+  // 2 倍分辨率导出，保证图片在手机和高分屏上清晰
+  const SCALE = 2
+  const WIDTH = 1200
+  const PADDING = 40
+  const COL_WIDTHS = [160, 300, 140, 520]
+  const TABLE_WIDTH = COL_WIDTHS.reduce((sum, width) => sum + width, 0)
+  const FONT_FAMILY = '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif'
+  const BODY_FONT = `18px ${FONT_FAMILY}`
+  const HEADER_FONT = `bold 20px ${FONT_FAMILY}`
+  const TITLE_FONT = `bold 30px ${FONT_FAMILY}`
+  const CAPTION_FONT = `14px ${FONT_FAMILY}`
+  const LINE_HEIGHT = 26
+  const CELL_PADDING_X = 12
+  const CELL_PADDING_Y = 10
+  const MAX_LINES = 4
+  const HEADER_HEIGHT = 48
+  const TITLE_HEIGHT = 84
+  const CAPTION_HEIGHT = 56
+
+  // 按字符累加测量，中文按全角宽度自然换行
+  const wrapText = (text: string, maxWidth: number, maxLines: number): string[] => {
+    const chars = Array.from(text)
+    const lines: string[] = []
+    let line = ''
+    for (let i = 0; i < chars.length; i += 1) {
+      const next = line + chars[i]
+      if (ctx.measureText(next).width <= maxWidth) {
+        line = next
+        continue
+      }
+      if (line) lines.push(line)
+      line = chars[i]
+      if (lines.length === maxLines) {
+        let last = lines[maxLines - 1]
+        while (last && ctx.measureText(`${last}…`).width > maxWidth) last = last.slice(0, -1)
+        lines[maxLines - 1] = `${last}…`
+        return lines
+      }
+    }
+    if (line) lines.push(line)
+    return lines.length ? lines : ['']
+  }
+
+  ctx.font = BODY_FONT
+  const layout = rows.map((row) => {
+    const texts = [
+      row.categoryName,
+      row.title,
+      `¥${Math.round(Number(row.price) || 0).toLocaleString('zh-CN')}`,
+      row.description,
+    ]
+    const cellLines = texts.map((text, index) =>
+      wrapText(text, COL_WIDTHS[index] - CELL_PADDING_X * 2, index === 3 ? MAX_LINES : 2)
+    )
+    const lineCount = Math.max(...cellLines.map((lines) => lines.length), 1)
+    return {
+      texts,
+      cellLines,
+      height: Math.max(44, lineCount * LINE_HEIGHT + CELL_PADDING_Y * 2),
+    }
+  })
+
+  const dataHeight = layout.reduce((sum, row) => sum + row.height, 0)
+  const tableHeight = HEADER_HEIGHT + dataHeight
+  const height = PADDING + TITLE_HEIGHT + tableHeight + CAPTION_HEIGHT + PADDING
+
+  canvas.width = WIDTH * SCALE
+  canvas.height = height * SCALE
+  ctx.scale(SCALE, SCALE)
+  ctx.textBaseline = 'middle'
+
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, WIDTH, height)
+
+  // 标题
+  ctx.fillStyle = '#000000'
+  ctx.font = TITLE_FONT
+  ctx.textAlign = 'center'
+  ctx.fillText(`金卢比网络派单表（${getNextDayStr()}）`, WIDTH / 2, PADDING + TITLE_HEIGHT / 2)
+
+  const tableLeft = PADDING
+  const tableTop = PADDING + TITLE_HEIGHT
+
+  // 表头
+  ctx.fillStyle = '#FFD700'
+  ctx.fillRect(tableLeft, tableTop, TABLE_WIDTH, HEADER_HEIGHT)
+  ctx.fillStyle = '#000000'
+  ctx.font = HEADER_FONT
+  ctx.textAlign = 'center'
+  let headerX = tableLeft
+  headers.forEach((header, index) => {
+    ctx.fillText(header, headerX + COL_WIDTHS[index] / 2, tableTop + HEADER_HEIGHT / 2)
+    headerX += COL_WIDTHS[index]
+  })
+
+  // 数据行：分类列仅分组首行显示；名称/描述左对齐并换行，分类/费用居中
+  let rowTop = tableTop + HEADER_HEIGHT
+  let previousCategory = ''
+  ctx.font = BODY_FONT
+  layout.forEach((row) => {
+    const showCategory = row.texts[0] !== previousCategory
+    previousCategory = row.texts[0]
+    let cellLeft = tableLeft
+    row.cellLines.forEach((lines, index) => {
+      if (index === 0 && !showCategory) {
+        cellLeft += COL_WIDTHS[index]
+        return
+      }
+      ctx.fillStyle = '#000000'
+      if (index === 0 || index === 2) {
+        ctx.textAlign = 'center'
+        lines.forEach((line, lineIndex) => {
+          const offset = (lineIndex - (lines.length - 1) / 2) * LINE_HEIGHT
+          ctx.fillText(line, cellLeft + COL_WIDTHS[index] / 2, rowTop + row.height / 2 + offset)
+        })
+      } else {
+        ctx.textAlign = 'left'
+        lines.forEach((line, lineIndex) => {
+          ctx.fillText(line, cellLeft + CELL_PADDING_X, rowTop + CELL_PADDING_Y + LINE_HEIGHT / 2 + lineIndex * LINE_HEIGHT)
+        })
+      }
+      cellLeft += COL_WIDTHS[index]
+    })
+    rowTop += row.height
+  })
+
+  // 表格线：先画外框与所有行/列分隔线
+  const tableBottom = tableTop + tableHeight
+  ctx.strokeStyle = '#999999'
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  let lineX = tableLeft
+  ctx.moveTo(lineX + 0.5, tableTop)
+  ctx.lineTo(lineX + 0.5, tableBottom)
+  COL_WIDTHS.forEach((width) => {
+    lineX += width
+    ctx.moveTo(lineX + 0.5, tableTop)
+    ctx.lineTo(lineX + 0.5, tableBottom)
+  })
+  ctx.moveTo(tableLeft, tableTop + 0.5)
+  ctx.lineTo(tableLeft + TABLE_WIDTH, tableTop + 0.5)
+  let lineY = tableTop + HEADER_HEIGHT
+  ctx.moveTo(tableLeft, lineY + 0.5)
+  ctx.lineTo(tableLeft + TABLE_WIDTH, lineY + 0.5)
+  layout.forEach((row) => {
+    lineY += row.height
+    ctx.moveTo(tableLeft, lineY + 0.5)
+    ctx.lineTo(tableLeft + TABLE_WIDTH, lineY + 0.5)
+  })
+  ctx.stroke()
+
+  // 导出时间
+  ctx.fillStyle = '#808080'
+  ctx.font = CAPTION_FONT
+  ctx.textAlign = 'center'
+  ctx.fillText(`导出时间：${formatTime(new Date().toISOString())}`, WIDTH / 2, tableBottom + CAPTION_HEIGHT / 2)
+
+  return canvas.toDataURL('image/png')
 }

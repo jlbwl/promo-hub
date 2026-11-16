@@ -19,14 +19,29 @@
         >
           添加分类
         </el-button>
-        <el-button
-          type="success"
-          icon="Download"
-          style="margin-left: 12px;"
-          @click="emit('export-products')"
+        <el-dropdown
+          trigger="click"
+          popper-class="category-export-dropdown"
+          @command="handleExportCommand"
         >
-          一键派单
-        </el-button>
+          <el-button
+            type="success"
+            icon="Download"
+            style="margin-left: 12px;"
+          >
+            一键派单
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="excel">
+                导出表格
+              </el-dropdown-item>
+              <el-dropdown-item command="image">
+                导出图片
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-button
           type="info"
           icon="Scan"
@@ -58,12 +73,19 @@ import { useIsMobile } from '../../../composables/useIsMobile'
 const emit = defineEmits<{
   add: []
   'export-products': []
+  'export-image': []
   'show-qr': []
   refresh: []
 }>()
 
 // 移动端不显示刷新按钮，改用整页下拉刷新
 const { isMobile } = useIsMobile()
+
+// 一键派单下拉：表格导出沿用原能力，图片导出为新增
+const handleExportCommand = (command: string) => {
+  if (command === 'excel') emit('export-products')
+  if (command === 'image') emit('export-image')
+}
 </script>
 
 <style lang="scss" scoped>
@@ -108,6 +130,12 @@ const { isMobile } = useIsMobile()
       font-size: 12px;
     }
 
+    /* 一键派单改为下拉入口后，触发器需撑满所在列 */
+    :deep(.action-col > .el-dropdown) {
+      width: 100%;
+      min-width: 0;
+    }
+
     /* 窄屏去掉图标，保证「网址转二维码」完整显示 */
     :deep(.action-col .el-button .el-icon) {
       display: none;
@@ -131,6 +159,16 @@ const { isMobile } = useIsMobile()
         padding: 0 2px;
       }
     }
+  }
+}
+</style>
+
+<style lang="scss">
+/* 下拉菜单挂载在 body 下，需非 scoped 样式；移动端保证两个选项有 44px 触控高度 */
+@media (max-width: 768px) {
+  .category-export-dropdown .el-dropdown-menu__item {
+    min-height: 44px;
+    font-size: 14px;
   }
 }
 </style>

@@ -3,7 +3,13 @@ import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { get, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { appendQrCodeToWorkbook, createDispatchWorkbook, downloadWorkbook } from '../utils'
+import {
+  appendQrCodeToWorkbook,
+  createDispatchImageDataUrl,
+  createDispatchWorkbook,
+  downloadDataUrl,
+  downloadWorkbook,
+} from '../utils'
 import type { QrCodeItem } from '../utils'
 import type { PaginatedResponse, Product, ProductCategory } from '@promo/shared/types'
 
@@ -58,39 +64,55 @@ export function useCategoryAdmin() {
     }
   }
 
+  // 拉取全部已发布产品（后端单页上限为 100，循环分页，避免产品超过 100 时静默漏行）
+  const fetchPublishedProducts = async (): Promise<{ products: Product[]; total: number }> => {
+    const PAGE_SIZE = 100
+    const products: Product[] = []
+    let total = 0
+
+    for (let page = 1; ; page++) {
+      const res = await get<PaginatedResponse<Product>>('/products', {
+        adminMode: 'true',
+        status: 'published',
+        page,
+        pageSize: PAGE_SIZE,
+      })
+      const data = res.data
+      const list = data?.list || []
+      total = data?.total ?? products.length + list.length
+      products.push(...list)
+
+      const totalPages = data?.totalPages ?? Math.ceil(total / PAGE_SIZE)
+      if (list.length === 0 || products.length >= total || page >= totalPages) break
+    }
+
+    return { products, total }
+  }
+
+  // 数据为空或不完整时终止导出并明示，禁止生成残缺派单表
+  const ensureProductsComplete = (products: Product[], total: number): boolean => {
+    if (products.length === 0) {
+      ElMessage.info('暂无开放的产品')
+      return false
+    }
+    if (products.length < total) {
+      ElMessage.error(`产品数据未拉取完整（${products.length}/${total}），已取消导出，请重试`)
+      return false
+    }
+    return true
+  }
+
+  // 导出文件名日期：当天
+  const todayStr = () => {
+    const today = new Date()
+    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  }
+
   // 一键派单导出Excel（fallbackQrDataUrl 为默认二维码获取失败时的回退图片）
   const exportProducts = async (fallbackQrDataUrl: string) => {
     try {
-      // 后端单页上限为 100，循环分页拉全量，避免产品超过 100 时静默漏行
-      const PAGE_SIZE = 100
-      const products: Product[] = []
-      let total = 0
-      for (let page = 1; ; page++) {
-        const res = await get<PaginatedResponse<Product>>('/products', {
-          adminMode: 'true',
-          status: 'published',
-          page,
-          pageSize: PAGE_SIZE,
-        })
-        const data = res.data
-        const list = data?.list || []
-        total = data?.total ?? products.length + list.length
-        products.push(...list)
-
-        const totalPages = data?.totalPages ?? Math.ceil(total / PAGE_SIZE)
-        if (list.length === 0 || products.length >= total || page >= totalPages) break
-      }
-
-      if (products.length === 0) {
-        ElMessage.info('暂无开放的产品')
-        return
-      }
-
-      // 数据不完整时终止导出并明示，禁止生成残缺派单表
-      if (products.length < total) {
-        ElMessage.error(`产品数据未拉取完整（${products.length}/${total}），已取消导出，请重试`)
-        return
-      }
+      const { products, total } = await fetchPublishedProducts()
+      if (!ensureProductsComplete(products, total)) return
 
       const categories = await get<{ list: ProductCategory[] }>('/categories')
 
@@ -108,13 +130,31 @@ export function useCategoryAdmin() {
 
       appendQrCodeToWorkbook(workbook, currentQrCodeDataUrl)
 
-      const today = new Date()
-      const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
-      const fileName = `派单表_${dateStr}.xlsx`
+      const fileName = `派单表_${todayStr()}.xlsx`
 
       await downloadWorkbook(workbook, fileName)
 
       ElMessage.success('派单表导出成功')
+    } catch (error) {
+      ElMessage.error(getErrorMessage(error, '导出失败'))
+    }
+  }
+
+  // 导出图片：与表格导出同一批产品、同一套列，生成 PNG 下载
+  const exportProductsImage = async () => {
+    try {
+      const { products, total } = await fetchPublishedProducts()
+      if (!ensureProductsComplete(products, total)) return
+
+      const categories = await get<{ list: ProductCategory[] }>('/categories')
+      const dataUrl = createDispatchImageDataUrl(products, categories.data?.list || [])
+      if (!dataUrl) {
+        ElMessage.error('图片生成失败，请重试')
+        return
+      }
+
+      downloadDataUrl(dataUrl, `派单表_${todayStr()}.png`)
+      ElMessage.success('派单图片导出成功')
     } catch (error) {
       ElMessage.error(getErrorMessage(error, '导出失败'))
     }
@@ -131,5 +171,6 @@ export function useCategoryAdmin() {
     loadData,
     handleToggleStatus,
     exportProducts,
+    exportProductsImage,
   }
 }
