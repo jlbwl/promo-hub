@@ -4,21 +4,9 @@
       v-model="refreshing"
       @refresh="onRefresh"
     >
-      <!-- 深色主视觉：品牌位 / 页面标题 / 搜索 / 分类 -->
+      <!-- 顶部主视觉：搜索 / 分类 -->
       <div class="home-mast">
         <div class="mast-inner">
-          <div class="brand-row">
-            <span class="brand">PRODUCT HALL</span>
-            <span class="spacer" />
-            <span class="mast-note">严选产品</span>
-          </div>
-          <div class="title-row">
-            <h1>产品大厅</h1>
-            <span class="cnt">
-              共 <b>{{ totalCount }}</b> 款
-            </span>
-          </div>
-
           <!-- 顶部搜索栏 -->
           <van-search
             v-model="searchKeyword"
@@ -507,7 +495,7 @@ const onRefresh = async () => {
 .home-mast {
   position: relative;
   overflow: hidden;
-  padding: 10px 14px 14px;
+  padding: 14px 14px 10px;
   background: var(--mast);
   border-bottom: 1px solid var(--mast-bottom);
   color: var(--mast-ink);
@@ -530,57 +518,8 @@ const onRefresh = async () => {
   z-index: 1;
 }
 
-.brand-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
-
-  .brand {
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.22em;
-    color: var(--mast-accent);
-  }
-
-  .spacer {
-    flex: 1;
-  }
-
-  .mast-note {
-    font-size: 10px;
-    color: var(--mast-muted);
-    letter-spacing: 0.08em;
-  }
-}
-
-.title-row {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  margin-top: 8px;
-
-  h1 {
-    font-size: var(--fs-display);
-    font-weight: 650;
-    letter-spacing: 0.01em;
-    color: var(--mast-ink);
-  }
-
-  .cnt {
-    padding-bottom: 3px;
-    font-size: var(--fs-micro);
-    color: var(--mast-muted);
-
-    b {
-      font-size: 11px;
-      color: var(--brand);
-    }
-  }
-}
-
 .mast-search {
-  padding: 10px 0 0 !important;
+  padding: 0 !important;
   background: transparent;
 
   :deep(.van-search__content) {
@@ -606,7 +545,7 @@ const onRefresh = async () => {
 }
 
 .hall-banner {
-  padding: 12px 14px 0;
+  padding: 10px 14px 0;
 }
 
 .banner-swipe {
@@ -653,7 +592,7 @@ const onRefresh = async () => {
 // 桌面 / 宽屏：内容限宽居中，产品列表按可用宽度自适应多列
 @include desktop {
   .home-mast {
-    padding: 16px 24px 18px;
+    padding: 18px 24px 14px;
   }
 
   .mast-inner,
@@ -664,7 +603,7 @@ const onRefresh = async () => {
   }
 
   .hall-banner {
-    padding: 16px 24px 0;
+    padding: 14px 24px 0;
   }
 
   // 宽屏下 2:1 横幅会占满首屏，压扁到 3:1
