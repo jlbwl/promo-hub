@@ -1,5 +1,5 @@
 <template>
-  <!-- 移动端卡片视图：字段与桌面表格一一对应，操作全部可达 -->
+  <!-- 移动端卡片视图：字段与桌面表格一一对应，操作收进左滑菜单 -->
   <div
     v-loading="loading && data.length > 0"
     class="order-card-list"
@@ -18,115 +18,113 @@
       v-else
       class="order-grid"
     >
-      <div
+      <SwipeActionCell
         v-for="row in data"
         :key="row.id"
-        class="order-card"
+        class="order-swipe-cell"
+        :data-order-id="row.id"
+        :open="openOrderId === row.id"
+        @update:open="handleSwipeOpen(row, $event)"
       >
-        <div class="card-header">
-          <div class="card-title">
-            <span class="product-name">{{ row.productName || '-' }}</span>
+        <div class="order-card">
+          <div class="card-header">
+            <div class="card-title">
+              <span class="product-name">{{ row.productName || '-' }}</span>
+              <el-tag
+                v-if="row.optionLabel"
+                size="small"
+                type="info"
+              >
+                {{ row.optionLabel }}
+              </el-tag>
+            </div>
             <el-tag
-              v-if="row.optionLabel"
+              :type="statusTagType(row.status)"
               size="small"
-              type="info"
             >
-              {{ row.optionLabel }}
+              {{ statusText(row.status) }}
             </el-tag>
           </div>
-          <el-tag
-            :type="statusTagType(row.status)"
-            size="small"
-          >
-            {{ statusText(row.status) }}
-          </el-tag>
-        </div>
 
-        <div class="card-body">
-          <div
-            v-if="row.fundAccount || isMergedOrder(row)"
-            class="tag-row"
-          >
-            <el-tag
-              v-if="row.fundAccount"
-              size="small"
-              type="primary"
-              plain
-            >
-              {{ row.fundAccount }}
-            </el-tag>
-            <!-- 已合并去重：可点击查看被合并的原始记录（只读） -->
-            <button
-              v-if="isMergedOrder(row)"
-              type="button"
-              class="merged-tag"
-              @click="emit('show-merged', row)"
+          <div class="card-body">
+            <div
+              v-if="row.fundAccount || isMergedOrder(row)"
+              class="tag-row"
             >
               <el-tag
+                v-if="row.fundAccount"
                 size="small"
-                type="success"
+                type="primary"
+                plain
               >
-                {{ formatMergedOrderTag(row.mergedCount) }}
+                {{ row.fundAccount }}
               </el-tag>
-            </button>
-          </div>
+              <!-- 已合并去重：可点击查看被合并的原始记录（只读） -->
+              <button
+                v-if="isMergedOrder(row)"
+                type="button"
+                class="merged-tag"
+                @click="emit('show-merged', row)"
+              >
+                <el-tag
+                  size="small"
+                  type="success"
+                >
+                  {{ formatMergedOrderTag(row.mergedCount) }}
+                </el-tag>
+              </button>
+            </div>
 
-          <div class="info-row">
-            <span>推广费</span>
-            <span class="info-value price">{{ displayProductPrice(row) }}</span>
-          </div>
-          <div class="info-row">
-            <span>客户姓名</span>
-            <span class="info-value">{{ row.userName || '-' }}</span>
-          </div>
-          <div class="info-row">
-            <span>手机号</span>
-            <span class="info-value">{{ maskPhone(row.userPhone) }}</span>
-          </div>
-          <div class="info-row">
-            <span>渠道名称</span>
-            <span class="info-value">{{ teamNameOf(row.managerId) }}</span>
-          </div>
-          <div class="info-row">
-            <span>团队名称</span>
-            <span class="info-value">{{ row.teamName || '--' }}</span>
-          </div>
-          <div class="info-row">
-            <span>审核结果</span>
-            <span
-              class="info-value"
-              :class="{ rejected: row.status === 'rejected' }"
-            >{{ auditResultText(row) }}</span>
-          </div>
-          <div class="info-row">
-            <span>做单时间</span>
-            <span class="info-value">{{ formatTime(row.createdAt) }}</span>
-          </div>
-          <div class="info-row">
-            <span>发放日期</span>
-            <span class="info-value">{{ row.settledAt ? formatTime(row.settledAt) : '--' }}</span>
+            <div class="info-row">
+              <span>推广费</span>
+              <span class="info-value price">{{ displayProductPrice(row) }}</span>
+            </div>
+            <div class="info-row">
+              <span>客户姓名</span>
+              <span class="info-value">{{ row.userName || '-' }}</span>
+            </div>
+            <div class="info-row">
+              <span>手机号</span>
+              <span class="info-value">{{ maskPhone(row.userPhone) }}</span>
+            </div>
+            <div class="info-row">
+              <span>渠道名称</span>
+              <span class="info-value">{{ teamNameOf(row.managerId) }}</span>
+            </div>
+            <div class="info-row">
+              <span>团队名称</span>
+              <span class="info-value">{{ row.teamName || '--' }}</span>
+            </div>
+            <div class="info-row">
+              <span>审核结果</span>
+              <span
+                class="info-value"
+                :class="{ rejected: row.status === 'rejected' }"
+              >{{ auditResultText(row) }}</span>
+            </div>
+            <div class="info-row">
+              <span>做单时间</span>
+              <span class="info-value">{{ formatTime(row.createdAt) }}</span>
+            </div>
+            <div class="info-row">
+              <span>发放日期</span>
+              <span class="info-value">{{ row.settledAt ? formatTime(row.settledAt) : '--' }}</span>
+            </div>
           </div>
         </div>
 
-        <div class="card-footer">
-          <el-button
-            text
-            type="warning"
-            size="small"
-            @click="emit('edit-team', row)"
-          >
-            修改团队名
-          </el-button>
-          <el-button
-            text
-            type="danger"
-            size="small"
-            @click="emit('delete', row)"
+        <!-- 左滑菜单只承载本页真实可执行的操作：删除 -->
+        <template #actions="{ open }">
+          <button
+            type="button"
+            class="swipe-action is-danger"
+            :tabindex="open ? 0 : -1"
+            @click="handleDelete(row)"
           >
             删除
-          </el-button>
-        </div>
-      </div>
+          </button>
+        </template>
+      </SwipeActionCell>
     </div>
 
     <!-- 分页：沿用移动端形态（隐藏每页条数与跳页） -->
@@ -151,10 +149,12 @@
 </template>
 
 <script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue'
 import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
 import { maskPhone, formatTime, statusTagType, statusText, getManagerTeamName, displayProductPrice, auditResultText } from '../utils'
 import type { Manager, Order } from '@promo/shared/types'
 import SkeletonList from '../../../components/SkeletonList.vue'
+import SwipeActionCell from '../../../components/SwipeActionCell.vue'
 
 const props = defineProps<{
   loading: boolean
@@ -169,13 +169,54 @@ const emit = defineEmits<{
   'update:page': [value: number]
   'update:pageSize': [value: number]
   'page-change': []
-  'edit-team': [row: Order]
   delete: [row: Order]
   'show-merged': [row: Order]
 }>()
 
 // 根据经理 ID 获取渠道名称
 const teamNameOf = (managerId: string) => getManagerTeamName(props.managers, managerId)
+
+// 左滑操作：同一时刻只允许一张卡片展开
+const openOrderId = ref<string | null>(null)
+
+const handleSwipeOpen = (row: Order, open: boolean) => {
+  if (open) {
+    openOrderId.value = row.id
+  } else if (openOrderId.value === row.id) {
+    openOrderId.value = null
+  }
+}
+
+// 点击删除先收起菜单，再触发页面原有删除确认逻辑
+const handleDelete = (row: Order) => {
+  openOrderId.value = null
+  emit('delete', row)
+}
+
+const closeSwipeActions = () => {
+  openOrderId.value = null
+}
+
+// 点击展开卡片以外的区域时收起
+const handleDocumentPointerDown = (event: PointerEvent) => {
+  if (!openOrderId.value) return
+  const target = event.target as HTMLElement | null
+  const cell = target?.closest('[data-order-id]') as HTMLElement | null
+  if (!cell || cell.dataset.orderId !== openOrderId.value) {
+    openOrderId.value = null
+  }
+}
+
+onMounted(() => {
+  // 滚动（含列表容器）或点击外部时收起左滑操作
+  window.addEventListener('scroll', closeSwipeActions, true)
+  window.addEventListener('pointerdown', handleDocumentPointerDown, true)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('scroll', closeSwipeActions, true)
+  window.removeEventListener('pointerdown', handleDocumentPointerDown, true)
+})
 </script>
 
 <style lang="scss" scoped>
@@ -187,6 +228,11 @@ const teamNameOf = (managerId: string) => getManagerTeamName(props.managers, man
   display: grid;
   grid-template-columns: 1fr;
   gap: 12px;
+}
+
+// 左滑容器与卡片共用圆角，滑出时操作区按圆角裁剪
+.order-swipe-cell {
+  border-radius: 12px;
 }
 
 .order-card {
@@ -266,15 +312,6 @@ const teamNameOf = (managerId: string) => getManagerTeamName(props.managers, man
   &.rejected {
     color: var(--el-color-danger);
   }
-}
-
-.card-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 4px;
-  padding: 8px 15px;
-  background: var(--el-fill-color-light);
-  border-top: 1px solid var(--el-border-color-lighter);
 }
 
 .card-grid-empty {

@@ -99,28 +99,56 @@ const getCardValue = (card: StatCardItem) => {
   }
 }
 
+// 手机：3 列 2 行，「已发放」跨 2 列填满第二行
 @media (max-width: 767px) {
   .stat-cards {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
   }
 
   .stat-card {
+    overflow: hidden;
+
+    :deep(.el-card__body) {
+      padding: 10px;
+    }
+
     .stat-content {
       .stat-info {
+        min-width: 0;
+        width: 100%;
+
         .stat-label {
+          margin-bottom: 4px;
           font-size: 12px;
+          line-height: 1.2;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
       }
+
+      :deep(.el-statistic__content) {
+        font-size: 20px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      // 3 列宽度下图标与数字争空间，隐藏图标保证数字不溢出、不换行
       .stat-icon {
-        width: 48px;
-        height: 48px;
-        font-size: 24px;
+        display: none;
       }
     }
+
+    // 手机端去掉角标，卡片整体可点
     .card-badge {
-      font-size: 10px;
-      padding: 2px 6px;
+      display: none;
+    }
+
+    // 第二行剩一格：「已发放」跨 2 列收口
+    &:last-child {
+      grid-column: span 2;
     }
   }
 }

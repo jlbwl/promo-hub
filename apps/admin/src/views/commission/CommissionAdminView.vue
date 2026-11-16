@@ -45,7 +45,6 @@
         :managers="managers"
         :total="pagination.total"
         @page-change="fetchData"
-        @edit-team="openEditTeamName"
         @delete="openDelete"
         @show-merged="openMergedOrders"
       />
@@ -59,7 +58,6 @@
         :managers="managers"
         :total="pagination.total"
         @page-change="fetchData"
-        @edit-team="openEditTeamName"
         @delete="openDelete"
         @show-merged="openMergedOrders"
       />
@@ -72,10 +70,6 @@
     />
 
     <!-- 弹窗组 -->
-    <EditTeamNameDialog
-      ref="editTeamNameDialogRef"
-      @success="refreshAll"
-    />
     <DeleteOrderDialog
       ref="deleteDialogRef"
       @success="refreshAll"
@@ -93,7 +87,6 @@ import StatCards from './components/StatCards.vue'
 import FilterBar from './components/FilterBar.vue'
 import OrderTable from './components/OrderTable.vue'
 import OrderCardList from './components/OrderCardList.vue'
-import EditTeamNameDialog from './components/EditTeamNameDialog.vue'
 import DeleteOrderDialog from './components/DeleteOrderDialog.vue'
 import StatDetailDialog from './components/StatDetailDialog.vue'
 import MergedOrdersDialog from './components/MergedOrdersDialog.vue'
@@ -122,14 +115,11 @@ const {
   refreshAll,
 } = useCommissionAdmin()
 
-const editTeamNameDialogRef = ref<{ open: (row: Order) => void } | null>(null)
 const deleteDialogRef = ref<{ open: (row: Order) => void } | null>(null)
 const statDetailDialogRef = ref<{ open: (status: string, title: string) => void } | null>(null)
 
 // 打开统计明细弹窗
 const openStatDetail = (status: string, title: string) => statDetailDialogRef.value?.open(status, title)
-// 打开编辑团队名称弹窗
-const openEditTeamName = (row: Order) => editTeamNameDialogRef.value?.open(row)
 // 打开删除确认弹窗
 const openDelete = (row: Order) => deleteDialogRef.value?.open(row)
 

@@ -74,30 +74,7 @@
       show-overflow-tooltip
     >
       <template #default="{ row }">
-        <div
-          v-if="row.teamName"
-          class="editable-cell"
-        >
-          {{ row.teamName }}
-          <el-icon
-            class="edit-icon"
-            role="button"
-            aria-label="编辑团队名称"
-            @click="emit('edit-team', row)"
-          >
-            <Edit />
-          </el-icon>
-        </div>
-        <div
-          v-else
-          class="editable-cell empty"
-          @click="emit('edit-team', row)"
-        >
-          <span class="empty-text">点击编辑</span>
-          <el-icon class="edit-icon">
-            <Edit />
-          </el-icon>
-        </div>
+        <span>{{ row.teamName || '--' }}</span>
       </template>
     </el-table-column>
     <el-table-column
@@ -203,7 +180,6 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Edit } from '@element-plus/icons-vue'
 import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
 import { maskPhone, formatTime, statusTagType, statusText, getManagerTeamName, displayProductPrice, auditResultText } from '../utils'
 import { useIsMobile } from '../../../composables/useIsMobile'
@@ -228,7 +204,6 @@ const emit = defineEmits<{
   'update:page': [value: number]
   'update:pageSize': [value: number]
   'page-change': []
-  'edit-team': [row: Order]
   delete: [row: Order]
   'show-merged': [row: Order]
 }>()
@@ -239,40 +214,6 @@ const teamNameOf = (managerId: string) => getManagerTeamName(props.managers, man
 
 <style lang="scss" scoped>
 .pagination-container { display: flex; justify-content: flex-end; margin-top: 16px; }
-
-.editable-cell {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  cursor: pointer;
-  padding: 2px 4px;
-  border-radius: 4px;
-  transition: all 0.2s;
-
-  &:hover {
-    background: #ecf5ff;
-  }
-
-  &.empty {
-    color: #909399;
-
-    .empty-text {
-      font-size: 13px;
-    }
-  }
-
-  .edit-icon {
-    font-size: 14px;
-    color: #409eff;
-    opacity: 0;
-    transition: opacity 0.2s;
-  }
-
-  &:hover .edit-icon,
-  &.empty .edit-icon {
-    opacity: 1;
-  }
-}
 
 @media (max-width: 768px) {
   .pagination-container {

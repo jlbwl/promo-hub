@@ -99,7 +99,7 @@ export function useCommissionAdmin() {
 
   const handleReset = () => { filterStatus.value = ''; filterManager.value = ''; filterTeam.value = ''; filterKeyword.value = ''; filterReviewDate.value = null; pagination.page = 1; fetchData() }
 
-  // 订单变更（删除/编辑团队名称）后统一刷新列表、统计与团队选项
+  // 订单删除后统一刷新列表、统计与团队选项
   const refreshAll = () => { fetchData(); fetchStats(); fetchTeamOptions() }
 
   onMounted(() => { fetchStats(); fetchData(); fetchManagers(); fetchTeamOptions() })
