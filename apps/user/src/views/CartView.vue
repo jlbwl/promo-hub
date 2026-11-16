@@ -36,8 +36,16 @@
           <van-swipe-cell
             v-for="item in cartItems"
             :key="`${item.id}-${manageMode}`"
+            :ref="el => onCellRef(item.id, el as SwipeCellInstance | null)"
             class="cart-swipe"
+            :class="{ 'is-swipe-active': isSwipeActive(item.id) }"
             :disabled="!swipeEnabled"
+            @open="handleSwipeOpen(item.id)"
+            @close="handleSwipeClose(item.id)"
+            @touchstart.passive="handleSwipeTouchStart(item.id, $event)"
+            @touchmove.passive="handleSwipeTouchMove($event)"
+            @touchend="handleSwipeTouchEnd"
+            @touchcancel="handleSwipeTouchEnd"
           >
             <CartItem
               :item="item"
@@ -128,6 +136,8 @@ import type { CartItem as CartItemEntity } from '@promo/shared/types'
 import { showToast, showConfirmDialog } from 'vant'
 import CartItem from '../components/CartItem.vue'
 import { useUser } from '../composables/useLocalStorage'
+import { useSwipeRow } from '../composables/useSwipeRow'
+import type { SwipeCellInstance } from 'vant'
 
 /**
  * 路由实例
@@ -170,6 +180,28 @@ const allSelected = computed(
   () => cartItems.value.length > 0 && selectedIds.value.length === cartItems.value.length
 )
 
+// 页面级左滑状态：同一时间只有一行展开；仅在横向拖拽/展开期间绘制菜单
+const {
+  registerCell,
+  unregisterCell,
+  isActive: isSwipeActive,
+  handleOpen: handleSwipeOpen,
+  handleClose: handleSwipeClose,
+  handleTouchStart: handleSwipeTouchStart,
+  handleTouchMove: handleSwipeTouchMove,
+  handleTouchEnd: handleSwipeTouchEnd,
+  reset: resetSwipeRow,
+} = useSwipeRow()
+
+// 行实例注册：用于「打开一行时收起其它行」；卸载时移除
+const onCellRef = (id: string, cell: SwipeCellInstance | null) => {
+  if (cell) {
+    registerCell(id, cell)
+    return
+  }
+  unregisterCell(id)
+}
+
 const isSelected = (id: string): boolean => selectedIds.value.includes(id)
 
 /**
@@ -177,6 +209,8 @@ const isSelected = (id: string): boolean => selectedIds.value.includes(id)
  */
 const toggleManage = () => {
   if (!canManage.value) return
+  // 管理模式会重建行（key 含模式），先复位展开/拖拽标记，避免残留可见态
+  resetSwipeRow()
   manageMode.value = !manageMode.value
   selectedIds.value = []
 }
@@ -398,12 +432,27 @@ onMounted(() => {
 }
 
 .cart-swipe {
-  border-radius: var(--r-md);
-  // clip-path 在合成阶段同样裁剪，iOS 滚动时右滑的「取消收藏」不会从行边缘漏出
+  // 约束 1：行容器同时具备 overflow / contain: paint / clip-path，裁剪进入合成阶段
+  overflow: hidden;
+  contain: paint;
   clip-path: inset(0 round var(--r-md));
+  border-radius: var(--r-md);
+  // 约束 8：行容器不透明底色，避免合成时透出下层
+  background-color: var(--paper);
 
   :deep(.van-swipe-cell__wrapper) {
     border-radius: var(--r-md);
+  }
+
+  // 约束 4：关闭态且非拖拽时菜单不参与绘制；0.6s 延迟与 Vant 收起动画一致
+  :deep(.van-swipe-cell__right) {
+    visibility: hidden;
+    transition: visibility 0s linear 0.6s;
+  }
+
+  &.is-swipe-active :deep(.van-swipe-cell__right) {
+    visibility: visible;
+    transition-delay: 0s;
   }
 
   .swipe-delete {

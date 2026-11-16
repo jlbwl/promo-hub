@@ -2,6 +2,7 @@
   <!-- 回收站弹窗 -->
   <van-action-sheet
     :show="show"
+    class="recycle-bin-sheet"
     title="回收站"
     cancel-text="关闭"
     @update:show="emit('update:show', $event)"
@@ -27,8 +28,15 @@
         <van-swipe-cell
           v-for="(order, idx) in orders"
           :key="order.id"
-          :ref="el => setSwipeRef(el, idx)"
+          :ref="el => onCellRef(order.id, el as SwipeCellInstance | null, idx)"
           right-width="200"
+          :class="{ 'is-swipe-active': isSwipeActive(order.id) }"
+          @open="handleSwipeOpen(order.id)"
+          @close="handleSwipeClose(order.id)"
+          @touchstart.passive="handleSwipeTouchStart(order.id, $event)"
+          @touchmove.passive="handleSwipeTouchMove($event)"
+          @touchend="handleSwipeTouchEnd"
+          @touchcancel="handleSwipeTouchEnd"
         >
           <div class="deleted-item">
             <div class="deleted-info">
@@ -105,7 +113,9 @@
 <script setup lang="ts">
 import { formatTime, maskPhone } from '../utils'
 import { canPurgeOrder, purgeDisabledReason } from '../orderActions'
+import { useSwipeRow } from '../../../composables/useSwipeRow'
 import type { Order } from '@promo/shared/types'
+import type { SwipeCellInstance } from 'vant'
 
 defineProps<{
   show: boolean
@@ -119,14 +129,35 @@ const emit = defineEmits<{
 }>()
 
 // 记录每个 swipe-cell 实例，供「取消」按钮收起滑出的操作栏
-const swipeRefs: unknown[] = []
+const swipeRefs: (SwipeCellInstance | null)[] = []
 
-const setSwipeRef = (el: unknown, idx: number) => {
+const setSwipeRef = (el: SwipeCellInstance | null, idx: number) => {
   swipeRefs[idx] = el
 }
 
+// 页面级左滑状态：同一时间只有一行展开；仅在横向拖拽/展开期间绘制菜单
+const {
+  registerCell,
+  unregisterCell,
+  isActive: isSwipeActive,
+  handleOpen: handleSwipeOpen,
+  handleClose: handleSwipeClose,
+  handleTouchStart: handleSwipeTouchStart,
+  handleTouchMove: handleSwipeTouchMove,
+  handleTouchEnd: handleSwipeTouchEnd,
+} = useSwipeRow()
+
+const onCellRef = (id: string, el: SwipeCellInstance | null, idx: number) => {
+  setSwipeRef(el, idx)
+  if (el) {
+    registerCell(id, el)
+    return
+  }
+  unregisterCell(id)
+}
+
 const closeSwipe = (idx: number) => {
-  ;(swipeRefs[idx] as { close?: () => void } | null)?.close?.()
+  swipeRefs[idx]?.close('right')
 }
 </script>
 
@@ -151,10 +182,32 @@ const closeSwipe = (idx: number) => {
   padding: 0 10px;
 }
 
-// 弹窗内是独立滚动容器：clip-path 在合成阶段同样裁剪，滚动时右滑操作层不会漏出；
-// 用直角 inset(0) 与原裁剪范围一致，卡片圆角不受影响
+// 弹窗内容滚动容器：约束 2，关闭惯性滚动（独立 UIScrollView 会破坏合成裁剪）。
+// 弹窗被 teleport 到 body，scoped 的 :deep 不生效，用根节点 class 限定作用域
+:global(.recycle-bin-sheet .van-action-sheet__content) {
+  -webkit-overflow-scrolling: auto;
+  overscroll-behavior: contain;
+}
+
+// 约束 1：行容器同时具备 overflow / contain: paint / clip-path，裁剪进入合成阶段；
+// 无圆角（圆角由卡片提供）用直角 inset
 :deep(.van-swipe-cell) {
+  overflow: hidden;
+  contain: paint;
   clip-path: inset(0);
+  // 约束 8：行容器不透明底色，避免合成时透出下层
+  background-color: var(--surface);
+}
+
+// 约束 4：关闭态且非拖拽时菜单不参与绘制；0.6s 延迟与 Vant 收起动画一致
+:deep(.van-swipe-cell__right) {
+  visibility: hidden;
+  transition: visibility 0s linear 0.6s;
+}
+
+:deep(.van-swipe-cell.is-swipe-active .van-swipe-cell__right) {
+  visibility: visible;
+  transition-delay: 0s;
 }
 
 .deleted-item {

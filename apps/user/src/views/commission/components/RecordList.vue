@@ -5,9 +5,15 @@
       <van-swipe-cell
         v-for="record in records"
         :key="record.id"
-        :ref="el => { if (el) swipeCellRefs[record.id] = el as SwipeCellInstance }"
+        :ref="el => onCellRef(record.id, el as SwipeCellInstance | null)"
         :right-width="getSwipeWidth(record)"
+        :class="{ 'is-swipe-active': isSwipeActive(record.id) }"
+        @open="handleSwipeOpen(record.id)"
         @close="handleSwipeClose(record.id)"
+        @touchstart.passive="handleSwipeTouchStart(record.id, $event)"
+        @touchmove.passive="handleSwipeTouchMove($event)"
+        @touchend="handleSwipeTouchEnd"
+        @touchcancel="handleSwipeTouchEnd"
       >
         <div class="record-card">
           <div class="record-left">
@@ -190,6 +196,7 @@ import {
   canSubmitFundAccount,
   orderActionHint,
 } from '../orderActions'
+import { useSwipeRow } from '../../../composables/useSwipeRow'
 import type { Order } from '@promo/shared/types'
 import type { SwipeCellInstance } from 'vant'
 
@@ -222,6 +229,29 @@ const confirmingIds = ref<string[]>([])
 // swipe-cell 组件引用，用于控制菜单打开状态
 const swipeCellRefs: Record<string, SwipeCellInstance> = {}
 
+// 页面级左滑状态：同一时间只有一行展开；仅在横向拖拽/展开期间绘制菜单
+const {
+  registerCell,
+  unregisterCell,
+  isActive: isSwipeActive,
+  handleOpen: handleSwipeOpen,
+  handleClose: handleRowClose,
+  handleTouchStart: handleSwipeTouchStart,
+  handleTouchMove: handleSwipeTouchMove,
+  handleTouchEnd: handleSwipeTouchEnd,
+} = useSwipeRow()
+
+// 行实例注册：既用于资金号输入聚焦，也用于「打开一行时收起其它行」
+const onCellRef = (recordId: string, cell: SwipeCellInstance | null) => {
+  if (cell) {
+    swipeCellRefs[recordId] = cell
+    registerCell(recordId, cell)
+    return
+  }
+  delete swipeCellRefs[recordId]
+  unregisterCell(recordId)
+}
+
 // 资金号输入框引用
 const fundInputRefs: Record<string, HTMLInputElement> = {}
 
@@ -234,8 +264,9 @@ const fundInputIds = ref<string[]>([])
 // 存储用户输入的资金号（响应式）
 const fundAccountNumbers = reactive<Record<string, string>>({})
 
-// 侧拉菜单关闭时，重置确认状态和资金号输入状态
+// 侧拉菜单关闭时，重置展开标记、确认状态和资金号输入状态
 const handleSwipeClose = (recordId: string) => {
+  handleRowClose(recordId)
   // 如果正在切换状态，则不清除确认状态
   if (switchingIds.value.includes(recordId)) {
     return
@@ -397,10 +428,14 @@ const handleDelete = async (record: Order) => {
   padding: 8px 14px 0;
 }
 
-// 每一行：clip-path 在合成阶段也生效，右滑操作层不会在滚动时从行边缘漏出；
-// 用直角 inset(0)：裁剪范围与原 overflow 完全一致，圆角仍由卡片自身提供
+// 约束 1：行容器同时具备 overflow / contain: paint / clip-path，裁剪进入合成阶段，
+// 关闭态停在行外的右滑菜单不会被滚动重光栅化画出来；无圆角（圆角由卡片提供）用直角 inset
 :deep(.van-swipe-cell) {
+  overflow: hidden;
+  contain: paint;
   clip-path: inset(0);
+  // 约束 8：行容器给不透明底色，避免合成时透出下层
+  background-color: var(--paper);
 }
 
 // 首屏加载中
@@ -509,6 +544,15 @@ const handleDelete = async (record: Order) => {
   display: flex;
   align-items: stretch;
   height: 100%;
+  // 约束 4：关闭态且非拖拽时菜单不参与绘制；0.6s 延迟与 Vant 收起动画时长一致
+  visibility: hidden;
+  transition: visibility 0s linear 0.6s;
+}
+
+// 展开或横向拖拽时放行菜单绘制
+:deep(.van-swipe-cell.is-swipe-active .van-swipe-cell__right) {
+  visibility: visible;
+  transition-delay: 0s;
 }
 
 .swipe-actions {

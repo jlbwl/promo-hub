@@ -317,6 +317,9 @@ const handleLogout = async () => {
   padding: 20px;
   overflow-y: auto;
   overflow-x: hidden;
+  // 约束 2：不使用独立惯性滚动容器，避免破坏列表行合成层的裁剪
+  -webkit-overflow-scrolling: auto;
+  overscroll-behavior: contain;
   min-width: 0;
 }
 

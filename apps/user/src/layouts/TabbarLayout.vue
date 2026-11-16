@@ -231,7 +231,10 @@ watch(
 .tabbar-content {
   flex: 1;
   overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
+  // 约束 2：不使用独立惯性滚动容器，避免其破坏子合成层的裁剪；
+  // overscroll-behavior 阻止滚动链传递到 body，减少边缘回弹
+  -webkit-overflow-scrolling: auto;
+  overscroll-behavior: contain;
   background: var(--paper);
 }
 

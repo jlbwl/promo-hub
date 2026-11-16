@@ -22,7 +22,7 @@
         v-for="row in data"
         :key="row.id"
         class="swipe-item"
-        :class="{ 'is-open': openId === row.id }"
+        :class="{ 'is-open': openId === row.id, 'is-dragging': draggingId === row.id }"
       >
         <!-- 左滑露出：编辑 / 归档（已归档则为启用） -->
         <div class="swipe-actions">
@@ -214,13 +214,14 @@ const handleToggle = (row: ProductCategory) => {
 
 .swipe-item {
   position: relative;
+  // 约束 1：裁剪同时落到绘制与合成阶段，卡片是合成层时也不会把菜单画到行外
   overflow: hidden;
+  contain: paint;
+  clip-path: inset(0 round 12px);
+  // 约束 8：行容器与卡片都必须不透明
   background: #fff;
   border-radius: 12px;
   touch-action: pan-y;
-  // 卡片是常驻合成层（will-change: transform），仅靠 overflow 裁剪在 iOS 滚动合成时不可靠；
-  // clip-path 同时参与合成裁剪，与圆角一致，不改变视觉
-  clip-path: inset(0 round 12px);
 }
 
 // 操作区固定在卡片右侧，随卡片左滑露出
@@ -229,6 +230,16 @@ const handleToggle = (row: ProductCategory) => {
   inset: 0 0 0 auto;
   display: flex;
   width: 144px;
+  // 约束 4：关闭态且非拖拽时不参与绘制；0.22s 延迟与卡片回位动画一致
+  visibility: hidden;
+  transition: visibility 0s linear 0.22s;
+}
+
+// 展开或拖拽期间放行菜单绘制
+.swipe-item.is-open .swipe-actions,
+.swipe-item.is-dragging .swipe-actions {
+  visibility: visible;
+  transition-delay: 0s;
 }
 
 .swipe-action {
@@ -260,10 +271,11 @@ const handleToggle = (row: ProductCategory) => {
   border-radius: 12px;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
   transition: transform 0.22s ease;
-  will-change: transform;
   touch-action: pan-y;
 
+  // 约束 3：仅在拖拽期间提升为合成层，松手后自动回落为 auto
   &.is-dragging {
+    will-change: transform;
     transition: none;
   }
 }
