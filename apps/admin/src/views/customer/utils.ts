@@ -55,10 +55,10 @@ export function buildImportEmptyHint(preview: CustomerImportResult | null): stri
   if (!preview) return ''
   if (preview.created + preview.updated > 0) return ''
   if (preview.totalRows === 0) {
-    return '文件中没有可识别的数据行：请确认第 1 行是表头（需包含「群号简称」列），数据从第 2 行开始。'
+    return '文件中没有可识别的数据行：请确认第 1 行是表头（需包含「团队名称」列），数据从第 2 行开始。'
   }
   if (preview.errors > 0 && preview.skipped === 0) {
-    return `未识别到有效数据行：${preview.errors} 行未通过校验，请检查「群号简称」「对接人」两列是否填写（明细见下方错误行）。`
+    return `未识别到有效数据行：${preview.errors} 行未通过校验，请检查「团队名称」「对接人」两列是否填写（明细见下方错误行）。`
   }
   if (preview.skipped > 0 && preview.errors === 0) {
     if (preview.mode === 'skip') {
@@ -94,10 +94,11 @@ export const CARD_PAGE_SIZE = 12
 export const CARD_PAGE_SIZES = [12, 24, 48]
 
 /** 导出与模板列顺序：与源项目「客户预设」一致，末尾追加使用次数用于回导 */
-export const CUSTOMER_EXPORT_HEADERS = ['群号简称', '对接人', '收款方式', '卡号/备注', '是否有收款码', '使用次数']
+export const CUSTOMER_EXPORT_HEADERS = ['团队名称', '对接人', '收款方式', '卡号/备注', '是否有收款码', '使用次数']
 
-/** 导入可识别的表头别名（已做去空格、全角斜杠归一化） */
+/** 导入可识别的表头别名（已做去空格、全角斜杠归一化）；保留旧「群号简称」以兼容历史模板 */
 const IMPORT_HEADER_ALIASES: Record<string, string> = {
+  团队名称: 'groupName',
   群号简称: 'groupName',
   群号: 'groupName',
   对接人: 'contactName',
@@ -163,7 +164,7 @@ export async function parseCustomerWorkbook(file: File): Promise<ParseCustomerFi
   })
 
   if (!hasGroupColumn) {
-    throw new Error('未找到「群号简称」列，请使用模板或源项目导出的文件')
+    throw new Error('未找到「团队名称」列，请使用模板或源项目导出的文件')
   }
 
   const rows: CustomerImportRowPayload[] = []
@@ -253,7 +254,7 @@ export async function buildImportIssueWorkbook(issues: CustomerImportIssue[]): P
   const workbook = new exceljsModule.Workbook()
   const worksheet = workbook.addWorksheet('导入问题行')
 
-  const headerRow = worksheet.addRow(['行号', '群号简称', '原因'])
+  const headerRow = worksheet.addRow(['行号', '团队名称', '原因'])
   applyHeaderStyle(headerRow)
   issues.forEach((issue) => {
     worksheet.addRow([issue.rowNumber, issue.groupName, issue.reason])

@@ -84,6 +84,7 @@ import {
   deserialize,
   insertUser,
   updateUser,
+  withTransaction,
 } from '../../data/index.js'
 import {
   generateTokens,
@@ -153,6 +154,8 @@ describe('user.controller 认证流程', () => {
     // 清掉 mockResolvedValueOnce 队列，避免跨用例串扰
     vi.mocked(queryOne).mockReset()
     vi.mocked(queryOne).mockResolvedValue(null)
+    // 事务辅助在单测中直接执行回调，保证「注册 + 团队名占用」链路可验证
+    vi.mocked(withTransaction).mockImplementation(async (fn) => fn({} as never))
     vi.mocked(generateTokens).mockResolvedValue({
       token: 'jwt_token',
       refreshToken: 'refresh_token',
@@ -228,7 +231,7 @@ describe('user.controller 认证流程', () => {
 
       const err = vi.mocked(next).mock.calls[0][0] as AppError
       expect(err.statusCode).toBe(409)
-      expect(err.message).toBe('该团队名称已存在')
+      expect(err.message).toBe('该团队名称已被使用，请更换后重试')
     })
   })
 

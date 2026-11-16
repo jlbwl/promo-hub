@@ -12,7 +12,7 @@
       type="info"
       :closable="false"
       show-icon
-      title="图片按文件名中的群号简称匹配客户，支持多选图片或 ZIP 压缩包（前端解压）。"
+      title="图片按文件名中的团队名称匹配客户，支持多选图片或 ZIP 压缩包（前端解压）。"
       description="仅接受 png/jpg/jpeg/webp，单张不超过 5MB；同一群号对应多张图片会列为冲突，不会上传。"
     />
 
@@ -155,7 +155,7 @@
         border
         max-height="200"
       >
-        <el-table-column prop="groupName" label="群号简称" width="150" show-overflow-tooltip />
+        <el-table-column prop="groupName" label="团队名称" width="150" show-overflow-tooltip />
         <el-table-column prop="fileName" label="文件" width="200" show-overflow-tooltip />
         <el-table-column label="阶段" width="90">
           <template #default="{ row }">

@@ -10,9 +10,13 @@ import {
   readProducts,
   readOrders,
 } from '../data/index.js'
-import { throwNotFound, throwBadRequest, throwConflict, throwUnauthorized, type OrderStats, type Product } from '@promo/shared'
+import { throwNotFound, throwBadRequest, throwUnauthorized, type OrderStats, type Product } from '@promo/shared'
 import { hashPassword, verifyPassword } from '../utils/password.js'
-import logger from '../utils/logger.js'
+import {
+  assertTeamNameAvailable,
+  ensureValidTeamName,
+  withTeamNameReservation,
+} from './TeamNameService.js'
 
 /** 对外返回的安全经理信息（不包含密码），形状与 data 层 Manager 行一致 */
 export interface SafeManager {
@@ -146,39 +150,28 @@ export const managerService: ManagerService = {
       throwBadRequest('渠道名称和密码不能为空')
     }
 
-    const managers = await readManagers()
-
-    // 检查渠道名称唯一性
-    if (managers.find((m) => m.teamName === teamName)) {
-      throwConflict('该渠道名称已存在')
-    }
-
-    // 检查团队名称是否已被用户使用
-    try {
-      const { readUsers } = await import('../data/index.js')
-      const users = await readUsers()
-      if (users.find((u) => u.teamName === teamName)) {
-        throwConflict('该团队名称已存在')
-      }
-    } catch (error) {
-      logger.warn('Failed to check team name uniqueness in users table', { error: (error as Error).message })
-    }
+    // 渠道名与团队名共用命名空间：归一化后跨表 + 注册表校验
+    const normalizedTeamName = ensureValidTeamName(teamName)
+    await assertTeamNameAvailable(normalizedTeamName)
 
     // 创建经理
     const now = new Date().toISOString()
     const hashedPassword = await hashPassword(password)
     const manager = {
       id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-      username: teamName,
+      username: normalizedTeamName,
       password: hashedPassword,
-      name: name || teamName,
-      teamName,
+      name: name || normalizedTeamName,
+      teamName: normalizedTeamName,
       phone: phone || '',
       status: 'active',
       createdAt: now,
       updatedAt: now,
     }
-    await insertManager(manager)
+    // 名称与注册表同事务占用，并发重名只会有一个成功
+    await withTeamNameReservation(normalizedTeamName, 'manager', manager.id, (conn) =>
+      insertManager(manager, conn)
+    )
 
     const { password: _, ...safeManager } = manager
     return safeManager
@@ -227,12 +220,11 @@ export const managerService: ManagerService = {
       throwNotFound('经理不存在')
     }
 
-    // 如果更新了渠道名称，检查唯一性
+    // 如果更新了渠道名称，按统一口径归一化并检查唯一性（含 users 与注册表）
     if (updateData.teamName) {
-      const existing = managers.find((m) => m.teamName === updateData.teamName && m.id !== managerId)
-      if (existing) {
-        throwConflict('该渠道名称已存在')
-      }
+      updateData.teamName = await assertTeamNameAvailable(updateData.teamName, {
+        excludeOwnerId: managerId,
+      })
     }
 
     // 如果更新了密码，进行加密

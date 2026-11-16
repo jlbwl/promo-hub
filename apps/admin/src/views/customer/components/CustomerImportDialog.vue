@@ -12,8 +12,8 @@
       type="info"
       :closable="false"
       show-icon
-      title="按「群号简称」判重，增量合并，不会清空既有数据；导入前请先预览确认。"
-      description="支持源项目「客户预设」「客户数据」导出的文件：群号简称、对接人、收款方式、卡号/备注、是否有收款码、使用次数；多余列自动忽略。"
+      title="按「团队名称」判重，增量合并，不会清空既有数据；导入前请先预览确认。"
+      description="支持源项目「客户预设」「客户数据」导出的文件：团队名称、对接人、收款方式、卡号/备注、是否有收款码、使用次数；多余列自动忽略。"
     />
 
     <div class="upload-row">
@@ -39,7 +39,7 @@
     </div>
 
     <div class="mode-row">
-      <span class="label">遇到已存在的群号简称：</span>
+      <span class="label">遇到已存在的团队名称：</span>
       <el-radio-group v-model="mode" @change="handleModeChange">
         <el-radio value="overwrite">
           覆盖更新
@@ -93,7 +93,7 @@
         </div>
         <el-table :data="preview.errorRows" size="small" border max-height="200">
           <el-table-column prop="rowNumber" label="行号" width="80" />
-          <el-table-column prop="groupName" label="群号简称" width="160" show-overflow-tooltip />
+          <el-table-column prop="groupName" label="团队名称" width="160" show-overflow-tooltip />
           <el-table-column prop="reason" label="原因" min-width="280" show-overflow-tooltip />
         </el-table>
       </div>
@@ -107,7 +107,7 @@
         </div>
         <el-table :data="preview.skippedRows" size="small" border max-height="160">
           <el-table-column prop="rowNumber" label="行号" width="80" />
-          <el-table-column prop="groupName" label="群号简称" width="160" show-overflow-tooltip />
+          <el-table-column prop="groupName" label="团队名称" width="160" show-overflow-tooltip />
           <el-table-column prop="reason" label="原因" min-width="280" show-overflow-tooltip />
         </el-table>
       </div>

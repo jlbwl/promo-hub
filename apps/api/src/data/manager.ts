@@ -1,4 +1,5 @@
 
+import type { PoolConnection } from 'mysql2/promise'
 import { query, queryOne } from '../db.js'
 import { columnExists, buildDynamicUpdateQuery } from './utils.js'
 import type { Manager } from '@promo/shared'
@@ -59,7 +60,8 @@ export async function writeManagers(managers: ManagerInput[]): Promise<void> {
   }
 }
 
-export async function insertManager(m: ManagerInput): Promise<void> {
+/** conn 可选：传入时在调用方事务内写入（团队名称注册表与渠道创建需原子） */
+export async function insertManager(m: ManagerInput, conn?: PoolConnection): Promise<void> {
   const hasRole = await columnExists('managers', 'role')
 
   const { columns, values } = buildManagerColumns(m, hasRole)
@@ -68,7 +70,12 @@ export async function insertManager(m: ManagerInput): Promise<void> {
   const placeholders = vals.map(() => '?')
   placeholders.push('NOW()')
 
-  await query(`INSERT INTO managers (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`, vals)
+  const sql = `INSERT INTO managers (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`
+  if (conn) {
+    await conn.query(sql, vals)
+    return
+  }
+  await query(sql, vals)
 }
 
 /**

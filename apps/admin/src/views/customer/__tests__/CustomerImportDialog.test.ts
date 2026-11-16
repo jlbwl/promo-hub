@@ -196,7 +196,7 @@ describe('确认导入按钮状态', () => {
 
     expect(confirmButton(wrapper).attributes('disabled')).toBeDefined()
     expect(hintText(wrapper)).toContain('未识别到有效数据行')
-    expect(hintText(wrapper)).toContain('群号简称')
+    expect(hintText(wrapper)).toContain('团队名称')
     expect(hintText(wrapper)).toContain('对接人')
   })
 

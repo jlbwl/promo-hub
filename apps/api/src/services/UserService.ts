@@ -8,6 +8,11 @@ import { verifySmsCode } from '../utils/sms.js'
 import { readUsers, readUser, type UserRow, queryOne, insertUser, updateUser as updateUserData, touchUserLastLogin, deserialize } from '../data/index.js'
 import logger from '../utils/logger.js'
 import { maskPhone } from '../utils/phone.js'
+import {
+  assertTeamNameAvailable,
+  normalizeTeamName,
+  withTeamNameReservation,
+} from './TeamNameService.js'
 
 /** 对外返回的安全用户信息（不包含密码），形状与 data 层 UserRow 一致 */
 export interface SafeUser {
@@ -91,28 +96,25 @@ export const userService: UserService = {
     }
 
     if (teamName) {
-      const existingTeam = await queryOne<{ id: string }>(
-        'SELECT id FROM users WHERE teamName = ? LIMIT 1',
-        [teamName]
-      )
-      if (existingTeam) {
-        throwConflict('该团队名称已存在')
-      }
+      // 团队名称与渠道名共用命名空间：归一化 + 跨表 + 注册表校验
+      await assertTeamNameAvailable(teamName)
     }
 
     const now = new Date().toISOString()
     const hashedPassword = await hashPassword(password)
+    const normalizedTeamName = normalizeTeamName(teamName)
     const user = {
       id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       phone,
       password: hashedPassword,
       nickname: nickname || `用户${phone.slice(-4)}`,
-      teamName: teamName || '',
+      teamName: normalizedTeamName,
       status: 'active',
       createdAt: now,
       updatedAt: now,
     }
-    await insertUser(user)
+    // 名称非空时与注册表同事务占用，并发重名只会有一个成功
+    await withTeamNameReservation(normalizedTeamName, 'user', user.id, (conn) => insertUser(user, conn))
 
     const { password: _, ...safeUser } = user
     return safeUser
@@ -166,13 +168,10 @@ export const userService: UserService = {
     }
 
     if (updateData.teamName) {
-      const existingTeam = await queryOne<{ id: string }>(
-        'SELECT id FROM users WHERE teamName = ? AND id <> ? LIMIT 1',
-        [updateData.teamName, userId]
-      )
-      if (existingTeam) {
-        throwConflict('该团队名称已被使用')
-      }
+      // 与注册/改名同一口径：大小写、首尾空格归一化后再判重
+      updateData.teamName = await assertTeamNameAvailable(updateData.teamName, {
+        excludeOwnerId: userId,
+      })
     }
 
     await updateUserData(userId, {
@@ -201,25 +200,25 @@ export const userService: UserService = {
       logger.info('Creating new user via SMS', { phone: maskPhone(phone) })
 
       if (teamName) {
-        const existingTeamUser = await queryOne('SELECT id FROM users WHERE teamName = ?', [teamName])
-        if (existingTeamUser) {
-          throwConflict('该团队名称已存在')
-        }
+        await assertTeamNameAvailable(teamName)
       }
 
       const now = new Date().toISOString()
-      user = {
+      const normalizedTeamName = normalizeTeamName(teamName)
+      const newUser = {
         id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         phone,
         password: '',
         nickname: `用户${phone.slice(-4)}`,
-        teamName: teamName || '',
+        teamName: normalizedTeamName,
         status: 'active',
         loginMethods: ['sms'],
         createdAt: now,
         updatedAt: now,
       } as UserRow
-      await insertUser(user)
+      // 名称非空时与注册表同事务占用，并发重名只会有一个成功
+      await withTeamNameReservation(normalizedTeamName, 'user', newUser.id, (conn) => insertUser(newUser, conn))
+      user = newUser
       logger.info('New user created via SMS', { userId: user.id })
     } else {
       // H3：短信登录必须校验账号状态，避免禁用账号通过短信重新获得会话

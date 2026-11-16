@@ -22,6 +22,7 @@ import {
   formatDeletionBlockedMessage,
   type DeletionBlocker,
 } from '../services/DeletionGuardService.js'
+import { renameTeamName } from '../services/TeamNameService.js'
 
 /** 状态展示文案 */
 const statusLabel = (status?: string): string => (status === 'active' ? '启用' : status ? '禁用' : '-')
@@ -295,46 +296,25 @@ export const updateUserTeamName = asyncHandler(
       ? users[usrIdx].nickname || users[usrIdx].phone
       : managers[mgrIdx].name || managers[mgrIdx].teamName
 
-    // 检查团队名称是否重复
-    const isDuplicate =
-      users.find((u: UserRecord) => u.id !== userId && u.teamName === teamName) ||
-      managers.find((m: Manager) => m.id !== userId && m.teamName === teamName)
-
-    if (isDuplicate) {
-      throw new AppError('该团队名称已存在', ErrorCode.BAD_REQUEST, HttpStatus.CONFLICT)
-    }
-
-    // P1-4: 更新团队名称时需要同时更新历史订单的 teamName，使用事务保证一致性
-    // updatedAt 统一由数据库 NOW() 生成，避免 ISO 字符串时区/格式问题
-    await withTransaction(async (conn) => {
-      if (usrIdx !== -1) {
-        await conn.execute(
-          'UPDATE users SET teamName = ?, updatedAt = NOW() WHERE id = ?',
-          [teamName, userId]
-        )
-      } else {
-        await conn.execute(
-          'UPDATE managers SET teamName = ?, updatedAt = NOW() WHERE id = ?',
-          [teamName, userId]
-        )
-      }
-      // 更新该用户的所有历史订单的团队名称
-      await conn.execute(
-        'UPDATE orders SET teamName = ?, updatedAt = NOW() WHERE userId = ?',
-        [teamName, userId]
-      )
+    // 统一走 TeamNameService：归一化 + 跨表/注册表校验 + 事务内同步
+    // 历史订单 teamName 与收款信息卡 groupName 一并更新，撞名直接拒绝（不合并）
+    const newTeamName = await renameTeamName({
+      ownerId: userId,
+      ownerType: usrIdx !== -1 ? 'user' : 'manager',
+      oldName: oldTeamName,
+      newName: teamName,
     })
 
-    logger.info('User team name updated', { userId, teamName })
+    logger.info('User team name updated', { userId, teamName: newTeamName })
     await logAdminOperation(req, {
       operationType: 'update',
       targetType: usrIdx !== -1 ? 'user' : 'manager',
       targetId: userId,
       targetName: targetName || userId,
       detail: buildAuditDetail({
-        summary: `团队名称：${oldTeamName || '-'} → ${teamName}`,
+        summary: `团队名称：${oldTeamName || '-'} → ${newTeamName}`,
         changes: [
-          { field: 'teamName', label: '团队名称', from: oldTeamName, to: teamName },
+          { field: 'teamName', label: '团队名称', from: oldTeamName, to: newTeamName },
         ],
       }),
     })

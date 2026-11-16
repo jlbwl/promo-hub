@@ -1,4 +1,5 @@
 
+import type { PoolConnection } from 'mysql2/promise'
 import logger from '../utils/logger.js'
 import { query, queryOne } from '../db.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
@@ -144,14 +145,20 @@ export async function writeUsers(users: UserRow[]): Promise<void> {
   }
 }
 
-export async function insertUser(u: UserRow): Promise<void> {
+/** conn 可选：传入时在调用方事务内写入（团队名称注册表与用户创建需原子） */
+export async function insertUser(u: UserRow, conn?: PoolConnection): Promise<void> {
   const { columns, values } = buildUserColumns(u)
   const cols = [...columns, 'id', 'createdAt']
   const vals = [...values, u.id]
   const placeholders = vals.map(() => '?')
   placeholders.push('NOW()')
 
-  await query(`INSERT INTO users (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`, vals)
+  const sql = `INSERT INTO users (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`
+  if (conn) {
+    await conn.query(sql, vals)
+    return
+  }
+  await query(sql, vals)
 }
 
 /**

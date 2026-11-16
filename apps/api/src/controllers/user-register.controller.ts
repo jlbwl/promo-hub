@@ -4,6 +4,7 @@ import logger from '../utils/logger.js'
 import { maskPhone } from '../utils/phone.js'
 import { queryOne, insertUser, type UserRow } from '../data/index.js'
 import { hashPassword } from '../utils/password.js'
+import { assertTeamNameAvailable, normalizeTeamName, withTeamNameReservation } from '../services/TeamNameService.js'
 
 /**
  * 用户注册
@@ -41,32 +42,28 @@ export const registerUser = asyncHandler(
       return
     }
 
-    // 检查团队名称
+    // 检查团队名称：与渠道名共用命名空间，归一化后跨表 + 注册表校验
     if (teamName) {
-      const existingTeam = await queryOne<{ id: string }>(
-        'SELECT id FROM users WHERE teamName = ? LIMIT 1',
-        [teamName]
-      )
-      if (existingTeam) {
-        throw new AppError('该团队名称已存在', ErrorCode.BAD_REQUEST, HttpStatus.CONFLICT)
-      }
+      await assertTeamNameAvailable(teamName)
     }
 
     // 创建用户
     const now = new Date().toISOString()
     const hashedPassword = await hashPassword(password)
+    const normalizedTeamName = normalizeTeamName(teamName)
     const user: UserRow = {
       id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       phone,
       password: hashedPassword,
       nickname: nickname || `用户${phone.slice(-4)}`,
-      teamName: teamName || '',
+      teamName: normalizedTeamName,
       role: 'user',
       status: 'active',
       createdAt: now,
       updatedAt: now,
     }
-    await insertUser(user)
+    // 名称非空时与注册表同事务占用，并发重名只会有一个成功
+    await withTeamNameReservation(normalizedTeamName, 'user', user.id, (conn) => insertUser(user, conn))
 
     logger.info('New user registered', { userId: user.id, phone: maskPhone(user.phone) })
     sendSuccess(res, null, '注册请求已受理，请使用手机号和密码登录')
