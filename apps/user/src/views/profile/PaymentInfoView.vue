@@ -68,14 +68,26 @@
             input-align="right"
           />
         </van-cell-group>
+        <van-cell-group
+          inset
+          class="info-card"
+        >
+          <van-field
+            v-model="form.cardNo"
+            label="备注/卡号"
+            type="textarea"
+            rows="2"
+            autosize
+            maxlength="500"
+            show-word-limit
+            placeholder="姓名+银行名称+银行卡号"
+          />
+        </van-cell-group>
       </div>
 
       <div class="qr-section">
         <p class="section-title">
           收款码
-        </p>
-        <p class="section-tip">
-          至少填写一项收款信息；修改与上传都需点「保存」后生效
         </p>
 
         <div class="qr-grid">
@@ -146,11 +158,72 @@
           block
           :loading="saving"
           :disabled="!dirty"
-          @click="handleSave"
+          @click="openVerifyDialog"
         >
-          保存
+          验证提交
         </van-button>
       </div>
+
+      <!-- 短信验证：验证通过拿到一次性凭证后，才上传收款码并提交全部修改 -->
+      <van-popup
+        v-model:show="verifyVisible"
+        position="bottom"
+        round
+        teleport="body"
+        class="verify-popup"
+        :close-on-click-overlay="false"
+        :style="keyboardOffset ? { bottom: `${keyboardOffset}px` } : undefined"
+      >
+        <div class="verify-panel">
+          <p class="verify-title">
+            短信验证
+          </p>
+          <p class="verify-desc">
+            验证码将发送至 {{ phoneMasked || '当前账号手机号' }}
+          </p>
+          <van-field
+            v-model="smsCode"
+            type="digit"
+            maxlength="6"
+            placeholder="请输入 6 位验证码"
+            class="verify-code"
+            :border="false"
+          />
+          <p
+            v-if="verifyError"
+            class="verify-error"
+          >
+            {{ verifyError }}
+          </p>
+          <div class="verify-actions">
+            <van-button
+              block
+              plain
+              :loading="sendingCode"
+              :disabled="countdown > 0"
+              @click="handleSendCode"
+            >
+              {{ countdown > 0 ? `${countdown}s 后重发` : '发送验证码' }}
+            </van-button>
+            <van-button
+              block
+              type="primary"
+              :loading="verifying"
+              :disabled="smsCode.length !== 6"
+              @click="handleVerifiedSubmit"
+            >
+              验证并提交
+            </van-button>
+          </div>
+          <button
+            type="button"
+            class="verify-cancel"
+            @click="closeVerify"
+          >
+            取消
+          </button>
+        </div>
+      </van-popup>
     </template>
   </div>
 </template>
@@ -174,6 +247,10 @@ interface PaymentCardView {
   teamName: string
   contactName: string
   alipayAccount: string
+  /** 其他收款方式信息，与后台卡片「备注/卡号」同一字段 */
+  cardNo: string
+  /** 脱敏手机号：后端下发，前端不持有完整号码 */
+  phoneMasked: string
   alipayQr: PaymentQrView | null
   wechatQr: PaymentQrView | null
 }
@@ -196,11 +273,24 @@ const router = useRouter()
 const loading = ref(true)
 const loadError = ref('')
 const saving = ref(false)
-/** 原生键盘弹起时把固定底栏顶到可视区底部，避免保存按钮被遮住 */
+/** 原生键盘弹起时把固定底栏顶到可视区底部，避免提交按钮被遮住 */
 const keyboardOffset = ref(0)
 
+/** 脱敏手机号：由后端下发，前端不持有完整号码 */
+const phoneMasked = ref('')
+
+/** 短信验证弹窗状态 */
+const verifyVisible = ref(false)
+const smsCode = ref('')
+const verifyError = ref('')
+const sendingCode = ref(false)
+const verifying = ref(false)
+const countdown = ref(0)
+const VERIFY_COUNTDOWN_SECONDS = 60
+let countdownTimer: ReturnType<typeof setInterval> | null = null
+
 const teamName = ref('')
-const form = reactive({ contactName: '', alipayAccount: '' })
+const form = reactive({ contactName: '', alipayAccount: '', cardNo: '' })
 /** 服务端最近一次落库的值：用于脏状态对比与保存后回显 */
 const server = ref<PaymentCardView | null>(null)
 const pending = reactive<Record<QrType, PendingQr | null>>({ alipay: null, wechat: null })
@@ -213,12 +303,14 @@ const fileLists = reactive<Record<QrType, UploaderFileListItem[]>>({ alipay: [],
 const saved = computed(() => ({
   contactName: server.value?.contactName || '',
   alipayAccount: server.value?.alipayAccount || '',
+  cardNo: server.value?.cardNo || '',
 }))
 
 /** 字段修改、待上传图片、待删除标记都算未保存 */
 const dirty = computed(() => {
   if (form.contactName.trim() !== saved.value.contactName) return true
   if (form.alipayAccount.trim() !== saved.value.alipayAccount) return true
+  if (form.cardNo.trim() !== saved.value.cardNo) return true
   return QR_TYPES.some((type) => Boolean(pending[type]) || removed[type])
 })
 
@@ -244,8 +336,10 @@ const clearPending = (type: QrType) => {
 const applyCard = (card: PaymentCardView) => {
   server.value = card
   teamName.value = card.teamName || ''
+  phoneMasked.value = card.phoneMasked || ''
   form.contactName = card.contactName || ''
   form.alipayAccount = card.alipayAccount || ''
+  form.cardNo = card.cardNo || ''
   QR_TYPES.forEach((type) => {
     clearPending(type)
     removed[type] = false
@@ -293,10 +387,10 @@ const handleSelect = (
   clearPending(type)
   removed[type] = false
   pending[type] = { file, previewUrl: URL.createObjectURL(file) }
-  showToast('已选择，点「保存」后生效')
+  showToast('已选择，点「验证提交」后生效')
 }
 
-/** 删除同样只改本地状态，保存时才把 fileId 置空 */
+/** 删除同样只改本地状态，提交时才把 fileId 置空 */
 const handleRemove = (type: QrType) => {
   if (pending[type]) {
     clearPending(type)
@@ -305,7 +399,7 @@ const handleRemove = (type: QrType) => {
   }
   if (removed[type]) return
   removed[type] = true
-  showToast('已移除，点「保存」后生效')
+  showToast('已移除，点「验证提交」后生效')
 }
 
 /** 离开前确认：未保存的字段与图片都会丢失，不做任何自动保存 */
@@ -340,52 +434,127 @@ const syncKeyboardOffset = () => {
   keyboardOffset.value = offset > KEYBOARD_MIN_OFFSET ? offset : 0
 }
 
-/**
- * 保存：先把暂存的图片逐侧上传（上传接口返回 fileId），再用一次 PUT 提交字段与两张码；
- * 失败时保留本地输入与暂存，用户可直接重试。
- */
-const handleSave = async () => {
+const stopCountdown = () => {
+  if (countdownTimer) {
+    clearInterval(countdownTimer)
+    countdownTimer = null
+  }
+}
+
+const startCountdown = () => {
+  stopCountdown()
+  countdown.value = VERIFY_COUNTDOWN_SECONDS
+  countdownTimer = setInterval(() => {
+    countdown.value -= 1
+    if (countdown.value <= 0) stopCountdown()
+  }, 1000)
+}
+
+/** 打开短信验证：页面上的未提交改动原样保留，取消后仍可继续编辑 */
+const openVerifyDialog = () => {
   if (saving.value || !dirty.value) return
-  saving.value = true
+  verifyError.value = ''
+  smsCode.value = ''
+  verifyVisible.value = true
+}
+
+/** 取消验证只关闭弹窗，不改动本地暂存 */
+const closeVerify = () => {
+  if (verifying.value) return
+  verifyVisible.value = false
+  verifyError.value = ''
+  stopCountdown()
+  countdown.value = 0
+}
+
+/** 发送验证码：手机号由后端从登录态取，前端只展示脱敏号码 */
+const handleSendCode = async () => {
+  if (sendingCode.value || countdown.value > 0) return
+  sendingCode.value = true
+  verifyError.value = ''
   try {
-    let alipayFileId = removed.alipay ? '' : server.value?.alipayQr?.fileId || ''
-    let wechatFileId = removed.wechat ? '' : server.value?.wechatQr?.fileId || ''
-
-    for (const type of QR_TYPES) {
-      const staged = pending[type]
-      if (!staged) continue
-      const payload = new FormData()
-      payload.append('file', staged.file)
-      const uploaded = await post<PaymentQrView>(
-        `/users/me/payment-qrcode?type=${type}`,
-        payload
-      )
-      if (!uploaded.data) throw new Error('收款码上传失败')
-      if (type === 'alipay') alipayFileId = uploaded.data.fileId
-      else wechatFileId = uploaded.data.fileId
-      // 上传接口已把新图挂到卡片：清掉本地暂存，重试保存时不会重复上传
-      clearPending(type)
-      if (server.value) {
-        server.value = type === 'alipay'
-          ? { ...server.value, alipayQr: uploaded.data }
-          : { ...server.value, wechatQr: uploaded.data }
-      }
-    }
-
-    const res = await put<PaymentCardView>('/users/me/payment-card', {
-      contactName: form.contactName.trim(),
-      alipayAccount: form.alipayAccount.trim(),
-      alipayQrFileId: alipayFileId,
-      wechatQrFileId: wechatFileId,
-    })
-    if (res.data) applyCard(res.data)
-    showToast('已保存')
+    await post('/users/me/payment-sms/send', {})
+    startCountdown()
+    showToast('验证码已发送')
   } catch (error) {
-    logger.warn('收款信息保存失败', error)
-    showToast(getErrorMessage(error, '保存失败，请重试'))
+    logger.warn('收款信息验证码发送失败', error)
+    verifyError.value = getErrorMessage(error, '验证码发送失败，请稍后重试')
   } finally {
+    sendingCode.value = false
+  }
+}
+
+/**
+ * 校验验证码换取一次性凭证，再提交全部修改（字段 + 两张码）。
+ * 失败留在弹窗内并保留页面输入；取消则一切未提交内容都不落库。
+ */
+const handleVerifiedSubmit = async () => {
+  if (verifying.value || smsCode.value.length !== 6) return
+  verifying.value = true
+  saving.value = true
+  verifyError.value = ''
+  try {
+    const verifyRes = await post<{ verifyToken: string }>('/users/me/payment-verify', {
+      code: smsCode.value,
+    })
+    const verifyToken = verifyRes.data?.verifyToken
+    if (!verifyToken) throw new Error('验证失败，请重新获取验证码')
+    smsCode.value = ''
+    await submitChanges(verifyToken)
+    verifyVisible.value = false
+    stopCountdown()
+    countdown.value = 0
+    showToast('已提交')
+  } catch (error) {
+    logger.warn('收款信息验证提交失败', error)
+    verifyError.value = getErrorMessage(error, '提交失败，请稍后重试')
+    stopCountdown()
+    countdown.value = 0
+  } finally {
+    verifying.value = false
     saving.value = false
   }
+}
+
+/**
+ * 提交：先把暂存的图片逐侧上传（上传时携带同一验证凭证），再用一次 PUT 提交字段与两张码；
+ * 服务端校验失败会原样返回原因，本地输入与暂存保持不变。
+ */
+const submitChanges = async (verifyToken: string) => {
+  let alipayFileId = removed.alipay ? '' : server.value?.alipayQr?.fileId || ''
+  let wechatFileId = removed.wechat ? '' : server.value?.wechatQr?.fileId || ''
+
+  for (const type of QR_TYPES) {
+    const staged = pending[type]
+    if (!staged) continue
+    const payload = new FormData()
+    payload.append('file', staged.file)
+    payload.append('verifyToken', verifyToken)
+    const uploaded = await post<PaymentQrView>(
+      `/users/me/payment-qrcode?type=${type}`,
+      payload
+    )
+    if (!uploaded.data) throw new Error('收款码上传失败')
+    if (type === 'alipay') alipayFileId = uploaded.data.fileId
+    else wechatFileId = uploaded.data.fileId
+    // 上传接口已把新图挂到卡片：清掉本地暂存，重试提交时不会重复上传
+    clearPending(type)
+    if (server.value) {
+      server.value = type === 'alipay'
+        ? { ...server.value, alipayQr: uploaded.data }
+        : { ...server.value, wechatQr: uploaded.data }
+    }
+  }
+
+  const res = await put<PaymentCardView>('/users/me/payment-card', {
+    contactName: form.contactName.trim(),
+    alipayAccount: form.alipayAccount.trim(),
+    cardNo: form.cardNo.trim(),
+    alipayQrFileId: alipayFileId,
+    wechatQrFileId: wechatFileId,
+    verifyToken,
+  })
+  if (res.data) applyCard(res.data)
 }
 
 onMounted(() => {
@@ -399,6 +568,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', handleBeforeUnload)
   window.visualViewport?.removeEventListener('resize', syncKeyboardOffset)
   window.visualViewport?.removeEventListener('scroll', syncKeyboardOffset)
+  stopCountdown()
   QR_TYPES.forEach((type) => clearPending(type))
 })
 </script>
@@ -461,16 +631,10 @@ onBeforeUnmount(() => {
 }
 
 .section-title {
-  margin: 0;
+  margin: 0 0 10px;
   font-size: 13px;
   font-weight: 600;
   color: var(--text-1);
-}
-
-.section-tip {
-  margin: 4px 0 10px;
-  font-size: 12px;
-  color: var(--text-3);
 }
 
 .qr-grid {
@@ -579,6 +743,63 @@ onBeforeUnmount(() => {
     height: 44px;
     font-size: 14px;
   }
+}
+
+.verify-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 16px calc(16px + env(safe-area-inset-bottom));
+}
+
+.verify-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.verify-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.verify-code {
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+
+  :deep(.van-field__control) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}
+
+.verify-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.verify-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  :deep(.van-button) {
+    height: 44px;
+    font-size: 14px;
+  }
+}
+
+.verify-cancel {
+  min-height: 44px;
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  color: var(--text-2);
+  cursor: pointer;
 }
 
 @include desktop {

@@ -20,8 +20,10 @@ import { sendUserSmsCode } from '../controllers/user-sms.controller.js'
 import {
   deleteMyPaymentQrcode,
   getMyPaymentCard,
+  sendMyPaymentSmsCode,
   updateMyPaymentCard,
   uploadMyPaymentQrcode,
+  verifyMyPaymentSmsCode,
 } from '../controllers/user-payment.controller.js'
 import {
   getUsers,
@@ -54,6 +56,20 @@ router.post(
   uploadMyPaymentQrcode
 )
 router.delete('/users/me/payment-qrcode/:type', requireAuth, deleteMyPaymentQrcode)
+
+// 收款信息「验证提交」：手机号取自登录态并注入 body，复用 /users/sms/send 的同一套频控
+router.post(
+  '/users/me/payment-sms/send',
+  requireAuth,
+  (req, _res, next) => {
+    req.body = { ...(req.body || {}), phone: req.user?.phone || '' }
+    next()
+  },
+  smsLimiter,
+  smsSendLimiter,
+  sendMyPaymentSmsCode
+)
+router.post('/users/me/payment-verify', requireAuth, loginLimiter, verifyMyPaymentSmsCode)
 
 // 用户注册和登录
 router.post('/users/register', registerLimiter, registerUser)

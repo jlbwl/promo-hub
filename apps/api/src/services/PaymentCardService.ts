@@ -11,6 +11,8 @@
 import type { PoolConnection } from 'mysql2/promise'
 import {
   AppError,
+  ErrorCode,
+  HttpStatus,
   getErrorMessage,
   throwBadRequest,
   throwConflict,
@@ -34,6 +36,8 @@ import {
   type UserRow,
 } from '../data/index.js'
 import logger from '../utils/logger.js'
+import { maskPhone } from '../utils/phone.js'
+import { consumeSmsVerifyTicket } from '../utils/smsVerifyTicket.js'
 import {
   TEAM_NAME_CARD_TAKEN_MESSAGE,
   TEAM_NAME_RACE_MESSAGE,
@@ -55,6 +59,7 @@ const EMAIL_PATTERN = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/
 
 export const ALIPAY_ACCOUNT_INVALID_MESSAGE = '请输入正确的支付宝账号（手机号或邮箱）'
 export const PAYMENT_CARD_EMPTY_MESSAGE = '请至少填写一项收款信息'
+export const PAYMENT_VERIFY_REQUIRED_MESSAGE = '验证已失效，请重新验证后再提交'
 
 export interface PaymentQrView {
   fileId: string
@@ -65,6 +70,10 @@ export interface PaymentCardView {
   teamName: string
   contactName: string
   alipayAccount: string
+  /** 其他收款方式信息（姓名/银行/卡号），与后台卡片「备注/卡号」同一字段 */
+  cardNo: string
+  /** 脱敏手机号，仅供用户端「验证提交」弹窗展示，不下发完整号码 */
+  phoneMasked: string
   alipayQr: PaymentQrView | null
   wechatQr: PaymentQrView | null
 }
@@ -276,6 +285,8 @@ export async function getPaymentCardOfUser(userId: string): Promise<PaymentCardV
     teamName: user.teamName || card.groupName,
     contactName: card.contactName || '',
     alipayAccount: card.alipayAccount || '',
+    cardNo: card.cardNo || '',
+    phoneMasked: maskPhone(user.phone),
     alipayQr: await resolveQrView(card, card.alipayQrFileId),
     wechatQr: await resolveQrView(card, card.wechatQrFileId),
   }
@@ -290,6 +301,19 @@ function normalizeContactName(raw: unknown): string {
   const value = raw.trim()
   if (value.length > CONTACT_NAME_MAX_LENGTH) {
     throwBadRequest(`收款人名字不能超过 ${CONTACT_NAME_MAX_LENGTH} 个字符`)
+  }
+  return value
+}
+
+const CARD_NO_MAX_LENGTH = 500
+
+/** 备注/卡号：多行文本，允许留空，长度与 customers.cardNo 列保持一致 */
+function normalizeCardNo(raw: unknown): string {
+  if (raw === undefined || raw === null) return ''
+  if (typeof raw !== 'string') throwBadRequest('备注/卡号格式不正确')
+  const value = raw.trim()
+  if (value.length > CARD_NO_MAX_LENGTH) {
+    throwBadRequest(`备注/卡号不能超过 ${CARD_NO_MAX_LENGTH} 个字符`)
   }
   return value
 }
@@ -320,8 +344,11 @@ async function assertFileOwnedByCard(
 export interface UpdatePaymentCardInput {
   contactName?: unknown
   alipayAccount?: unknown
+  cardNo?: unknown
   alipayQrFileId?: unknown
   wechatQrFileId?: unknown
+  /** 短信验证通过后签发的一次性凭证，提交时消费 */
+  verifyToken?: unknown
 }
 
 /** 保存卡片：号码格式校验 + 文件归属校验 + 三字段至少一项 */
@@ -341,6 +368,9 @@ export async function updatePaymentCardOfUser(
       ? card.alipayAccount || ''
       : normalizeAlipayAccount(input.alipayAccount)
 
+  const nextCardNo =
+    input.cardNo === undefined ? card.cardNo || '' : normalizeCardNo(input.cardNo)
+
   const nextAlipayQr =
     input.alipayQrFileId === undefined
       ? card.alipayQrFileId || ''
@@ -357,6 +387,15 @@ export async function updatePaymentCardOfUser(
     throwBadRequest(PAYMENT_CARD_EMPTY_MESSAGE)
   }
 
+  // 所有字段校验通过后再消费一次性验证凭证：校验失败不浪费用户的验证码
+  if (!consumeSmsVerifyTicket(input.verifyToken, userId)) {
+    throw new AppError(
+      PAYMENT_VERIFY_REQUIRED_MESSAGE,
+      ErrorCode.FORBIDDEN,
+      HttpStatus.FORBIDDEN
+    )
+  }
+
   const replaced: string[] = []
   if (card.alipayQrFileId && card.alipayQrFileId !== nextAlipayQr) replaced.push(card.alipayQrFileId)
   if (card.wechatQrFileId && card.wechatQrFileId !== nextWechatQr) replaced.push(card.wechatQrFileId)
@@ -367,6 +406,7 @@ export async function updatePaymentCardOfUser(
       {
         contactName: nextContactName,
         alipayAccount: nextAccount,
+        cardNo: nextCardNo,
         alipayQrFileId: nextAlipayQr,
         wechatQrFileId: nextWechatQr,
       },
