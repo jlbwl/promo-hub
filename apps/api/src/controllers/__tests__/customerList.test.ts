@@ -17,7 +17,11 @@ vi.mock('../../data/index.js', () => ({
   applyCustomerImport: vi.fn(),
   readTeamNamesByIds: vi.fn(),
 }))
-vi.mock('../../utils/imageProcessor.js', () => ({ validateImageFile: vi.fn() }))
+vi.mock('../../utils/imageProcessor.js', () => ({
+  validateImageFile: vi.fn(),
+  // 控制器间接引入 qrcodeStorage，需要该目录常量
+  UPLOAD_DIR: '/tmp/promo-upload-test',
+}))
 vi.mock('../../utils/auditLog.js', () => ({ logAdminOperation: vi.fn() }))
 vi.mock('../../utils/auditDetail.js', () => ({ buildAuditDetail: vi.fn() }))
 vi.mock('../../utils/logger.js', () => ({
