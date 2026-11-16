@@ -8,13 +8,28 @@
       :rows="3"
       variant="media"
     />
-    <div v-else-if="data.length === 0" class="card-grid-empty">暂无客户数据</div>
-    <div v-else class="customer-grid">
-      <div v-for="row in data" :key="row.id" class="customer-card">
+    <div
+      v-else-if="data.length === 0"
+      class="card-grid-empty"
+    >
+      暂无客户数据
+    </div>
+    <div
+      v-else
+      class="customer-grid"
+    >
+      <div
+        v-for="row in data"
+        :key="row.id"
+        class="customer-card"
+      >
         <div class="card-header">
           <div class="card-title">
             <span class="group-name">#{{ row.groupName }}</span>
-            <el-tag :type="payMethodTagType(row.payMethod)" size="small">
+            <el-tag
+              :type="payMethodTagType(row.payMethod)"
+              size="small"
+            >
               {{ row.payMethodLabel }}
             </el-tag>
           </div>
@@ -40,21 +55,43 @@
               fit="contain"
             >
               <template #error>
-                <div class="qr-placeholder">收款码加载失败</div>
+                <div class="qr-placeholder">
+                  收款码加载失败
+                </div>
               </template>
             </el-image>
-            <div v-else class="qr-placeholder">未上传收款码</div>
+            <div
+              v-else
+              class="qr-placeholder"
+            >
+              未上传收款码
+            </div>
           </div>
         </div>
 
         <div class="card-footer">
-          <el-button text type="primary" size="small" @click="emit('edit', row)">
+          <el-button
+            text
+            type="primary"
+            size="small"
+            @click="emit('edit', row)"
+          >
             编辑
           </el-button>
-          <el-button text type="primary" size="small" @click="pickFile(row)">
+          <el-button
+            text
+            type="primary"
+            size="small"
+            @click="pickFile(row)"
+          >
             换码
           </el-button>
-          <el-button text type="danger" size="small" @click="emit('delete', row)">
+          <el-button
+            text
+            type="danger"
+            size="small"
+            @click="emit('delete', row)"
+          >
             删除
           </el-button>
         </div>
@@ -246,8 +283,91 @@ const handleFileChange = (event: Event): void => {
 }
 
 @media (max-width: 768px) {
+  .customer-card-grid {
+    margin-top: 12px;
+  }
+
+  /* 移动端 2 列宫格：压缩内边距与字号，字段改为上下排布避免横向挤压 */
   .customer-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .customer-card {
+    border-radius: 10px;
+
+    &:hover {
+      transform: none;
+      border-color: var(--el-border-color-light);
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+    }
+  }
+
+  .card-header {
+    padding: 8px 10px;
+  }
+
+  .card-title {
+    gap: 6px;
+  }
+
+  .group-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+  }
+
+  .card-title :deep(.el-tag) {
+    flex-shrink: 0;
+    height: 20px;
+    padding: 0 5px;
+    font-size: 11px;
+  }
+
+  .card-body {
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .info-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    font-size: 12px;
+  }
+
+  .info-value {
+    max-width: 100%;
+    font-size: 12px;
+    text-align: left;
+  }
+
+  .qr-section {
+    padding: 6px;
+    margin-top: 0;
+  }
+
+  .qr-image,
+  .qr-placeholder {
+    width: 88px;
+    height: 88px;
+  }
+
+  .qr-placeholder {
+    font-size: 11px;
+  }
+
+  .card-footer {
+    justify-content: space-between;
+    gap: 0;
+    padding: 6px;
+  }
+
+  .card-footer :deep(.el-button) {
+    min-height: 36px;
+    margin-left: 0;
+    padding: 0 4px;
+    font-size: 12px;
   }
 }
 </style>

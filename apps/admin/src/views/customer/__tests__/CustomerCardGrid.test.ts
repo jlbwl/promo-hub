@@ -6,12 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { mount } from '@vue/test-utils'
 import CustomerCardGrid from '../components/CustomerCardGrid.vue'
-import {
-  CUSTOMER_VIEW_MODE_KEY,
-  readCustomerViewMode,
-  saveCustomerViewMode,
-  type CustomerItem,
-} from '../utils'
+import { type CustomerItem } from '../utils'
 
 const ElImageStub = defineComponent({
   name: 'ElImage',
@@ -140,22 +135,5 @@ describe('CustomerCardGrid', () => {
 
     expect(wrapper.find('.card-grid-empty').text()).toBe('暂无客户数据')
     expect(wrapper.find('.customer-grid').exists()).toBe(false)
-  })
-})
-
-describe('客户视图偏好', () => {
-  it('默认是表格视图', () => {
-    expect(readCustomerViewMode()).toBe('table')
-  })
-
-  it('保存后能读回卡片视图', () => {
-    saveCustomerViewMode('card')
-    expect(readCustomerViewMode()).toBe('card')
-    expect(window.localStorage.getItem(CUSTOMER_VIEW_MODE_KEY)).toBe('card')
-  })
-
-  it('非法值回退到表格视图', () => {
-    window.localStorage.setItem(CUSTOMER_VIEW_MODE_KEY, 'list')
-    expect(readCustomerViewMode()).toBe('table')
   })
 })

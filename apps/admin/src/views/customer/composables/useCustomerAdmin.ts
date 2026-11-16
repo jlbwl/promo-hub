@@ -1,4 +1,4 @@
-import { computed, reactive, ref, onMounted } from 'vue'
+import { reactive, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { del, get, post, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -6,15 +6,10 @@ import {
   buildCustomerExportWorkbook,
   buildCustomerTemplateWorkbook,
   downloadWorkbook,
-  readCustomerViewMode,
-  saveCustomerViewMode,
   todayStamp,
   CARD_PAGE_SIZE,
   CARD_PAGE_SIZES,
-  TABLE_PAGE_SIZE,
-  TABLE_PAGE_SIZES,
   type CustomerItem,
-  type CustomerViewMode,
 } from '../utils'
 
 export interface CustomerFormPayload {
@@ -38,30 +33,14 @@ export function useCustomerAdmin() {
   // 是否加载失败：失败时展示失败态与重试入口
   const loadError = ref(false)
 
-  // 视图切换：默认表格，用户选择写入 localStorage
-  const viewMode = ref<CustomerViewMode>(readCustomerViewMode())
-
+  // 视图固定为卡片：分页沿用卡片的页大小选项
   const pagination = reactive({
     page: 1,
-    pageSize: viewMode.value === 'card' ? CARD_PAGE_SIZE : TABLE_PAGE_SIZE,
+    pageSize: CARD_PAGE_SIZE,
     total: 0,
   })
 
-  // 两套页大小选项共用同一个分页对象，切换视图时同步重置页码与页大小
-  const pageSizes = computed(() => (viewMode.value === 'card' ? CARD_PAGE_SIZES : TABLE_PAGE_SIZES))
-
-  const setViewMode = (mode: CustomerViewMode): void => {
-    if (mode === viewMode.value) return
-    viewMode.value = mode
-    saveCustomerViewMode(mode)
-    pagination.pageSize = mode === 'card' ? CARD_PAGE_SIZE : TABLE_PAGE_SIZE
-    pagination.page = 1
-    loadData()
-  }
-
-  // 排序：仅使用次数走后端排序，空值表示使用默认排序
-  const sortBy = ref<'' | 'searchCount'>('')
-  const sortOrder = ref<'' | 'asc' | 'desc'>('')
+  const pageSizes = CARD_PAGE_SIZES
 
   const tableData = ref<CustomerItem[]>([])
 
@@ -79,10 +58,6 @@ export function useCustomerAdmin() {
         ...buildFilters(),
         page: pagination.page,
         pageSize: pagination.pageSize,
-      }
-      if (sortBy.value) {
-        params.sortBy = sortBy.value
-        params.sortOrder = sortOrder.value
       }
       const res = await get<{ list: CustomerItem[]; total: number; page: number; pageSize: number }>(
         '/admin/customers',
@@ -107,21 +82,6 @@ export function useCustomerAdmin() {
     searchKeyword.value = ''
     searchPayMethod.value = ''
     searchStatus.value = ''
-    sortBy.value = ''
-    sortOrder.value = ''
-    pagination.page = 1
-    loadData()
-  }
-
-  /** el-table 的 sort-change：只有使用次数走后端排序，取消排序时回到默认顺序 */
-  const handleSortChange = (payload: { prop?: string; order?: string | null }): void => {
-    if (payload.prop === 'searchCount' && (payload.order === 'ascending' || payload.order === 'descending')) {
-      sortBy.value = 'searchCount'
-      sortOrder.value = payload.order === 'ascending' ? 'asc' : 'desc'
-    } else {
-      sortBy.value = ''
-      sortOrder.value = ''
-    }
     pagination.page = 1
     loadData()
   }
@@ -223,12 +183,9 @@ export function useCustomerAdmin() {
     pagination,
     pageSizes,
     tableData,
-    viewMode,
-    setViewMode,
     loadData,
     handleSearch,
     handleReset,
-    handleSortChange,
     replaceQrcode,
     saveCustomer,
     handleDelete,

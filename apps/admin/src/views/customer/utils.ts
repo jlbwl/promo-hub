@@ -89,32 +89,9 @@ export const STATUS_OPTIONS = [
   { value: 'disabled', label: '停用' },
 ]
 
-export type CustomerViewMode = 'table' | 'card'
-
-export const CUSTOMER_VIEW_MODE_KEY = 'admin:customer-view-mode'
-
-// 表格按 10 条一页；卡片按列数的倍数取 12，保证网格不出现半行
-export const TABLE_PAGE_SIZE = 10
+// 客户列表统一使用卡片视图，分页按 12 条一页（2/3/4 列都能凑满整行）
 export const CARD_PAGE_SIZE = 12
-export const TABLE_PAGE_SIZES = [10, 20, 50, 100]
 export const CARD_PAGE_SIZES = [12, 24, 48]
-
-/** 读取上次选择的视图，默认表格；localStorage 不可用时回退默认值 */
-export function readCustomerViewMode(): CustomerViewMode {
-  try {
-    return window.localStorage.getItem(CUSTOMER_VIEW_MODE_KEY) === 'card' ? 'card' : 'table'
-  } catch {
-    return 'table'
-  }
-}
-
-export function saveCustomerViewMode(mode: CustomerViewMode): void {
-  try {
-    window.localStorage.setItem(CUSTOMER_VIEW_MODE_KEY, mode)
-  } catch {
-    // 无痕模式等写失败场景不影响当前视图切换
-  }
-}
 
 /** 导出与模板列顺序：与源项目「客户预设」一致，末尾追加使用次数用于回导 */
 export const CUSTOMER_EXPORT_HEADERS = ['群号简称', '对接人', '收款方式', '卡号/备注', '是否有收款码', '使用次数']

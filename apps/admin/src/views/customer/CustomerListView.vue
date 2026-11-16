@@ -4,7 +4,6 @@
       v-model:keyword="searchKeyword"
       v-model:pay-method="searchPayMethod"
       v-model:status="searchStatus"
-      v-model:view-mode="viewModeModel"
       @search="handleSearch"
       @reset="handleReset"
       @add="openAddDialog"
@@ -29,17 +28,7 @@
         @retry="loadData"
       />
 
-      <CustomerTable
-        v-if="viewMode === 'table'"
-        :data="tableData"
-        :loading="loading"
-        @edit="openEditDialog"
-        @delete="handleDelete"
-        @sort-change="handleSortChange"
-      />
-
       <CustomerCardGrid
-        v-else
         :data="tableData"
         :loading="loading"
         @edit="openEditDialog"
@@ -89,14 +78,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import CustomerToolbar from './components/CustomerToolbar.vue'
-import CustomerTable from './components/CustomerTable.vue'
 import CustomerCardGrid from './components/CustomerCardGrid.vue'
 import CustomerFormDialog from './components/CustomerFormDialog.vue'
 import CustomerImportDialog from './components/CustomerImportDialog.vue'
 import CustomerQrcodeUploadDialog from './components/CustomerQrcodeUploadDialog.vue'
 import { useCustomerAdmin } from './composables/useCustomerAdmin'
 import { useIsMobile } from '../../composables/useIsMobile'
-import type { CustomerItem, CustomerViewMode } from './utils'
+import type { CustomerItem } from './utils'
 
 const {
   searchKeyword,
@@ -107,12 +95,9 @@ const {
   pagination,
   pageSizes,
   tableData,
-  viewMode,
-  setViewMode,
   loadData,
   handleSearch,
   handleReset,
-  handleSortChange,
   replaceQrcode,
   saveCustomer,
   handleDelete,
@@ -129,12 +114,6 @@ const paginationLayout = computed(() =>
 const formDialogRef = ref<{ open: (row?: CustomerItem) => void } | null>(null)
 const importDialogRef = ref<{ open: () => void } | null>(null)
 const qrcodeDialogRef = ref<{ open: () => void } | null>(null)
-
-// 切换视图时同步写入 localStorage，下次进入沿用
-const viewModeModel = computed<CustomerViewMode>({
-  get: () => viewMode.value,
-  set: (mode) => setViewMode(mode),
-})
 
 const openAddDialog = () => formDialogRef.value?.open()
 const openEditDialog = (row: CustomerItem) => formDialogRef.value?.open(row)
