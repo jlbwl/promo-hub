@@ -1,5 +1,5 @@
 <template>
-  <!-- 移动端分类卡片：字段与桌面表格一一对应，操作全部可达 -->
+  <!-- 移动端分类卡片：字段与桌面表格一一对应，操作收进左滑菜单 -->
   <el-card
     shadow="never"
     class="category-card-list"
@@ -21,58 +21,68 @@
       <div
         v-for="row in data"
         :key="row.id"
-        class="category-card"
+        class="swipe-item"
+        :class="{ 'is-open': openId === row.id }"
       >
-        <div class="card-header">
-          <div class="card-title">
-            <span class="category-name">{{ row.name }}</span>
-            <el-tag
-              size="small"
-              type="info"
-            >
-              {{ row.value }}
-            </el-tag>
-          </div>
-          <el-tag
-            :type="row.status === 'active' ? 'success' : 'info'"
-            size="small"
-          >
-            {{ row.status === 'active' ? '启用' : '已归档' }}
-          </el-tag>
-        </div>
-
-        <div class="card-body">
-          <div class="info-row">
-            <span>排序</span>
-            <span class="info-value">{{ row.sort }}</span>
-          </div>
-          <div class="info-row">
-            <span>创建时间</span>
-            <span class="info-value">{{ formatTime(row.createdAt) }}</span>
-          </div>
-          <div class="info-row">
-            <span>更新时间</span>
-            <span class="info-value">{{ formatTime(row.updatedAt) }}</span>
-          </div>
-        </div>
-
-        <div class="card-footer">
-          <el-button
-            text
-            type="primary"
-            size="small"
-            @click="emit('edit', row)"
+        <!-- 左滑露出：编辑 / 归档（已归档则为启用） -->
+        <div class="swipe-actions">
+          <button
+            type="button"
+            class="swipe-action swipe-action--edit"
+            @click="handleEdit(row)"
           >
             编辑
-          </el-button>
-          <el-button
-            text
-            type="warning"
-            size="small"
-            @click="emit('toggle-status', row)"
+          </button>
+          <button
+            type="button"
+            class="swipe-action swipe-action--toggle"
+            @click="handleToggle(row)"
           >
             {{ row.status === 'active' ? '归档' : '启用' }}
-          </el-button>
+          </button>
+        </div>
+
+        <div
+          class="category-card"
+          :class="{ 'is-dragging': draggingId === row.id }"
+          :style="cardStyle(row)"
+          @pointerdown="onPointerDown($event, row.id)"
+          @pointermove="onPointerMove($event)"
+          @pointerup="onPointerUp($event)"
+          @pointercancel="onPointerCancel"
+        >
+          <div class="card-header">
+            <div class="card-title">
+              <span class="category-name">{{ row.name }}</span>
+              <el-tag
+                size="small"
+                type="info"
+              >
+                {{ row.value }}
+              </el-tag>
+            </div>
+            <el-tag
+              :type="row.status === 'active' ? 'success' : 'info'"
+              size="small"
+            >
+              {{ row.status === 'active' ? '启用' : '已归档' }}
+            </el-tag>
+          </div>
+
+          <div class="card-body">
+            <div class="info-row">
+              <span>排序</span>
+              <span class="info-value">{{ row.sort }}</span>
+            </div>
+            <div class="info-row">
+              <span>创建时间</span>
+              <span class="info-value">{{ formatTime(row.createdAt) }}</span>
+            </div>
+            <div class="info-row">
+              <span>更新时间</span>
+              <span class="info-value">{{ formatTime(row.updatedAt) }}</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -80,6 +90,7 @@
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue'
 import { formatTime } from '../utils'
 import SkeletonList from '../../../components/SkeletonList.vue'
 import type { ProductCategory } from '@promo/shared/types'
@@ -93,6 +104,100 @@ const emit = defineEmits<{
   edit: [row: ProductCategory]
   'toggle-status': [row: ProductCategory]
 }>()
+
+// 左滑露出的操作区宽度（两个 72px 按钮）
+const ACTION_WIDTH = 144
+
+// 当前展开的卡片：同一时间只允许一张展开
+const openId = ref<string | null>(null)
+// 正在拖动的卡片与位移
+const draggingId = ref('')
+const dragX = ref(0)
+
+let dragRowId = ''
+let startX = 0
+let startY = 0
+let startOffset = 0
+let axis: 'pending' | 'x' | 'y' = 'pending'
+let moved = false
+let activeCard: HTMLElement | null = null
+
+const cardStyle = (row: ProductCategory) => {
+  const offset = openId.value === row.id
+    ? (draggingId.value === row.id ? dragX.value : -ACTION_WIDTH)
+    : 0
+  return { transform: `translateX(${offset}px)` }
+}
+
+const resetDrag = () => {
+  dragRowId = ''
+  axis = 'pending'
+  moved = false
+  draggingId.value = ''
+  activeCard = null
+}
+
+const onPointerDown = (event: PointerEvent, id: string) => {
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+  if (dragRowId) return
+  dragRowId = id
+  startX = event.clientX
+  startY = event.clientY
+  startOffset = openId.value === id ? -ACTION_WIDTH : 0
+  dragX.value = startOffset
+  axis = 'pending'
+  moved = false
+  activeCard = event.currentTarget as HTMLElement
+  activeCard.setPointerCapture?.(event.pointerId)
+}
+
+const onPointerMove = (event: PointerEvent) => {
+  if (!dragRowId) return
+  const dx = event.clientX - startX
+  const dy = event.clientY - startY
+  // 主方向判定：竖向滑动交还给页面滚动，不拦截
+  if (axis === 'pending') {
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return
+    axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+    if (axis === 'y') {
+      activeCard?.releasePointerCapture?.(event.pointerId)
+      resetDrag()
+      return
+    }
+    draggingId.value = dragRowId
+  }
+  if (axis !== 'x') return
+  moved = true
+  dragX.value = Math.min(0, Math.max(-ACTION_WIDTH, startOffset + dx))
+}
+
+const onPointerUp = (event: PointerEvent) => {
+  if (!dragRowId) return
+  const id = dragRowId
+  if (axis === 'x' && moved) {
+    // 超过一半展开宽度则吸附展开，否则回弹关闭
+    openId.value = dragX.value <= -ACTION_WIDTH / 2 ? id : null
+  } else if (!moved && openId.value === id) {
+    // 轻点已展开的卡片：收起
+    openId.value = null
+  }
+  activeCard?.releasePointerCapture?.(event.pointerId)
+  resetDrag()
+}
+
+const onPointerCancel = () => {
+  resetDrag()
+}
+
+const handleEdit = (row: ProductCategory) => {
+  openId.value = null
+  emit('edit', row)
+}
+
+const handleToggle = (row: ProductCategory) => {
+  openId.value = null
+  emit('toggle-status', row)
+}
 </script>
 
 <style lang="scss" scoped>
@@ -107,7 +212,43 @@ const emit = defineEmits<{
   gap: 12px;
 }
 
+.swipe-item {
+  position: relative;
+  overflow: hidden;
+  background: #fff;
+  border-radius: 12px;
+  touch-action: pan-y;
+}
+
+// 操作区固定在卡片右侧，随卡片左滑露出
+.swipe-actions {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: flex;
+  width: 144px;
+}
+
+.swipe-action {
+  flex: 1;
+  min-width: 44px;
+  border: 0;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &--edit {
+    background: var(--el-color-primary);
+  }
+
+  &--toggle {
+    background: var(--el-color-warning);
+  }
+}
+
 .category-card {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -115,6 +256,13 @@ const emit = defineEmits<{
   border: 1px solid var(--el-border-color-light);
   border-radius: 12px;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+  transition: transform 0.22s ease;
+  will-change: transform;
+  touch-action: pan-y;
+
+  &.is-dragging {
+    transition: none;
+  }
 }
 
 .card-header {
@@ -166,21 +314,6 @@ const emit = defineEmits<{
   color: var(--el-text-color-primary);
   text-align: right;
   word-break: break-all;
-}
-
-.card-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 4px;
-  padding: 4px 15px;
-  background: var(--el-fill-color-light);
-  border-top: 1px solid var(--el-border-color-lighter);
-}
-
-// 操作按钮保证 44px 触控热区
-.card-footer :deep(.el-button) {
-  min-width: 44px;
-  min-height: 44px;
 }
 
 .card-grid-empty {
