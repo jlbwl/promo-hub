@@ -73,6 +73,7 @@ export const updateMyPaymentCard = asyncHandler(
 
     const body = (req.body || {}) as Record<string, unknown>
     const card = await updatePaymentCardOfUser(userId, {
+      contactName: body.contactName,
       alipayAccount: body.alipayAccount,
       alipayQrFileId: body.alipayQrFileId,
       wechatQrFileId: body.wechatQrFileId,

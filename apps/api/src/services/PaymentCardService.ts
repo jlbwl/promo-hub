@@ -281,6 +281,19 @@ export async function getPaymentCardOfUser(userId: string): Promise<PaymentCardV
   }
 }
 
+const CONTACT_NAME_MAX_LENGTH = 200
+
+/** 收款人名字复用 customers.contactName，空值允许（前端回退「未填写」） */
+function normalizeContactName(raw: unknown): string {
+  if (raw === undefined || raw === null) return ''
+  if (typeof raw !== 'string') throwBadRequest('收款人名字格式不正确')
+  const value = raw.trim()
+  if (value.length > CONTACT_NAME_MAX_LENGTH) {
+    throwBadRequest(`收款人名字不能超过 ${CONTACT_NAME_MAX_LENGTH} 个字符`)
+  }
+  return value
+}
+
 function normalizeAlipayAccount(raw: unknown): string {
   if (raw === undefined || raw === null) return ''
   if (typeof raw !== 'string') throwBadRequest(ALIPAY_ACCOUNT_INVALID_MESSAGE)
@@ -305,6 +318,7 @@ async function assertFileOwnedByCard(
 }
 
 export interface UpdatePaymentCardInput {
+  contactName?: unknown
   alipayAccount?: unknown
   alipayQrFileId?: unknown
   wechatQrFileId?: unknown
@@ -316,6 +330,11 @@ export async function updatePaymentCardOfUser(
   input: UpdatePaymentCardInput
 ): Promise<PaymentCardView> {
   const card = await loadCardOfUser(userId)
+
+  const nextContactName =
+    input.contactName === undefined
+      ? card.contactName || ''
+      : normalizeContactName(input.contactName)
 
   const nextAccount =
     input.alipayAccount === undefined
@@ -346,6 +365,7 @@ export async function updatePaymentCardOfUser(
     await updateCustomer(
       card.id,
       {
+        contactName: nextContactName,
         alipayAccount: nextAccount,
         alipayQrFileId: nextAlipayQr,
         wechatQrFileId: nextWechatQr,

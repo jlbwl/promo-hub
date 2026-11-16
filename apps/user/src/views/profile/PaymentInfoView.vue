@@ -30,61 +30,79 @@
     </div>
 
     <template v-else>
-      <div class="team-bar">
-        <div class="info-item">
-          <span class="team-label">团队名称</span>
-          <span class="team-value">{{ teamName || '未填写' }}</span>
-        </div>
-        <div class="info-item">
-          <span class="team-label">收款人名字</span>
-          <span class="team-value">{{ contactName || '未填写' }}</span>
-        </div>
+      <!-- 三个单行卡片：团队名称只读，收款人名字与支付宝号码可编辑但点「保存」才生效 -->
+      <div class="info-cards">
+        <van-cell-group
+          inset
+          class="info-card"
+        >
+          <van-field
+            label="团队名称"
+            :model-value="teamName || '未填写'"
+            readonly
+          />
+        </van-cell-group>
+        <van-cell-group
+          inset
+          class="info-card"
+        >
+          <van-field
+            v-model="form.contactName"
+            label="收款人名字"
+            placeholder="未填写"
+            maxlength="200"
+            clearable
+            input-align="right"
+          />
+        </van-cell-group>
+        <van-cell-group
+          inset
+          class="info-card"
+        >
+          <van-field
+            v-model="form.alipayAccount"
+            label="支付宝号码"
+            placeholder="未填写（手机号或邮箱）"
+            maxlength="200"
+            clearable
+            input-align="right"
+          />
+        </van-cell-group>
       </div>
-
-      <van-cell-group
-        inset
-        class="form-group"
-      >
-        <van-field
-          v-model="alipayAccount"
-          label="支付宝号码"
-          placeholder="未填写（手机号或邮箱）"
-          maxlength="200"
-          clearable
-          input-align="right"
-        />
-      </van-cell-group>
 
       <div class="qr-section">
         <p class="section-title">
           收款码
         </p>
         <p class="section-tip">
-          至少填写一项收款信息；上传后立即生效
+          至少填写一项收款信息；修改与上传都需点「保存」后生效
         </p>
 
         <div class="qr-grid">
-          <div class="qr-card">
+          <div
+            v-for="item in qrCards"
+            :key="item.type"
+            class="qr-card"
+          >
             <p class="qr-label">
-              支付宝
+              {{ item.label }}
             </p>
             <div class="qr-body">
               <img
-                v-if="alipayQr"
-                :src="alipayQr.url"
+                v-if="item.url"
+                :src="item.url"
                 class="qr-image"
-                alt="支付宝收款码"
-                @click="preview(alipayQr.url)"
+                :alt="`${item.label}收款码`"
+                @click="preview(item.url)"
               >
               <van-uploader
                 v-else
-                v-model="alipayFiles"
-                :after-read="(item) => handleUpload(item, 'alipay')"
+                v-model="fileLists[item.type]"
+                :after-read="(list) => handleSelect(list, item.type)"
                 :max-count="1"
                 :preview-image="false"
                 accept="image/png,image/jpeg,image/webp"
                 class="qr-uploader"
-                :disabled="uploading !== null"
               >
                 <div class="qr-placeholder">
                   <van-icon
@@ -97,75 +115,20 @@
             </div>
             <div class="qr-actions">
               <van-uploader
-                v-if="alipayQr"
-                v-model="alipayFiles"
-                :after-read="(item) => handleUpload(item, 'alipay')"
+                v-if="item.url"
+                v-model="fileLists[item.type]"
+                :after-read="(list) => handleSelect(list, item.type)"
                 :max-count="1"
                 :preview-image="false"
                 accept="image/png,image/jpeg,image/webp"
-                :disabled="uploading !== null"
               >
-                <span class="qr-action">{{ uploading === 'alipay' ? '上传中' : '更换' }}</span>
+                <span class="qr-action">更换</span>
               </van-uploader>
               <button
-                v-if="alipayQr"
+                v-if="item.url"
                 type="button"
                 class="qr-action qr-action--danger"
-                @click="handleRemove('alipay')"
-              >
-                删除
-              </button>
-            </div>
-          </div>
-
-          <div class="qr-card">
-            <p class="qr-label">
-              微信
-            </p>
-            <div class="qr-body">
-              <img
-                v-if="wechatQr"
-                :src="wechatQr.url"
-                class="qr-image"
-                alt="微信收款码"
-                @click="preview(wechatQr.url)"
-              >
-              <van-uploader
-                v-else
-                v-model="wechatFiles"
-                :after-read="(item) => handleUpload(item, 'wechat')"
-                :max-count="1"
-                :preview-image="false"
-                accept="image/png,image/jpeg,image/webp"
-                class="qr-uploader"
-                :disabled="uploading !== null"
-              >
-                <div class="qr-placeholder">
-                  <van-icon
-                    name="photograph"
-                    size="22"
-                  />
-                  <span>点击上传</span>
-                </div>
-              </van-uploader>
-            </div>
-            <div class="qr-actions">
-              <van-uploader
-                v-if="wechatQr"
-                v-model="wechatFiles"
-                :after-read="(item) => handleUpload(item, 'wechat')"
-                :max-count="1"
-                :preview-image="false"
-                accept="image/png,image/jpeg,image/webp"
-                :disabled="uploading !== null"
-              >
-                <span class="qr-action">{{ uploading === 'wechat' ? '上传中' : '更换' }}</span>
-              </van-uploader>
-              <button
-                v-if="wechatQr"
-                type="button"
-                class="qr-action qr-action--danger"
-                @click="handleRemove('wechat')"
+                @click="handleRemove(item.type)"
               >
                 删除
               </button>
@@ -174,7 +137,10 @@
         </div>
       </div>
 
-      <div class="footer">
+      <div
+        class="footer"
+        :style="{ bottom: `${keyboardOffset}px` }"
+      >
         <van-button
           type="primary"
           block
@@ -190,10 +156,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { showConfirmDialog, showImagePreview, showToast, type UploaderFileListItem } from 'vant'
-import { get, post, put, del } from '@promo/shared/utils/request'
+import { get, post, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { logger } from '@promo/shared/utils/logger'
 
@@ -212,33 +178,78 @@ interface PaymentCardView {
   wechatQr: PaymentQrView | null
 }
 
+/** 仅存在内存里的待保存图片：保存前不写库，取消/离开直接丢弃 */
+interface PendingQr {
+  file: File
+  previewUrl: string
+}
+
+const QR_TYPES: QrType[] = ['alipay', 'wechat']
+const QR_LABELS: Record<QrType, string> = { alipay: '支付宝', wechat: '微信' }
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024
+/** 键盘高度超过该阈值才认为弹出了原生键盘 */
+const KEYBOARD_MIN_OFFSET = 80
+
 const router = useRouter()
 
 const loading = ref(true)
 const loadError = ref('')
 const saving = ref(false)
-const uploading = ref<QrType | null>(null)
+/** 原生键盘弹起时把固定底栏顶到可视区底部，避免保存按钮被遮住 */
+const keyboardOffset = ref(0)
 
 const teamName = ref('')
-// 收款人名字复用 customers.contactName，由团队/管理员维护，本页只读展示
-const contactName = ref('')
-const alipayAccount = ref('')
-const savedAccount = ref('')
-const alipayQr = ref<PaymentQrView | null>(null)
-const wechatQr = ref<PaymentQrView | null>(null)
-// 上传组件自身的文件列表：清空以便失败后重新选择（max-count=1 时不清理会挡住第二次选择）
-const alipayFiles = ref<UploaderFileListItem[]>([])
-const wechatFiles = ref<UploaderFileListItem[]>([])
+const form = reactive({ contactName: '', alipayAccount: '' })
+/** 服务端最近一次落库的值：用于脏状态对比与保存后回显 */
+const server = ref<PaymentCardView | null>(null)
+const pending = reactive<Record<QrType, PendingQr | null>>({ alipay: null, wechat: null })
+/** 待保存的删除标记：保存时把对应 fileId 置空 */
+const removed = reactive<Record<QrType, boolean>>({ alipay: false, wechat: false })
+// 上传组件自身的文件列表：每次选择后清空，否则 max-count=1 会挡住再次选择
+const fileLists = reactive<Record<QrType, UploaderFileListItem[]>>({ alipay: [], wechat: [] })
 
-const dirty = computed(() => alipayAccount.value.trim() !== savedAccount.value)
+/** 已落库的字段快照 */
+const saved = computed(() => ({
+  contactName: server.value?.contactName || '',
+  alipayAccount: server.value?.alipayAccount || '',
+}))
+
+/** 字段修改、待上传图片、待删除标记都算未保存 */
+const dirty = computed(() => {
+  if (form.contactName.trim() !== saved.value.contactName) return true
+  if (form.alipayAccount.trim() !== saved.value.alipayAccount) return true
+  return QR_TYPES.some((type) => Boolean(pending[type]) || removed[type])
+})
+
+/** 展示用图片地址：本地暂存 > 已删除 > 服务端 */
+const qrUrlOf = (type: QrType): string => {
+  if (pending[type]) return pending[type]!.previewUrl
+  if (removed[type]) return ''
+  const view = type === 'alipay' ? server.value?.alipayQr : server.value?.wechatQr
+  return view?.url || ''
+}
+
+const qrCards = computed(() =>
+  QR_TYPES.map((type) => ({ type, label: QR_LABELS[type], url: qrUrlOf(type) }))
+)
+
+const clearPending = (type: QrType) => {
+  const staged = pending[type]
+  if (staged) URL.revokeObjectURL(staged.previewUrl)
+  pending[type] = null
+  fileLists[type] = []
+}
 
 const applyCard = (card: PaymentCardView) => {
+  server.value = card
   teamName.value = card.teamName || ''
-  contactName.value = card.contactName || ''
-  alipayAccount.value = card.alipayAccount || ''
-  savedAccount.value = card.alipayAccount || ''
-  alipayQr.value = card.alipayQr
-  wechatQr.value = card.wechatQr
+  form.contactName = card.contactName || ''
+  form.alipayAccount = card.alipayAccount || ''
+  QR_TYPES.forEach((type) => {
+    clearPending(type)
+    removed[type] = false
+  })
 }
 
 const loadCard = async () => {
@@ -263,84 +274,133 @@ const pickFile = (item: UploaderFileListItem | UploaderFileListItem[]): File | n
   return target?.file || null
 }
 
-const handleUpload = async (
+/** 选图只做本地暂存，不发起请求；真正上传发生在保存时 */
+const handleSelect = (
   item: UploaderFileListItem | UploaderFileListItem[],
   type: QrType
 ) => {
   const file = pickFile(item)
-  if (!file || uploading.value) return
-  if (type === 'alipay') alipayFiles.value = []
-  else wechatFiles.value = []
-
-  const allowed = ['image/jpeg', 'image/png', 'image/webp']
-  if (!allowed.includes(file.type)) {
+  fileLists[type] = []
+  if (!file) return
+  if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
     showToast('仅支持 JPG/PNG/WEBP 图片')
     return
   }
-  if (file.size > 5 * 1024 * 1024) {
+  if (file.size > MAX_IMAGE_SIZE) {
     showToast('图片不能超过 5MB')
     return
   }
-
-  const form = new FormData()
-  form.append('file', file)
-
-  uploading.value = type
-  try {
-    const res = await post<PaymentQrView>(`/users/me/payment-qrcode?type=${type}`, form)
-    if (res.data) {
-      if (type === 'alipay') alipayQr.value = res.data
-      else wechatQr.value = res.data
-    }
-    showToast('上传成功')
-  } catch (error) {
-    logger.warn('收款码上传失败', error)
-    showToast(getErrorMessage(error, '上传失败，请重试'))
-  } finally {
-    uploading.value = null
-  }
+  clearPending(type)
+  removed[type] = false
+  pending[type] = { file, previewUrl: URL.createObjectURL(file) }
+  showToast('已选择，点「保存」后生效')
 }
 
-const handleRemove = async (type: QrType) => {
-  try {
-    await showConfirmDialog({
-      title: '删除收款码',
-      message: '删除后买家将无法看到该收款码，确定删除吗？',
-      confirmButtonText: '删除',
-      confirmButtonColor: '#9C382D',
-    })
-  } catch {
+/** 删除同样只改本地状态，保存时才把 fileId 置空 */
+const handleRemove = (type: QrType) => {
+  if (pending[type]) {
+    clearPending(type)
+    showToast('已移除未保存的图片')
     return
   }
+  if (removed[type]) return
+  removed[type] = true
+  showToast('已移除，点「保存」后生效')
+}
 
+/** 离开前确认：未保存的字段与图片都会丢失，不做任何自动保存 */
+const confirmLeave = async (): Promise<boolean> => {
+  if (!dirty.value) return true
   try {
-    const res = await del<PaymentCardView>(`/users/me/payment-qrcode/${type}`)
-    if (res.data) applyCard(res.data)
-    showToast('已删除')
-  } catch (error) {
-    showToast(getErrorMessage(error, '删除失败，请重试'))
+    await showConfirmDialog({
+      title: '放弃未保存的修改？',
+      message: '字段修改与收款码变更尚未保存，离开后将丢失。',
+      confirmButtonText: '离开',
+      cancelButtonText: '继续编辑',
+      confirmButtonColor: '#9C382D',
+    })
+    return true
+  } catch {
+    return false
   }
 }
 
+onBeforeRouteLeave(confirmLeave)
+
+const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+  if (!dirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+const syncKeyboardOffset = () => {
+  const viewport = window.visualViewport
+  if (!viewport) return
+  const offset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
+  keyboardOffset.value = offset > KEYBOARD_MIN_OFFSET ? offset : 0
+}
+
+/**
+ * 保存：先把暂存的图片逐侧上传（上传接口返回 fileId），再用一次 PUT 提交字段与两张码；
+ * 失败时保留本地输入与暂存，用户可直接重试。
+ */
 const handleSave = async () => {
   if (saving.value || !dirty.value) return
   saving.value = true
   try {
+    let alipayFileId = removed.alipay ? '' : server.value?.alipayQr?.fileId || ''
+    let wechatFileId = removed.wechat ? '' : server.value?.wechatQr?.fileId || ''
+
+    for (const type of QR_TYPES) {
+      const staged = pending[type]
+      if (!staged) continue
+      const payload = new FormData()
+      payload.append('file', staged.file)
+      const uploaded = await post<PaymentQrView>(
+        `/users/me/payment-qrcode?type=${type}`,
+        payload
+      )
+      if (!uploaded.data) throw new Error('收款码上传失败')
+      if (type === 'alipay') alipayFileId = uploaded.data.fileId
+      else wechatFileId = uploaded.data.fileId
+      // 上传接口已把新图挂到卡片：清掉本地暂存，重试保存时不会重复上传
+      clearPending(type)
+      if (server.value) {
+        server.value = type === 'alipay'
+          ? { ...server.value, alipayQr: uploaded.data }
+          : { ...server.value, wechatQr: uploaded.data }
+      }
+    }
+
     const res = await put<PaymentCardView>('/users/me/payment-card', {
-      alipayAccount: alipayAccount.value.trim(),
-      alipayQrFileId: alipayQr.value?.fileId || '',
-      wechatQrFileId: wechatQr.value?.fileId || '',
+      contactName: form.contactName.trim(),
+      alipayAccount: form.alipayAccount.trim(),
+      alipayQrFileId: alipayFileId,
+      wechatQrFileId: wechatFileId,
     })
     if (res.data) applyCard(res.data)
     showToast('已保存')
   } catch (error) {
+    logger.warn('收款信息保存失败', error)
     showToast(getErrorMessage(error, '保存失败，请重试'))
   } finally {
     saving.value = false
   }
 }
 
-onMounted(loadCard)
+onMounted(() => {
+  void loadCard()
+  window.addEventListener('beforeunload', handleBeforeUnload)
+  window.visualViewport?.addEventListener('resize', syncKeyboardOffset)
+  window.visualViewport?.addEventListener('scroll', syncKeyboardOffset)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+  window.visualViewport?.removeEventListener('resize', syncKeyboardOffset)
+  window.visualViewport?.removeEventListener('scroll', syncKeyboardOffset)
+  QR_TYPES.forEach((type) => clearPending(type))
+})
 </script>
 
 <style scoped lang="scss">
@@ -366,41 +426,34 @@ onMounted(loadCard)
   text-align: center;
 }
 
-/* 团队名称与收款人名字：均由团队管理维护，本页只读展示 */
-.team-bar {
+/* 三个单行卡片：团队名称只读，收款人名字/支付宝号码可编辑 */
+.info-cards {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   margin: 10px 14px 0;
-  padding: 12px 14px;
+}
+
+.info-card {
+  margin: 0;
   border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  font-size: 13px;
-}
 
-.info-item {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-}
+  :deep(.van-field) {
+    min-height: 44px;
+    background: var(--surface);
+  }
 
-.team-label {
-  color: var(--text-2);
-}
+  :deep(.van-field__label) {
+    width: 84px;
+    color: var(--text-2);
+    font-size: 13px;
+  }
 
-.team-value {
-  overflow: hidden;
-  font-weight: 600;
-  color: var(--text-1);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.form-group {
-  margin-top: 10px;
-  border: 1px solid var(--line);
+  /* iOS 输入框字号低于 16px 会触发页面自动放大 */
+  :deep(.van-field__control) {
+    font-size: 16px;
+    color: var(--text-1);
+  }
 }
 
 .qr-section {
@@ -533,16 +586,11 @@ onMounted(loadCard)
     padding-bottom: 88px;
   }
 
-  .team-bar,
-  .form-group,
+  .info-cards,
   .qr-section {
     max-width: 640px;
     margin-right: auto;
     margin-left: auto;
-  }
-
-  .form-group {
-    margin-top: 10px;
   }
 
   .footer {
