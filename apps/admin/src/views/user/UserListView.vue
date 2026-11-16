@@ -5,13 +5,13 @@
       shadow="never"
       class="search-card"
     >
-      <!-- 桌面端：内联筛选，保持原样 -->
+      <!-- 桌面端：搜索框 + 搜索按钮，样式对齐渠道管理页（无添加按钮） -->
       <el-row
         v-if="!isMobile"
         :gutter="20"
         align="middle"
       >
-        <el-col :span="6">
+        <el-col :span="8">
           <el-input
             v-model="searchKeyword"
             placeholder="搜索团队名称或手机号"
@@ -20,27 +20,6 @@
             @clear="handleSearch"
             @keyup.enter="handleSearch"
           />
-        </el-col>
-        <el-col :span="4">
-          <el-select
-            v-model="searchStatus"
-            placeholder="状态筛选"
-            clearable
-            @change="handleSearch"
-          >
-            <el-option
-              label="全部"
-              value=""
-            />
-            <el-option
-              label="启用"
-              :value="1"
-            />
-            <el-option
-              label="禁用"
-              :value="0"
-            />
-          </el-select>
         </el-col>
         <el-col :span="4">
           <el-button
@@ -53,52 +32,28 @@
         </el-col>
       </el-row>
 
-      <!-- 移动端：筛选收进抽屉 -->
+      <!-- 移动端：搜索框 + 搜索按钮，2 列 1 行 -->
       <div
         v-else
-        class="mobile-filter-bar"
+        class="mobile-search-bar"
       >
+        <el-input
+          v-model="searchKeyword"
+          placeholder="搜索团队名称或手机号"
+          prefix-icon="Search"
+          clearable
+          @clear="handleSearch"
+          @keyup.enter="handleSearch"
+        />
         <el-button
-          icon="Filter"
-          class="mobile-filter-btn"
-          @click="filterDrawer?.open()"
+          type="primary"
+          icon="Search"
+          @click="handleSearch"
         >
-          筛选
+          搜索
         </el-button>
       </div>
     </el-card>
-
-    <MobileFilterDrawer
-      v-if="isMobile"
-      ref="filterDrawer"
-      @confirm="handleSearch"
-      @reset="handleReset"
-    >
-      <el-input
-        v-model="searchKeyword"
-        placeholder="搜索团队名称或手机号"
-        prefix-icon="Search"
-        clearable
-      />
-      <el-select
-        v-model="searchStatus"
-        placeholder="状态筛选"
-        clearable
-      >
-        <el-option
-          label="全部"
-          value=""
-        />
-        <el-option
-          label="启用"
-          :value="1"
-        />
-        <el-option
-          label="禁用"
-          :value="0"
-        />
-      </el-select>
-    </MobileFilterDrawer>
 
     <!-- 数据表格 -->
     <el-card
@@ -326,15 +281,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted } from 'vue'
 import { formatTime as formatTimeBase } from '@promo/shared/utils/helpers'
 import { useUserList } from '../../composables/useUserList'
 import { useIsMobile } from '../../composables/useIsMobile'
-import MobileFilterDrawer from '../../components/MobileFilterDrawer.vue'
 import TeamCardList from './components/TeamCardList.vue'
 
 const { isMobile } = useIsMobile()
-const filterDrawer = ref<InstanceType<typeof MobileFilterDrawer> | null>(null)
 // 移动端隐藏每页条数与跳页，避免分页器超出视口
 const paginationLayout = computed(() =>
   isMobile.value ? 'prev, pager, next' : 'total, sizes, prev, pager, next, jumper',
@@ -345,7 +298,6 @@ const formatTime = (iso?: string, emptyText = '--') => formatTimeBase(iso, empty
 
 const {
   searchKeyword,
-  searchStatus,
   loading,
   loadError,
   tableData,
@@ -371,14 +323,6 @@ const {
 onMounted(() => {
   loadData()
 })
-
-// 移动端筛选抽屉重置：清空条件后重新查询并收起抽屉
-const handleReset = () => {
-  searchKeyword.value = ''
-  searchStatus.value = ''
-  handleSearch()
-  filterDrawer.value?.close()
-}
 </script>
 
 <style scoped lang="scss" src="./UserListView.scss"></style>

@@ -58,7 +58,6 @@ describe('useUserList - loadData', () => {
     expect(get).toHaveBeenCalledWith('/users', {
       page: 1,
       pageSize: 10,
-      status: undefined,
       keyword: undefined,
     })
     expect(loading.value).toBe(false)
@@ -76,11 +75,10 @@ describe('useUserList - loadData', () => {
 })
 
 describe('筛选与分页参数拼装', () => {
-  it('关键词与状态筛选拼进请求参数', async () => {
+  it('关键词拼进请求参数', async () => {
     get.mockResolvedValue(okPage([]))
-    const { loadData, searchKeyword, searchStatus, pagination } = useUserList()
+    const { loadData, searchKeyword, pagination } = useUserList()
     searchKeyword.value = 'abc'
-    searchStatus.value = 1
     pagination.page = 2
 
     await loadData()
@@ -88,7 +86,6 @@ describe('筛选与分页参数拼装', () => {
     expect(get).toHaveBeenCalledWith('/users', {
       page: 2,
       pageSize: 10,
-      status: 1,
       keyword: 'abc',
     })
   })
@@ -104,7 +101,6 @@ describe('筛选与分页参数拼装', () => {
     expect(get).toHaveBeenCalledWith('/users', {
       page: 1,
       pageSize: 10,
-      status: undefined,
       keyword: undefined,
     })
   })

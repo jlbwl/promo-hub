@@ -24,7 +24,6 @@ export interface UserItem {
 export function useUserList() {
   // 搜索条件
   const searchKeyword = ref('')
-  const searchStatus = ref<number | ''>('')
   // 加载状态
   const loading = ref(false)
   // 是否加载失败：失败时展示失败态与重试入口，避免空白列表
@@ -48,7 +47,6 @@ export function useUserList() {
       const res = await get<PaginatedResponse<UserItem>>('/users', {
         page: pagination.page,
         pageSize: pagination.pageSize,
-        status: searchStatus.value !== '' ? searchStatus.value : undefined,
         keyword: searchKeyword.value || undefined,
       })
       const { list, total } = res.data
@@ -120,7 +118,6 @@ export function useUserList() {
 
   return {
     searchKeyword,
-    searchStatus,
     loading,
     loadError,
     pagination,
