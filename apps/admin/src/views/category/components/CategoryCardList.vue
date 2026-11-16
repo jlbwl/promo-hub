@@ -218,6 +218,9 @@ const handleToggle = (row: ProductCategory) => {
   background: #fff;
   border-radius: 12px;
   touch-action: pan-y;
+  // 卡片是常驻合成层（will-change: transform），仅靠 overflow 裁剪在 iOS 滚动合成时不可靠；
+  // clip-path 同时参与合成裁剪，与圆角一致，不改变视觉
+  clip-path: inset(0 round 12px);
 }
 
 // 操作区固定在卡片右侧，随卡片左滑露出

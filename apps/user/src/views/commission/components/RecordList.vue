@@ -397,6 +397,12 @@ const handleDelete = async (record: Order) => {
   padding: 8px 14px 0;
 }
 
+// 每一行：clip-path 在合成阶段也生效，右滑操作层不会在滚动时从行边缘漏出；
+// 用直角 inset(0)：裁剪范围与原 overflow 完全一致，圆角仍由卡片自身提供
+:deep(.van-swipe-cell) {
+  clip-path: inset(0);
+}
+
 // 首屏加载中
 .record-loading {
   padding: 28px 0 12px;

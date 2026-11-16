@@ -151,6 +151,12 @@ const closeSwipe = (idx: number) => {
   padding: 0 10px;
 }
 
+// 弹窗内是独立滚动容器：clip-path 在合成阶段同样裁剪，滚动时右滑操作层不会漏出；
+// 用直角 inset(0) 与原裁剪范围一致，卡片圆角不受影响
+:deep(.van-swipe-cell) {
+  clip-path: inset(0);
+}
+
 .deleted-item {
   display: flex;
   align-items: center;

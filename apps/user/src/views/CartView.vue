@@ -399,6 +399,8 @@ onMounted(() => {
 
 .cart-swipe {
   border-radius: var(--r-md);
+  // clip-path 在合成阶段同样裁剪，iOS 滚动时右滑的「取消收藏」不会从行边缘漏出
+  clip-path: inset(0 round var(--r-md));
 
   :deep(.van-swipe-cell__wrapper) {
     border-radius: var(--r-md);
