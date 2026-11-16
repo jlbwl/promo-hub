@@ -198,6 +198,23 @@ describe('删除（短信确认）', () => {
     expect(msgError).toHaveBeenCalledWith('验证码错误')
     expect(deleteSmsDialogVisible.value).toBe(true)
   })
+
+  it('服务端 400 拒绝删除：原样展示拒绝原因且弹窗保持打开', async () => {
+    const blockedReason = '团队「团队A」存在 5 条关联业务数据（有效订单 3 条、佣金记录 2 条），不允许删除；只能通过启用/禁用来管理'
+    // 请求层把 HTTP 400 的响应体 message 包成 Error 抛给调用方
+    del.mockRejectedValue(new Error(blockedReason))
+    boxConfirm.mockResolvedValue('confirm')
+    const { handleDelete, confirmDelete, smsCode, deleteSmsDialogVisible } = useUserList()
+
+    await handleDelete(makeUser({ id: 'u9' }))
+    smsCode.value = '123456'
+    await confirmDelete()
+
+    expect(msgError).toHaveBeenCalledWith(blockedReason)
+    expect(deleteSmsDialogVisible.value).toBe(true)
+    expect(smsCode.value).toBe('123456')
+    expect(get).not.toHaveBeenCalled()
+  })
 })
 
 describe('团队名编辑', () => {

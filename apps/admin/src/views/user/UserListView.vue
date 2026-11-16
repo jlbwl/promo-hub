@@ -240,9 +240,11 @@
       width="400px"
       append-to-body
     >
+      <!-- el-form 渲染为原生 form：必须阻止默认提交，否则在验证码输入框按回车会整页重载 -->
       <el-form
         :model="{ smsCode: smsCode }"
         label-width="100px"
+        @submit.prevent="confirmDelete"
       >
         <el-form-item label="短信验证码">
           <el-input
