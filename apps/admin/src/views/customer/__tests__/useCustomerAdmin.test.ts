@@ -1,5 +1,5 @@
 /**
- * 客户管理分页：卡片视图固定页大小、搜索/重置回到第 1 页并保留筛选参数。
+ * 客户管理分页：卡片视图固定页大小、默认不带筛选参数、搜索回第 1 页。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -39,11 +39,23 @@ describe('useCustomerAdmin 分页与筛选', () => {
     expect([...pageSizes]).toEqual(CARD_PAGE_SIZES)
   })
 
-  it('搜索保留关键字与筛选并回到第 1 页，不再携带排序参数', async () => {
-    const { searchKeyword, searchPayMethod, searchStatus, pagination, handleSearch } = useCustomerAdmin()
+  it('默认加载不携带收款方式/状态等筛选参数，数据范围与移除前一致', async () => {
+    const { loadData } = useCustomerAdmin()
+
+    await loadData()
+
+    expect(get).toHaveBeenCalledTimes(1)
+    const params = get.mock.calls[0][1]
+    expect(params).toMatchObject({ page: 1, pageSize: CARD_PAGE_SIZE })
+    expect(params).not.toHaveProperty('payMethod')
+    expect(params).not.toHaveProperty('status')
+    expect(params).not.toHaveProperty('sortBy')
+    expect(params).not.toHaveProperty('sortOrder')
+  })
+
+  it('搜索保留关键字并回到第 1 页', async () => {
+    const { searchKeyword, pagination, handleSearch } = useCustomerAdmin()
     searchKeyword.value = '云帆'
-    searchPayMethod.value = 'wechat'
-    searchStatus.value = 'active'
     pagination.page = 3
 
     handleSearch()
@@ -51,28 +63,10 @@ describe('useCustomerAdmin 分页与筛选', () => {
     await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(1))
     expect(get.mock.calls[0][1]).toMatchObject({
       keyword: '云帆',
-      payMethod: 'wechat',
-      status: 'active',
       page: 1,
       pageSize: CARD_PAGE_SIZE,
     })
-    expect(get.mock.calls[0][1]).not.toHaveProperty('sortBy')
-    expect(get.mock.calls[0][1]).not.toHaveProperty('sortOrder')
-  })
-
-  it('重置清空筛选条件并回到第 1 页', async () => {
-    const { searchKeyword, searchPayMethod, searchStatus, pagination, handleReset } = useCustomerAdmin()
-    searchKeyword.value = '云帆'
-    searchPayMethod.value = 'wechat'
-    searchStatus.value = 'active'
-    pagination.page = 2
-
-    handleReset()
-
-    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(1))
-    expect(searchKeyword.value).toBe('')
-    expect(searchPayMethod.value).toBe('')
-    expect(searchStatus.value).toBe('')
-    expect(get.mock.calls[0][1]).toMatchObject({ page: 1 })
+    expect(get.mock.calls[0][1]).not.toHaveProperty('payMethod')
+    expect(get.mock.calls[0][1]).not.toHaveProperty('status')
   })
 })

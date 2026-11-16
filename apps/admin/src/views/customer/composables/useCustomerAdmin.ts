@@ -27,8 +27,6 @@ export interface CustomerFormPayload {
  */
 export function useCustomerAdmin() {
   const searchKeyword = ref('')
-  const searchPayMethod = ref('')
-  const searchStatus = ref('')
   const loading = ref(false)
   // 是否加载失败：失败时展示失败态与重试入口
   const loadError = ref(false)
@@ -46,8 +44,6 @@ export function useCustomerAdmin() {
 
   const buildFilters = () => ({
     keyword: searchKeyword.value || undefined,
-    payMethod: searchPayMethod.value || undefined,
-    status: searchStatus.value || undefined,
   })
 
   const loadData = async () => {
@@ -74,14 +70,6 @@ export function useCustomerAdmin() {
   }
 
   const handleSearch = () => {
-    pagination.page = 1
-    loadData()
-  }
-
-  const handleReset = () => {
-    searchKeyword.value = ''
-    searchPayMethod.value = ''
-    searchStatus.value = ''
     pagination.page = 1
     loadData()
   }
@@ -176,8 +164,6 @@ export function useCustomerAdmin() {
 
   return {
     searchKeyword,
-    searchPayMethod,
-    searchStatus,
     loading,
     loadError,
     pagination,
@@ -185,7 +171,6 @@ export function useCustomerAdmin() {
     tableData,
     loadData,
     handleSearch,
-    handleReset,
     replaceQrcode,
     saveCustomer,
     handleDelete,

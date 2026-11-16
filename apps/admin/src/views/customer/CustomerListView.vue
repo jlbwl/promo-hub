@@ -2,10 +2,7 @@
   <div class="customer-manage">
     <CustomerToolbar
       v-model:keyword="searchKeyword"
-      v-model:pay-method="searchPayMethod"
-      v-model:status="searchStatus"
       @search="handleSearch"
-      @reset="handleReset"
       @add="openAddDialog"
       @import="openImportDialog"
       @qrcode="openQrcodeDialog"
@@ -88,8 +85,6 @@ import type { CustomerItem } from './utils'
 
 const {
   searchKeyword,
-  searchPayMethod,
-  searchStatus,
   loading,
   loadError,
   pagination,
@@ -97,7 +92,6 @@ const {
   tableData,
   loadData,
   handleSearch,
-  handleReset,
   replaceQrcode,
   saveCustomer,
   handleDelete,

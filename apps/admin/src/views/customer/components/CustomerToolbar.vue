@@ -4,163 +4,132 @@
     class="customer-toolbar"
   >
     <div class="toolbar-row">
-      <!-- 桌面端：内联筛选，保持原样 -->
-      <div
-        v-if="!isMobile"
-        class="filters"
-      >
-        <el-input
-          v-model="keyword"
-          class="keyword-input"
-          placeholder="搜索群号简称、对接人、卡号/备注"
-          prefix-icon="Search"
-          clearable
-          @clear="emit('search')"
-          @keyup.enter="emit('search')"
-        />
-        <el-select
-          v-model="payMethod"
-          class="filter-select"
-          placeholder="收款方式"
-          clearable
-          @change="emit('search')"
-        >
-          <el-option
-            v-for="item in PAY_METHOD_OPTIONS"
-            :key="item.value"
-            :label="item.label"
-            :value="item.value"
+      <!-- 桌面端：搜索框 + 搜索按钮 -->
+      <template v-if="!isMobile">
+        <div class="filters">
+          <el-input
+            v-model="keyword"
+            class="keyword-input"
+            placeholder="搜索群号简称、对接人、卡号/备注"
+            prefix-icon="Search"
+            clearable
+            @clear="emit('search')"
+            @keyup.enter="emit('search')"
           />
-        </el-select>
-        <el-select
-          v-model="status"
-          class="filter-select"
-          placeholder="状态"
-          clearable
-          @change="emit('search')"
-        >
-          <el-option
-            v-for="item in STATUS_OPTIONS"
-            :key="item.value"
-            :label="item.label"
-            :value="item.value"
-          />
-        </el-select>
-        <el-button
-          type="primary"
-          icon="Search"
-          @click="emit('search')"
-        >
-          搜索
-        </el-button>
-        <el-button @click="emit('reset')">
-          重置
-        </el-button>
-      </div>
+          <el-button
+            type="primary"
+            icon="Search"
+            @click="emit('search')"
+          >
+            搜索
+          </el-button>
+        </div>
 
-      <!-- 移动端：筛选收进抽屉，操作按钮仍在工具栏可见 -->
+        <div class="actions">
+          <el-button
+            type="primary"
+            icon="Plus"
+            @click="emit('add')"
+          >
+            新增客户
+          </el-button>
+          <el-button
+            icon="Upload"
+            @click="emit('import')"
+          >
+            批量导入
+          </el-button>
+          <el-button
+            icon="PictureFilled"
+            @click="emit('qrcode')"
+          >
+            批量上传收款码
+          </el-button>
+          <el-button
+            icon="Download"
+            @click="emit('export')"
+          >
+            导出
+          </el-button>
+          <el-button
+            text
+            type="primary"
+            @click="emit('template')"
+          >
+            下载模板
+          </el-button>
+        </div>
+      </template>
+
+      <!-- 移动端：搜索框 + 搜索按钮，其余操作 3 列 2 行 -->
       <div
         v-else
-        class="mobile-filter-bar"
+        class="mobile-toolbar"
       >
-        <el-button
-          icon="Filter"
-          class="mobile-filter-btn"
-          @click="filterDrawer?.open()"
-        >
-          筛选
-        </el-button>
-      </div>
+        <div class="mobile-search-bar">
+          <el-input
+            v-model="keyword"
+            placeholder="搜索群号简称、对接人、卡号/备注"
+            prefix-icon="Search"
+            clearable
+            @clear="emit('search')"
+            @keyup.enter="emit('search')"
+          />
+          <el-button
+            type="primary"
+            icon="Search"
+            @click="emit('search')"
+          >
+            搜索
+          </el-button>
+        </div>
 
-      <div class="actions">
-        <el-button
-          type="primary"
-          icon="Plus"
-          @click="emit('add')"
-        >
-          新增客户
-        </el-button>
-        <el-button
-          icon="Upload"
-          @click="emit('import')"
-        >
-          批量导入
-        </el-button>
-        <el-button
-          icon="PictureFilled"
-          @click="emit('qrcode')"
-        >
-          批量上传收款码
-        </el-button>
-        <el-button
-          icon="Download"
-          @click="emit('export')"
-        >
-          导出
-        </el-button>
-        <el-button
-          text
-          type="primary"
-          @click="emit('template')"
-        >
-          下载模板
-        </el-button>
+        <div class="mobile-actions">
+          <el-button
+            type="primary"
+            icon="Plus"
+            @click="emit('add')"
+          >
+            新增客户
+          </el-button>
+          <el-button
+            icon="Upload"
+            @click="emit('import')"
+          >
+            批量导入
+          </el-button>
+          <el-button
+            icon="PictureFilled"
+            @click="emit('qrcode')"
+          >
+            批量上传收款码
+          </el-button>
+          <el-button
+            icon="Download"
+            @click="emit('export')"
+          >
+            导出
+          </el-button>
+          <el-button
+            text
+            type="primary"
+            @click="emit('template')"
+          >
+            下载模板
+          </el-button>
+        </div>
       </div>
     </div>
-
-    <MobileFilterDrawer
-      v-if="isMobile"
-      ref="filterDrawer"
-      @confirm="emit('search')"
-      @reset="handleReset"
-    >
-      <el-input
-        v-model="keyword"
-        placeholder="搜索群号简称、对接人、卡号/备注"
-        prefix-icon="Search"
-        clearable
-      />
-      <el-select
-        v-model="payMethod"
-        placeholder="收款方式"
-        clearable
-      >
-        <el-option
-          v-for="item in PAY_METHOD_OPTIONS"
-          :key="item.value"
-          :label="item.label"
-          :value="item.value"
-        />
-      </el-select>
-      <el-select
-        v-model="status"
-        placeholder="状态"
-        clearable
-      >
-        <el-option
-          v-for="item in STATUS_OPTIONS"
-          :key="item.value"
-          :label="item.label"
-          :value="item.value"
-        />
-      </el-select>
-    </MobileFilterDrawer>
   </el-card>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
-import { PAY_METHOD_OPTIONS, STATUS_OPTIONS } from '../utils'
-import MobileFilterDrawer from '../../../components/MobileFilterDrawer.vue'
 import { useIsMobile } from '../../../composables/useIsMobile'
 
 const keyword = defineModel<string>('keyword', { default: '' })
-const payMethod = defineModel<string>('payMethod', { default: '' })
-const status = defineModel<string>('status', { default: '' })
 
 const emit = defineEmits<{
   search: []
-  reset: []
   add: []
   import: []
   qrcode: []
@@ -169,12 +138,6 @@ const emit = defineEmits<{
 }>()
 
 const { isMobile } = useIsMobile()
-const filterDrawer = ref<InstanceType<typeof MobileFilterDrawer> | null>(null)
-
-const handleReset = () => {
-  emit('reset')
-  filterDrawer.value?.close()
-}
 </script>
 
 <style lang="scss" scoped>
@@ -198,10 +161,6 @@ const handleReset = () => {
     width: 260px;
   }
 
-  .filter-select {
-    width: 120px;
-  }
-
   .actions {
     display: flex;
     flex-wrap: wrap;
@@ -212,12 +171,53 @@ const handleReset = () => {
 
 @media (max-width: 768px) {
   .customer-toolbar {
-    .mobile-filter-bar {
+    .mobile-toolbar {
       width: 100%;
     }
 
-    .actions {
-      width: 100%;
+    /* 搜索框 + 搜索按钮：2 列 1 行，触控热区不小于 44px */
+    .mobile-search-bar {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 8px;
+      align-items: center;
+
+      :deep(.el-input__wrapper) {
+        min-height: 44px;
+      }
+
+      :deep(.el-button) {
+        height: 44px;
+        padding: 0 10px;
+        font-size: 13px;
+      }
+    }
+
+    /* 其余 5 个操作按钮：3 列 2 行，第 6 格留空 */
+    .mobile-actions {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+
+      :deep(.el-button) {
+        width: 100%;
+        height: 44px;
+        margin-left: 0;
+        padding: 0 2px;
+        font-size: 12px;
+        white-space: normal;
+      }
+
+      /* 窄屏三列空间有限：去掉图标，优先保证文案完整不截断 */
+      :deep(.el-button .el-icon) {
+        display: none;
+      }
+
+      :deep(.el-button > span) {
+        white-space: normal;
+        line-height: 1.2;
+      }
     }
   }
 }
