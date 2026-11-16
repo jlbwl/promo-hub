@@ -397,3 +397,33 @@ export async function softDeletePaymentQrFile(
     [id]
   )
 }
+
+/** 删卡清理：卡片已不存在，文件记录没有保留意义，直接物理删除 */
+export async function deletePaymentQrFileRecord(id: string): Promise<void> {
+  if (!id) return
+  await query('DELETE FROM payment_qrcode_files WHERE id = ?', [id])
+}
+
+/** 是否还有其他卡片引用同一收款码文件（删卡时避免误删共用文件） */
+export async function isPaymentQrFileReferencedByOtherCard(
+  fileId: string,
+  excludeCardId: string
+): Promise<boolean> {
+  const hit = await queryOne<{ id: string }>(
+    'SELECT id FROM customers WHERE id <> ? AND (alipayQrFileId = ? OR wechatQrFileId = ?) LIMIT 1',
+    [excludeCardId, fileId, fileId]
+  )
+  return !!hit
+}
+
+/** 是否还有其他卡片引用同一历史公开收款码地址 */
+export async function isQrCodeUrlReferencedByOtherCard(
+  url: string,
+  excludeCardId: string
+): Promise<boolean> {
+  const hit = await queryOne<{ id: string }>(
+    'SELECT id FROM customers WHERE id <> ? AND qrCodeUrl = ? LIMIT 1',
+    [excludeCardId, url]
+  )
+  return !!hit
+}

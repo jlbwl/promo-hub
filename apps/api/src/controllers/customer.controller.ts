@@ -29,6 +29,7 @@ import {
   type ImportMode,
 } from '../utils/customerImport.js'
 import { teamNameKeyOf } from '../services/TeamNameService.js'
+import { cleanupCustomerQrFiles } from '../services/CustomerQrCleanupService.js'
 
 const CUSTOMER_STATUSES = new Set(['active', 'disabled'])
 const STATUS_LABELS: Record<string, string> = { active: '启用', disabled: '停用' }
@@ -275,6 +276,16 @@ export const deleteCustomerById = asyncHandler(
     }
 
     await deleteCustomer(id)
+
+    // 收款码资源清理尽力而为：失败只记日志，不影响删卡结果
+    try {
+      await cleanupCustomerQrFiles(current)
+    } catch (error) {
+      logger.warn('[API] 删除客户后清理收款码失败', {
+        customerId: id,
+        error: getErrorMessage(error),
+      })
+    }
 
     await logAdminOperation(req, {
       operationType: 'delete',

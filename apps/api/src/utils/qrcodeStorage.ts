@@ -1,4 +1,5 @@
 import { mkdirSync } from 'fs'
+import { randomUUID } from 'crypto'
 import { join } from 'path'
 import multer from 'multer'
 import { AppError, ErrorCode, HttpStatus } from '@promo/shared'
@@ -28,6 +29,15 @@ export function ensureQrcodeDir(): string {
 }
 
 /**
+ * 收款码文件名：UUID v4 随机串，不可枚举/猜测。
+ * 保持 `qr_` 前缀与图片扩展名，公开地址与既有接口契约不变。
+ */
+export function buildQrcodeFileName(mimetype: string): string {
+  const ext = QRCODE_ALLOWED_MIME[mimetype] || 'bin'
+  return `qr_${randomUUID()}.${ext}`
+}
+
+/**
  * 收款码上传中间件工厂：保留原图、不裁剪（裁剪会破坏二维码）。
  * 管理端换码与用户端「我的 → 收款信息」共用同一套落盘规则。
  */
@@ -44,8 +54,7 @@ export function createQrcodeUpload(): multer.Multer {
         }
       },
       filename: (_req, file, cb) => {
-        const ext = QRCODE_ALLOWED_MIME[file.mimetype] || 'bin'
-        cb(null, `qr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`)
+        cb(null, buildQrcodeFileName(file.mimetype))
       },
     }),
     limits: { fileSize: QRCODE_MAX_FILE_SIZE },
