@@ -173,8 +173,26 @@ describe('CustomerCardGrid', () => {
     expect(wrapper.find('.qr-placeholder').text()).toBe('未上传收款码')
   })
 
+  it('临时数据卡显示编辑、换码、删除三个操作按钮', () => {
+    const wrapper = mountGrid([makeCustomer({ isTemporary: true })])
+
+    expect(wrapper.find('.card-footer').exists()).toBe(true)
+    expect(wrapper.findAll('.button-stub').map((node) => node.text())).toEqual([
+      '编辑',
+      '换码',
+      '删除',
+    ])
+  })
+
+  it('非临时数据卡不渲染操作按钮，也不留空白底栏', () => {
+    const wrapper = mountGrid([makeCustomer({ isTemporary: false })])
+
+    expect(wrapper.find('.card-footer').exists()).toBe(false)
+    expect(wrapper.findAll('.button-stub')).toHaveLength(0)
+  })
+
   it('点击换码并选择文件后抛出 replace-qrcode', async () => {
-    const row = makeCustomer()
+    const row = makeCustomer({ isTemporary: true })
     const wrapper = mountGrid([row])
 
     const buttons = wrapper.findAll('.button-stub')
@@ -194,7 +212,7 @@ describe('CustomerCardGrid', () => {
   })
 
   it('未选文件时不触发换码，编辑与删除正常抛出', async () => {
-    const row = makeCustomer()
+    const row = makeCustomer({ isTemporary: true })
     const wrapper = mountGrid([row])
 
     const input = wrapper.find('input[type="file"]')

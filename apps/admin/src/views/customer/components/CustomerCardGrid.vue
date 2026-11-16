@@ -137,7 +137,11 @@
           </div>
         </div>
 
-        <div class="card-footer">
+        <!-- 仅临时数据卡允许管理端直接操作；已绑定团队的卡由团队在用户端自行维护 -->
+        <div
+          v-if="row.isTemporary"
+          class="card-footer"
+        >
           <el-button
             text
             type="primary"
