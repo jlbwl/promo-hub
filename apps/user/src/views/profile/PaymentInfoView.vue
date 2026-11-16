@@ -55,6 +55,10 @@
             input-align="right"
           />
         </van-cell-group>
+        <!-- 收款方式说明：仅展示，不参与任何校验 -->
+        <p class="payment-tip">
+          以上收款方式预留至少提交1个,建议优先顺序:支付宝号&gt;支付宝收款码&gt;微信收款码&gt;银行卡,最终结算路径以实际打款为准.
+        </p>
         <van-cell-group
           inset
           class="info-card"
@@ -602,6 +606,14 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 10px;
   margin: 10px 14px 0;
+}
+
+.payment-tip {
+  margin: 0 2px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .info-card {
