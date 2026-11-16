@@ -55,8 +55,62 @@
             <span class="info-value">{{ row.cardNo || '-' }}</span>
           </div>
           <div class="qr-section">
+            <!-- 团队在用户端自行上传的收款码优先展示，支付宝/微信各占一半 -->
+            <div
+              v-if="row.alipayQrUrl || row.wechatQrUrl"
+              class="qr-pair"
+            >
+              <div class="qr-item">
+                <span class="qr-label">支付宝</span>
+                <el-image
+                  v-if="row.alipayQrUrl"
+                  class="qr-image"
+                  :src="row.alipayQrUrl"
+                  :preview-src-list="[row.alipayQrUrl]"
+                  preview-teleported
+                  hide-on-click-modal
+                  fit="contain"
+                >
+                  <template #error>
+                    <div class="qr-placeholder">
+                      收款码加载失败
+                    </div>
+                  </template>
+                </el-image>
+                <div
+                  v-else
+                  class="qr-placeholder"
+                >
+                  未上传
+                </div>
+              </div>
+              <div class="qr-item">
+                <span class="qr-label">微信</span>
+                <el-image
+                  v-if="row.wechatQrUrl"
+                  class="qr-image"
+                  :src="row.wechatQrUrl"
+                  :preview-src-list="[row.wechatQrUrl]"
+                  preview-teleported
+                  hide-on-click-modal
+                  fit="contain"
+                >
+                  <template #error>
+                    <div class="qr-placeholder">
+                      收款码加载失败
+                    </div>
+                  </template>
+                </el-image>
+                <div
+                  v-else
+                  class="qr-placeholder"
+                >
+                  未上传
+                </div>
+              </div>
+            </div>
             <el-image
-              v-if="row.qrCodeUrl"
+              v-else-if="row.qrCodeUrl"
               class="qr-image"
               :src="row.qrCodeUrl"
               :preview-src-list="[row.qrCodeUrl]"
@@ -256,6 +310,34 @@ const handleFileChange = (event: Event): void => {
   background: var(--el-fill-color-lighter);
   border: 1px dashed var(--el-border-color);
   border-radius: 8px;
+}
+
+/* 用户端上传的双码：支付宝/微信各占一半宽度 */
+.qr-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.qr-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.qr-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.qr-pair .qr-image,
+.qr-pair .qr-placeholder {
+  width: 100%;
+  max-width: 120px;
+  height: auto;
+  aspect-ratio: 1;
 }
 
 /* 二维码必须 contain：cover 会裁掉边缘导致扫不出来 */

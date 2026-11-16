@@ -100,6 +100,31 @@ describe('CustomerCardGrid', () => {
     expect(wrapper.text()).not.toContain('未上传收款码')
   })
 
+  it('用户端上传的支付宝/微信收款码分别渲染，各占一半区域', () => {
+    const wrapper = mountGrid([
+      makeCustomer({
+        hasQrCode: true,
+        alipayQrUrl: '/uploads/qrcodes/qr_alipay.png',
+        wechatQrUrl: '/uploads/qrcodes/qr_wechat.png',
+      }),
+    ])
+
+    const images = wrapper.findAll('.el-image-stub')
+    expect(images).toHaveLength(2)
+    expect(images[0].attributes('src')).toBe('/uploads/qrcodes/qr_alipay.png')
+    expect(images[1].attributes('src')).toBe('/uploads/qrcodes/qr_wechat.png')
+    expect(wrapper.findAll('.qr-label').map((node) => node.text())).toEqual(['支付宝', '微信'])
+  })
+
+  it('只有一侧收款码时，另一侧显示「未上传」占位', () => {
+    const wrapper = mountGrid([
+      makeCustomer({ hasQrCode: true, alipayQrUrl: '/uploads/qrcodes/qr_alipay.png' }),
+    ])
+
+    expect(wrapper.findAll('.el-image-stub')).toHaveLength(1)
+    expect(wrapper.findAll('.qr-placeholder').map((node) => node.text())).toEqual(['未上传'])
+  })
+
   it('没有收款码时显示中性占位文案', () => {
     const wrapper = mountGrid([makeCustomer({ qrCodeUrl: '' })])
 

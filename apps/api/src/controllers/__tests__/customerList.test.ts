@@ -16,6 +16,7 @@ vi.mock('../../data/index.js', () => ({
   deleteCustomer: vi.fn(),
   applyCustomerImport: vi.fn(),
   readTeamNamesByIds: vi.fn(),
+  readPaymentQrFilesByIds: vi.fn(),
 }))
 vi.mock('../../utils/imageProcessor.js', () => ({
   validateImageFile: vi.fn(),
@@ -28,11 +29,12 @@ vi.mock('../../utils/logger.js', () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), logError: vi.fn() },
 }))
 
-import { readCustomersPaged, readTeamNamesByIds } from '../../data/index.js'
+import { readCustomersPaged, readTeamNamesByIds, readPaymentQrFilesByIds } from '../../data/index.js'
 import { getCustomers } from '../customer.controller.js'
 
 const mockReadCustomersPaged = vi.mocked(readCustomersPaged)
 const mockReadTeamNamesByIds = vi.mocked(readTeamNamesByIds)
+const mockReadPaymentQrFilesByIds = vi.mocked(readPaymentQrFilesByIds)
 
 const makeRes = () => {
   const res = { status: vi.fn(), json: vi.fn() }
@@ -61,6 +63,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockReadCustomersPaged.mockResolvedValue({ list: [customerRecord], total: 1 })
   mockReadTeamNamesByIds.mockResolvedValue(new Map())
+  mockReadPaymentQrFilesByIds.mockResolvedValue([])
 })
 
 describe('GET /admin/customers', () => {
@@ -114,6 +117,34 @@ describe('GET /admin/customers', () => {
     const body = res.json.mock.calls[0][0]
     expect(body.data.list[0].qrCodeUrl).toBe('')
     expect(body.data.list[0].hasQrCode).toBe(false)
+  })
+
+  it('用户端上传的双码按 fileId 解析为地址下发，并计入 hasQrCode', async () => {
+    mockReadCustomersPaged.mockResolvedValue({
+      list: [
+        {
+          ...customerRecord,
+          qrCodeUrl: '',
+          alipayQrFileId: 'pqf_a',
+          wechatQrFileId: 'pqf_w',
+        },
+      ],
+      total: 1,
+    })
+    mockReadPaymentQrFilesByIds.mockResolvedValue([
+      { id: 'pqf_a', cardId: 'cust_1', type: 'alipay', fileName: 'qr_a.png', mime: 'image/png', size: 1, uploadedBy: '' },
+      { id: 'pqf_w', cardId: 'cust_1', type: 'wechat', fileName: 'qr_w.png', mime: 'image/png', size: 1, uploadedBy: '' },
+    ])
+    const res = makeRes()
+    await getCustomers(makeReq({}), res, vi.fn())
+
+    const item = res.json.mock.calls[0][0].data.list[0]
+    expect(item).toMatchObject({
+      alipayQrUrl: '/uploads/qrcodes/qr_a.png',
+      wechatQrUrl: '/uploads/qrcodes/qr_w.png',
+      hasQrCode: true,
+    })
+    expect(mockReadPaymentQrFilesByIds).toHaveBeenCalledWith(['pqf_a', 'pqf_w'])
   })
 
   it('临时数据判定：未绑定/用户不存在/团队名不一致为 true，名称一致为 false', async () => {

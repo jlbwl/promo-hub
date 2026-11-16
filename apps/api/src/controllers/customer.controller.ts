@@ -17,6 +17,8 @@ import {
   deleteCustomer,
   applyCustomerImport,
   readTeamNamesByIds,
+  readPaymentQrFilesByIds,
+  type PaymentQrFileRow,
   type CustomerListParams,
   type CustomerRecord,
 } from '../data/index.js'
@@ -116,7 +118,19 @@ function isTemporaryCard(customer: CustomerRecord, teamName?: string): boolean {
   return teamNameKeyOf(teamName) !== teamNameKeyOf(customer.groupName)
 }
 
-function toListItem(customer: CustomerRecord, isTemporary: boolean) {
+/** 收款码文件在公开目录下的访问地址；文件记录缺失时返回空串 */
+function qrFileUrl(fileId: string | null | undefined, files: Map<string, PaymentQrFileRow>): string {
+  const file = fileId ? files.get(fileId) : undefined
+  return file ? `/uploads/qrcodes/${file.fileName}` : ''
+}
+
+function toListItem(
+  customer: CustomerRecord,
+  isTemporary: boolean,
+  qrFiles: Map<string, PaymentQrFileRow>
+) {
+  const alipayQrUrl = qrFileUrl(customer.alipayQrFileId, qrFiles)
+  const wechatQrUrl = qrFileUrl(customer.wechatQrFileId, qrFiles)
   return {
     id: customer.id,
     groupName: customer.groupName,
@@ -124,8 +138,12 @@ function toListItem(customer: CustomerRecord, isTemporary: boolean) {
     payMethod: customer.payMethod,
     payMethodLabel: payMethodLabel(customer.payMethod),
     cardNo: customer.cardNo,
+    // 旧字段：历史导入/管理端换码写入的单个收款码
     qrCodeUrl: customer.qrCodeUrl || '',
-    hasQrCode: !!customer.qrCodeUrl,
+    // 团队在用户端自行上传的两个收款码
+    alipayQrUrl,
+    wechatQrUrl,
+    hasQrCode: !!(customer.qrCodeUrl || alipayQrUrl || wechatQrUrl),
     isTemporary,
     searchCount: customer.searchCount,
     status: customer.status,
@@ -149,6 +167,13 @@ export const getCustomers = asyncHandler(
     const teamNames = await readTeamNamesByIds(
       result.list.map((customer) => customer.teamUserId || '')
     )
+    // 同样批量取回收款码文件名，拼出用户端上传的图片地址
+    const qrFileList = await readPaymentQrFilesByIds(
+      result.list.flatMap((customer) => [customer.alipayQrFileId, customer.wechatQrFileId]).filter(
+        (fileId): fileId is string => !!fileId
+      )
+    )
+    const qrFiles = new Map(qrFileList.map((file) => [file.id, file]))
 
     sendSuccess(
       res,
@@ -159,7 +184,8 @@ export const getCustomers = asyncHandler(
             isTemporaryCard(
               customer,
               customer.teamUserId ? teamNames.get(customer.teamUserId) : undefined
-            )
+            ),
+            qrFiles
           )
         ),
         total: result.total,
@@ -476,7 +502,7 @@ export const exportCustomers = asyncHandler(
           payMethod: customer.payMethod,
           payMethodLabel: payMethodLabel(customer.payMethod),
           cardNo: customer.cardNo,
-          hasQrCode: !!customer.qrCodeUrl,
+          hasQrCode: !!(customer.qrCodeUrl || customer.alipayQrFileId || customer.wechatQrFileId),
           searchCount: customer.searchCount,
         })),
         total: result.total,

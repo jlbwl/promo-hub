@@ -385,6 +385,26 @@ export async function readPaymentQrFile(
   return (await queryOne<PaymentQrFileRow>(sql, [id])) || null
 }
 
+/** 批量读取收款码文件元数据（列表页一次取回，避免逐卡查询） */
+export async function readPaymentQrFilesByIds(ids: string[]): Promise<PaymentQrFileRow[]> {
+  const unique = Array.from(new Set(ids.filter(Boolean)))
+  if (unique.length === 0) return []
+
+  const result: PaymentQrFileRow[] = []
+  const CHUNK = 500
+  for (let i = 0; i < unique.length; i += CHUNK) {
+    const chunk = unique.slice(i, i + CHUNK)
+    const placeholders = chunk.map(() => '?').join(', ')
+    const rows = (await query(
+      `SELECT * FROM payment_qrcode_files
+        WHERE id IN (${placeholders}) AND deletedAt IS NULL`,
+      chunk
+    )) as PaymentQrFileRow[]
+    result.push(...rows)
+  }
+  return result
+}
+
 /** 软删：保留记录用于审计与阶段 3 的文件清理 */
 export async function softDeletePaymentQrFile(
   id: string,

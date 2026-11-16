@@ -12,6 +12,9 @@ export interface CustomerItem {
   payMethodLabel: string
   cardNo: string
   qrCodeUrl?: string
+  /** 团队在用户端上传的支付宝/微信收款码地址 */
+  alipayQrUrl?: string
+  wechatQrUrl?: string
   hasQrCode: boolean
   /** 无法与团队管理名单对应（未绑定/用户不存在/团队名不一致），过渡期后需手动删除 */
   isTemporary?: boolean
