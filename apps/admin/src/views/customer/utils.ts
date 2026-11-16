@@ -1,5 +1,5 @@
 /**
- * 客户收款信息页共享类型与 Excel 工具：导出、模板下载、导入文件解析。
+ * 团队收款信息页共享类型与 Excel 工具：导出、模板下载、导入文件解析。
  * ExcelJS 动态 import，避免进入管理端首屏包。
  */
 import type ExcelJS from 'exceljs'

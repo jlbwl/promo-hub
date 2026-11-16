@@ -22,7 +22,7 @@ export interface CustomerFormPayload {
 }
 
 /**
- * 客户收款信息页：列表筛选分页、新增/编辑、删除、导出与模板下载。
+ * 团队收款信息页：列表筛选分页、新增/编辑、删除、导出与模板下载。
  * 导入（预览 + 提交）由 CustomerImportDialog 自行完成，成功后回调 loadData。
  */
 export function useCustomerAdmin() {

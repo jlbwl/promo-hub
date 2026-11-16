@@ -1,5 +1,5 @@
 /**
- * 客户收款信息分页：卡片视图固定页大小、默认不带筛选参数、搜索回第 1 页。
+ * 团队收款信息分页：卡片视图固定页大小、默认不带筛选参数、搜索回第 1 页。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
