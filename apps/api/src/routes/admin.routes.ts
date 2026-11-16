@@ -16,6 +16,7 @@ import {
 import { exportOperationLogs } from '../controllers/operationLogExport.controller.js'
 import {
   getCustomers,
+  getCustomerByTeam,
   createCustomer,
   updateCustomerById,
   deleteCustomerById,
@@ -46,6 +47,8 @@ router.post('/admin/customers', requireAdmin, createCustomer)
 // 导入为整表 JSON 提交，限制在 /admin/customers/import 单独放宽（见 index.ts）
 router.post('/admin/customers/import', requireAdmin, importCustomers)
 router.get('/admin/customers/export', requireAdmin, exportCustomers)
+// 移动端团队管理「收款方式」：只读按团队查卡
+router.get('/admin/customers/by-team/:userId', requireAdmin, getCustomerByTeam)
 router.put('/admin/customers/:id/qrcode', requireAdmin, updateCustomerQrcode)
 router.put('/admin/customers/:id', requireAdmin, updateCustomerById)
 router.delete('/admin/customers/:id', requireAdmin, deleteCustomerById)

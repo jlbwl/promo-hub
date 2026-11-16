@@ -169,6 +169,19 @@ export async function readCustomerByGroupName(groupName: string): Promise<Custom
   return row ? toRecord(row) : null
 }
 
+/**
+ * 按团队名比较键读取卡片（忽略首尾空白与大小写）。
+ * 与 TeamNameService 校验口径一致，用于「按团队查卡」在未绑定 teamUserId 时的兜底。
+ */
+export async function readCustomerByGroupNameKey(nameKey: string): Promise<CustomerRecord | null> {
+  if (!nameKey) return null
+  const row = (await queryOne(
+    'SELECT * FROM customers WHERE LOWER(TRIM(groupName)) = ? LIMIT 1',
+    [nameKey]
+  )) as CustomerRow | null
+  return row ? toRecord(row) : null
+}
+
 /** 按团队用户 ID 读取卡片（一团队一卡） */
 export async function readCustomerByTeamUserId(
   teamUserId: string,

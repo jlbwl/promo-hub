@@ -282,6 +282,11 @@ onBeforeUnmount(() => {
     background-color: #409eff;
   }
 
+  /* 只读查看类操作：与编辑同为主色蓝 */
+  &.is-payment {
+    background-color: #409eff;
+  }
+
   &.is-publish,
   &.is-success {
     background-color: #67c23a;

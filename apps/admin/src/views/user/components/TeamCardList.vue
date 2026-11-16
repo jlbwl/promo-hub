@@ -56,6 +56,14 @@
         <!-- 按当前状态只显示可执行的那一项 -->
         <template #actions="{ open }">
           <button
+            type="button"
+            class="swipe-action is-payment"
+            :tabindex="open ? 0 : -1"
+            @click="handleAction(row, 'payment')"
+          >
+            收款方式
+          </button>
+          <button
             v-if="row.status !== 1"
             type="button"
             class="swipe-action is-success"
@@ -106,6 +114,7 @@ defineProps<{
 const emit = defineEmits<{
   'toggle-status': [row: UserItem, status: number]
   delete: [row: UserItem]
+  'payment-card': [row: UserItem]
 }>()
 
 const formatTime = (iso?: string | null, emptyText = '--') => formatTimeBase(iso || undefined, emptyText)
@@ -122,8 +131,12 @@ const handleSwipeOpen = (row: UserItem, open: boolean) => {
 }
 
 // 先收起菜单，再触发页面原有确认流程
-const handleAction = (row: UserItem, action: 'enable' | 'disable' | 'delete') => {
+const handleAction = (row: UserItem, action: 'payment' | 'enable' | 'disable' | 'delete') => {
   openId.value = null
+  if (action === 'payment') {
+    emit('payment-card', row)
+    return
+  }
   if (action === 'delete') {
     // 有有效业务数据时服务端会拒绝删除，这里直接说明原因
     if (row.deleteBlocked) {

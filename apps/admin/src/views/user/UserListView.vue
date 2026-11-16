@@ -171,6 +171,7 @@
           :loading="loading"
           @toggle-status="handleToggleUserStatus"
           @delete="handleDelete"
+          @payment-card="openPaymentCard"
         />
 
         <!-- 分页 -->
@@ -233,6 +234,16 @@
       </template>
     </el-dialog>
 
+    <!-- 移动端：只读查看该团队的收款方式 -->
+    <TeamPaymentCardSheet
+      v-model:visible="paymentSheetVisible"
+      :loading="paymentLoading"
+      :load-error="paymentLoadError"
+      :team-name="paymentTeamName"
+      :card="paymentCard"
+      @retry="loadPaymentCard"
+    />
+
     <!-- 删除确认弹窗 -->
     <el-dialog
       v-model="deleteSmsDialogVisible"
@@ -283,11 +294,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { formatTime as formatTimeBase } from '@promo/shared/utils/helpers'
-import { useUserList } from '../../composables/useUserList'
+import { get } from '@promo/shared/utils/request'
+import { getErrorMessage } from '@promo/shared/utils/errors'
+import { useUserList, type UserItem } from '../../composables/useUserList'
 import { useIsMobile } from '../../composables/useIsMobile'
+import type { CustomerItem } from '../customer/utils'
 import TeamCardList from './components/TeamCardList.vue'
+import TeamPaymentCardSheet from './components/TeamPaymentCardSheet.vue'
 
 const { isMobile } = useIsMobile()
 // 移动端隐藏每页条数与跳页，避免分页器超出视口
@@ -321,6 +337,41 @@ const {
   sendSmsCode,
   confirmDelete
 } = useUserList()
+
+// 收款方式抽屉：只读展示当前团队的那张收款卡
+const paymentSheetVisible = ref(false)
+const paymentLoading = ref(false)
+const paymentLoadError = ref(false)
+const paymentTeamName = ref('')
+const paymentCard = ref<CustomerItem | null>(null)
+const paymentUserId = ref('')
+
+const loadPaymentCard = async () => {
+  if (!paymentUserId.value) return
+  paymentLoading.value = true
+  paymentLoadError.value = false
+  try {
+    const res = await get<{ card: CustomerItem | null }>(
+      `/admin/customers/by-team/${paymentUserId.value}`
+    )
+    paymentCard.value = res.data.card
+  } catch (error) {
+    paymentCard.value = null
+    paymentLoadError.value = true
+    ElMessage.error(getErrorMessage(error, '获取收款信息失败'))
+  } finally {
+    paymentLoading.value = false
+  }
+}
+
+const openPaymentCard = (row: UserItem) => {
+  paymentUserId.value = row.id
+  paymentTeamName.value = row.teamName || ''
+  paymentCard.value = null
+  paymentLoadError.value = false
+  paymentSheetVisible.value = true
+  void loadPaymentCard()
+}
 
 onMounted(() => {
   loadData()

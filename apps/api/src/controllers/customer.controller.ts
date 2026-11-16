@@ -11,7 +11,10 @@ import {
   readCustomersForExport,
   readCustomerById,
   readCustomerByGroupName,
+  readCustomerByGroupNameKey,
+  readCustomerByTeamUserId,
   readCustomersByGroupNames,
+  readUser,
   insertCustomer,
   updateCustomer,
   deleteCustomer,
@@ -194,6 +197,48 @@ export const getCustomers = asyncHandler(
         page,
         pageSize,
       },
+      '获取成功'
+    )
+  }
+)
+
+/**
+ * 按团队读取收款卡（只读）。
+ * 优先按 teamUserId 绑定关系查；未绑定的历史卡再按团队名比较键兜底。
+ * 只返回该团队对应的一张卡，不涉及其他团队数据。
+ */
+export const getCustomerByTeam = asyncHandler(
+  async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+    const userId = toText(req.params.userId)
+    if (!userId) {
+      throw new AppError('团队 ID 不能为空', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
+    }
+
+    const user = await readUser(userId)
+    if (!user) {
+      throw new AppError('团队不存在', ErrorCode.NOT_FOUND, HttpStatus.NOT_FOUND)
+    }
+    const teamName = toText(user.teamName)
+
+    const customer =
+      (await readCustomerByTeamUserId(userId)) ||
+      (teamName ? await readCustomerByGroupNameKey(teamNameKeyOf(teamName)) : null)
+
+    if (!customer) {
+      sendSuccess(res, { card: null }, '该团队尚未创建收款信息')
+      return
+    }
+
+    const qrFileList = await readPaymentQrFilesByIds(
+      [customer.alipayQrFileId, customer.wechatQrFileId].filter(
+        (fileId): fileId is string => !!fileId
+      )
+    )
+    const qrFiles = new Map(qrFileList.map((file) => [file.id, file]))
+
+    sendSuccess(
+      res,
+      { card: toListItem(customer, isTemporaryCard(customer, teamName), qrFiles) },
       '获取成功'
     )
   }
