@@ -163,6 +163,21 @@ export const asyncHandler = (
 }
 
 /**
+ * 推断错误的 HTTP 状态，仅用于日志分级（响应体仍由 errorHandler 的分支决定）
+ */
+const resolveLogStatus = (err: Error): number => {
+  if (err instanceof AppError) return err.statusCode
+
+  const code = (err as { code?: unknown }).code
+  if (typeof code === 'string' && code.startsWith('LIMIT_')) {
+    return classifyUploadError(err).status
+  }
+  if (typeof code === 'number' && code >= 400 && code <= 599) return code
+
+  return HttpStatus.INTERNAL_SERVER_ERROR
+}
+
+/**
  * 全局错误处理中间件
  */
 export const errorHandler = (
@@ -171,14 +186,28 @@ export const errorHandler = (
   res: Response,
   _next: NextFunction
 ): void => {
-  // 记录错误日志
-  logger.logError(
-    err,
-    req.method,
-    req.originalUrl,
-    req.ip,
-    req.user?.id
-  )
+  const logStatus = resolveLogStatus(err)
+  if (logStatus >= 400 && logStatus < 500) {
+    // 4xx 是可预期的业务/参数拒绝：记 WARN，不记堆栈
+    logger.logRejection(
+      err,
+      logStatus,
+      req.method,
+      req.originalUrl,
+      req.ip,
+      req.user?.id,
+      err instanceof AppError ? err.code : undefined
+    )
+  } else {
+    // 5xx 与未知异常：保留 ERROR + 完整堆栈，维持可观测性
+    logger.logError(
+      err,
+      req.method,
+      req.originalUrl,
+      req.ip,
+      req.user?.id
+    )
+  }
 
   // 应用错误
   if (err instanceof AppError) {

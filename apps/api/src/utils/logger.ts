@@ -164,6 +164,32 @@ export const logError = (err: Error, method: string, url: string, ip?: string, u
   })
 }
 
+/**
+ * 记录可预期的业务拒绝（4xx）
+ * 撞名、参数校验、未登录等属于正常的业务结果，不是服务故障：
+ * 只保留定位信息，不记录堆栈，避免把 ERROR 日志淹没。
+ */
+export const logRejection = (
+  err: Error,
+  statusCode: number,
+  method: string,
+  url: string,
+  ip?: string,
+  userId?: string,
+  businessCode?: number
+): void => {
+  warn(`API Rejected: ${method} ${redactUrlQuery(url)}`, {
+    statusCode,
+    code: businessCode,
+    error: {
+      name: err.name,
+      message: err.message,
+    },
+    ip,
+    userId,
+  })
+}
+
 export default {
   debug,
   info,
@@ -173,4 +199,5 @@ export default {
   redactUrlQuery,
   logRequest,
   logError,
+  logRejection,
 }

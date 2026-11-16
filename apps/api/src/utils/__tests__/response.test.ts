@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest'
+import type { Request, Response } from 'express'
 import {
   sendSuccess,
   sendError,
   sendPagination,
   sendAppError,
   sendServerError,
+  errorHandler,
   AppError,
   HttpStatus,
   ErrorCode,
@@ -16,6 +18,7 @@ vi.mock('../logger.js', () => ({
   default: {
     error: vi.fn(),
     logError: vi.fn(),
+    logRejection: vi.fn(),
     info: vi.fn(),
     warn: vi.fn(),
     debug: vi.fn(),
@@ -23,6 +26,7 @@ vi.mock('../logger.js', () => ({
   },
   logRequest: vi.fn(),
   logError: vi.fn(),
+  logRejection: vi.fn(),
 }))
 
 describe('response utils', () => {
@@ -238,6 +242,82 @@ describe('response utils', () => {
           stack: expect.any(String),
         })
       )
+    })
+  })
+
+  describe('errorHandler 日志分级', () => {
+    const makeReq = () =>
+      ({
+        method: 'PUT',
+        originalUrl: '/users/u_1/team-name',
+        ip: '10.0.0.1',
+        user: { id: 'a_1' },
+      }) as unknown as Request
+
+    const makeRes = () => {
+      const res = { status: vi.fn(), json: vi.fn() }
+      res.status.mockReturnValue(res)
+      return res as unknown as Response
+    }
+
+    it('4xx 业务拒绝（撞名 409）记 WARN，不记 ERROR', () => {
+      const res = makeRes()
+      errorHandler(
+        new AppError('该团队名称已被使用，请更换后重试', ErrorCode.CONFLICT, HttpStatus.CONFLICT),
+        makeReq(),
+        res,
+        vi.fn()
+      )
+
+      expect(res.status).toHaveBeenCalledWith(HttpStatus.CONFLICT)
+      expect(vi.mocked(logger.logRejection)).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(logger.logRejection)).toHaveBeenCalledWith(
+        expect.any(Error),
+        HttpStatus.CONFLICT,
+        'PUT',
+        '/users/u_1/team-name',
+        '10.0.0.1',
+        'a_1',
+        ErrorCode.CONFLICT
+      )
+      expect(vi.mocked(logger.logError)).not.toHaveBeenCalled()
+    })
+
+    it('5xx 业务错误仍记 ERROR（保留堆栈）', () => {
+      const res = makeRes()
+      errorHandler(
+        new AppError('内部错误', ErrorCode.INTERNAL_SERVER_ERROR, HttpStatus.INTERNAL_SERVER_ERROR),
+        makeReq(),
+        res,
+        vi.fn()
+      )
+
+      expect(res.status).toHaveBeenCalledWith(HttpStatus.INTERNAL_SERVER_ERROR)
+      expect(vi.mocked(logger.logError)).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(logger.logRejection)).not.toHaveBeenCalled()
+    })
+
+    it('未知异常仍记 ERROR', () => {
+      const res = makeRes()
+      errorHandler(new Error('boom'), makeReq(), res, vi.fn())
+
+      expect(res.status).toHaveBeenCalledWith(HttpStatus.INTERNAL_SERVER_ERROR)
+      expect(vi.mocked(logger.logError)).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(logger.logRejection)).not.toHaveBeenCalled()
+    })
+
+    it('Multer 体积超限 413 记 WARN', () => {
+      const res = makeRes()
+      errorHandler(
+        Object.assign(new Error('File too large'), { code: 'LIMIT_FILE_SIZE' }),
+        makeReq(),
+        res,
+        vi.fn()
+      )
+
+      expect(res.status).toHaveBeenCalledWith(413)
+      expect(vi.mocked(logger.logRejection)).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(logger.logError)).not.toHaveBeenCalled()
     })
   })
 
