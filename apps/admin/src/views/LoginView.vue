@@ -25,6 +25,7 @@
             :rules="pwdRules"
             label-width="0"
             size="large"
+            @submit.prevent="handlePasswordLogin"
           >
             <el-form-item prop="phone">
               <el-input
@@ -32,6 +33,7 @@
                 placeholder="请输入手机号"
                 prefix-icon="Phone"
                 clearable
+                @keyup.enter="handlePasswordLogin"
               />
             </el-form-item>
             <el-form-item prop="password">
@@ -68,6 +70,7 @@
             :rules="smsRules"
             label-width="0"
             size="large"
+            @submit.prevent="handleSmsLogin"
           >
             <el-form-item prop="phone">
               <el-input
@@ -76,6 +79,7 @@
                 prefix-icon="Phone"
                 clearable
                 maxlength="11"
+                @keyup.enter="handleSmsLogin"
               />
             </el-form-item>
             <el-form-item prop="code">
@@ -84,6 +88,7 @@
                 placeholder="请输入验证码"
                 prefix-icon="Lock"
                 maxlength="6"
+                @keyup.enter="handleSmsLogin"
               >
                 <template #append>
                   <el-button

@@ -12,6 +12,7 @@
       :model="form"
       :rules="rules"
       label-width="100px"
+      @submit.prevent="handleSubmit"
     >
       <el-form-item label="团队名称" prop="groupName">
         <el-input v-model="form.groupName" maxlength="200" placeholder="例如：888" />

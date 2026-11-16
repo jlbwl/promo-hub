@@ -28,7 +28,7 @@
       v-if="item"
       label-position="top"
       class="settle-form"
-      @submit.prevent
+      @submit.prevent="handleSubmit"
     >
       <el-form-item
         label="本次打款金额（元）"
@@ -39,6 +39,7 @@
           type="number"
           min="0.01"
           step="0.01"
+          @keyup.enter="handleSubmit"
         >
           <template #append>
             元
@@ -66,6 +67,7 @@
           v-model="payoutVoucherNo"
           maxlength="100"
           placeholder="选填"
+          @keyup.enter="handleSubmit"
         />
       </el-form-item>
       <el-form-item label="打款时间">

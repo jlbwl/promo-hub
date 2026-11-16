@@ -10,6 +10,7 @@
           :inline="true"
           :model="searchForm"
           class="search-form-inline"
+          @submit.prevent="handleSearch"
         >
           <el-form-item label="时间范围">
             <el-date-picker
@@ -272,7 +273,17 @@
           :retrying="loading"
           @retry="fetchLogs"
         />
-        <div class="table-scroll">
+        <OperationLogCardList
+          v-if="isMobile"
+          :loading="loading"
+          :logs="tableData"
+          @jump="jumpToTarget"
+          @copy="copyText"
+        />
+        <div
+          v-else
+          class="table-scroll"
+        >
         <el-table
           v-loading="loading"
           :data="tableData"
@@ -286,7 +297,7 @@
             width="170"
           >
             <template #default="{ row }">
-              {{ formatTime(row.createdAt) }}
+              {{ formatLogTime(row.createdAt) }}
             </template>
           </el-table-column>
           <el-table-column
@@ -307,7 +318,7 @@
               >
                 下架
               </el-tag>
-              <span v-else>{{ operationTypeLabels[row.operationType] || row.operationType }}</span>
+              <span v-else>{{ operationTypeLabel(row.operationType) }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -317,9 +328,9 @@
             <template #default="{ row }">
               <div class="target-cell">
                 <div class="target-main">
-                  <span class="target-type">{{ targetTypeLabels[row.targetType] || row.targetType }}</span>
+                  <span class="target-type">{{ targetTypeLabel(row.targetType) }}</span>
                   <button
-                    v-if="canJump(row)"
+                    v-if="canJumpTarget(row)"
                     type="button"
                     class="target-link"
                     :title="`前往${targetModuleLabel(row.targetType)}`"
@@ -409,7 +420,7 @@
       >
         <div class="detail-row">
           <span class="detail-label">操作时间：</span>
-          <span class="detail-value">{{ formatTime(currentLog.createdAt) }}</span>
+          <span class="detail-value">{{ formatLogTime(currentLog.createdAt) }}</span>
         </div>
         <div class="detail-row">
           <span class="detail-label">操作人：</span>
@@ -420,11 +431,11 @@
         </div>
         <div class="detail-row">
           <span class="detail-label">操作类型：</span>
-          <span class="detail-value">{{ operationTypeLabels[currentLog.operationType] || currentLog.operationType }}</span>
+          <span class="detail-value">{{ operationTypeLabel(currentLog.operationType) }}</span>
         </div>
         <div class="detail-row">
           <span class="detail-label">目标类型：</span>
-          <span class="detail-value">{{ targetTypeLabels[currentLog.targetType] || currentLog.targetType }}</span>
+          <span class="detail-value">{{ targetTypeLabel(currentLog.targetType) }}</span>
         </div>
         <div class="detail-row">
           <span class="detail-label">目标ID：</span>
@@ -440,7 +451,7 @@
               复制
             </el-button>
             <el-button
-              v-if="canJump(currentLog)"
+              v-if="canJumpTarget(currentLog)"
               link
               type="primary"
               size="small"
@@ -451,7 +462,7 @@
           </span>
         </div>
         <div
-          v-if="currentLog.targetId && !canJump(currentLog)"
+          v-if="currentLog.targetId && !canJumpTarget(currentLog)"
           class="detail-row"
         >
           <span class="detail-label" />
@@ -530,10 +541,21 @@ import { ref, reactive, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { get, getBlob } from '@promo/shared/utils/request'
-import { formatDate } from '@promo/shared/utils/helpers'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { useIsMobile } from '../composables/useIsMobile'
 import MobileFilterDrawer from '../components/MobileFilterDrawer.vue'
+import OperationLogCardList from './OperationLogCardList.vue'
+import {
+  buildDetailView,
+  buildFallbackSummary,
+  canJumpTarget,
+  formatLogTime,
+  operationTypeLabel,
+  targetModuleLabel,
+  targetModuleRoutes,
+  targetTypeLabel,
+  type OperationLogRow,
+} from './operationLogDetail'
 
 const router = useRouter()
 const { isMobile } = useIsMobile()
@@ -559,19 +581,7 @@ const searchForm = reactive({
 const detailVisible = ref(false)
 const currentLog = ref<OperationLogRow | null>(null)
 
-// /admin/operation-logs 列表项结构
-interface OperationLogRow {
-  id?: string
-  createdAt: string
-  adminName: string
-  adminPhone: string
-  operationType: string
-  targetType: string
-  targetId?: string
-  targetName: string
-  reason?: string
-  detail?: string
-}
+// /admin/operation-logs 列表项结构见 operationLogDetail.ts
 
 interface AdminOption {
   id: string
@@ -579,41 +589,8 @@ interface AdminOption {
   phone: string
 }
 
-// 操作类型与目标类型展示文案
-const operationTypeLabels: Record<string, string> = {
-  create: '创建',
-  update: '更新',
-  delete: '删除',
-  offline: '下架',
-}
-const targetTypeLabels: Record<string, string> = {
-  order: '订单',
-  product: '产品',
-  user: '用户',
-  manager: '渠道经理',
-  category: '分类',
-  qrcode: '二维码',
-  admin: '管理员',
-}
-
-// 仅映射到管理端真实存在的模块路由；产品/管理员没有管理页面，不提供跳转
-const targetModuleRoutes: Record<string, { path: string; label: string }> = {
-  order: { path: '/commissions', label: '佣金管理' },
-  user: { path: '/users', label: '团队管理' },
-  manager: { path: '/managers', label: '渠道管理' },
-  category: { path: '/categories', label: '分类管理' },
-  // 二维码的生成与保存入口在分类管理页
-  qrcode: { path: '/categories', label: '分类管理' },
-}
-
-// 目标已删除（删除日志）或类型没有对应页面时不可跳转，避免死链
-const canJump = (row: OperationLogRow | null): boolean =>
-  !!row && !!row.targetId && row.operationType !== 'delete' && !!targetModuleRoutes[row.targetType]
-
-const targetModuleLabel = (targetType: string): string => targetModuleRoutes[targetType]?.label || ''
-
 const jumpToTarget = (row: OperationLogRow | null) => {
-  if (!canJump(row) || !row) return
+  if (!canJumpTarget(row) || !row) return
   router.push(targetModuleRoutes[row.targetType].path)
 }
 
@@ -760,9 +737,6 @@ const showDetail = (row: OperationLogRow) => {
   detailVisible.value = true
 }
 
-// 格式化时间（shared 统一北京时区实现，秒级）
-const formatTime = (time?: string) => (time ? formatDate(time) : '-')
-
 // 长 ID 在表格中做省略，完整值在详情与悬浮提示中展示
 const shortenId = (id?: string) => {
   if (!id) return ''
@@ -779,94 +753,11 @@ const copyText = async (text?: string) => {
   }
 }
 
-interface DetailChangeRow {
-  key: string
-  label: string
-  from: string
-  to: string
-}
-
-interface DetailMetaRow {
-  key: string
-  label: string
-  value: string
-}
-
-interface DetailView {
-  summary: string
-  changes: DetailChangeRow[]
-  meta: DetailMetaRow[]
-  isJson: boolean
-  raw: string
-}
-
-// 历史日志可能存有完整手机号，展示层统一兜底脱敏（11 位号码保留前 3 后 4）
-const maskPhones = (text: string): string =>
-  text.replace(/\b1[3-9]\d{9}\b/g, (phone) => `${phone.slice(0, 3)}****${phone.slice(-4)}`)
-
-const formatValue = (value: unknown): string => {
-  if (value === null || value === undefined || value === '') return '-'
-  if (typeof value === 'object') return maskPhones(JSON.stringify(value))
-  return maskPhones(String(value))
-}
-
-// detail 约定为 { summary?, changes?, meta? } 的 JSON；解析失败时按历史自由文本展示
-const detailView = computed<DetailView>(() => {
-  const empty: DetailView = { summary: '', changes: [], meta: [], isJson: false, raw: '' }
-  const raw = currentLog.value?.detail || ''
-  if (!raw) return empty
-
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    return { ...empty, summary: maskPhones(raw) }
-  }
-
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { ...empty, summary: maskPhones(raw) }
-  }
-
-  const obj = parsed as { summary?: unknown; changes?: unknown; meta?: unknown }
-  const changes = Array.isArray(obj.changes)
-    ? obj.changes.map((item, index) => {
-        const entry = (item || {}) as { field?: unknown; label?: unknown; from?: unknown; to?: unknown }
-        return {
-          key: `change-${index}`,
-          label: String(entry.label ?? entry.field ?? `字段${index + 1}`),
-          from: formatValue(entry.from),
-          to: formatValue(entry.to),
-        }
-      })
-    : []
-  const meta = obj.meta && typeof obj.meta === 'object' && !Array.isArray(obj.meta)
-    ? Object.entries(obj.meta as Record<string, unknown>).map(([key, value]) => ({
-        key,
-        label: key,
-        value: formatValue(value),
-      }))
-    : []
-
-  return {
-    summary: typeof obj.summary === 'string' ? maskPhones(obj.summary) : '',
-    changes,
-    meta,
-    isJson: true,
-    raw: maskPhones(JSON.stringify(parsed, null, 2)),
-  }
-})
-
-// 无 detail 或结构中没有 summary 时，用已有字段拼出可读摘要，避免展示「-」
-const fallbackSummary = computed(() => {
-  if (!currentLog.value) return '-'
-  const operation = operationTypeLabels[currentLog.value.operationType] || currentLog.value.operationType
-  const targetType = targetTypeLabels[currentLog.value.targetType] || currentLog.value.targetType
-  const target = currentLog.value.targetName || currentLog.value.targetId || '-'
-  const reason = currentLog.value.reason ? `，原因：${currentLog.value.reason}` : ''
-  return `${formatTime(currentLog.value.createdAt)}，${currentLog.value.adminName || '未知管理员'} 对${targetType}「${target}」执行了${operation}操作${reason}。`
-})
-
-const displaySummary = computed(() => detailView.value.summary || fallbackSummary.value)
+// 详情解析与兜底摘要与移动端卡片共用 operationLogDetail.ts
+const detailView = computed(() => buildDetailView(currentLog.value))
+const displaySummary = computed(
+  () => detailView.value.summary || buildFallbackSummary(currentLog.value)
+)
 
 fetchLogs()
 loadAdminOptions()

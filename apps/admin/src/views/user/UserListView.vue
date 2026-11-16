@@ -202,15 +202,18 @@
       width="400px"
       append-to-body
     >
+      <!-- el-form 渲染为原生 form：回车必须落到「确定」，避免整页刷新 -->
       <el-form
         :model="teamNameForm"
         label-width="100px"
+        @submit.prevent="handleSaveTeamName"
       >
         <el-form-item label="团队名称">
           <el-input
             v-model="teamNameForm.teamName"
             placeholder="请输入团队名称"
             :disabled="teamNameLoading"
+            @keyup.enter="handleSaveTeamName"
           />
         </el-form-item>
         <el-form-item label="原团队名称">
@@ -263,6 +266,7 @@
             placeholder="请输入验证码"
             :disabled="smsLoading"
             maxlength="6"
+            @keyup.enter="confirmDelete"
           />
         </el-form-item>
       </el-form>

@@ -13,6 +13,7 @@
       :model="qrCodeForm"
       :rules="qrCodeFormRules"
       label-width="100px"
+      @submit.prevent="generateQrCode"
     >
       <el-form-item
         label="网址链接"
@@ -21,6 +22,7 @@
         <el-input
           v-model="qrCodeForm.url"
           placeholder="请输入网址链接"
+          @keyup.enter="generateQrCode"
         />
       </el-form-item>
       <el-form-item
@@ -29,6 +31,7 @@
         <el-input
           v-model="qrCodeForm.topText"
           placeholder="输入二维码上方显示的文字"
+          @keyup.enter="generateQrCode"
         />
       </el-form-item>
       <el-form-item
@@ -37,6 +40,7 @@
         <el-input
           v-model="qrCodeForm.centerText"
           placeholder="输入二维码中心显示的文字"
+          @keyup.enter="generateQrCode"
         />
       </el-form-item>
     </el-form>

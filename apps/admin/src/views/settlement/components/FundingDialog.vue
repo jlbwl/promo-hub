@@ -17,7 +17,7 @@
     <el-form
       label-position="top"
       class="settle-form"
-      @submit.prevent
+      @submit.prevent="handleSubmit"
     >
       <el-form-item label="应付总额">
         <div class="settle-amount">
@@ -35,6 +35,7 @@
           v-model="fundingAccount"
           maxlength="200"
           placeholder="如：招商银行 6225****1234 / 微信转账 张经理"
+          @keyup.enter="handleSubmit"
         />
       </el-form-item>
       <el-form-item label="付款流水号">
@@ -42,6 +43,7 @@
           v-model="fundingVoucherNo"
           maxlength="100"
           placeholder="选填"
+          @keyup.enter="handleSubmit"
         />
       </el-form-item>
       <el-form-item label="付款凭证（代传）">

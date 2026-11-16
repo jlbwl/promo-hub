@@ -199,6 +199,7 @@
         :model="addForm"
         :rules="addFormRules"
         label-width="80px"
+        @submit.prevent="handleAdd"
       >
         <el-form-item
           label="渠道名称"
@@ -207,6 +208,7 @@
           <el-input
             v-model="addForm.teamName"
             placeholder="渠道名称"
+            @keyup.enter="handleAdd"
           />
         </el-form-item>
         <el-form-item
@@ -218,6 +220,7 @@
             type="password"
             placeholder="登录密码"
             show-password
+            @keyup.enter="handleAdd"
           />
         </el-form-item>
         <el-form-item
@@ -228,6 +231,7 @@
           <el-input
             v-model="addForm.phone"
             placeholder="手机号"
+            @keyup.enter="handleAdd"
           />
         </el-form-item>
       </el-form>
@@ -255,12 +259,14 @@
       <el-form
         :model="teamNameForm"
         label-width="100px"
+        @submit.prevent="handleSaveTeamName"
       >
         <el-form-item label="渠道名称">
           <el-input
             v-model="teamNameForm.teamName"
             placeholder="请输入渠道名称"
             :disabled="teamNameLoading"
+            @keyup.enter="handleSaveTeamName"
           />
         </el-form-item>
         <el-form-item label="原渠道名称">
@@ -294,6 +300,7 @@
       <el-form
         :model="{ smsCode: smsCode }"
         label-width="100px"
+        @submit.prevent="confirmDelete"
       >
         <el-form-item label="短信验证码">
           <el-input
@@ -301,6 +308,7 @@
             placeholder="请输入验证码"
             :disabled="smsLoading"
             maxlength="6"
+            @keyup.enter="confirmDelete"
           />
         </el-form-item>
       </el-form>

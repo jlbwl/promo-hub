@@ -14,6 +14,7 @@
         :rules="securityRules"
         label-width="140px"
         style="max-width: 600px;"
+        @submit.prevent="handleSecuritySave"
       >
         <el-form-item label="当前手机号">
           <span>{{ currentPhone }}</span>
@@ -30,6 +31,7 @@
             class="code-input"
             placeholder="请输入验证码"
             maxlength="6"
+            @keyup.enter="handleSecuritySave"
           >
             <template #append>
               <el-button
@@ -52,6 +54,7 @@
             placeholder="请输入新密码（6-20位）"
             show-password
             clearable
+            @keyup.enter="handleSecuritySave"
           />
         </el-form-item>
 
@@ -65,6 +68,7 @@
             placeholder="请再次输入新密码"
             show-password
             clearable
+            @keyup.enter="handleSecuritySave"
           />
         </el-form-item>
 

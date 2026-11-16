@@ -12,6 +12,7 @@
       :model="form"
       :rules="formRules"
       label-width="100px"
+      @submit.prevent="handleSave"
     >
       <el-form-item
         label="分类名称"
@@ -20,6 +21,7 @@
         <el-input
           v-model="form.name"
           placeholder="请输入分类名称"
+          @keyup.enter="handleSave"
         />
       </el-form-item>
       <el-form-item
@@ -30,6 +32,7 @@
           v-model="form.value"
           placeholder="请输入分类标识"
           :disabled="isEdit"
+          @keyup.enter="handleSave"
         />
         <div style="color: #999; font-size: 12px; margin-top: 4px;">
           标识用于兼容旧数据，创建后不可修改
