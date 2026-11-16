@@ -105,6 +105,9 @@ export const addTextToQrCode = async (qrCodeDataUrl: string, topText: string, ce
 // 派单表列名：表格导出与图片导出共用，保证两份文件列一致
 export const DISPATCH_HEADERS = ['产品分类', '产品名称', '推广费', '产品描述']
 
+// 派单表声明文案：表格导出与图片导出共用，保证两份文件内容一致
+export const DISPATCH_DECLARATION = '声明：填写人需承诺所填信息已获授权，不侵犯他人合法权益；您提交的个人信息仅用于本次收集审核，我们承诺会严格保护您的隐私，不得将信息用于审核以外的任何用途，审核完毕也会定时删除清理。提交数据即表示您已充分理解并同意本条款，请自觉履行公民隐私保护义务，共同维护良好网络生态。'
+
 // 派单数据行：表格导出与图片导出共用同一口径（分类名映射、清洗描述、按分类排序）
 export interface DispatchRow {
   categoryName: string
@@ -161,7 +164,7 @@ export const createDispatchWorkbook = async (products: Product[], categories: Pr
   // 「更新备注」列在产品数据模型中没有来源（Product 无备注字段），已移除
   const headers = DISPATCH_HEADERS
 
-  const declaration = '声明：填写人需承诺所填信息已获授权，不侵犯他人合法权益；您提交的个人信息仅用于本次收集审核，我们承诺会严格保护您的隐私，不得将信息用于审核以外的任何用途，审核完毕也会定时删除清理。提交数据即表示您已充分理解并同意本条款，请自觉履行公民隐私保护义务，共同维护良好网络生态。'
+  const declaration = DISPATCH_DECLARATION
   const declarationRow = worksheet.addRow([declaration])
   worksheet.mergeCells('A1:D1')
   declarationRow.eachCell((cell) => {
@@ -458,11 +461,29 @@ export const downloadDataUrl = (dataUrl: string, fileName: string) => {
   }
 }
 
+// 图片导出用：加载图片，失败返回 null（不阻塞导出）
+const loadImage = (src: string): Promise<HTMLImageElement | null> =>
+  new Promise((resolve) => {
+    if (!src) {
+      resolve(null)
+      return
+    }
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = () => resolve(null)
+    img.src = src
+  })
+
 /**
- * 生成派单表图片（PNG dataUrl）：列名与数据行同表格导出（DISPATCH_HEADERS / buildDispatchRows），
- * 长文本自动换行、超出最大行数用省略号，分类列仅在该分类首行显示（对应表格的合并单元格）
+ * 生成派单表图片（PNG dataUrl）：内容与表格导出一致——
+ * 声明、标题、表头、全部数据行（长文本自动换行、不截断）、二维码与扫码说明、导出时间；
+ * 列名与数据行同表格导出（DISPATCH_HEADERS / buildDispatchRows），分类列仅在该分类首行显示（对应表格的合并单元格）
  */
-export const createDispatchImageDataUrl = (products: Product[], categories: ProductCategory[]): string => {
+export const createDispatchImageDataUrl = async (
+  products: Product[],
+  categories: ProductCategory[],
+  qrCodeDataUrl = ''
+): Promise<string> => {
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d')
   if (!ctx) return ''
@@ -470,8 +491,7 @@ export const createDispatchImageDataUrl = (products: Product[], categories: Prod
   const rows = buildDispatchRows(products, categories)
   const headers = DISPATCH_HEADERS
 
-  // 2 倍分辨率导出，保证图片在手机和高分屏上清晰
-  const SCALE = 2
+  // 2 倍分辨率导出，保证图片在手机和高分屏上清晰（超长内容时自动降倍率，保证内容不丢）
   const WIDTH = 1200
   const PADDING = 40
   const COL_WIDTHS = [160, 300, 140, 520]
@@ -481,16 +501,20 @@ export const createDispatchImageDataUrl = (products: Product[], categories: Prod
   const HEADER_FONT = `bold 20px ${FONT_FAMILY}`
   const TITLE_FONT = `bold 30px ${FONT_FAMILY}`
   const CAPTION_FONT = `14px ${FONT_FAMILY}`
+  const DECLARATION_FONT = `14px ${FONT_FAMILY}`
   const LINE_HEIGHT = 26
+  const DECLARATION_LINE_HEIGHT = 22
   const CELL_PADDING_X = 12
   const CELL_PADDING_Y = 10
-  const MAX_LINES = 4
   const HEADER_HEIGHT = 48
   const TITLE_HEIGHT = 84
   const CAPTION_HEIGHT = 56
+  const QR_WIDTH = 240
+  const QR_BLOCK_GAP = 24
+  const QR_CAPTION_HEIGHT = 28
 
   // 按字符累加测量，中文按全角宽度自然换行
-  const wrapText = (text: string, maxWidth: number, maxLines: number): string[] => {
+  const wrapText = (text: string, maxWidth: number, maxLines: number = Number.POSITIVE_INFINITY): string[] => {
     const chars = Array.from(text)
     const lines: string[] = []
     let line = ''
@@ -513,6 +537,12 @@ export const createDispatchImageDataUrl = (products: Product[], categories: Prod
     return lines.length ? lines : ['']
   }
 
+  // 声明：与表格导出同一文案，整表宽度内换行，不截断
+  ctx.font = DECLARATION_FONT
+  const declarationLines = wrapText(DISPATCH_DECLARATION, TABLE_WIDTH)
+  const declarationHeight = declarationLines.length * DECLARATION_LINE_HEIGHT + 16
+
+  // 数据行：所有列都完整换行显示（不再按行数省略），行高随内容增长
   ctx.font = BODY_FONT
   const layout = rows.map((row) => {
     const texts = [
@@ -522,7 +552,7 @@ export const createDispatchImageDataUrl = (products: Product[], categories: Prod
       row.description,
     ]
     const cellLines = texts.map((text, index) =>
-      wrapText(text, COL_WIDTHS[index] - CELL_PADDING_X * 2, index === 3 ? MAX_LINES : 2)
+      wrapText(text, COL_WIDTHS[index] - CELL_PADDING_X * 2)
     )
     const lineCount = Math.max(...cellLines.map((lines) => lines.length), 1)
     return {
@@ -534,24 +564,46 @@ export const createDispatchImageDataUrl = (products: Product[], categories: Prod
 
   const dataHeight = layout.reduce((sum, row) => sum + row.height, 0)
   const tableHeight = HEADER_HEIGHT + dataHeight
-  const height = PADDING + TITLE_HEIGHT + tableHeight + CAPTION_HEIGHT + PADDING
 
-  canvas.width = WIDTH * SCALE
-  canvas.height = height * SCALE
-  ctx.scale(SCALE, SCALE)
+  // 二维码区块：与表格导出一致，居中放置二维码并附「扫码开户」说明
+  const qrImage = await loadImage(qrCodeDataUrl)
+  const qrHeight = qrImage ? Math.round(QR_WIDTH * qrImage.height / qrImage.width) : 0
+  const qrBlockHeight = qrImage ? QR_BLOCK_GAP + qrHeight + QR_CAPTION_HEIGHT : 0
+
+  const height = PADDING + declarationHeight + TITLE_HEIGHT + tableHeight + qrBlockHeight + CAPTION_HEIGHT + PADDING
+
+  // 浏览器 canvas 有单边与总面积上限（iOS 约 16.7M 像素）：内容过长时降低倍率而不是截断内容
+  const MAX_CANVAS_PX = 32000
+  const MAX_CANVAS_AREA = 16000000
+  const scale = Math.min(2, MAX_CANVAS_PX / height, Math.sqrt(MAX_CANVAS_AREA / (WIDTH * height)))
+  canvas.width = Math.round(WIDTH * scale)
+  canvas.height = Math.round(height * scale)
+  ctx.scale(scale, scale)
   ctx.textBaseline = 'middle'
 
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, WIDTH, height)
 
+  // 声明（红色，左对齐，与表格首行一致）
+  ctx.fillStyle = '#FF0000'
+  ctx.font = DECLARATION_FONT
+  ctx.textAlign = 'left'
+  declarationLines.forEach((line, index) => {
+    ctx.fillText(line, PADDING, PADDING + 8 + index * DECLARATION_LINE_HEIGHT + DECLARATION_LINE_HEIGHT / 2)
+  })
+
   // 标题
   ctx.fillStyle = '#000000'
   ctx.font = TITLE_FONT
   ctx.textAlign = 'center'
-  ctx.fillText(`金卢比网络派单表（${getNextDayStr()}）`, WIDTH / 2, PADDING + TITLE_HEIGHT / 2)
+  ctx.fillText(
+    `金卢比网络派单表（${getNextDayStr()}）`,
+    WIDTH / 2,
+    PADDING + declarationHeight + TITLE_HEIGHT / 2
+  )
 
   const tableLeft = PADDING
-  const tableTop = PADDING + TITLE_HEIGHT
+  const tableTop = PADDING + declarationHeight + TITLE_HEIGHT
 
   // 表头
   ctx.fillStyle = '#FFD700'
@@ -596,14 +648,26 @@ export const createDispatchImageDataUrl = (products: Product[], categories: Prod
     rowTop += row.height
   })
 
-  // 表格线：先画外框与所有行/列分隔线
   const tableBottom = tableTop + tableHeight
+  const blockBottom = tableBottom + qrBlockHeight
+
+  // 二维码区块内容（边框在下方统一绘制）
+  if (qrImage) {
+    const qrTop = tableBottom + QR_BLOCK_GAP
+    ctx.drawImage(qrImage, (WIDTH - QR_WIDTH) / 2, qrTop, QR_WIDTH, qrHeight)
+    ctx.fillStyle = '#808080'
+    ctx.font = CAPTION_FONT
+    ctx.textAlign = 'center'
+    ctx.fillText('扫码开户', WIDTH / 2, qrTop + qrHeight + QR_CAPTION_HEIGHT / 2)
+  }
+
+  // 表格线：先画外框与所有行/列分隔线
   ctx.strokeStyle = '#999999'
   ctx.lineWidth = 1
   ctx.beginPath()
   let lineX = tableLeft
   ctx.moveTo(lineX + 0.5, tableTop)
-  ctx.lineTo(lineX + 0.5, tableBottom)
+  ctx.lineTo(lineX + 0.5, blockBottom)
   COL_WIDTHS.forEach((width) => {
     lineX += width
     ctx.moveTo(lineX + 0.5, tableTop)
@@ -619,13 +683,18 @@ export const createDispatchImageDataUrl = (products: Product[], categories: Prod
     ctx.moveTo(tableLeft, lineY + 0.5)
     ctx.lineTo(tableLeft + TABLE_WIDTH, lineY + 0.5)
   })
+  // 二维码区块与表格同宽，补右边框与底边框
+  ctx.moveTo(tableLeft + TABLE_WIDTH - 0.5, tableTop)
+  ctx.lineTo(tableLeft + TABLE_WIDTH - 0.5, blockBottom)
+  ctx.moveTo(tableLeft, blockBottom - 0.5)
+  ctx.lineTo(tableLeft + TABLE_WIDTH, blockBottom - 0.5)
   ctx.stroke()
 
   // 导出时间
   ctx.fillStyle = '#808080'
   ctx.font = CAPTION_FONT
   ctx.textAlign = 'center'
-  ctx.fillText(`导出时间：${formatTime(new Date().toISOString())}`, WIDTH / 2, tableBottom + CAPTION_HEIGHT / 2)
+  ctx.fillText(`导出时间：${formatTime(new Date().toISOString())}`, WIDTH / 2, blockBottom + CAPTION_HEIGHT / 2)
 
   return canvas.toDataURL('image/png')
 }

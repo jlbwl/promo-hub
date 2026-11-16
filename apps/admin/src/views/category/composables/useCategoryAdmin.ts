@@ -139,14 +139,25 @@ export function useCategoryAdmin() {
     }
   }
 
-  // 导出图片：与表格导出同一批产品、同一套列；返回图片数据，由页面按端决定下载或预览保存
-  const exportProductsImage = async (): Promise<{ dataUrl: string; fileName: string } | null> => {
+  // 导出图片：与表格导出同一批产品、同一套列与同一二维码；返回图片数据，由页面按端决定下载或预览保存
+  const exportProductsImage = async (fallbackQrDataUrl: string): Promise<{ dataUrl: string; fileName: string } | null> => {
     try {
       const { products, total } = await fetchPublishedProducts()
       if (!ensureProductsComplete(products, total)) return null
 
       const categories = await get<{ list: ProductCategory[] }>('/categories')
-      const dataUrl = createDispatchImageDataUrl(products, categories.data?.list || [])
+
+      let currentQrCodeDataUrl = fallbackQrDataUrl
+      try {
+        const qrRes = await get<QrCodeItem>('/admin/qrcodes/default')
+        if (qrRes.data && qrRes.data.dataUrl) {
+          currentQrCodeDataUrl = qrRes.data.dataUrl
+        }
+      } catch (error) {
+        logger.error('获取默认二维码失败:', error)
+      }
+
+      const dataUrl = await createDispatchImageDataUrl(products, categories.data?.list || [], currentQrCodeDataUrl)
       if (!dataUrl) {
         ElMessage.error('图片生成失败，请重试')
         return null

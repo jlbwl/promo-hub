@@ -139,7 +139,7 @@ const isWeChatBrowser = /MicroMessenger/i.test(navigator.userAgent)
 
 // 导出图片：桌面端直接下载；移动端、微信内或浏览器不支持 download 时弹预览层
 const handleExportImage = async () => {
-  const result = await exportProductsImage()
+  const result = await exportProductsImage(qrCodeDialogRef.value?.dataUrl || '')
   if (!result) return
 
   if (isMobile.value || isWeChatBrowser || !('download' in document.createElement('a'))) {

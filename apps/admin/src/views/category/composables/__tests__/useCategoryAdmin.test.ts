@@ -8,6 +8,7 @@ const {
   get,
   createDispatchWorkbook,
   appendQrCodeToWorkbook,
+  createDispatchImageDataUrl,
   downloadWorkbook,
   msgSuccess,
   msgError,
@@ -16,6 +17,7 @@ const {
   get: vi.fn(),
   createDispatchWorkbook: vi.fn(),
   appendQrCodeToWorkbook: vi.fn(),
+  createDispatchImageDataUrl: vi.fn(),
   downloadWorkbook: vi.fn(),
   msgSuccess: vi.fn(),
   msgError: vi.fn(),
@@ -33,6 +35,7 @@ vi.mock('element-plus', () => ({
 vi.mock('../../utils', () => ({
   createDispatchWorkbook,
   appendQrCodeToWorkbook,
+  createDispatchImageDataUrl,
   downloadWorkbook,
 }))
 
@@ -69,6 +72,7 @@ function mockProducts(total: number, options: { stopAfterPages?: number } = {}) 
 beforeEach(() => {
   vi.resetAllMocks()
   createDispatchWorkbook.mockResolvedValue({ marker: 'workbook' })
+  createDispatchImageDataUrl.mockResolvedValue('data:image/png;base64,img')
   downloadWorkbook.mockResolvedValue(undefined)
 })
 
@@ -113,5 +117,50 @@ describe('useCategoryAdmin - exportProducts', () => {
     expect(msgInfo).toHaveBeenCalledWith('暂无开放的产品')
     expect(createDispatchWorkbook).not.toHaveBeenCalled()
     expect(downloadWorkbook).not.toHaveBeenCalled()
+  })
+})
+
+describe('useCategoryAdmin - exportProductsImage', () => {
+  it('图片导出使用默认二维码，返回图片数据与文件名', async () => {
+    mockProducts(3)
+    get.mockImplementation((url: string) => {
+      if (url === '/products') {
+        return Promise.resolve(ok({ list: [makeProduct(1), makeProduct(2), makeProduct(3)], total: 3 }))
+      }
+      if (url === '/categories') return Promise.resolve(ok({ list: [] }))
+      if (url === '/admin/qrcodes/default') return Promise.resolve(ok({ id: 'q1', dataUrl: 'data:image/png;base64,default-qr' }))
+      return Promise.resolve(ok(null))
+    })
+
+    const { exportProductsImage } = useCategoryAdmin()
+    const result = await exportProductsImage('fallback-qr')
+
+    expect(createDispatchImageDataUrl).toHaveBeenCalledTimes(1)
+    const [products, categories, qr] = createDispatchImageDataUrl.mock.calls[0]
+    expect(products).toHaveLength(3)
+    expect(categories).toEqual([])
+    expect(qr).toBe('data:image/png;base64,default-qr')
+    expect(result?.dataUrl).toBe('data:image/png;base64,img')
+    expect(result?.fileName).toMatch(/^派单表_\d{4}-\d{2}-\d{2}\.png$/)
+  })
+
+  it('默认二维码获取失败时回退到弹窗内二维码', async () => {
+    mockProducts(2)
+
+    const { exportProductsImage } = useCategoryAdmin()
+    await exportProductsImage('fallback-qr')
+
+    expect(createDispatchImageDataUrl.mock.calls[0][2]).toBe('fallback-qr')
+  })
+
+  it('产品未拉全量时阻断图片导出', async () => {
+    mockProducts(250, { stopAfterPages: 1 })
+
+    const { exportProductsImage } = useCategoryAdmin()
+    const result = await exportProductsImage('fallback-qr')
+
+    expect(result).toBeNull()
+    expect(createDispatchImageDataUrl).not.toHaveBeenCalled()
+    expect(msgError).toHaveBeenCalledTimes(1)
   })
 })
