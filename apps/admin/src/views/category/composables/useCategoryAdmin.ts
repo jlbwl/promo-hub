@@ -7,7 +7,6 @@ import {
   appendQrCodeToWorkbook,
   createDispatchImageDataUrl,
   createDispatchWorkbook,
-  downloadDataUrl,
   downloadWorkbook,
 } from '../utils'
 import type { QrCodeItem } from '../utils'
@@ -140,23 +139,23 @@ export function useCategoryAdmin() {
     }
   }
 
-  // 导出图片：与表格导出同一批产品、同一套列，生成 PNG 下载
-  const exportProductsImage = async () => {
+  // 导出图片：与表格导出同一批产品、同一套列；返回图片数据，由页面按端决定下载或预览保存
+  const exportProductsImage = async (): Promise<{ dataUrl: string; fileName: string } | null> => {
     try {
       const { products, total } = await fetchPublishedProducts()
-      if (!ensureProductsComplete(products, total)) return
+      if (!ensureProductsComplete(products, total)) return null
 
       const categories = await get<{ list: ProductCategory[] }>('/categories')
       const dataUrl = createDispatchImageDataUrl(products, categories.data?.list || [])
       if (!dataUrl) {
         ElMessage.error('图片生成失败，请重试')
-        return
+        return null
       }
 
-      downloadDataUrl(dataUrl, `派单表_${todayStr()}.png`)
-      ElMessage.success('派单图片导出成功')
+      return { dataUrl, fileName: `派单表_${todayStr()}.png` }
     } catch (error) {
       ElMessage.error(getErrorMessage(error, '导出失败'))
+      return null
     }
   }
 

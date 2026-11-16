@@ -58,11 +58,38 @@
       @success="loadData"
     />
     <QrCodeDialog ref="qrCodeDialogRef" />
+
+    <!-- 无法直接下载（移动端/微信）时展示图片，供长按保存 -->
+    <el-dialog
+      v-model="imagePreviewVisible"
+      title="派单图片"
+      width="92%"
+      append-to-body
+    >
+      <p class="dispatch-image-tip">
+        {{ imagePreviewTip }}
+      </p>
+      <div class="dispatch-image-body">
+        <img
+          :src="imagePreviewSrc"
+          alt="派单图片"
+        >
+      </div>
+      <template #footer>
+        <el-button
+          type="primary"
+          @click="imagePreviewVisible = false"
+        >
+          关闭
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import CategoryToolbar from './components/CategoryToolbar.vue'
 import CategoryTable from './components/CategoryTable.vue'
 import CategoryCardList from './components/CategoryCardList.vue'
@@ -72,6 +99,7 @@ import PullRefreshHint from '../../components/PullRefreshHint.vue'
 import { useCategoryAdmin } from './composables/useCategoryAdmin'
 import { useIsMobile } from '../../composables/useIsMobile'
 import { usePullToRefresh } from '../../composables/usePullToRefresh'
+import { downloadDataUrl } from './utils'
 import type { ProductCategory } from '@promo/shared/types'
 
 const {
@@ -100,8 +128,29 @@ const openEditDialog = (row: ProductCategory) => editDialogRef.value?.open(row)
 const openQrCodeDialog = () => qrCodeDialogRef.value?.open()
 // 一键派单导出（弹窗内当前生成的二维码作为默认二维码获取失败时的回退）
 const handleExport = () => exportProducts(qrCodeDialogRef.value?.dataUrl || '')
-// 一键派单导出图片：与表格导出同一批数据
-const handleExportImage = () => exportProductsImage()
+
+// 图片预览层：移动端/微信内置浏览器忽略 a[download]，改为页内长按保存
+const imagePreviewVisible = ref(false)
+const imagePreviewSrc = ref('')
+const imagePreviewTip = computed(() =>
+  isMobile.value ? '长按图片保存到相册' : '右键图片选择「图片另存为」'
+)
+const isWeChatBrowser = /MicroMessenger/i.test(navigator.userAgent)
+
+// 导出图片：桌面端直接下载；移动端、微信内或浏览器不支持 download 时弹预览层
+const handleExportImage = async () => {
+  const result = await exportProductsImage()
+  if (!result) return
+
+  if (isMobile.value || isWeChatBrowser || !('download' in document.createElement('a'))) {
+    imagePreviewSrc.value = result.dataUrl
+    imagePreviewVisible.value = true
+    return
+  }
+
+  downloadDataUrl(result.dataUrl, result.fileName)
+  ElMessage.success('图片已开始下载，请查看浏览器下载目录')
+}
 </script>
 
 <style lang="scss" scoped>
@@ -140,5 +189,27 @@ const handleExportImage = () => exportProductsImage()
       margin-left: 90px !important;
     }
   }
+}
+
+// 派单图片预览层：移动端长按保存
+.dispatch-image-tip {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+  text-align: center;
+}
+
+.dispatch-image-body {
+  max-height: 60vh;
+  overflow: auto;
+  background: var(--el-fill-color-lighter);
+  border-radius: 8px;
+}
+
+.dispatch-image-body img {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 </style>

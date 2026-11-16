@@ -428,14 +428,34 @@ export const downloadWorkbook = async (workbook: ExcelJS.Workbook, fileName: str
   URL.revokeObjectURL(url)
 }
 
-// 触发 dataUrl 文件下载（图片导出用）
+// 触发文件下载（图片导出用）：优先转成 Blob URL，Safari 等对 data: URL 下载支持较差
 export const downloadDataUrl = (dataUrl: string, fileName: string) => {
+  let objectUrl = ''
+  try {
+    const [meta, base64] = dataUrl.split(',')
+    if (base64) {
+      const mime = /data:([^;]+)/.exec(meta)?.[1] || 'image/png'
+      const binary = atob(base64)
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+      objectUrl = URL.createObjectURL(new Blob([bytes], { type: mime }))
+    }
+  } catch {
+    objectUrl = ''
+  }
+
   const a = document.createElement('a')
-  a.href = dataUrl
+  a.href = objectUrl || dataUrl
   a.download = fileName
+  a.rel = 'noopener'
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)
+
+  if (objectUrl) {
+    // 延迟释放，避免部分浏览器下载尚未读取完就被回收
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 10000)
+  }
 }
 
 /**
