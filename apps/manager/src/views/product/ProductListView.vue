@@ -150,12 +150,12 @@
           <el-image
             :src="row.cover"
             :preview-src-list="[row.cover]"
-            fit="cover"
-            style="width: 60px; height: 60px; border-radius: 4px;"
+            fit="contain"
+            style="width: 80px; height: 40px; border-radius: 4px; background: #f5f7fa;"
             preview-teleported
           >
             <template #error>
-              <div class="image-placeholder">
+              <div class="image-placeholder is-cover">
                 <el-icon><Picture /></el-icon>
               </div>
             </template>
@@ -339,7 +339,7 @@
                 class="card-cover"
                 :src="row.cover"
                 :preview-src-list="row.cover ? [row.cover] : []"
-                fit="cover"
+                fit="contain"
                 preview-teleported
               >
                 <template #error>
@@ -874,6 +874,13 @@ watch(searchStatus, (status) => {
     border-radius: 4px;
     color: #c0c4cc;
     font-size: 24px;
+
+    // 桌面表格封面为 2:1，占位图与容器保持一致，避免溢出
+    &.is-cover {
+      width: 80px;
+      height: 40px;
+      font-size: 20px;
+    }
   }
 
   .pagination-container {
@@ -985,17 +992,25 @@ watch(searchStatus, (status) => {
       gap: 12px;
     }
 
+    // 产品封面为 2:1（自动生成的封面为 800×400），容器保持同比例并 contain，
+    // 避免方形裁切把封面左侧的标题文字切掉
     .card-cover {
       flex: none;
-      width: 72px;
-      height: 72px;
+      align-self: center;
+      width: 96px;
+      height: 48px;
       border-radius: 8px;
       overflow: hidden;
       background: #f5f7fa;
 
+      :deep(img) {
+        object-fit: contain;
+      }
+
       :deep(.image-placeholder) {
-        width: 72px;
-        height: 72px;
+        width: 96px;
+        height: 48px;
+        font-size: 20px;
       }
     }
 
