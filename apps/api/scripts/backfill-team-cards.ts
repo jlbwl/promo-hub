@@ -165,7 +165,8 @@ async function main(): Promise<void> {
             c.id AS cardId,
             c2.id AS nameCardId, c2.teamUserId AS nameCardTeamUserId
        FROM users u
-       LEFT JOIN customers c ON c.teamUserId = u.id
+       LEFT JOIN customers c
+              ON c.teamUserId COLLATE utf8mb4_unicode_ci = u.id COLLATE utf8mb4_unicode_ci
        LEFT JOIN customers c2
               ON c2.groupName COLLATE utf8mb4_general_ci = u.teamName COLLATE utf8mb4_general_ci
              AND TRIM(u.teamName) <> ''
