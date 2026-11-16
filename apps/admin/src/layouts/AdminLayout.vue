@@ -51,7 +51,7 @@
           </el-menu-item>
           <el-menu-item index="/customers">
             <el-icon><Tickets /></el-icon>
-            <span>客户管理</span>
+            <span>客户收款信息</span>
           </el-menu-item>
           <el-menu-item index="/commissions">
             <el-icon><Wallet /></el-icon>

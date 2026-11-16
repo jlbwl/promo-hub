@@ -46,7 +46,7 @@ const routes: RouteRecordRaw[] = [
         path: 'customers',
         name: 'CustomerList',
         component: () => import('../views/customer/CustomerListView.vue'),
-        meta: { title: '客户管理' }
+        meta: { title: '客户收款信息' }
       },
       {
         path: 'commissions',
