@@ -48,6 +48,15 @@ vi.mock('../../utils/auditDetail.js', () => ({
   buildAuditDetail: vi.fn(() => ({})),
 }))
 
+vi.mock('../../services/DeletionGuardService.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/DeletionGuardService.js')>()
+  return {
+    ...actual,
+    getManagerDeletionBlockers: vi.fn(async () => new Map()),
+    getUserDeletionBlockers: vi.fn(async () => new Map()),
+  }
+})
+
 import { readUsers, readManager, withTransaction } from '../../data/index.js'
 import { withTransaction as dbWithTransaction } from '../../db.js'
 import { verifySmsCode } from '../../utils/sms.js'

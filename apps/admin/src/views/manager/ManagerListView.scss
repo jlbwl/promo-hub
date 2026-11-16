@@ -17,38 +17,27 @@
         padding: 12px;
       }
 
-      :deep(.el-row) {
-        flex-direction: column;
-        gap: 12px;
-
-        :deep(.el-col) {
-          width: 100%;
-          text-align: left !important;
-        }
-      }
-
       :deep(.el-input) {
         width: 100%;
       }
     }
 
-    :deep(.el-table) {
-      font-size: 12px;
-    }
+    /* 搜索框 + 搜索按钮 + 添加渠道：3 列 1 行，触控热区不小于 44px */
+    .mobile-search-bar {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      gap: 8px;
+      align-items: center;
 
-    :deep(.el-table th) {
-      font-size: 12px;
-      padding: 8px 4px;
-    }
+      :deep(.el-input__wrapper) {
+        min-height: 44px;
+      }
 
-    :deep(.el-table td) {
-      padding: 8px 4px;
-    }
-
-    :deep(.el-button-group) {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
+      :deep(.el-button) {
+        height: 44px;
+        padding: 0 10px;
+        font-size: 13px;
+      }
     }
 
     :deep(.el-dialog) {

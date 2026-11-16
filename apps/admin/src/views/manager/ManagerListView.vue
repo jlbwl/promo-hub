@@ -5,7 +5,9 @@
       shadow="never"
       class="search-card"
     >
+      <!-- 桌面端：内联搜索，保持原样 -->
       <el-row
+        v-if="!isMobile"
         :gutter="20"
         align="middle"
       >
@@ -41,6 +43,35 @@
           </el-button>
         </el-col>
       </el-row>
+
+      <!-- 移动端：搜索框、搜索按钮、添加渠道 3 列 1 行 -->
+      <div
+        v-else
+        class="mobile-search-bar"
+      >
+        <el-input
+          v-model="searchKeyword"
+          placeholder="搜索渠道名称或手机号"
+          prefix-icon="Search"
+          clearable
+          @clear="handleSearch"
+          @keyup.enter="handleSearch"
+        />
+        <el-button
+          type="primary"
+          icon="Search"
+          @click="handleSearch"
+        >
+          搜索
+        </el-button>
+        <el-button
+          type="primary"
+          icon="Plus"
+          @click="showAddDialog"
+        >
+          添加渠道
+        </el-button>
+      </div>
     </el-card>
 
     <!-- 数据表格 -->
@@ -62,84 +93,96 @@
           :retrying="loading"
           @retry="loadData"
         />
-        <div class="table-scroll">
-        <el-table
-          v-loading="loading"
-          :data="filteredData"
-          stripe
-          border
-          style="width: 100%"
+        <div
+          v-if="!isMobile"
+          class="table-scroll"
         >
-          <el-table-column
-            prop="teamName"
-            label="渠道名称"
-            width="140"
-            show-overflow-tooltip
-          />
-          <el-table-column
-            prop="phone"
-            label="手机号"
-            width="140"
-          />
-          <el-table-column
-            prop="status"
-            label="状态"
-            width="200"
-            align="center"
+          <el-table
+            v-loading="loading"
+            :data="filteredData"
+            stripe
+            border
+            style="width: 100%"
           >
-            <template #default="{ row }">
-              <el-button-group>
+            <el-table-column
+              prop="teamName"
+              label="渠道名称"
+              width="140"
+              show-overflow-tooltip
+            />
+            <el-table-column
+              prop="phone"
+              label="手机号"
+              width="140"
+            />
+            <el-table-column
+              prop="status"
+              label="状态"
+              width="200"
+              align="center"
+            >
+              <template #default="{ row }">
+                <el-button-group>
+                  <el-button
+                    :type="row.status === 'active' ? 'success' : ''"
+                    size="small"
+                    @click="handleToggleManagerStatus(row, 'active')"
+                  >
+                    启用
+                  </el-button>
+                  <el-button
+                    :type="row.status === 'inactive' ? 'danger' : ''"
+                    size="small"
+                    @click="handleToggleManagerStatus(row, 'inactive')"
+                  >
+                    禁用
+                  </el-button>
+                </el-button-group>
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="创建时间"
+              width="180"
+            >
+              <template #default="{ row }">
+                {{ formatTime(row.createdAt) }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="操作"
+              min-width="180"
+              fixed="right"
+            >
+              <template #default="{ row }">
                 <el-button
-                  :type="row.status === 'active' ? 'success' : ''"
+                  type="warning"
+                  text
                   size="small"
-                  @click="handleToggleManagerStatus(row, 'active')"
+                  @click="handleEditTeamName(row)"
                 >
-                  启用
+                  修改渠道名称
                 </el-button>
                 <el-button
-                  :type="row.status === 'inactive' ? 'danger' : ''"
+                  type="danger"
+                  text
                   size="small"
-                  @click="handleToggleManagerStatus(row, 'inactive')"
+                  @click="handleDelete(row)"
                 >
-                  禁用
+                  删除
                 </el-button>
-              </el-button-group>
-            </template>
-          </el-table-column>
-          <el-table-column
-            label="创建时间"
-            width="180"
-          >
-            <template #default="{ row }">
-              {{ formatTime(row.createdAt) }}
-            </template>
-          </el-table-column>
-          <el-table-column
-            label="操作"
-            min-width="180"
-            fixed="right"
-          >
-            <template #default="{ row }">
-              <el-button
-                type="warning"
-                text
-                size="small"
-                @click="handleEditTeamName(row)"
-              >
-                修改渠道名称
-              </el-button>
-              <el-button
-                type="danger"
-                text
-                size="small"
-                @click="handleDelete(row)"
-              >
-                删除
-              </el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+              </template>
+            </el-table-column>
+          </el-table>
         </div>
+
+        <!-- 移动端：左滑操作卡片 -->
+        <ManagerCardList
+          v-else
+          :data="filteredData"
+          :loading="loading"
+          @toggle-status="handleToggleManagerStatus"
+          @delete="handleDelete"
+        />
       </template>
     </el-card>
 
@@ -292,6 +335,10 @@
 import { onMounted } from 'vue'
 import { formatTime as formatTimeBase } from '@promo/shared/utils/helpers'
 import { useManagerList } from '../../composables/useManagerList'
+import { useIsMobile } from '../../composables/useIsMobile'
+import ManagerCardList from './components/ManagerCardList.vue'
+
+const { isMobile } = useIsMobile()
 
 // 格式化时间（shared 统一北京时区实现）
 const formatTime = (iso: string) => formatTimeBase(iso, '--')

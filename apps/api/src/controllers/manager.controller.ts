@@ -15,6 +15,11 @@ import { sendSmsCode } from '../utils/sms.js'
 import { generateSmsCode, saveSmsCode, verifySmsCode, deleteSmsCode } from '../utils/sms.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
+import {
+  getManagerDeletionBlockers,
+  formatDeletionBlockedMessage,
+  type DeletionBlocker,
+} from '../services/DeletionGuardService.js'
 import logger from '../utils/logger.js'
 import { hashPassword, verifyPassword } from '../utils/password.js'
 
@@ -36,7 +41,29 @@ export const getManagers = async (_req: Request, res: Response): Promise<void> =
   const managers = await readManagers()
   // 剔除密码哈希后再返回
   const safeManagers = managers.map(({ password: _pw, ...m }: Manager) => m)
-  sendSuccess(res, safeManagers, 'success')
+
+  // 附带删除可用性：由服务端判定是否仍有有效业务数据（前端仅用于置灰与说明）
+  let blockers = new Map<string, DeletionBlocker[]>()
+  try {
+    blockers = await getManagerDeletionBlockers(managers.map((m: Manager) => m.id))
+  } catch (error) {
+    logger.error('[getManagers] 关联业务数据统计失败', { error: getErrorMessage(error) })
+  }
+
+  sendSuccess(
+    res,
+    safeManagers.map((m: Manager) => {
+      const related = blockers.get(m.id) || []
+      return {
+        ...m,
+        deleteBlocked: related.length > 0,
+        deleteBlockedReason: related.length > 0
+          ? formatDeletionBlockedMessage('渠道', m.teamName || m.name || m.id, related)
+          : '',
+      }
+    }),
+    'success'
+  )
 }
 
 /**
@@ -163,7 +190,23 @@ export const deleteManagerWithCascade = async (req: Request, res: Response): Pro
     return sendError(res, '经理不存在', 404)
   }
   const managerName = manager.name || ''
-  
+
+  // 只有没有任何有效业务数据时才允许删除，否则只能启用/禁用（服务端强制校验）
+  let related: DeletionBlocker[] = []
+  try {
+    related = (await getManagerDeletionBlockers([managerId])).get(managerId) || []
+  } catch (error) {
+    logger.error('[deleteManagerWithCascade] 关联业务数据校验失败', { error: getErrorMessage(error) })
+    return sendError(res, '校验关联业务数据失败，请稍后重试', 500)
+  }
+  if (related.length > 0) {
+    return sendError(
+      res,
+      formatDeletionBlockedMessage('渠道', manager.teamName || managerName || managerId, related),
+      400
+    )
+  }
+
   // 时间字段统一由数据库 NOW() 生成，避免 ISO 字符串写入 DATETIME 报错
   await withTransaction(async (conn) => {
     await conn.execute('DELETE FROM managers WHERE id = ?', [managerId])

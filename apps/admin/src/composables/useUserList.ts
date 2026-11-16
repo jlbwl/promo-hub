@@ -15,6 +15,10 @@ export interface UserItem {
   status: number
   createdAt: string
   lastLoginAt?: string | null
+  /** 存在关联业务数据时删除被服务端拒绝，前端据此置灰并展示原因 */
+  deleteBlocked?: boolean
+  /** 不可删除的原因（含关联数据条数） */
+  deleteBlockedReason?: string
 }
 
 export function useUserList() {

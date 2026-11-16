@@ -294,5 +294,16 @@ onBeforeUnmount(() => {
   &.is-danger {
     background-color: #f56c6c;
   }
+
+  /* 不可用操作：保留在菜单中但置灰，点击时由列表说明原因 */
+  &.is-disabled {
+    background-color: var(--el-fill-color-dark);
+    color: var(--el-text-color-placeholder);
+    cursor: not-allowed;
+
+    &:active {
+      filter: none;
+    }
+  }
 }
 </style>

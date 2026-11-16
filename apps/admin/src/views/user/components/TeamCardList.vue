@@ -76,6 +76,9 @@
           <button
             type="button"
             class="swipe-action is-danger"
+            :class="{ 'is-disabled': row.deleteBlocked }"
+            :aria-disabled="row.deleteBlocked ? 'true' : 'false'"
+            :title="row.deleteBlocked ? row.deleteBlockedReason : ''"
             :tabindex="open ? 0 : -1"
             @click="handleAction(row, 'delete')"
           >
@@ -89,6 +92,7 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { formatTime as formatTimeBase } from '@promo/shared/utils/helpers'
 import type { UserItem } from '../../../composables/useUserList'
 import SkeletonList from '../../../components/SkeletonList.vue'
@@ -121,6 +125,11 @@ const handleSwipeOpen = (row: UserItem, open: boolean) => {
 const handleAction = (row: UserItem, action: 'enable' | 'disable' | 'delete') => {
   openId.value = null
   if (action === 'delete') {
+    // 有有效业务数据时服务端会拒绝删除，这里直接说明原因
+    if (row.deleteBlocked) {
+      ElMessage.warning(row.deleteBlockedReason || '该团队存在关联业务数据，不允许删除')
+      return
+    }
     emit('delete', row)
     return
   }

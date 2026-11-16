@@ -6,6 +6,14 @@ import type { Manager } from '@promo/shared/types'
 import { useSmsConfirm } from './useSmsConfirm'
 import { useTeamNameEdit } from './useTeamNameEdit'
 
+// 渠道数据类型：在共享 Manager 基础上附带删除可用性（由服务端判定）
+export type ManagerItem = Manager & {
+  /** 存在关联业务数据时删除被服务端拒绝，前端据此置灰并展示原因 */
+  deleteBlocked?: boolean
+  /** 不可删除的原因（含关联数据条数） */
+  deleteBlockedReason?: string
+}
+
 export function useManagerList() {
   // 搜索关键词
   const searchKeyword = ref('')
@@ -15,7 +23,7 @@ export function useManagerList() {
   const loadError = ref(false)
 
   // 表格数据
-  const tableData = ref<Manager[]>([])
+  const tableData = ref<ManagerItem[]>([])
 
   // 过滤后的数据
   const filteredData = computed(() => {
@@ -57,7 +65,7 @@ export function useManagerList() {
     loading.value = true
     loadError.value = false
     try {
-      const res = await get<Manager[]>('/managers')
+      const res = await get<ManagerItem[]>('/managers')
       tableData.value = res.data || []
     } catch (error) {
       loadError.value = true

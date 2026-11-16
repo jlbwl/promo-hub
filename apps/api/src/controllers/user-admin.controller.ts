@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express'
 import type { Manager } from '@promo/shared'
+import { getErrorMessage } from '@promo/shared'
 import { sendSuccess, AppError, ErrorCode, HttpStatus, asyncHandler } from '../utils/response.js'
 import logger from '../utils/logger.js'
 import { maskPhone } from '../utils/phone.js'
@@ -16,6 +17,11 @@ import {
 import { verifySmsCode } from '../utils/sms.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail } from '../utils/auditDetail.js'
+import {
+  getUserDeletionBlockers,
+  formatDeletionBlockedMessage,
+  type DeletionBlocker,
+} from '../services/DeletionGuardService.js'
 
 /** 状态展示文案 */
 const statusLabel = (status?: string): string => (status === 'active' ? '启用' : status ? '禁用' : '-')
@@ -51,7 +57,29 @@ export const getUsers = asyncHandler(
       lastLoginAt: u.lastLoginAt ?? null,
     }))
 
-    sendSuccess(res, { list, total: result.total, page: pageNum, pageSize: pageSizeNum }, 'success')
+    // 附带删除可用性：由服务端判定是否仍有有效业务数据（前端仅用于置灰与说明）
+    let blockers = new Map<string, DeletionBlocker[]>()
+    try {
+      blockers = await getUserDeletionBlockers(list.map(item => item.id))
+    } catch (error) {
+      logger.error('[getUsers] 关联业务数据统计失败', { error: getErrorMessage(error) })
+    }
+
+    sendSuccess(res, {
+      list: list.map(item => {
+        const related = blockers.get(item.id) || []
+        return {
+          ...item,
+          deleteBlocked: related.length > 0,
+          deleteBlockedReason: related.length > 0
+            ? formatDeletionBlockedMessage('团队', item.teamName || item.name || item.phone || item.id, related)
+            : '',
+        }
+      }),
+      total: result.total,
+      page: pageNum,
+      pageSize: pageSizeNum,
+    }, 'success')
   }
 )
 
@@ -124,6 +152,16 @@ export const deleteUser = asyncHandler(
     const targetUser = users.find((u: UserRecord) => u.id === userId)
     if (!targetUser) {
       throw new AppError('用户不存在', ErrorCode.USER_NOT_FOUND, HttpStatus.NOT_FOUND)
+    }
+
+    // 只有没有任何有效业务数据时才允许删除，否则只能启用/禁用（服务端强制校验）
+    const related = (await getUserDeletionBlockers([userId])).get(userId) || []
+    if (related.length > 0) {
+      throw new AppError(
+        formatDeletionBlockedMessage('团队', targetUser.teamName || targetUser.nickname || targetUser.phone || userId, related),
+        ErrorCode.BAD_REQUEST,
+        HttpStatus.BAD_REQUEST
+      )
     }
 
     // 执行删除
