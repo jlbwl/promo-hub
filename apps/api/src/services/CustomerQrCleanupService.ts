@@ -31,7 +31,7 @@ async function removeQrFile(customerId: string, fileName: string): Promise<void>
   try {
     await unlink(join(QRCODE_DIR, fileName))
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    if ((error as { code?: string }).code === 'ENOENT') return
     logger.warn('[PaymentCard] 删除收款码文件失败', {
       customerId,
       fileName,
