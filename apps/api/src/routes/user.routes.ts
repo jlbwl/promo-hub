@@ -21,7 +21,6 @@ import {
   getUserById,
   deleteUser,
   updateUserStatus,
-  updateUserRole,
   updateUserTeamName,
 } from '../controllers/user-admin.controller.js'
 
@@ -83,9 +82,6 @@ router.delete(
 
 // 更新用户状态 - 仅管理员
 router.put('/users/:id/status', requireAdmin, updateUserStatus)
-
-// 更新用户角色 - 仅管理员
-router.put('/users/:id/role', requireAdmin, updateUserRole)
 
 // 更新用户团队名称 - 使用资源级权限验证
 router.put(

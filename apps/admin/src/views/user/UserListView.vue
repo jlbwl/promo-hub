@@ -119,117 +119,104 @@
           :retrying="loading"
           @retry="loadData"
         />
-        <div class="table-scroll">
-          <el-table
-          v-loading="loading"
-          :data="tableData"
-          stripe
-          border
-          style="width: 100%"
+        <div
+          v-if="!isMobile"
+          class="table-scroll"
         >
-          <el-table-column
-            prop="teamName"
-            label="团队名称"
-            width="160"
-            show-overflow-tooltip
-          />
-          <el-table-column
-            prop="phone"
-            label="手机号"
-            width="140"
-          />
-          <el-table-column
-            prop="role"
-            label="角色"
-            width="220"
-            align="center"
+          <el-table
+            v-loading="loading"
+            :data="tableData"
+            stripe
+            border
+            style="width: 100%"
           >
-            <template #default="{ row }">
-              <el-button-group>
+            <el-table-column
+              prop="teamName"
+              label="团队名称"
+              width="160"
+              show-overflow-tooltip
+            />
+            <el-table-column
+              prop="phone"
+              label="手机号"
+              width="140"
+            />
+            <el-table-column
+              prop="status"
+              label="状态"
+              width="200"
+              align="center"
+            >
+              <template #default="{ row }">
+                <el-button-group>
+                  <el-button
+                    :type="row.status === 1 ? 'success' : ''"
+                    size="small"
+                    @click="handleToggleUserStatus(row, 1)"
+                  >
+                    启用
+                  </el-button>
+                  <el-button
+                    :type="row.status === 0 ? 'danger' : ''"
+                    size="small"
+                    @click="handleToggleUserStatus(row, 0)"
+                  >
+                    禁用
+                  </el-button>
+                </el-button-group>
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="注册时间"
+              width="180"
+            >
+              <template #default="{ row }">
+                {{ formatTime(row.createdAt) }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="最近登录"
+              width="180"
+            >
+              <template #default="{ row }">
+                {{ formatTime(row.lastLoginAt, '从未登录') }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="操作"
+              min-width="180"
+              fixed="right"
+            >
+              <template #default="{ row }">
                 <el-button
-                  :type="row.role === 'user' ? 'primary' : ''"
+                  type="warning"
+                  text
                   size="small"
-                  @click="handleToggleUserRole(row, 'user')"
+                  @click="handleEditTeamName(row)"
                 >
-                  普通团队
+                  修改团队名称
                 </el-button>
                 <el-button
-                  :type="row.role === 'vip' ? 'success' : ''"
+                  type="danger"
+                  text
                   size="small"
-                  @click="handleToggleUserRole(row, 'vip')"
+                  @click="handleDelete(row)"
                 >
-                  vip团队
+                  删除
                 </el-button>
-              </el-button-group>
-            </template>
-          </el-table-column>
-          <el-table-column
-            prop="status"
-            label="状态"
-            width="200"
-            align="center"
-          >
-            <template #default="{ row }">
-              <el-button-group>
-                <el-button
-                  :type="row.status === 1 ? 'success' : ''"
-                  size="small"
-                  @click="handleToggleUserStatus(row, 1)"
-                >
-                  启用
-                </el-button>
-                <el-button
-                  :type="row.status === 0 ? 'danger' : ''"
-                  size="small"
-                  @click="handleToggleUserStatus(row, 0)"
-                >
-                  禁用
-                </el-button>
-              </el-button-group>
-            </template>
-          </el-table-column>
-          <el-table-column
-            label="注册时间"
-            width="180"
-          >
-            <template #default="{ row }">
-              {{ formatTime(row.createdAt) }}
-            </template>
-          </el-table-column>
-          <el-table-column
-            label="最近登录"
-            width="180"
-          >
-            <template #default="{ row }">
-              {{ formatTime(row.lastLoginAt, '从未登录') }}
-            </template>
-          </el-table-column>
-          <el-table-column
-            label="操作"
-            min-width="180"
-            fixed="right"
-          >
-            <template #default="{ row }">
-              <el-button
-                type="warning"
-                text
-                size="small"
-                @click="handleEditTeamName(row)"
-              >
-                修改团队名称
-              </el-button>
-              <el-button
-                type="danger"
-                text
-                size="small"
-                @click="handleDelete(row)"
-              >
-                删除
-              </el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+              </template>
+            </el-table-column>
+          </el-table>
         </div>
+
+        <!-- 移动端：左滑操作卡片 -->
+        <TeamCardList
+          v-else
+          :data="tableData"
+          :loading="loading"
+          @toggle-status="handleToggleUserStatus"
+          @delete="handleDelete"
+        />
 
         <!-- 分页 -->
         <div class="pagination-wrapper">
@@ -344,6 +331,7 @@ import { formatTime as formatTimeBase } from '@promo/shared/utils/helpers'
 import { useUserList } from '../../composables/useUserList'
 import { useIsMobile } from '../../composables/useIsMobile'
 import MobileFilterDrawer from '../../components/MobileFilterDrawer.vue'
+import TeamCardList from './components/TeamCardList.vue'
 
 const { isMobile } = useIsMobile()
 const filterDrawer = ref<InstanceType<typeof MobileFilterDrawer> | null>(null)
@@ -372,7 +360,6 @@ const {
   smsCooldown,
   loadData,
   handleSearch,
-  handleToggleUserRole,
   handleToggleUserStatus,
   handleEditTeamName,
   handleSaveTeamName,

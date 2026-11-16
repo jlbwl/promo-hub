@@ -238,7 +238,7 @@ async function loadCurrentIdentity(role: AuthUser['role'], id: string): Promise<
     default: {
       const user = await readUser(id)
       if (!user || user.status !== 'active') return null
-      // users.role 的取值是 user/vip（团队等级），鉴权上一律按普通用户处理，
+      // users 表的团队等级字段已废弃，鉴权一律按普通用户处理，
       // 不接受数据库中出现其它角色值，避免通过资料字段提权
       return {
         id: user.id,

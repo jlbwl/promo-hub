@@ -1,5 +1,5 @@
 /**
- * useUserList 单元测试：列表加载、筛选参数拼装、分页、角色/状态启停、删除短信确认、团队名编辑
+ * useUserList 单元测试：列表加载、筛选参数拼装、分页、状态启停、删除短信确认、团队名编辑
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useUserList, type UserItem } from '../useUserList'
@@ -29,7 +29,6 @@ const makeUser = (overrides: Partial<UserItem> = {}): UserItem => ({
   name: '张三',
   phone: '13800138000',
   teamName: '团队A',
-  role: 'user',
   status: 1,
   createdAt: '2026-01-01T00:00:00Z',
   ...overrides,
@@ -108,39 +107,6 @@ describe('筛选与分页参数拼装', () => {
       status: undefined,
       keyword: undefined,
     })
-  })
-})
-
-describe('角色切换', () => {
-  it('角色相同：不弹确认不发请求', async () => {
-    const { handleToggleUserRole } = useUserList()
-
-    await handleToggleUserRole(makeUser({ role: 'user' }), 'user')
-
-    expect(boxConfirm).not.toHaveBeenCalled()
-    expect(put).not.toHaveBeenCalled()
-  })
-
-  it('确认切换：调用 put 修改角色并刷新列表', async () => {
-    get.mockResolvedValue(okPage([]))
-    boxConfirm.mockResolvedValue('confirm')
-    const { handleToggleUserRole } = useUserList()
-
-    await handleToggleUserRole(makeUser({ id: 'u1', role: 'user' }), 'vip')
-
-    expect(put).toHaveBeenCalledWith('/users/u1/role', { role: 'vip' })
-    expect(msgSuccess).toHaveBeenCalledWith('角色设置成功')
-    expect(get).toHaveBeenCalled()
-  })
-
-  it('取消切换：不请求也不报错', async () => {
-    boxConfirm.mockRejectedValue('cancel')
-    const { handleToggleUserRole } = useUserList()
-
-    await expect(handleToggleUserRole(makeUser(), 'vip')).resolves.toBeUndefined()
-
-    expect(put).not.toHaveBeenCalled()
-    expect(msgError).not.toHaveBeenCalled()
   })
 })
 

@@ -17,14 +17,8 @@ import { verifySmsCode } from '../utils/sms.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail } from '../utils/auditDetail.js'
 
-/** 状态与角色展示文案 */
+/** 状态展示文案 */
 const statusLabel = (status?: string): string => (status === 'active' ? '启用' : status ? '禁用' : '-')
-const ROLE_LABELS: Record<string, string> = {
-  user: '普通用户',
-  vip: 'VIP用户',
-  manager: '渠道经理',
-}
-const roleLabel = (role?: string): string => ROLE_LABELS[role || ''] || role || '-'
 
 // ============================================
 // 管理后台用户管理
@@ -35,12 +29,11 @@ const roleLabel = (role?: string): string => ROLE_LABELS[role || ''] || role || 
  */
 export const getUsers = asyncHandler(
   async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
-    const { page = '1', pageSize = '10', role, status, keyword, teamName } = req.query
+    const { page = '1', pageSize = '10', status, keyword, teamName } = req.query
     const pageNum = parsePage(page)
     const pageSizeNum = parsePageSize(pageSize)
 
     const result = await readUsersPaged({
-      role: role as string,
       status: status !== undefined && status !== '' ? Number(status) : undefined,
       keyword: keyword as string,
       teamName: teamName as string,
@@ -53,7 +46,6 @@ export const getUsers = asyncHandler(
       name: u.nickname,
       phone: u.phone,
       teamName: u.teamName || '',
-      role: u.role,
       status: u.status === 'active' ? 1 : 0,
       createdAt: u.createdAt,
       lastLoginAt: u.lastLoginAt ?? null,
@@ -92,7 +84,6 @@ export const getUserById = asyncHandler(
         name: user.nickname,
         phone: user.phone,
         teamName: user.teamName || '',
-        role: user.role,
         status: user.status === 'active' ? 1 : 0,
         createdAt: user.createdAt,
         lastLoginAt: user.lastLoginAt ?? null,
@@ -227,52 +218,6 @@ export const updateUserStatus = asyncHandler(
           summary: `状态更新：${oldStatusLabel} → ${newStatusLabel}`,
           changes: [
             { field: 'status', label: '状态', from: oldStatusLabel, to: newStatusLabel },
-          ],
-        }),
-      })
-      return sendSuccess(res, null, '更新成功')
-    }
-
-    throw new AppError('用户不存在', ErrorCode.USER_NOT_FOUND, HttpStatus.NOT_FOUND)
-  }
-)
-
-/**
- * 切换用户角色
- */
-const ALLOWED_USER_ROLES = new Set(['user', 'vip'])
-
-export const updateUserRole = asyncHandler(
-  async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
-    const { role } = req.body
-    const userId = req.params.id as string
-
-    if (typeof role !== 'string' || !ALLOWED_USER_ROLES.has(role)) {
-      throw new AppError('不支持的用户角色', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
-    }
-
-    const managers = await readManagers()
-    const mgrIdx = managers.findIndex((m: Manager) => m.id === userId)
-    if (mgrIdx !== -1) {
-      // M15：经理角色字段由 managers 表独立管理，禁止通过「用户角色变更」改写
-      throw new AppError('经理账号不支持角色变更', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
-    }
-
-    const users = await readUsers()
-    const usrIdx = users.findIndex((u: UserRecord) => u.id === userId)
-    if (usrIdx !== -1) {
-      // 定点更新，避免全量读改写
-      await updateUser(userId, { role })
-      logger.info('User role updated', { userId, role })
-      await logAdminOperation(req, {
-        operationType: 'update',
-        targetType: 'user',
-        targetId: userId,
-        targetName: users[usrIdx].nickname || users[usrIdx].phone || userId,
-        detail: buildAuditDetail({
-          summary: `角色更新：${roleLabel(users[usrIdx].role)} → ${roleLabel(role)}`,
-          changes: [
-            { field: 'role', label: '角色', from: roleLabel(users[usrIdx].role), to: roleLabel(role) },
           ],
         }),
       })

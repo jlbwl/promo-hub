@@ -5,14 +5,13 @@ import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { serialize, deserialize, columnExists } from './utils.js'
 
 // users 表原始行结构：昵称列为 nickname（与 shared User 的 name 不同名），
-// loginMethods 为 JSON 序列化字符串，role 列在旧表结构中可能不存在
+// loginMethods 为 JSON 序列化字符串；role 列为已废弃的团队等级字段，不再读写
 export interface UserRow {
   id: string
   phone?: string
   password: string
   nickname?: string
   teamName?: string
-  role?: string
   status?: string
   alipayUserId?: string
   wechatOpenId?: string
@@ -37,7 +36,6 @@ export async function readUsers(): Promise<UserRecord[]> {
 }
 
 export async function readUsersPaged(params?: {
-  role?: string
   status?: number
   keyword?: string
   teamName?: string
@@ -48,10 +46,6 @@ export async function readUsersPaged(params?: {
   const values: unknown[] = []
   const conditions: string[] = []
 
-  if (params?.role) {
-    conditions.push('role = ?')
-    values.push(params.role)
-  }
   if (params?.status !== undefined) {
     conditions.push('status = ?')
     values.push(params.status === 1 ? 'active' : 'disabled')
@@ -97,9 +91,8 @@ export async function readUser(id: string): Promise<UserRecord | null> {
   return { ...row, loginMethods: deserialize<string>(row.loginMethods) || ['sms'] }
 }
 
-// 列值构造辅助：columns 与 values 严格一一对应（排除 createdAt/updatedAt 这类 NOW() 列），
-// role 列在尾部追加，保证列序 == 值序，杜绝 splice/push 错位写串列的事故
-function buildUserColumns(u: UserRow, hasRole: boolean): { columns: string[]; values: unknown[] } {
+// 列值构造辅助：columns 与 values 严格一一对应（排除 createdAt/updatedAt 这类 NOW() 列）
+function buildUserColumns(u: UserRow): { columns: string[]; values: unknown[] } {
   const columns = ['phone', 'password', 'nickname', 'teamName', 'status', 'alipayUserId', 'wechatOpenId', 'loginMethods']
   const values: unknown[] = [
     u.phone || '',
@@ -111,19 +104,14 @@ function buildUserColumns(u: UserRow, hasRole: boolean): { columns: string[]; va
     u.wechatOpenId || '',
     serialize(u.loginMethods),
   ]
-  if (hasRole) {
-    columns.push('role')
-    values.push(u.role || 'user')
-  }
   return { columns, values }
 }
 
 export async function writeUsers(users: UserRow[]): Promise<void> {
-  const hasRole = await columnExists('users', 'role')
   const hasLoginMethods = await columnExists('users', 'loginMethods')
 
   for (const u of users) {
-    const { columns, values } = buildUserColumns(u, hasRole)
+    const { columns, values } = buildUserColumns(u)
 
     const existing = await queryOne('SELECT id FROM users WHERE id = ?', [u.id])
     if (existing) {
@@ -157,9 +145,7 @@ export async function writeUsers(users: UserRow[]): Promise<void> {
 }
 
 export async function insertUser(u: UserRow): Promise<void> {
-  const hasRole = await columnExists('users', 'role')
-
-  const { columns, values } = buildUserColumns(u, hasRole)
+  const { columns, values } = buildUserColumns(u)
   const cols = [...columns, 'id', 'createdAt']
   const vals = [...values, u.id]
   const placeholders = vals.map(() => '?')
@@ -174,16 +160,14 @@ export async function insertUser(u: UserRow): Promise<void> {
  */
 const USER_MUTABLE_FIELDS = new Set([
   'phone', 'password', 'nickname', 'teamName', 'status',
-  'alipayUserId', 'wechatOpenId', 'loginMethods', 'role',
+  'alipayUserId', 'wechatOpenId', 'loginMethods',
 ])
 
 export async function updateUser(id: string, fields: object): Promise<void> {
-  const hasRole = await columnExists('users', 'role')
   const sets: string[] = []
   const values: unknown[] = []
   for (const [key, val] of Object.entries(fields as Record<string, unknown>)) {
     if (key === 'id' || key === 'updatedAt' || !USER_MUTABLE_FIELDS.has(key)) continue
-    if (key === 'role' && !hasRole) continue
     sets.push(`${key} = ?`)
     if (key === 'loginMethods') {
       values.push(serialize(val))

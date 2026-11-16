@@ -12,7 +12,6 @@ export interface UserItem {
   name: string
   phone: string
   teamName: string
-  role: string
   status: number
   createdAt: string
   lastLoginAt?: string | null
@@ -94,27 +93,6 @@ export function useUserList() {
     onDeleted: () => { void loadData() }
   })
 
-  // 切换用户角色
-  const handleToggleUserRole = async (row: UserItem, newRole: string) => {
-    if (row.role === newRole) return
-
-    const roleLabel = newRole === 'user' ? '普通团队' : 'vip团队'
-    try {
-      await ElMessageBox.confirm(`确定要将团队「${row.teamName}」设置为${roleLabel}吗？`, '提示', {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        type: 'warning'
-      })
-      await put(`/users/${row.id}/role`, { role: newRole })
-      ElMessage.success(`角色设置成功`)
-      loadData()
-    } catch (error) {
-      if (error !== 'cancel') {
-        ElMessage.error(getErrorMessage(error, '操作失败'))
-      }
-    }
-  }
-
   // 切换用户状态
   const handleToggleUserStatus = async (row: UserItem, newStatus: number) => {
     if (row.status === newStatus) return
@@ -153,7 +131,6 @@ export function useUserList() {
     smsCooldown,
     loadData,
     handleSearch,
-    handleToggleUserRole,
     handleToggleUserStatus,
     handleEditTeamName,
     handleSaveTeamName,

@@ -31,7 +31,7 @@ function extractSetFields(sql: string, table: string): string[] {
 }
 
 // columnExists 通过 INFORMATION_SCHEMA 查询的 params [tableName, columnName] 控制：
-// 统一让 role 列视为存在（user/manager 更新函数会探测该列）
+// 统一让 role 列视为存在（manager 更新函数会探测该列）
 function setupColumnExists() {
   mockQueryOne.mockImplementation(async (sql: string, params?: unknown[]) => {
     if (sql.includes('INFORMATION_SCHEMA')) {
@@ -48,7 +48,7 @@ describe('data 层动态 UPDATE 字段白名单', () => {
     setupColumnExists()
   })
 
-  it('updateUser 仅允许白名单字段，role 列探测通过时正常更新', async () => {
+  it('updateUser 仅允许白名单字段', async () => {
     await updateUser('u_1', {
       teamName: '新团队',
       loginMethods: ['sms'],
@@ -64,12 +64,7 @@ describe('data 层动态 UPDATE 字段白名单', () => {
     expect(fields).not.toContain('createdAt')
   })
 
-  it('updateUser role 列不存在时跳过 role 字段', async () => {
-    mockQueryOne.mockImplementation(async (sql: string, params?: unknown[]) => {
-      if (sql.includes('INFORMATION_SCHEMA')) return null
-      return null
-    })
-
+  it('updateUser 不再接受已废弃的 role 字段（团队等级分类已下线）', async () => {
     await updateUser('u_1', { role: 'admin', nickname: '昵称' })
 
     const fields = extractSetFields(String(mockQuery.mock.calls[0][0]), 'users')
