@@ -47,16 +47,16 @@
 
         <div class="card-body">
           <div class="info-row">
-            <span>对接人:</span>
-            <span class="info-value">{{ row.contactName || '-' }}</span>
+            <span>收款人名字:</span>
+            <span class="info-value">{{ row.contactName || '未填写' }}</span>
           </div>
           <div class="info-row">
-            <span>支付宝号:</span>
-            <span class="info-value">{{ row.alipayAccount || '-' }}</span>
+            <span>支付宝号码:</span>
+            <span class="info-value">{{ row.alipayAccount || '未填写' }}</span>
           </div>
           <div class="info-row">
             <span>备注/卡号:</span>
-            <span class="info-value">{{ row.cardNo || '-' }}</span>
+            <span class="info-value">{{ row.cardNo || '未填写' }}</span>
           </div>
           <div class="qr-section">
             <!-- 团队在用户端自行上传的收款码优先展示，支付宝/微信各占一半 -->

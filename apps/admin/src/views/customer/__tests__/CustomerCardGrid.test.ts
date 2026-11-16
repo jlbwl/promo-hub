@@ -100,19 +100,45 @@ describe('CustomerCardGrid', () => {
     expect(wrapper.text()).not.toContain('未上传收款码')
   })
 
+  it('展示收款人名字（复用对接人字段）', () => {
+    const wrapper = mountGrid([makeCustomer({ contactName: '李四' })])
+    const row = wrapper.findAll('.info-row').find((node) => node.text().includes('收款人名字:'))
+
+    expect(row).toBeTruthy()
+    expect(row!.find('.info-value').text()).toBe('李四')
+  })
+
+  it('没有收款人名字时显示「未填写」', () => {
+    const wrapper = mountGrid([makeCustomer({ contactName: '' })])
+    const row = wrapper.findAll('.info-row').find((node) => node.text().includes('收款人名字:'))
+
+    expect(row!.find('.info-value').text()).toBe('未填写')
+  })
+
   it('展示团队填写的支付宝号码', () => {
     const wrapper = mountGrid([makeCustomer({ alipayAccount: '15903634400' })])
 
-    expect(wrapper.text()).toContain('支付宝号:')
+    expect(wrapper.text()).toContain('支付宝号码:')
     expect(wrapper.text()).toContain('15903634400')
   })
 
-  it('没有支付宝号码时该行显示横线', () => {
+  it('没有支付宝号码时显示「未填写」', () => {
     const wrapper = mountGrid([makeCustomer()])
-    const row = wrapper.findAll('.info-row').find((node) => node.text().includes('支付宝号:'))
+    const row = wrapper.findAll('.info-row').find((node) => node.text().includes('支付宝号码:'))
 
     expect(row).toBeTruthy()
-    expect(row!.find('.info-value').text()).toBe('-')
+    expect(row!.find('.info-value').text()).toBe('未填写')
+  })
+
+  it('信息行顺序为收款人名字、支付宝号码、备注/卡号、收款码', () => {
+    const wrapper = mountGrid([makeCustomer()])
+    const labels = wrapper.findAll('.info-row > span:first-child').map((node) => node.text())
+    const bodyChildren = Array.from(wrapper.find('.card-body').element.children).map(
+      (node) => node.className
+    )
+
+    expect(labels).toEqual(['收款人名字:', '支付宝号码:', '备注/卡号:'])
+    expect(bodyChildren[bodyChildren.length - 1]).toContain('qr-section')
   })
 
   it('用户端上传的支付宝/微信收款码分别渲染，各占一半区域', () => {

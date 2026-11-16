@@ -16,8 +16,8 @@
       <el-form-item label="团队名称" prop="groupName">
         <el-input v-model="form.groupName" maxlength="200" placeholder="例如：888" />
       </el-form-item>
-      <el-form-item label="对接人" prop="contactName">
-        <el-input v-model="form.contactName" maxlength="200" placeholder="请输入对接人" />
+      <el-form-item label="收款人名字" prop="contactName">
+        <el-input v-model="form.contactName" maxlength="200" placeholder="请输入收款人名字" />
       </el-form-item>
       <el-form-item label="收款方式" prop="payMethod">
         <el-select v-model="form.payMethod" style="width: 100%">
@@ -97,7 +97,7 @@ const form = reactive<CustomerFormPayload>(createEmptyForm())
 
 const rules: FormRules = {
   groupName: [{ required: true, message: '请输入团队名称', trigger: 'blur' }],
-  contactName: [{ required: true, message: '请输入对接人', trigger: 'blur' }],
+  contactName: [{ required: true, message: '请输入收款人名字', trigger: 'blur' }],
   payMethod: [{ required: true, message: '请选择收款方式', trigger: 'change' }],
   searchCount: [
     {

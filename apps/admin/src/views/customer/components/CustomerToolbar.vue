@@ -10,7 +10,7 @@
           <el-input
             v-model="keyword"
             class="keyword-input"
-            placeholder="搜索团队名称、对接人、卡号/备注"
+            placeholder="搜索团队名称、收款人名字、卡号/备注"
             prefix-icon="Search"
             clearable
             @clear="emit('search')"
@@ -69,7 +69,7 @@
         <div class="mobile-search-bar">
           <el-input
             v-model="keyword"
-            placeholder="搜索团队名称、对接人、卡号/备注"
+            placeholder="搜索团队名称、收款人名字、卡号/备注"
             prefix-icon="Search"
             clearable
             @clear="emit('search')"

@@ -31,8 +31,14 @@
 
     <template v-else>
       <div class="team-bar">
-        <span class="team-label">团队名称</span>
-        <span class="team-value">{{ teamName }}</span>
+        <div class="info-item">
+          <span class="team-label">团队名称</span>
+          <span class="team-value">{{ teamName || '未填写' }}</span>
+        </div>
+        <div class="info-item">
+          <span class="team-label">收款人名字</span>
+          <span class="team-value">{{ contactName || '未填写' }}</span>
+        </div>
       </div>
 
       <van-cell-group
@@ -42,7 +48,7 @@
         <van-field
           v-model="alipayAccount"
           label="支付宝号码"
-          placeholder="手机号或邮箱，选填"
+          placeholder="未填写（手机号或邮箱）"
           maxlength="200"
           clearable
           input-align="right"
@@ -214,6 +220,8 @@ const saving = ref(false)
 const uploading = ref<QrType | null>(null)
 
 const teamName = ref('')
+// 收款人名字复用 customers.contactName，由团队/管理员维护，本页只读展示
+const contactName = ref('')
 const alipayAccount = ref('')
 const savedAccount = ref('')
 const alipayQr = ref<PaymentQrView | null>(null)
@@ -226,6 +234,7 @@ const dirty = computed(() => alipayAccount.value.trim() !== savedAccount.value)
 
 const applyCard = (card: PaymentCardView) => {
   teamName.value = card.teamName || ''
+  contactName.value = card.contactName || ''
   alipayAccount.value = card.alipayAccount || ''
   savedAccount.value = card.alipayAccount || ''
   alipayQr.value = card.alipayQr
@@ -357,17 +366,24 @@ onMounted(loadCard)
   text-align: center;
 }
 
+/* 团队名称与收款人名字：均由团队管理维护，本页只读展示 */
 .team-bar {
   display: flex;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 8px;
   margin: 10px 14px 0;
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--surface);
   font-size: 13px;
+}
+
+.info-item {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .team-label {
