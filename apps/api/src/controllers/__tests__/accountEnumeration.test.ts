@@ -27,6 +27,14 @@ vi.mock('../../data/index.js', () => ({
   readOperationLogAdmins: vi.fn(),
   readProducts: vi.fn(),
   updateProduct: vi.fn(),
+  insertCustomer: vi.fn(),
+  readCustomerByTeamUserId: vi.fn(),
+  readCustomerByGroupName: vi.fn(),
+  updateCustomer: vi.fn(),
+  insertPaymentQrFile: vi.fn(),
+  readPaymentQrFile: vi.fn(),
+  softDeletePaymentQrFile: vi.fn(),
+  isDuplicateKeyError: vi.fn(() => false),
   query: vi.fn(),
   queryOne: vi.fn(),
   deserialize: vi.fn(),
@@ -83,7 +91,7 @@ vi.mock('../../utils/auditLog.js', () => ({
   logAdminOperation: vi.fn(),
 }))
 
-import { readUsers, readManagers, readAdminByPhone, insertUser, queryOne } from '../../data/index.js'
+import { readUsers, readManagers, readAdminByPhone, insertUser, insertCustomer, queryOne, withTransaction } from '../../data/index.js'
 import { verifySmsCode, sendSmsCode } from '../../utils/sms.js'
 import { verifyPassword } from '../../utils/password.js'
 import { registerUser } from '../user-register.controller.js'
@@ -139,6 +147,11 @@ const normalize = (body: unknown) => {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(sendSmsCode).mockResolvedValue({ success: true, message: '发送成功' })
+  // 注册与建卡同事务：单测内直接执行回调
+  vi.mocked(withTransaction).mockImplementation(async (fn) =>
+    fn({ query: vi.fn().mockResolvedValue([[], {}]) } as never)
+  )
+  vi.mocked(insertCustomer).mockResolvedValue('cust_1')
 })
 
 describe('注册与登录接口的手机号枚举防护', () => {

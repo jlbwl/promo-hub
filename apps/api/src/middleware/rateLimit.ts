@@ -62,3 +62,15 @@ export const ocrLimiter = rateLimit({
   }
 })
 
+// 阶段 2：用户端收款码上传限流，防止脚本反复写盘
+export const paymentUploadLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    code: 429,
+    message: '上传过于频繁，请稍后再试'
+  }
+})
+

@@ -17,7 +17,7 @@ import { clearBusinessCache } from './controllers/cache.controller.js'
 import { uploadCustomerQrcode } from './controllers/customer.controller.js'
 import { errorHandler, sendError, sendUploadError } from './utils/response.js'
 import { classifyUploadError } from './utils/uploadError.js'
-import { ensureQrcodeDir } from './utils/qrcodeStorage.js'
+import { createQrcodeUpload, ensureQrcodeDir } from './utils/qrcodeStorage.js'
 import { logRequest } from './utils/logger.js'
 import { initializeCache, closeCache, getCacheService } from './services/index.js'
 import { resolve } from './container.js'
@@ -191,27 +191,8 @@ const generalUpload = multer({
 // 客户收款码上传：保留原图，不走封面裁剪压缩（裁剪会破坏二维码）
 ensureQrcodeDir()
 
-const qrcodeUpload = multer({
-  storage: multer.diskStorage({
-    // 部署会整体替换 api 目录，运行中进程的上传目录可能瞬时消失；
-    // 每次上传前递归重建，避免 ENOENT 直接变成 500
-    destination: (_req, _file, cb) => {
-      try {
-        cb(null, ensureQrcodeDir())
-      } catch (error) {
-        cb(error as Error, '')
-      }
-    },
-    filename: (_req, file, cb) => {
-      const ext = ALLOWED_IMAGE_MIME[file.mimetype] || 'bin'
-      cb(null, `qr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`)
-    },
-  }),
-  limits: { fileSize: 5 * 1024 * 1024 },
-  fileFilter: imageFileFilter,
-})
-
-const qrcodeSingleFile = qrcodeUpload.single('file')
+// 管理端换码、用户端收款信息共用同一套落盘规则
+const qrcodeSingleFile = createQrcodeUpload().single('file')
 
 /**
  * multer 与落盘阶段的异常统一在这里转成可定位的业务提示：

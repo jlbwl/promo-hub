@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { PoolConnection } from 'mysql2/promise'
 import { query, queryOne, withTransaction } from '../db.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
 
@@ -10,6 +11,14 @@ export interface CustomerRow {
   payMethod: string
   cardNo: string
   qrCodeUrl: string
+  /** 支付宝号码（阶段 2 起） */
+  alipayAccount?: string
+  /** 支付宝收款码文件 ID；阶段 3 私有化后仍然只存文件 ID */
+  alipayQrFileId?: string | null
+  /** 微信收款码文件 ID */
+  wechatQrFileId?: string | null
+  /** 绑定的团队用户 ID，唯一，保证一团队一卡 */
+  teamUserId?: string | null
   searchCount: number | string
   status: string
   source: string
@@ -21,6 +30,27 @@ export interface CustomerRow {
 export interface CustomerRecord extends CustomerRow {
   searchCount: number
 }
+
+/** conn 可选：传入时在调用方事务内执行 */
+async function run(
+  conn: PoolConnection | undefined,
+  sql: string,
+  params: unknown[] = []
+): Promise<unknown> {
+  if (conn) {
+    const [rows] = await conn.query(sql, params)
+    return rows
+  }
+  return query(sql, params)
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  const e = error as { code?: string; errno?: number }
+  return e?.code === 'ER_DUP_ENTRY' || e?.errno === 1062
+}
+
+export { isDuplicateKeyError }
+
 
 export interface CustomerListParams {
   keyword?: string
@@ -40,6 +70,10 @@ const toRecord = (row: CustomerRow): CustomerRecord => ({
   contactName: row.contactName || '',
   cardNo: row.cardNo || '',
   qrCodeUrl: row.qrCodeUrl || '',
+  alipayAccount: row.alipayAccount || '',
+  alipayQrFileId: row.alipayQrFileId || '',
+  wechatQrFileId: row.wechatQrFileId || '',
+  teamUserId: row.teamUserId || '',
   searchCount: Number(row.searchCount) || 0,
 })
 
@@ -135,6 +169,18 @@ export async function readCustomerByGroupName(groupName: string): Promise<Custom
   return row ? toRecord(row) : null
 }
 
+/** 按团队用户 ID 读取卡片（一团队一卡） */
+export async function readCustomerByTeamUserId(
+  teamUserId: string,
+  conn?: PoolConnection
+): Promise<CustomerRecord | null> {
+  const sql = 'SELECT * FROM customers WHERE teamUserId = ? LIMIT 1'
+  const rows = conn
+    ? ((await conn.query(sql, [teamUserId]))[0] as CustomerRow[])
+    : ((await query(sql, [teamUserId])) as CustomerRow[])
+  return rows[0] ? toRecord(rows[0]) : null
+}
+
 /** 按群号简称批量读取（导入计划比对用），分片避免 IN 参数过多 */
 export async function readCustomersByGroupNames(groupNames: string[]): Promise<CustomerRecord[]> {
   const unique = Array.from(new Set(groupNames.filter(Boolean)))
@@ -160,6 +206,10 @@ export interface CreateCustomerInput {
   payMethod: string
   cardNo?: string
   qrCodeUrl?: string
+  alipayAccount?: string
+  alipayQrFileId?: string | null
+  wechatQrFileId?: string | null
+  teamUserId?: string | null
   searchCount?: number
   status?: string
   source?: string
@@ -170,12 +220,18 @@ export function buildCustomerId(): string {
   return `cust_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 10)}`
 }
 
-export async function insertCustomer(input: CreateCustomerInput): Promise<string> {
+/** conn 可选：注册建卡需要与用户创建同事务 */
+export async function insertCustomer(
+  input: CreateCustomerInput,
+  conn?: PoolConnection
+): Promise<string> {
   const id = buildCustomerId()
-  await query(
+  await run(
+    conn,
     `INSERT INTO customers
-       (id, groupName, contactName, payMethod, cardNo, qrCodeUrl, searchCount, status, source, createdBy, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+       (id, groupName, contactName, payMethod, cardNo, qrCodeUrl, alipayAccount,
+        alipayQrFileId, wechatQrFileId, teamUserId, searchCount, status, source, createdBy, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
     [
       id,
       input.groupName,
@@ -183,6 +239,10 @@ export async function insertCustomer(input: CreateCustomerInput): Promise<string
       input.payMethod,
       input.cardNo || '',
       input.qrCodeUrl || '',
+      input.alipayAccount || '',
+      input.alipayQrFileId || null,
+      input.wechatQrFileId || null,
+      input.teamUserId || null,
       input.searchCount ?? 0,
       input.status || 'active',
       input.source || 'manual',
@@ -195,9 +255,14 @@ export async function insertCustomer(input: CreateCustomerInput): Promise<string
 /** customers 表允许动态 UPDATE 的字段白名单 */
 const CUSTOMER_MUTABLE_FIELDS = new Set([
   'groupName', 'contactName', 'payMethod', 'cardNo', 'qrCodeUrl', 'searchCount', 'status',
+  'alipayAccount', 'alipayQrFileId', 'wechatQrFileId',
 ])
 
-export async function updateCustomer(id: string, fields: object): Promise<void> {
+export async function updateCustomer(
+  id: string,
+  fields: object,
+  conn?: PoolConnection
+): Promise<void> {
   const sets: string[] = []
   const values: unknown[] = []
   for (const [key, val] of Object.entries(fields as Record<string, unknown>)) {
@@ -208,7 +273,7 @@ export async function updateCustomer(id: string, fields: object): Promise<void> 
   if (sets.length === 0) return
   sets.push('updatedAt = NOW()')
   values.push(id)
-  await query(`UPDATE customers SET ${sets.join(', ')} WHERE id = ?`, values)
+  await run(conn, `UPDATE customers SET ${sets.join(', ')} WHERE id = ?`, values)
 }
 
 export async function deleteCustomer(id: string): Promise<void> {
@@ -261,4 +326,74 @@ export async function applyCustomerImport(
       )
     }
   })
+}
+
+// ============================================
+// 收款码文件（阶段 2 仅记录归属；阶段 3 切换私有目录与签名 URL）
+// ============================================
+
+export type PaymentQrType = 'alipay' | 'wechat'
+
+export interface PaymentQrFileRow {
+  id: string
+  cardId: string
+  type: PaymentQrType
+  fileName: string
+  mime: string
+  size: number | string
+  uploadedBy: string
+  createdAt?: string
+  deletedAt?: string | null
+}
+
+export function buildPaymentQrFileId(): string {
+  return `pqf_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 10)}`
+}
+
+export async function insertPaymentQrFile(
+  input: {
+    id?: string
+    cardId: string
+    type: PaymentQrType
+    fileName: string
+    mime: string
+    size: number
+    uploadedBy: string
+  },
+  conn?: PoolConnection
+): Promise<string> {
+  const id = input.id || buildPaymentQrFileId()
+  await run(
+    conn,
+    `INSERT INTO payment_qrcode_files
+       (id, cardId, type, fileName, mime, size, uploadedBy, createdAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
+    [id, input.cardId, input.type, input.fileName, input.mime, input.size, input.uploadedBy]
+  )
+  return id
+}
+
+export async function readPaymentQrFile(
+  id: string,
+  conn?: PoolConnection
+): Promise<PaymentQrFileRow | null> {
+  const sql = 'SELECT * FROM payment_qrcode_files WHERE id = ? AND deletedAt IS NULL LIMIT 1'
+  if (conn) {
+    const [rows] = await conn.query(sql, [id])
+    return ((rows as PaymentQrFileRow[])[0] as PaymentQrFileRow) || null
+  }
+  return (await queryOne<PaymentQrFileRow>(sql, [id])) || null
+}
+
+/** 软删：保留记录用于审计与阶段 3 的文件清理 */
+export async function softDeletePaymentQrFile(
+  id: string,
+  conn?: PoolConnection
+): Promise<void> {
+  if (!id) return
+  await run(
+    conn,
+    'UPDATE payment_qrcode_files SET deletedAt = NOW() WHERE id = ? AND deletedAt IS NULL',
+    [id]
+  )
 }

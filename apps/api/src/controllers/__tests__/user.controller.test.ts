@@ -49,6 +49,14 @@ vi.mock('../../data/index.js', () => ({
   readEmployeeById: vi.fn(),
   readCommissions: vi.fn(),
   writeCommissions: vi.fn(),
+  insertCustomer: vi.fn(),
+  readCustomerByTeamUserId: vi.fn(),
+  readCustomerByGroupName: vi.fn(),
+  updateCustomer: vi.fn(),
+  insertPaymentQrFile: vi.fn(),
+  readPaymentQrFile: vi.fn(),
+  softDeletePaymentQrFile: vi.fn(),
+  isDuplicateKeyError: vi.fn(() => false),
   query: vi.fn(),
   queryOne: vi.fn(),
   deserialize: vi.fn(),
@@ -83,6 +91,8 @@ import {
   queryOne,
   deserialize,
   insertUser,
+  insertCustomer,
+  readCustomerByTeamUserId,
   updateUser,
   withTransaction,
 } from '../../data/index.js'
@@ -154,8 +164,12 @@ describe('user.controller 认证流程', () => {
     // 清掉 mockResolvedValueOnce 队列，避免跨用例串扰
     vi.mocked(queryOne).mockReset()
     vi.mocked(queryOne).mockResolvedValue(null)
-    // 事务辅助在单测中直接执行回调，保证「注册 + 团队名占用」链路可验证
-    vi.mocked(withTransaction).mockImplementation(async (fn) => fn({} as never))
+    // 事务辅助在单测中直接执行回调，保证「注册 + 团队名占用 + 建卡」链路可验证
+    vi.mocked(withTransaction).mockImplementation(async (fn) =>
+      fn({ query: vi.fn().mockResolvedValue([[], {}]) } as never)
+    )
+    vi.mocked(readCustomerByTeamUserId).mockResolvedValue(null)
+    vi.mocked(insertCustomer).mockResolvedValue('cust_1')
     vi.mocked(generateTokens).mockResolvedValue({
       token: 'jwt_token',
       refreshToken: 'refresh_token',
@@ -173,6 +187,9 @@ describe('user.controller 认证流程', () => {
       await registerUser(req, res, makeNext())
 
       expect(insertUser).toHaveBeenCalledTimes(1)
+      // 注册与建卡同事务：未填团队名时用手机号生成默认团队名
+      expect(insertCustomer).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(insertCustomer).mock.calls[0][0].groupName).toBe('13800000002')
       const created = vi.mocked(insertUser).mock.calls[0][0]
       expect(created.phone).toBe('13800000002')
       expect(created.password).not.toBe('123456')

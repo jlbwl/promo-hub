@@ -24,6 +24,12 @@
           is-link
           @click="openCreateEmployee"
         />
+        <van-cell
+          title="收款信息"
+          icon="qr"
+          is-link
+          @click="openPaymentInfo"
+        />
       </van-cell-group>
 
       <van-cell-group
@@ -158,6 +164,11 @@ const onRefresh = async () => {
 // 打开创建员工弹窗
 const openCreateEmployee = () => {
   employeeFormDialogRef.value?.open()
+}
+
+// 收款信息
+const openPaymentInfo = () => {
+  router.push('/profile/payment')
 }
 
 // 从员工列表添加员工

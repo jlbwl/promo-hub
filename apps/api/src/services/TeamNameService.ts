@@ -212,8 +212,12 @@ export interface RenameTeamNameParams {
 /**
  * 后台改名：同一事务内更新团队名、历史订单、收款信息卡与注册表。
  * 撞名（含目标名已有卡片）直接拒绝，不做合并。
+ * @param afterUpdate 同一事务内跟进更新实体自身的其它字段（如 managers.name/username）
  */
-export async function renameTeamName(params: RenameTeamNameParams): Promise<string> {
+export async function renameTeamName(
+  params: RenameTeamNameParams,
+  afterUpdate?: (conn: PoolConnection, name: string) => Promise<void>
+): Promise<string> {
   const { ownerId, ownerType } = params
   const newName = ensureValidTeamName(params.newName)
   const oldName = normalizeTeamName(params.oldName)
@@ -259,6 +263,8 @@ export async function renameTeamName(params: RenameTeamNameParams): Promise<stri
         [newName, oldKey]
       )
     }
+
+    if (afterUpdate) await afterUpdate(conn, newName)
 
     if (newKey !== oldKey) {
       await reserveTeamName(conn, newName, ownerType, ownerId)

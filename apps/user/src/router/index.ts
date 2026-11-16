@@ -60,6 +60,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '个人中心', requiresAuth: true, requiresUser: true, allowGuest: true }
       },
       {
+        path: 'profile/payment',
+        name: 'PaymentInfo',
+        component: () => import('../views/profile/PaymentInfoView.vue'),
+        meta: { title: '收款信息', requiresAuth: true, requiresUser: true }
+      },
+      {
         path: 'employee-profile',
         name: 'EmployeeProfile',
         component: () => import('../views/EmployeeProfileView.vue'),

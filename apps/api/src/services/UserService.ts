@@ -5,14 +5,14 @@
 import { ErrorCode, throwBadRequest, throwNotFound, throwConflict, throwUnauthorized, throwForbidden, getErrorMessage } from '@promo/shared'
 import { hashPassword, verifyPassword } from '../utils/password.js'
 import { verifySmsCode } from '../utils/sms.js'
-import { readUsers, readUser, type UserRow, queryOne, insertUser, updateUser as updateUserData, touchUserLastLogin, deserialize } from '../data/index.js'
+import { readUsers, readUser, type UserRow, queryOne, updateUser as updateUserData, touchUserLastLogin, deserialize } from '../data/index.js'
 import logger from '../utils/logger.js'
 import { maskPhone } from '../utils/phone.js'
 import {
   assertTeamNameAvailable,
   normalizeTeamName,
-  withTeamNameReservation,
 } from './TeamNameService.js'
+import { createUserWithTeamCard } from './PaymentCardService.js'
 
 /** 对外返回的安全用户信息（不包含密码），形状与 data 层 UserRow 一致 */
 export interface SafeUser {
@@ -95,11 +95,6 @@ export const userService: UserService = {
       throwConflict('该手机号已注册', ErrorCode.USER_ALREADY_EXISTS)
     }
 
-    if (teamName) {
-      // 团队名称与渠道名共用命名空间：归一化 + 跨表 + 注册表校验
-      await assertTeamNameAvailable(teamName)
-    }
-
     const now = new Date().toISOString()
     const hashedPassword = await hashPassword(password)
     const normalizedTeamName = normalizeTeamName(teamName)
@@ -113,8 +108,8 @@ export const userService: UserService = {
       createdAt: now,
       updatedAt: now,
     }
-    // 名称非空时与注册表同事务占用，并发重名只会有一个成功
-    await withTeamNameReservation(normalizedTeamName, 'user', user.id, (conn) => insertUser(user, conn))
+    // 注册与建卡同事务：手填名冲突 409；未填名用手机号（冲突自动加后缀）
+    user.teamName = await createUserWithTeamCard({ user, rawTeamName: teamName })
 
     const { password: _, ...safeUser } = user
     return safeUser
@@ -199,10 +194,6 @@ export const userService: UserService = {
       isNewUser = true
       logger.info('Creating new user via SMS', { phone: maskPhone(phone) })
 
-      if (teamName) {
-        await assertTeamNameAvailable(teamName)
-      }
-
       const now = new Date().toISOString()
       const normalizedTeamName = normalizeTeamName(teamName)
       const newUser = {
@@ -216,8 +207,8 @@ export const userService: UserService = {
         createdAt: now,
         updatedAt: now,
       } as UserRow
-      // 名称非空时与注册表同事务占用，并发重名只会有一个成功
-      await withTeamNameReservation(normalizedTeamName, 'user', newUser.id, (conn) => insertUser(newUser, conn))
+      // 建号与建卡同事务：手填名冲突 409；未填名用手机号（冲突自动加后缀）
+      newUser.teamName = await createUserWithTeamCard({ user: newUser, rawTeamName: teamName })
       user = newUser
       logger.info('New user created via SMS', { userId: user.id })
     } else {

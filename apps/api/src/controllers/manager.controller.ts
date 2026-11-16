@@ -1,5 +1,5 @@
 import { Request, Response } from 'express'
-import { getErrorMessage, type Manager } from '@promo/shared'
+import { AppError, getErrorMessage, type Manager } from '@promo/shared'
 import { sendSuccess, sendError } from '../utils/response.js'
 import { withTransaction, query, queryOne } from '../db.js'
 import {
@@ -22,6 +22,7 @@ import {
 } from '../services/DeletionGuardService.js'
 import logger from '../utils/logger.js'
 import { hashPassword, verifyPassword } from '../utils/password.js'
+import { renameTeamName } from '../services/TeamNameService.js'
 
 /** 经理状态展示文案 */
 const managerStatusLabel = (status?: string): string => (status === 'active' ? '启用' : status ? '禁用' : '-')
@@ -293,7 +294,9 @@ export const updateManagerById = async (req: Request, res: Response): Promise<vo
 
 /**
  * 更新经理团队名称
- * 同时更新该经理下所有用户的团队名称
+ *
+ * 与阶段 1 口径一致：撞名直接 409，不再把同名 users 一并改名（那等于合并团队）。
+ * 经理 name/username 跟随团队名称同步；历史订单与收款信息卡由 renameTeamName 同事务更新。
  */
 export const updateManagerTeamName = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -304,63 +307,60 @@ export const updateManagerTeamName = async (req: Request, res: Response): Promis
     logger.info('[updateManagerTeamName] Starting update', { managerId, teamName, newTeamName, finalTeamName })
 
     if (!finalTeamName) {
-      return sendError(res, '渠道名称不能为空', 400)
+      sendError(res, '渠道名称不能为空', 400)
+      return
     }
 
     // H14：单行读取经理 + 单行更新，避免全表回写
     const existingManager = await readManager(managerId)
     if (!existingManager) {
-      return sendError(res, '经理不存在', 404)
-    }
-
-    // 检查渠道名称是否重复
-    const duplicate = await queryOne<{ id: string }>(
-      'SELECT id FROM managers WHERE teamName = ? AND id <> ? LIMIT 1',
-      [finalTeamName, managerId]
-    )
-    if (duplicate) {
-      return sendError(res, '该渠道名称已存在', 409)
+      sendError(res, '经理不存在', 404)
+      return
     }
 
     const oldTeamName = existingManager.teamName || ''
 
-    // M16：经理信息与团队成员名称必须同事务更新，避免中途失败造成团队名不一致
-    let updatedUsers = 0
-    await withTransaction(async (conn) => {
-      await conn.query(
-        'UPDATE managers SET teamName = ?, name = ?, username = ?, updatedAt = NOW() WHERE id = ?',
-        [finalTeamName, finalTeamName, finalTeamName, managerId]
-      )
-      if (oldTeamName) {
-        const [result] = await conn.query(
-          'UPDATE users SET teamName = ?, updatedAt = NOW() WHERE teamName = ?',
-          [finalTeamName, oldTeamName]
+    // 统一走 TeamNameService：归一化 + 跨表/注册表/卡片校验 + 事务内同步
+    const savedName = await renameTeamName(
+      {
+        ownerId: managerId,
+        ownerType: 'manager',
+        oldName: oldTeamName,
+        newName: finalTeamName,
+      },
+      async (conn, name) => {
+        await conn.query(
+          'UPDATE managers SET name = ?, username = ?, updatedAt = NOW() WHERE id = ?',
+          [name, name, managerId]
         )
-        updatedUsers = (result as { affectedRows?: number }).affectedRows || 0
       }
-    })
+    )
 
     // 返回更新后的经理信息
     const { password: _, ...safeManager } = {
       ...existingManager,
-      teamName: finalTeamName,
-      name: finalTeamName,
+      teamName: savedName,
+      name: savedName,
     }
-    logger.info('[updateManagerTeamName] Update successful', { managerId, finalTeamName, updatedUsers })
+    logger.info('[updateManagerTeamName] Update successful', { managerId, finalTeamName: savedName })
     await logAdminOperation(req, {
       operationType: 'update',
       targetType: 'manager',
       targetId: managerId,
-      targetName: safeManager.name || finalTeamName,
+      targetName: safeManager.name || savedName,
       detail: buildAuditDetail({
-        summary: `团队名称：${oldTeamName || '-'} → ${finalTeamName}`,
+        summary: `团队名称：${oldTeamName || '-'} → ${savedName}`,
         changes: [
-          { field: 'teamName', label: '团队名称', from: oldTeamName, to: finalTeamName },
+          { field: 'teamName', label: '团队名称', from: oldTeamName, to: savedName },
         ],
       }),
     })
     sendSuccess(res, safeManager, '更新成功')
   } catch (error) {
+    if (error instanceof AppError) {
+      sendError(res, error.message, error.code, error.statusCode)
+      return
+    }
     logger.error('[updateManagerTeamName] Failed to update team name', { error: getErrorMessage(error) })
     sendError(res, '更新失败: ' + getErrorMessage(error), 500)
   }

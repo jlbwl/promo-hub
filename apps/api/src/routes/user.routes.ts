@@ -1,11 +1,12 @@
 import logger from '../utils/logger.js'
 import { getErrorMessage } from '@promo/shared'
 import { Router } from 'express'
-import { smsLimiter, loginLimiter, registerLimiter } from '../middleware/rateLimit.js'
+import { smsLimiter, loginLimiter, registerLimiter, paymentUploadLimiter } from '../middleware/rateLimit.js'
 import { smsSendLimiter } from '../middleware/smsSendLimiter.js'
 import { requireAdmin, requireAuth, refreshAuthToken } from '../middleware/auth.js'
 import { resourcePermission } from '../middleware/resourcePermission.js'
-import { sendSuccess, sendError } from '../utils/response.js'
+import { sendSuccess, sendError, sendUploadError } from '../utils/response.js'
+import { createQrcodeUpload } from '../utils/qrcodeStorage.js'
 import {
   registerUser,
 } from '../controllers/user-register.controller.js'
@@ -17,6 +18,12 @@ import {
 } from '../controllers/user-login.controller.js'
 import { sendUserSmsCode } from '../controllers/user-sms.controller.js'
 import {
+  deleteMyPaymentQrcode,
+  getMyPaymentCard,
+  updateMyPaymentCard,
+  uploadMyPaymentQrcode,
+} from '../controllers/user-payment.controller.js'
+import {
   getUsers,
   getUserById,
   deleteUser,
@@ -25,6 +32,28 @@ import {
 } from '../controllers/user-admin.controller.js'
 
 const router: Router = Router()
+
+// 用户端收款信息：仅团队主账户本人可访问，经理/员工/管理员均由 controller 拒绝
+const paymentQrSingleFile = createQrcodeUpload().single('file')
+
+router.get('/users/me/payment-card', requireAuth, getMyPaymentCard)
+router.put('/users/me/payment-card', requireAuth, updateMyPaymentCard)
+router.post(
+  '/users/me/payment-qrcode',
+  requireAuth,
+  paymentUploadLimiter,
+  (req, res, next) => {
+    paymentQrSingleFile(req, res, (error: unknown) => {
+      if (!error) {
+        next()
+        return
+      }
+      sendUploadError(res, error)
+    })
+  },
+  uploadMyPaymentQrcode
+)
+router.delete('/users/me/payment-qrcode/:type', requireAuth, deleteMyPaymentQrcode)
 
 // 用户注册和登录
 router.post('/users/register', registerLimiter, registerUser)
