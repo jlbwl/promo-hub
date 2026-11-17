@@ -66,6 +66,39 @@
       </el-col>
     </el-row>
 
+    <!-- 快捷入口：视觉与栅格沿用上方统计卡片 -->
+    <el-row
+      :gutter="20"
+      class="entry-row"
+    >
+      <el-col
+        :xs="24"
+        :sm="12"
+        :md="8"
+      >
+        <el-card
+          shadow="hover"
+          class="entry-card"
+          role="link"
+          tabindex="0"
+          @click="goDailyOrders"
+          @keydown.enter.prevent="goDailyOrders"
+          @keydown.space.prevent="goDailyOrders"
+        >
+          <span class="entry-icon">
+            <el-icon><Tickets /></el-icon>
+          </span>
+          <span class="entry-content">
+            <span class="entry-title">每日收单</span>
+            <span class="entry-desc">按渠道经理查看指定日期做单数据</span>
+          </span>
+          <el-icon class="entry-arrow">
+            <ArrowRight />
+          </el-icon>
+        </el-card>
+      </el-col>
+    </el-row>
+
     <!-- ====== 上架产品模态框 ====== -->
     <el-dialog
       v-model="productDialogVisible"
@@ -258,7 +291,8 @@
 import { logger } from '@promo/shared/utils/logger'
 import { formatTime as formatTimeBase } from '@promo/shared/utils/helpers'
 import { reactive, ref, onMounted } from 'vue'
-import { User, UserFilled, Goods } from '@element-plus/icons-vue'
+import { useRouter } from 'vue-router'
+import { User, UserFilled, Goods, Tickets, ArrowRight } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { get, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -279,6 +313,13 @@ const stats = reactive({
   publishedProductCount: 0,
   totalCommission: 0
 })
+
+const router = useRouter()
+
+// 每日收单：进入独立查看页（日期切换与导出在页面上完成）
+const goDailyOrders = () => {
+  router.push('/daily-orders')
+}
 
 // 上架产品弹窗
 const productDialogVisible = ref(false)
@@ -442,6 +483,72 @@ onMounted(() => {
       }
     }
   }
+
+  .entry-row {
+    margin-top: 20px;
+  }
+
+  // 快捷入口卡片：沿用统计卡片的圆角、悬浮与栅格，整卡可点击
+  .entry-card {
+    min-height: 44px;
+    cursor: pointer;
+    border: 2px solid transparent;
+    transition: all 0.3s;
+
+    :deep(.el-card__body) {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 44px;
+      padding: 16px;
+    }
+
+    &:hover,
+    &:focus-visible {
+      border-color: #409eff;
+      box-shadow: 0 4px 16px rgba(64, 158, 255, 0.25);
+      outline: none;
+      transform: translateY(-2px);
+    }
+
+    .entry-icon {
+      display: flex;
+      flex-shrink: 0;
+      align-items: center;
+      justify-content: center;
+      width: 44px;
+      height: 44px;
+      font-size: 22px;
+      color: #409eff;
+      background: #ecf5ff;
+      border-radius: 10px;
+    }
+
+    .entry-content {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .entry-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: #303133;
+    }
+
+    .entry-desc {
+      margin-top: 4px;
+      overflow-wrap: anywhere;
+      font-size: 12px;
+      color: #909399;
+    }
+
+    .entry-arrow {
+      flex-shrink: 0;
+      color: #c0c4cc;
+    }
+  }
 }
 
 .product-dialog-content {
@@ -524,6 +631,20 @@ onMounted(() => {
         :deep(.el-statistic__content) {
           font-size: 22px;
         }
+      }
+    }
+
+    .entry-row {
+      margin-top: 12px;
+    }
+
+    .entry-card {
+      :deep(.el-card__body) {
+        padding: 12px;
+      }
+
+      .entry-title {
+        font-size: 15px;
       }
     }
   }

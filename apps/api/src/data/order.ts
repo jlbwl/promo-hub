@@ -385,6 +385,33 @@ export async function purgeOrder(id: string): Promise<void> {
   )
 }
 
+/**
+ * 每日收单：按做单时间（createdAt）自然日读取当日全部有效订单。
+ *
+ * 口径与订单列表一致：排除已删除（deleted=1）与已合并去重（status='merged'）记录；
+ * teamName 为空的历史订单回填用户当前团队名，避免按团队分组时出现空归属。
+ * 只读查询，不修改任何订单数据。
+ */
+export async function readOrdersByCreatedDate(date: string): Promise<OrderRow[]> {
+  const rows = (await query(
+    `SELECT o.*, u.teamName AS userTeamName
+     FROM orders o
+     LEFT JOIN users u ON u.id = o.userId
+     WHERE o.deleted = 0
+       AND o.status <> 'merged'
+       AND o.createdAt >= ?
+       AND o.createdAt < DATE_ADD(?, INTERVAL 1 DAY)
+     ORDER BY o.createdAt ASC`,
+    [`${date} 00:00:00`, `${date} 00:00:00`]
+  )) as (OrderRow & { userTeamName?: string | null })[]
+
+  return rows.map((order) => ({
+    ...order,
+    productPrice: Number(order.productPrice) || 0,
+    teamName: order.teamName || order.userTeamName || '',
+  }))
+}
+
 export async function getOrdersPaginated(params: {
   userId?: string
   managerId?: string

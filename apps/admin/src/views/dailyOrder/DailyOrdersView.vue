@@ -1,0 +1,679 @@
+<template>
+  <div class="daily-orders">
+    <!-- 查询工具条：日期切换即重新取数 -->
+    <div class="toolbar">
+      <div class="toolbar-main">
+        <span class="toolbar-label">日期</span>
+        <el-date-picker
+          v-model="date"
+          class="date-picker"
+          type="date"
+          value-format="YYYY-MM-DD"
+          format="YYYY-MM-DD"
+          :clearable="false"
+          :editable="false"
+          placeholder="选择日期"
+          @change="handleDateChange"
+        />
+        <el-button
+          class="export-btn"
+          type="primary"
+          :loading="exporting"
+          :disabled="loading || !hasData"
+          @click="handleExport"
+        >
+          导出 Excel
+        </el-button>
+      </div>
+      <p class="caliber-note">
+        统计口径：按<strong>做单时间（createdAt，北京时间自然日）</strong>统计；已排除已删除、已合并去重记录；驳回单金额按 0 计。
+      </p>
+    </div>
+
+    <LoadFailed
+      v-if="loadError"
+      message="每日收单数据加载失败"
+      :retrying="loading"
+      @retry="fetchData"
+    />
+    <template v-else>
+      <!-- 当日汇总 -->
+      <div
+        v-loading="loading"
+        class="summary-card"
+      >
+        <div class="summary-item">
+          <span class="summary-label">日期</span>
+          <span class="summary-value">{{ data?.date || date }}</span>
+        </div>
+        <div class="summary-item">
+          <span class="summary-label">总单数</span>
+          <span class="summary-value">{{ data?.total.orderCount || 0 }} 单</span>
+        </div>
+        <div class="summary-item">
+          <span class="summary-label">总推广费</span>
+          <span class="summary-value amount">¥{{ formatAmount(data?.total.amount || 0) }}</span>
+        </div>
+        <div class="summary-item">
+          <span class="summary-label">渠道经理</span>
+          <span class="summary-value">{{ groups.length }} 位</span>
+        </div>
+      </div>
+
+      <el-empty
+        v-if="!loading && !hasData"
+        description="当日暂无做单数据"
+      />
+
+      <div
+        v-else-if="hasData"
+        class="manager-groups"
+      >
+        <!-- 桌面：渠道经理分组卡片 + 组内团队表格 -->
+        <template v-if="!isMobile">
+          <section
+            v-for="group in groups"
+            :key="groupKey(group)"
+            class="manager-card"
+          >
+            <header class="manager-header">
+              <div class="manager-title">
+                <span class="manager-name">{{ group.managerName }}</span>
+                <span
+                  v-if="group.managerTeamName && group.managerTeamName !== group.managerName"
+                  class="manager-team"
+                >{{ group.managerTeamName }}</span>
+              </div>
+              <div class="manager-subtotal">
+                <span>{{ group.orderCount }} 单</span>
+                <span class="amount">¥{{ formatAmount(group.amount) }}</span>
+              </div>
+            </header>
+
+            <div
+              v-for="team in group.teams"
+              :key="team.teamName"
+              class="team-block"
+            >
+              <div class="team-header">
+                <span class="team-name">团队：{{ team.teamName }}</span>
+                <span class="team-subtotal">小计 {{ team.orderCount }} 单 · ¥{{ formatAmount(team.amount) }}</span>
+              </div>
+              <el-table
+                :data="team.orders"
+                size="small"
+                border
+                class="order-table"
+              >
+                <el-table-column
+                  prop="productName"
+                  label="产品名称"
+                  min-width="180"
+                  show-overflow-tooltip
+                >
+                  <template #default="{ row }">
+                    <span>{{ row.productName || '-' }}</span>
+                    <el-tag
+                      v-if="row.optionLabel"
+                      size="small"
+                      type="info"
+                      style="margin-left: 6px;"
+                    >
+                      {{ row.optionLabel }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  prop="userName"
+                  label="用户姓名"
+                  width="110"
+                  show-overflow-tooltip
+                />
+                <el-table-column
+                  prop="userPhone"
+                  label="手机号"
+                  width="130"
+                >
+                  <template #default="{ row }">
+                    {{ maskPhone(row.userPhone) }}
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  prop="productPrice"
+                  label="推广费"
+                  width="100"
+                  align="right"
+                >
+                  <template #default="{ row }">
+                    <span style="font-weight: 500;">{{ displayProductPrice(row) }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  prop="status"
+                  label="状态"
+                  width="100"
+                  align="center"
+                >
+                  <template #default="{ row }">
+                    <el-tag :type="statusTagType(row.status)">
+                      {{ statusText(row.status) }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  label="审核结果"
+                  width="120"
+                  show-overflow-tooltip
+                >
+                  <template #default="{ row }">
+                    <span :style="row.status === 'rejected' ? 'color: #f56c6c;' : ''">{{ auditResultText(row) }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  label="做单时间"
+                  width="160"
+                  align="center"
+                >
+                  <template #default="{ row }">
+                    {{ formatTime(row.createdAt) }}
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  label="发放日期"
+                  width="160"
+                  align="center"
+                >
+                  <template #default="{ row }">
+                    {{ row.settledAt ? formatTime(row.settledAt) : '--' }}
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </section>
+        </template>
+
+        <!-- 移动端：渠道经理可折叠分组，组内按团队分段使用卡片，不出现宽表格 -->
+        <template v-else>
+          <section
+            v-for="group in groups"
+            :key="groupKey(group)"
+            class="manager-collapse"
+          >
+            <button
+              type="button"
+              class="collapse-header"
+              :aria-expanded="expandedManagerId === group.managerId"
+              @click="toggleManager(group.managerId)"
+            >
+              <span class="collapse-main">
+                <span class="manager-name">{{ group.managerName }}</span>
+                <span class="collapse-meta">{{ group.orderCount }} 单 · ¥{{ formatAmount(group.amount) }}</span>
+              </span>
+              <el-icon
+                class="collapse-arrow"
+                :class="{ expanded: expandedManagerId === group.managerId }"
+              >
+                <ArrowDown />
+              </el-icon>
+            </button>
+
+            <div
+              v-if="expandedManagerId === group.managerId"
+              class="collapse-body"
+            >
+              <div
+                v-for="team in group.teams"
+                :key="team.teamName"
+                class="mobile-team"
+              >
+                <div class="mobile-team-header">
+                  <span class="team-name">团队：{{ team.teamName }}</span>
+                  <span class="team-subtotal">小计 {{ team.orderCount }} 单 · ¥{{ formatAmount(team.amount) }}</span>
+                </div>
+
+                <article
+                  v-for="order in team.orders"
+                  :key="order.id"
+                  class="order-card"
+                >
+                  <div class="card-top">
+                    <span class="card-product">{{ order.productName || '-' }}</span>
+                    <el-tag
+                      :type="statusTagType(order.status)"
+                      size="small"
+                    >
+                      {{ statusText(order.status) }}
+                    </el-tag>
+                  </div>
+                  <div class="card-row">
+                    <span class="card-label">规格</span>
+                    <span class="card-value">{{ order.optionLabel || '--' }}</span>
+                  </div>
+                  <div class="card-row">
+                    <span class="card-label">客户</span>
+                    <span class="card-value">{{ order.userName || '-' }} · {{ maskPhone(order.userPhone) }}</span>
+                  </div>
+                  <div class="card-row">
+                    <span class="card-label">做单时间</span>
+                    <span class="card-value">{{ formatTime(order.createdAt, '--') }}</span>
+                  </div>
+                  <div class="card-row">
+                    <span class="card-label">审核结果</span>
+                    <span
+                      class="card-value"
+                      :class="{ rejected: order.status === 'rejected' }"
+                    >{{ auditResultText(order) }}</span>
+                  </div>
+                  <div class="card-row">
+                    <span class="card-label">推广费</span>
+                    <span class="card-value price">¥{{ displayProductPrice(order) }}</span>
+                  </div>
+                </article>
+              </div>
+            </div>
+          </section>
+        </template>
+      </div>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { ArrowDown } from '@element-plus/icons-vue'
+import { get } from '@promo/shared/utils/request'
+import { getErrorMessage } from '@promo/shared/utils/errors'
+import LoadFailed from '../../components/LoadFailed.vue'
+import { useIsMobile } from '../../composables/useIsMobile'
+import {
+  auditResultText,
+  displayProductPrice,
+  formatTime,
+  maskPhone,
+  statusTagType,
+  statusText,
+} from '../commission/utils'
+import { downloadDailyOrdersExcel, formatAmount, todayDate } from './utils'
+import type { DailyOrderManagerGroup, DailyOrderResult } from './types'
+
+const { isMobile } = useIsMobile()
+
+const date = ref(todayDate())
+const loading = ref(false)
+const exporting = ref(false)
+const loadError = ref(false)
+const data = ref<DailyOrderResult | null>(null)
+// 移动端同一时刻只展开一个渠道经理分组
+const expandedManagerId = ref<string | null>(null)
+
+const groups = computed<DailyOrderManagerGroup[]>(() => data.value?.groups || [])
+const hasData = computed(() => (data.value?.total.orderCount || 0) > 0)
+
+const groupKey = (group: DailyOrderManagerGroup) => group.managerId || 'unassigned'
+
+const fetchData = async () => {
+  loading.value = true
+  loadError.value = false
+  try {
+    const res = await get<DailyOrderResult>('/admin/daily-orders', { date: date.value })
+    data.value = res.data || null
+    // 桌面默认展开第一个分组；移动端保持折叠，避免首屏过长
+    expandedManagerId.value = isMobile.value ? null : (data.value?.groups[0]?.managerId ?? null)
+  } catch (error) {
+    data.value = null
+    loadError.value = true
+    ElMessage.error(getErrorMessage(error, '获取每日收单数据失败'))
+  } finally {
+    loading.value = false
+  }
+}
+
+const handleDateChange = (value?: string | null) => {
+  if (!value) {
+    date.value = todayDate()
+  }
+  fetchData()
+}
+
+const toggleManager = (managerId: string) => {
+  expandedManagerId.value = expandedManagerId.value === managerId ? null : managerId
+}
+
+const handleExport = async () => {
+  if (!data.value || !hasData.value) {
+    ElMessage.info('当日暂无做单数据')
+    return
+  }
+  exporting.value = true
+  try {
+    await downloadDailyOrdersExcel(data.value)
+    ElMessage.success('已导出 Excel')
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '导出失败'))
+  } finally {
+    exporting.value = false
+  }
+}
+
+onMounted(fetchData)
+</script>
+
+<style lang="scss" scoped>
+.daily-orders {
+  min-width: 0;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  padding: 16px;
+  background: #fff;
+  border-radius: 8px;
+}
+
+.toolbar-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+}
+
+.toolbar-label {
+  font-size: 14px;
+  color: #606266;
+}
+
+.date-picker {
+  width: 180px;
+
+  :deep(.el-input__wrapper) {
+    min-height: 44px;
+  }
+}
+
+.export-btn {
+  min-height: 44px;
+}
+
+.caliber-note {
+  width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #909399;
+
+  strong {
+    color: #606266;
+  }
+}
+
+.summary-card {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+  padding: 16px;
+  background: #fff;
+  border-radius: 8px;
+}
+
+.summary-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.summary-label {
+  font-size: 12px;
+  color: #909399;
+}
+
+.summary-value {
+  overflow-wrap: anywhere;
+  font-size: 18px;
+  font-weight: 600;
+  color: #303133;
+
+  &.amount {
+    color: #f56c6c;
+  }
+}
+
+.manager-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 16px;
+  min-width: 0;
+}
+
+.manager-card {
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+}
+
+.manager-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: #f5f7fa;
+}
+
+.manager-title {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.manager-name {
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.manager-team {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: #909399;
+}
+
+.manager-subtotal {
+  display: flex;
+  flex-shrink: 0;
+  gap: 12px;
+  font-size: 13px;
+  color: #606266;
+  white-space: nowrap;
+
+  .amount {
+    font-weight: 600;
+    color: #f56c6c;
+  }
+}
+
+.team-block {
+  padding: 12px 16px 16px;
+
+  & + .team-block {
+    border-top: 1px dashed #ebeef5;
+  }
+}
+
+.team-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.team-name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  color: #606266;
+}
+
+.team-subtotal {
+  flex-shrink: 0;
+  color: #909399;
+  white-space: nowrap;
+}
+
+.manager-collapse {
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 12px;
+}
+
+.collapse-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 15px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: #f5f7fa;
+  border: 0;
+}
+
+.collapse-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.collapse-meta {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: #909399;
+}
+
+.collapse-arrow {
+  flex-shrink: 0;
+  color: #909399;
+  transition: transform 0.2s ease;
+
+  &.expanded {
+    transform: rotate(180deg);
+  }
+}
+
+.collapse-body {
+  padding: 4px 12px 12px;
+}
+
+.mobile-team {
+  & + .mobile-team {
+    padding-top: 12px;
+    margin-top: 12px;
+    border-top: 1px dashed #ebeef5;
+  }
+}
+
+.mobile-team-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.order-card {
+  padding: 12px;
+  border: 1px solid #ebeef5;
+  border-radius: 10px;
+
+  & + .order-card {
+    margin-top: 8px;
+  }
+}
+
+.card-top {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.card-product {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.card-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.card-label {
+  flex-shrink: 0;
+  color: #909399;
+}
+
+.card-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #606266;
+  text-align: right;
+
+  &.rejected {
+    color: #f56c6c;
+  }
+
+  &.price {
+    font-weight: 600;
+    color: #f56c6c;
+  }
+}
+
+@media (max-width: 768px) {
+  .toolbar {
+    padding: 12px;
+  }
+
+  .toolbar-main {
+    width: 100%;
+  }
+
+  .date-picker {
+    flex: 1 1 140px;
+    width: auto;
+    min-width: 0;
+  }
+
+  .summary-card {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 12px;
+  }
+
+  .summary-value {
+    font-size: 16px;
+  }
+}
+</style>

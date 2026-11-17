@@ -14,6 +14,7 @@ import {
   adminOfflineProduct,
 } from '../controllers/admin.controller.js'
 import { exportOperationLogs } from '../controllers/operationLogExport.controller.js'
+import { getDailyOrders } from '../controllers/dailyOrder.controller.js'
 import {
   getCustomers,
   getCustomerByTeam,
@@ -40,6 +41,8 @@ router.get('/admin/operation-logs/admins', requireAdmin, getOperationLogAdmins)
 // 导出必须与列表使用同一套筛选参数；requireAdmin 保证权限一致
 router.get('/admin/operation-logs/export', requireAdmin, exportOperationLogs)
 router.put('/admin/products/:id/offline', requireAdmin, adminOfflineProduct)
+// 每日收单：只读聚合，日期过滤与分组均在服务端完成
+router.get('/admin/daily-orders', requireAdmin, getDailyOrders)
 
 // 客户档案：全局共享，仅管理端维护
 router.get('/admin/customers', requireAdmin, getCustomers)
