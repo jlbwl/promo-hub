@@ -14,7 +14,7 @@ import {
   adminOfflineProduct,
 } from '../controllers/admin.controller.js'
 import { exportOperationLogs } from '../controllers/operationLogExport.controller.js'
-import { getDailyOrders } from '../controllers/dailyOrder.controller.js'
+import { getDailyOrders, updateDailyOrderReceived } from '../controllers/dailyOrder.controller.js'
 import {
   getCustomers,
   getCustomerByTeam,
@@ -43,6 +43,8 @@ router.get('/admin/operation-logs/export', requireAdmin, exportOperationLogs)
 router.put('/admin/products/:id/offline', requireAdmin, adminOfflineProduct)
 // 每日收单：只读聚合，日期过滤与分组均在服务端完成
 router.get('/admin/daily-orders', requireAdmin, getDailyOrders)
+// 每日收单「已收单」逐条标记/取消（独立表持久化，记录标记人与时间）
+router.put('/admin/daily-orders/:orderId/received', requireAdmin, updateDailyOrderReceived)
 
 // 客户档案：全局共享，仅管理端维护
 router.get('/admin/customers', requireAdmin, getCustomers)

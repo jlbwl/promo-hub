@@ -18,6 +18,8 @@ export interface DailyOrderTeamGroup {
   teamName: string
   orderCount: number
   amount: number
+  /** 已收单数量（只计数，不参与金额统计） */
+  receivedCount: number
   orders: OrderRow[]
 }
 
@@ -27,6 +29,8 @@ export interface DailyOrderManagerGroup {
   managerTeamName?: string
   orderCount: number
   amount: number
+  /** 已收单数量（只计数，不参与金额统计） */
+  receivedCount: number
   teams: DailyOrderTeamGroup[]
 }
 
@@ -35,7 +39,7 @@ export interface DailyOrderResult {
   timeField: 'createdAt'
   timeFieldLabel: '做单时间'
   groups: DailyOrderManagerGroup[]
-  total: { orderCount: number; amount: number }
+  total: { orderCount: number; amount: number; receivedCount: number }
 }
 
 /** 展示口径金额：驳回单按 0 计，避免驳回单进入存档合计 */
@@ -91,6 +95,7 @@ export function buildDailyOrderGroups(
         teamName,
         orderCount: sorted.length,
         amount: roundAmount(amount),
+        receivedCount: sorted.filter((order) => order.received).length,
         orders: sorted,
       })
     }
@@ -99,6 +104,7 @@ export function buildDailyOrderGroups(
 
     const orderCount = daysTeams.reduce((sum, team) => sum + team.orderCount, 0)
     const amount = daysTeams.reduce((sum, team) => sum + team.amount, 0)
+    const receivedCount = daysTeams.reduce((sum, team) => sum + team.receivedCount, 0)
 
     groups.push({
       managerId: managerKey,
@@ -106,6 +112,7 @@ export function buildDailyOrderGroups(
       managerTeamName: manager?.teamName || '',
       orderCount,
       amount: roundAmount(amount),
+      receivedCount,
       teams: daysTeams,
     })
   }
@@ -114,12 +121,13 @@ export function buildDailyOrderGroups(
 
   const totalCount = groups.reduce((sum, group) => sum + group.orderCount, 0)
   const totalAmount = groups.reduce((sum, group) => sum + group.amount, 0)
+  const totalReceived = groups.reduce((sum, group) => sum + group.receivedCount, 0)
 
   return {
     date,
     timeField: 'createdAt',
     timeFieldLabel: '做单时间',
     groups,
-    total: { orderCount: totalCount, amount: roundAmount(totalAmount) },
+    total: { orderCount: totalCount, amount: roundAmount(totalAmount), receivedCount: totalReceived },
   }
 }

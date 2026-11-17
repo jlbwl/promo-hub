@@ -15,15 +15,40 @@
           placeholder="选择日期"
           @change="handleDateChange"
         />
-        <el-button
-          class="export-btn"
-          type="primary"
-          :loading="exporting"
+        <el-dropdown
+          class="export-dropdown"
+          trigger="click"
           :disabled="loading || !hasData"
-          @click="handleExport"
+          @command="handleExport"
         >
-          导出 Excel
-        </el-button>
+          <el-button
+            class="export-btn"
+            type="primary"
+            :loading="exporting"
+            :disabled="loading || !hasData"
+          >
+            导出 Excel
+            <el-icon class="el-icon--right">
+              <ArrowDown />
+            </el-icon>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                command="all"
+                :disabled="exporting"
+              >
+                导出全部
+              </el-dropdown-item>
+              <el-dropdown-item
+                command="received"
+                :disabled="exporting"
+              >
+                仅导出已收单
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
       <p class="caliber-note">
         统计口径：按<strong>做单时间（createdAt，北京时间自然日）</strong>统计；已排除已删除、已合并去重记录；驳回单金额按 0 计。
@@ -53,6 +78,10 @@
         <div class="summary-item">
           <span class="summary-label">总推广费</span>
           <span class="summary-value amount">¥{{ formatAmount(data?.total.amount || 0) }}</span>
+        </div>
+        <div class="summary-item">
+          <span class="summary-label">已收单</span>
+          <span class="summary-value received">{{ receivedTotal }} / {{ data?.total.orderCount || 0 }} 单</span>
         </div>
         <div class="summary-item">
           <span class="summary-label">渠道经理</span>
@@ -86,6 +115,7 @@
               </div>
               <div class="manager-subtotal">
                 <span>{{ group.orderCount }} 单</span>
+                <span class="received-count">已收单 {{ group.receivedCount || 0 }}</span>
                 <span class="amount">¥{{ formatAmount(group.amount) }}</span>
               </div>
             </header>
@@ -97,7 +127,9 @@
             >
               <div class="team-header">
                 <span class="team-name">团队：{{ team.teamName }}</span>
-                <span class="team-subtotal">小计 {{ team.orderCount }} 单 · ¥{{ formatAmount(team.amount) }}</span>
+                <span class="team-subtotal">
+                  小计 {{ team.orderCount }} 单 · 已收单 {{ team.receivedCount || 0 }} 单 · ¥{{ formatAmount(team.amount) }}
+                </span>
               </div>
               <el-table
                 :data="team.orders"
@@ -170,6 +202,38 @@
                   </template>
                 </el-table-column>
                 <el-table-column
+                  label="已收单"
+                  width="100"
+                  align="center"
+                >
+                  <template #default="{ row }">
+                    <el-tag
+                      size="small"
+                      :type="row.received ? 'success' : 'info'"
+                      :effect="row.received ? 'dark' : 'plain'"
+                    >
+                      {{ row.received ? '已收单' : '未收单' }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  label="操作"
+                  width="120"
+                  align="center"
+                >
+                  <template #default="{ row }">
+                    <el-button
+                      link
+                      type="primary"
+                      class="received-action"
+                      :loading="togglingId === row.id"
+                      @click="handleToggleReceived(row, team, group)"
+                    >
+                      {{ row.received ? '取消标记' : '标记已收单' }}
+                    </el-button>
+                  </template>
+                </el-table-column>
+                <el-table-column
                   label="做单时间"
                   width="160"
                   align="center"
@@ -207,7 +271,9 @@
             >
               <span class="collapse-main">
                 <span class="manager-name">{{ group.managerName }}</span>
-                <span class="collapse-meta">{{ group.orderCount }} 单 · ¥{{ formatAmount(group.amount) }}</span>
+                <span class="collapse-meta">
+                  {{ group.orderCount }} 单 · 已收单 {{ group.receivedCount || 0 }} 单 · ¥{{ formatAmount(group.amount) }}
+                </span>
               </span>
               <el-icon
                 class="collapse-arrow"
@@ -228,47 +294,84 @@
               >
                 <div class="mobile-team-header">
                   <span class="team-name">团队：{{ team.teamName }}</span>
-                  <span class="team-subtotal">小计 {{ team.orderCount }} 单 · ¥{{ formatAmount(team.amount) }}</span>
+                  <span class="team-subtotal">
+                    小计 {{ team.orderCount }} 单 · 已收单 {{ team.receivedCount || 0 }} 单 · ¥{{ formatAmount(team.amount) }}
+                  </span>
                 </div>
 
-                <article
+                <!-- 移动端左滑标记：每条订单卡片一行，状态与桌面端一致 -->
+                <SwipeActionCell
                   v-for="order in team.orders"
                   :key="order.id"
-                  class="order-card"
+                  class="order-swipe"
+                  :data-swipe-order="order.id"
+                  :open="openOrderId === order.id"
+                  @update:open="handleSwipeOpen(order.id, $event)"
                 >
-                  <div class="card-top">
-                    <span class="card-product">{{ order.productName || '-' }}</span>
-                    <el-tag
-                      :type="statusTagType(order.status)"
-                      size="small"
+                  <article class="order-card">
+                    <div class="card-top">
+                      <span class="card-product">{{ order.productName || '-' }}</span>
+                      <div class="card-tags">
+                        <el-tag
+                          size="small"
+                          :type="order.received ? 'success' : 'info'"
+                          :effect="order.received ? 'dark' : 'plain'"
+                        >
+                          {{ order.received ? '已收单' : '未收单' }}
+                        </el-tag>
+                        <el-tag
+                          :type="statusTagType(order.status)"
+                          size="small"
+                        >
+                          {{ statusText(order.status) }}
+                        </el-tag>
+                      </div>
+                    </div>
+                    <div class="card-row">
+                      <span class="card-label">规格</span>
+                      <span class="card-value">{{ order.optionLabel || '--' }}</span>
+                    </div>
+                    <div class="card-row">
+                      <span class="card-label">客户</span>
+                      <span class="card-value">{{ order.userName || '-' }} · {{ maskPhone(order.userPhone) }}</span>
+                    </div>
+                    <div class="card-row">
+                      <span class="card-label">做单时间</span>
+                      <span class="card-value">{{ formatTime(order.createdAt, '--') }}</span>
+                    </div>
+                    <div class="card-row">
+                      <span class="card-label">审核结果</span>
+                      <span
+                        class="card-value"
+                        :class="{ rejected: order.status === 'rejected' }"
+                      >{{ auditResultText(order) }}</span>
+                    </div>
+                    <div class="card-row">
+                      <span class="card-label">推广费</span>
+                      <span class="card-value price">¥{{ displayProductPrice(order) }}</span>
+                    </div>
+                    <div
+                      v-if="order.received && order.receivedByName"
+                      class="card-row"
                     >
-                      {{ statusText(order.status) }}
-                    </el-tag>
-                  </div>
-                  <div class="card-row">
-                    <span class="card-label">规格</span>
-                    <span class="card-value">{{ order.optionLabel || '--' }}</span>
-                  </div>
-                  <div class="card-row">
-                    <span class="card-label">客户</span>
-                    <span class="card-value">{{ order.userName || '-' }} · {{ maskPhone(order.userPhone) }}</span>
-                  </div>
-                  <div class="card-row">
-                    <span class="card-label">做单时间</span>
-                    <span class="card-value">{{ formatTime(order.createdAt, '--') }}</span>
-                  </div>
-                  <div class="card-row">
-                    <span class="card-label">审核结果</span>
-                    <span
-                      class="card-value"
-                      :class="{ rejected: order.status === 'rejected' }"
-                    >{{ auditResultText(order) }}</span>
-                  </div>
-                  <div class="card-row">
-                    <span class="card-label">推广费</span>
-                    <span class="card-value price">¥{{ displayProductPrice(order) }}</span>
-                  </div>
-                </article>
+                      <span class="card-label">标记人</span>
+                      <span class="card-value">{{ order.receivedByName }}</span>
+                    </div>
+                  </article>
+                  <template #actions="{ open }">
+                    <button
+                      type="button"
+                      class="swipe-action"
+                      :class="order.received ? 'is-offline is-unmarked' : 'is-success is-received'"
+                      :tabindex="open ? 0 : -1"
+                      :data-order-id="order.id"
+                      :disabled="togglingId === order.id"
+                      @click="handleToggleReceived(order, team, group)"
+                    >
+                      {{ order.received ? '取消标记' : '标记已收单' }}
+                    </button>
+                  </template>
+                </SwipeActionCell>
               </div>
             </div>
           </section>
@@ -279,12 +382,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ArrowDown } from '@element-plus/icons-vue'
-import { get } from '@promo/shared/utils/request'
+import { get, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import type { Order } from '@promo/shared/types'
 import LoadFailed from '../../components/LoadFailed.vue'
+import SwipeActionCell from '../../components/SwipeActionCell.vue'
 import { useIsMobile } from '../../composables/useIsMobile'
 import {
   auditResultText,
@@ -295,7 +400,8 @@ import {
   statusText,
 } from '../commission/utils'
 import { downloadDailyOrdersExcel, formatAmount, todayDate } from './utils'
-import type { DailyOrderManagerGroup, DailyOrderResult } from './types'
+import type { DailyOrderExportScope } from './utils'
+import type { DailyOrderManagerGroup, DailyOrderResult, DailyOrderTeamGroup } from './types'
 
 const { isMobile } = useIsMobile()
 
@@ -306,9 +412,14 @@ const loadError = ref(false)
 const data = ref<DailyOrderResult | null>(null)
 // 移动端同一时刻只展开一个渠道经理分组
 const expandedManagerId = ref<string | null>(null)
+// 移动端同一时刻只展开一条订单卡片的左滑菜单
+const openOrderId = ref<string | null>(null)
+// 正在提交标记的订单，防止重复点击
+const togglingId = ref<string | null>(null)
 
 const groups = computed<DailyOrderManagerGroup[]>(() => data.value?.groups || [])
 const hasData = computed(() => (data.value?.total.orderCount || 0) > 0)
+const receivedTotal = computed(() => data.value?.total.receivedCount || 0)
 
 const groupKey = (group: DailyOrderManagerGroup) => group.managerId || 'unassigned'
 
@@ -340,15 +451,75 @@ const toggleManager = (managerId: string) => {
   expandedManagerId.value = expandedManagerId.value === managerId ? null : managerId
 }
 
-const handleExport = async () => {
+const handleSwipeOpen = (orderId: string, open: boolean) => {
+  if (open) {
+    openOrderId.value = orderId
+  } else if (openOrderId.value === orderId) {
+    openOrderId.value = null
+  }
+}
+
+// 点击左滑菜单以外的区域时收起菜单
+const handleDocumentPointerDown = (event: PointerEvent) => {
+  if (!openOrderId.value) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('[data-swipe-order]')) return
+  openOrderId.value = null
+}
+
+/**
+ * 标记/取消标记「已收单」：服务端持久化后即时更新本地状态与已收单计数，
+ * 金额口径不变（仅 receivedCount 增减）。
+ */
+const handleToggleReceived = async (
+  order: Order,
+  team: DailyOrderTeamGroup,
+  group: DailyOrderManagerGroup
+) => {
+  if (togglingId.value) return
+  const nextReceived = !order.received
+  togglingId.value = order.id
+  try {
+    const res = await put<{
+      orderId: string
+      received: boolean
+      receivedAt?: string | null
+      receivedByName?: string
+    }>(`/admin/daily-orders/${order.id}/received`, { received: nextReceived })
+
+    const delta = nextReceived ? 1 : -1
+    order.received = nextReceived
+    order.receivedAt = res.data?.receivedAt || undefined
+    order.receivedByName = res.data?.receivedByName || ''
+    team.receivedCount = Math.max(0, (team.receivedCount || 0) + delta)
+    group.receivedCount = Math.max(0, (group.receivedCount || 0) + delta)
+    if (data.value) {
+      data.value.total.receivedCount = Math.max(0, (data.value.total.receivedCount || 0) + delta)
+    }
+
+    ElMessage.success(nextReceived ? '已标记为已收单' : '已取消已收单标记')
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '操作失败，请重试'))
+  } finally {
+    togglingId.value = null
+    openOrderId.value = null
+  }
+}
+
+const handleExport = async (scope: DailyOrderExportScope) => {
   if (!data.value || !hasData.value) {
     ElMessage.info('当日暂无做单数据')
     return
   }
+  if (scope === 'received' && receivedTotal.value === 0) {
+    ElMessage.info('当日暂无已收单数据，无法按已收单导出')
+    return
+  }
+
   exporting.value = true
   try {
-    await downloadDailyOrdersExcel(data.value)
-    ElMessage.success('已导出 Excel')
+    await downloadDailyOrdersExcel(data.value, { scope })
+    ElMessage.success(scope === 'received' ? '已导出仅已收单数据' : '已导出全部数据')
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '导出失败'))
   } finally {
@@ -356,7 +527,14 @@ const handleExport = async () => {
   }
 }
 
-onMounted(fetchData)
+onMounted(() => {
+  fetchData()
+  document.addEventListener('pointerdown', handleDocumentPointerDown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', handleDocumentPointerDown)
+})
 </script>
 
 <style lang="scss" scoped>
@@ -415,7 +593,7 @@ onMounted(fetchData)
 
 .summary-card {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
   margin-top: 16px;
   padding: 16px;
@@ -443,6 +621,10 @@ onMounted(fetchData)
 
   &.amount {
     color: #f56c6c;
+  }
+
+  &.received {
+    color: #67c23a;
   }
 }
 
@@ -503,6 +685,10 @@ onMounted(fetchData)
   .amount {
     font-weight: 600;
     color: #f56c6c;
+  }
+
+  .received-count {
+    color: #67c23a;
   }
 }
 
@@ -599,14 +785,17 @@ onMounted(fetchData)
   font-size: 13px;
 }
 
-.order-card {
-  padding: 12px;
+.order-swipe {
   border: 1px solid #ebeef5;
   border-radius: 10px;
 
-  & + .order-card {
+  & + .order-swipe {
     margin-top: 8px;
   }
+}
+
+.order-card {
+  padding: 12px;
 }
 
 .card-top {
@@ -614,6 +803,14 @@ onMounted(fetchData)
   gap: 8px;
   align-items: flex-start;
   justify-content: space-between;
+}
+
+.card-tags {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
 }
 
 .card-product {
@@ -674,6 +871,17 @@ onMounted(fetchData)
 
   .summary-value {
     font-size: 16px;
+  }
+
+  .manager-subtotal {
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: flex-end;
+    white-space: normal;
+  }
+
+  .export-dropdown {
+    flex: 0 0 auto;
   }
 }
 </style>

@@ -5,6 +5,8 @@ export interface DailyOrderTeamGroup {
   teamName: string
   orderCount: number
   amount: number
+  /** 已收单数量（只计数，不参与金额统计） */
+  receivedCount: number
   orders: Order[]
 }
 
@@ -14,6 +16,8 @@ export interface DailyOrderManagerGroup {
   managerTeamName?: string
   orderCount: number
   amount: number
+  /** 已收单数量（只计数，不参与金额统计） */
+  receivedCount: number
   teams: DailyOrderTeamGroup[]
 }
 
@@ -22,5 +26,5 @@ export interface DailyOrderResult {
   timeField: string
   timeFieldLabel: string
   groups: DailyOrderManagerGroup[]
-  total: { orderCount: number; amount: number }
+  total: { orderCount: number; amount: number; receivedCount: number }
 }

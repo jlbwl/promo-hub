@@ -6,12 +6,20 @@
  */
 import type { Request, Response } from 'express'
 import { getErrorMessage, type Manager } from '@promo/shared'
-import { readManagers, readOrdersByCreatedDate } from '../data/index.js'
+import {
+  readAdminById,
+  readManagers,
+  readMarkableOrder,
+  readOrdersByCreatedDate,
+  deleteOrderReceipt,
+  upsertOrderReceipt,
+} from '../data/index.js'
 import { getOrdersPaginated } from '../data-memory.js'
 import type { OrderRow } from '../data-memory.js'
 import { sendError, sendServerError, sendSuccess } from '../utils/response.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
 import { buildDailyOrderGroups } from '../utils/dailyOrders.js'
+import { logAdminOperation } from '../utils/auditLog.js'
 import logger from '../utils/logger.js'
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
@@ -74,5 +82,75 @@ export const getDailyOrders = async (req: Request, res: Response): Promise<void>
     sendSuccess(res, buildDailyOrderGroups(date, orders, managers), '获取成功')
   } catch (error) {
     sendServerError(res, error, '获取每日收单数据失败')
+  }
+}
+
+/**
+ * PUT /admin/daily-orders/:orderId/received
+ * 逐条标记/取消标记「已收单」；状态持久化到 daily_order_receipts，并记录操作日志。
+ */
+export const updateDailyOrderReceived = async (req: Request, res: Response): Promise<void> => {
+  const orderId = typeof req.params.orderId === 'string' ? req.params.orderId.trim() : ''
+  const received = req.body?.received
+
+  if (!orderId) {
+    sendError(res, '订单号不能为空', 400)
+    return
+  }
+  if (typeof received !== 'boolean') {
+    sendError(res, 'received 必须为布尔值', 400)
+    return
+  }
+
+  try {
+    // 只允许标记当日收单页展示的有效订单（未删除、未合并）
+    const order = await readMarkableOrder(orderId)
+    if (!order) {
+      sendError(res, '订单不存在或不可标记', 404)
+      return
+    }
+
+    if (received) {
+      const admin = req.user?.id ? await readAdminById(req.user.id) : null
+      const adminName = admin?.name || req.user?.nickname || req.user?.phone || req.user?.id || ''
+      const receipt = await upsertOrderReceipt(orderId, req.user?.id || '', adminName)
+
+      await logAdminOperation(req, {
+        operationType: 'update',
+        targetType: 'order',
+        targetId: orderId,
+        targetName: order.productName || orderId,
+        detail: `标记已收单（订单 ${orderId}）`,
+      })
+
+      sendSuccess(
+        res,
+        {
+          orderId,
+          received: true,
+          receivedAt: receipt.markedAt,
+          receivedByName: receipt.markedByName,
+        },
+        '已标记为已收单'
+      )
+      return
+    }
+
+    await deleteOrderReceipt(orderId)
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'order',
+      targetId: orderId,
+      targetName: order.productName || orderId,
+      detail: `取消已收单标记（订单 ${orderId}）`,
+    })
+
+    sendSuccess(
+      res,
+      { orderId, received: false, receivedAt: null, receivedByName: '' },
+      '已取消已收单标记'
+    )
+  } catch (error) {
+    sendServerError(res, error, '更新已收单标记失败')
   }
 }

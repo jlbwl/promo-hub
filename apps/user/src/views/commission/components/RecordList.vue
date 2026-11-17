@@ -34,6 +34,13 @@
                 style="vertical-align: middle; margin-left: 4px;"
               >
                 {{ record.fundAccount }}
+              </van-tag><van-tag
+                v-if="record.received"
+                type="success"
+                size="medium"
+                style="vertical-align: middle; margin-left: 4px;"
+              >
+                已收单
               </van-tag><button
                 v-if="isMergedOrder(record)"
                 type="button"

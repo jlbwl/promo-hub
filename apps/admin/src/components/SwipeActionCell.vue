@@ -300,6 +300,12 @@ onBeforeUnmount(() => {
     background-color: #f56c6c;
   }
 
+  /* 每日收单：标记/取消文案较长，加宽保证可读 */
+  &.is-received,
+  &.is-unmarked {
+    width: 88px;
+  }
+
   /* 不可用操作：保留在菜单中但置灰，点击时由列表说明原因 */
   &.is-disabled {
     background-color: var(--el-fill-color-dark);

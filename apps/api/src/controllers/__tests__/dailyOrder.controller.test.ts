@@ -16,19 +16,39 @@ vi.mock('../../utils/logger.js', () => ({
 vi.mock('../../data/index.js', () => ({
   readOrdersByCreatedDate: vi.fn(),
   readManagers: vi.fn(),
+  readAdminById: vi.fn(),
+  readMarkableOrder: vi.fn(),
+  upsertOrderReceipt: vi.fn(),
+  deleteOrderReceipt: vi.fn(),
+  insertOperationLog: vi.fn(),
 }))
 
 vi.mock('../../data-memory.js', () => ({
   getOrdersPaginated: vi.fn(),
 }))
 
-import { readManagers, readOrdersByCreatedDate } from '../../data/index.js'
+import {
+  deleteOrderReceipt,
+  readAdminById,
+  readManagers,
+  readMarkableOrder,
+  readOrdersByCreatedDate,
+  upsertOrderReceipt,
+} from '../../data/index.js'
 import { getOrdersPaginated } from '../../data-memory.js'
-import { getDailyOrders } from '../dailyOrder.controller.js'
+import { getDailyOrders, updateDailyOrderReceived } from '../dailyOrder.controller.js'
 import type { DailyOrderResult } from '../../utils/dailyOrders.js'
 
-const makeReq = (query: Record<string, unknown> = {}): Request =>
-  ({ query, body: {}, params: {} }) as unknown as Request
+const makeReq = (
+  query: Record<string, unknown> = {},
+  options: { body?: Record<string, unknown>; params?: Record<string, string>; user?: unknown } = {}
+): Request =>
+  ({
+    query,
+    body: options.body || {},
+    params: options.params || {},
+    user: options.user,
+  }) as unknown as Request
 
 const makeRes = (): Response => {
   const res = {
@@ -116,7 +136,99 @@ describe('dailyOrder.controller', () => {
     expect(second.amount).toBe(80)
     expect(second.teams.map((team) => team.teamName)).toEqual(['团队B', '未归属团队'])
 
-    expect(payload.data.total).toEqual({ orderCount: 4, amount: 180 })
+    expect(payload.data.total).toEqual({ orderCount: 4, amount: 180, receivedCount: 0 })
+  })
+
+  it('读取时下发已收单状态，并在团队/经理/总计维度给出已收单数量', async () => {
+    vi.mocked(readManagers).mockResolvedValue([manager('m_1', '经理甲')])
+    vi.mocked(readOrdersByCreatedDate).mockResolvedValue([
+      makeOrder({ id: 'o_1', received: true, receivedByName: '管理员' }),
+      makeOrder({ id: 'o_2', received: false }),
+      makeOrder({ id: 'o_3', received: true }),
+    ])
+
+    const res = makeRes()
+    await getDailyOrders(makeReq({ date: '2026-11-17' }), res)
+
+    const payload = jsonPayload(res).data
+    expect(payload.groups[0].receivedCount).toBe(2)
+    expect(payload.groups[0].teams[0].receivedCount).toBe(2)
+    expect(payload.total).toEqual({ orderCount: 3, amount: 300, receivedCount: 2 })
+    expect(payload.groups[0].teams[0].orders.map((order) => order.received)).toEqual([true, false, true])
+    // 金额口径不受标记影响
+    expect(payload.groups[0].amount).toBe(300)
+  })
+
+  it('标记已收单：写入标记人并返回最新状态', async () => {
+    vi.mocked(readMarkableOrder).mockResolvedValue({ id: 'o_1', productName: '产品A' })
+    vi.mocked(readAdminById).mockResolvedValue({ id: 'a_1', name: '管理员甲' } as never)
+    vi.mocked(upsertOrderReceipt).mockResolvedValue({
+      orderId: 'o_1',
+      markedBy: 'a_1',
+      markedByName: '管理员甲',
+      markedAt: '2026-11-17 10:00:00',
+    })
+
+    const res = makeRes()
+    await updateDailyOrderReceived(
+      makeReq({}, {
+        params: { orderId: 'o_1' },
+        body: { received: true },
+        user: { id: 'a_1', role: 'admin', phone: '13600000000' },
+      }),
+      res
+    )
+
+    expect(upsertOrderReceipt).toHaveBeenCalledWith('o_1', 'a_1', '管理员甲')
+    expect(deleteOrderReceipt).not.toHaveBeenCalled()
+    expect(jsonPayload(res).data).toEqual({
+      orderId: 'o_1',
+      received: true,
+      receivedAt: '2026-11-17 10:00:00',
+      receivedByName: '管理员甲',
+    })
+  })
+
+  it('取消标记：删除标记记录，重复调用同样成功', async () => {
+    vi.mocked(readMarkableOrder).mockResolvedValue({ id: 'o_1', productName: '产品A' })
+
+    const res = makeRes()
+    await updateDailyOrderReceived(
+      makeReq({}, {
+        params: { orderId: 'o_1' },
+        body: { received: false },
+        user: { id: 'a_1', role: 'admin' },
+      }),
+      res
+    )
+
+    expect(deleteOrderReceipt).toHaveBeenCalledWith('o_1')
+    expect(upsertOrderReceipt).not.toHaveBeenCalled()
+    expect(jsonPayload(res).data).toEqual({
+      orderId: 'o_1',
+      received: false,
+      receivedAt: null,
+      receivedByName: '',
+    })
+  })
+
+  it('标记参数非法返回 400，订单不存在返回 404', async () => {
+    const badRes = makeRes()
+    await updateDailyOrderReceived(
+      makeReq({}, { params: { orderId: 'o_1' }, body: { received: 'yes' } }),
+      badRes
+    )
+    expect(badRes.status).toHaveBeenCalledWith(400)
+    expect(readMarkableOrder).not.toHaveBeenCalled()
+
+    vi.mocked(readMarkableOrder).mockResolvedValue(null)
+    const missingRes = makeRes()
+    await updateDailyOrderReceived(
+      makeReq({}, { params: { orderId: 'o_missing' }, body: { received: true } }),
+      missingRes
+    )
+    expect(missingRes.status).toHaveBeenCalledWith(404)
+    expect(upsertOrderReceipt).not.toHaveBeenCalled()
   })
 
   it('订单经理不在经理表时用 managerId 兜底，不丢数据', async () => {

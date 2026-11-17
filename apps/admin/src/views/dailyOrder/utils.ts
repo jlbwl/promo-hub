@@ -26,8 +26,18 @@ export const DAILY_ORDER_EXPORT_HEADERS = [
   '推广费(元)',
   '状态',
   '审核结果',
+  '已收单',
   '发放日期',
 ]
+
+/** 导出范围：全部 / 仅已收单 */
+export type DailyOrderExportScope = 'all' | 'received'
+
+export interface DailyOrderExportOptions {
+  scope?: DailyOrderExportScope
+  /** 导出时间，默认当前时间（测试可注入固定值） */
+  exportedAt?: Date
+}
 
 /** 默认查询日期：北京时间今天 */
 export const todayDate = (): string => formatDate(new Date(), 'YYYY-MM-DD')
@@ -50,35 +60,96 @@ const applySubtotalStyle = (row: ExcelJS.Row): void => {
   })
 }
 
+const roundAmount = (value: number): number => Math.round(value * 100) / 100
+
+/**
+ * 仅已收单：按标记过滤明细，并重算团队/经理/当日小计，
+ * 保证导出的小计与总计与筛选后的数据一致（金额口径仍为驳回单按 0）。
+ */
+export function filterDailyOrderResultByReceived(result: DailyOrderResult): DailyOrderResult {
+  const groups = result.groups
+    .map((group) => {
+      const teams = group.teams
+        .map((team) => {
+          const orders = team.orders.filter((order) => order.received)
+          return {
+            ...team,
+            orders,
+            orderCount: orders.length,
+            amount: roundAmount(orders.reduce((sum, order) => sum + displayProductPrice(order), 0)),
+            receivedCount: orders.length,
+          }
+        })
+        .filter((team) => team.orderCount > 0)
+
+      return {
+        ...group,
+        teams,
+        orderCount: teams.reduce((sum, team) => sum + team.orderCount, 0),
+        amount: roundAmount(teams.reduce((sum, team) => sum + team.amount, 0)),
+        receivedCount: teams.reduce((sum, team) => sum + team.receivedCount, 0),
+      }
+    })
+    .filter((group) => group.orderCount > 0)
+
+  return {
+    ...result,
+    groups,
+    total: {
+      orderCount: groups.reduce((sum, group) => sum + group.orderCount, 0),
+      amount: roundAmount(groups.reduce((sum, group) => sum + group.amount, 0)),
+      receivedCount: groups.reduce((sum, group) => sum + group.receivedCount, 0),
+    },
+  }
+}
+
 /**
  * 生成每日收单 Excel：
  * 明细行与订单列表字段含义一致，每个团队后附团队小计、每个渠道经理后附经理小计，
  * 末尾为当日总计，可直接存档核对。
+ *
+ * scope=received 时先按「已收单」过滤再生成，小计/总计均基于过滤后的数据计算。
  */
-export async function buildDailyOrdersWorkbook(result: DailyOrderResult): Promise<ExcelJS.Workbook> {
+export async function buildDailyOrdersWorkbook(
+  result: DailyOrderResult,
+  options: DailyOrderExportOptions = {}
+): Promise<ExcelJS.Workbook> {
+  const scope = options.scope || 'all'
+  const exportedAt = options.exportedAt || new Date()
+  const exportResult = scope === 'received' ? filterDailyOrderResultByReceived(result) : result
+
   const exceljsModule = await import('exceljs')
   const workbook = new exceljsModule.Workbook()
   const worksheet = workbook.addWorksheet('每日收单')
 
-  // 存档说明：明确统计口径，避免日后核对时产生歧义
-  const titleRow = worksheet.addRow([`每日收单 ${result.date}`])
-  worksheet.mergeCells('A1:L1')
+  // 存档说明：明确统计口径与筛选口径，避免日后核对时产生歧义
+  const titleRow = worksheet.addRow([`每日收单 ${exportResult.date}`])
+  worksheet.mergeCells('A1:M1')
   titleRow.font = { bold: true, size: 14 }
 
   const noteRow = worksheet.addRow([
-    `统计口径：${result.timeFieldLabel}（${result.timeField}，北京时间自然日）；已排除已删除、已合并去重记录；驳回单金额按 0 计。`,
+    `统计口径：${exportResult.timeFieldLabel}（${exportResult.timeField}，北京时间自然日）；已排除已删除、已合并去重记录；驳回单金额按 0 计。`,
   ])
-  worksheet.mergeCells('A2:L2')
+  worksheet.mergeCells('A2:M2')
   noteRow.font = { size: 10, color: { argb: 'FF909399' } }
+
+  const scopeRow = worksheet.addRow([
+    `导出范围：${scope === 'received' ? '仅已收单' : '全部记录'}；导出时间：${formatDate(
+      exportedAt,
+      'YYYY-MM-DD HH:mm'
+    )}。`,
+  ])
+  worksheet.mergeCells('A3:M3')
+  scopeRow.font = { size: 10, color: { argb: 'FF909399' } }
 
   const headerRow = worksheet.addRow(DAILY_ORDER_EXPORT_HEADERS)
   applyHeaderStyle(headerRow)
 
-  for (const group of result.groups) {
+  for (const group of exportResult.groups) {
     for (const team of group.teams) {
       for (const order of team.orders) {
         worksheet.addRow([
-          result.date,
+          exportResult.date,
           group.managerName,
           team.teamName,
           formatTime(order.createdAt, '--'),
@@ -89,6 +160,7 @@ export async function buildDailyOrdersWorkbook(result: DailyOrderResult): Promis
           displayProductPrice(order),
           statusText(order.status),
           auditResultText(order),
+          order.received ? '已收单' : '',
           order.settledAt ? formatTime(order.settledAt, '--') : '--',
         ])
       }
@@ -103,6 +175,7 @@ export async function buildDailyOrdersWorkbook(result: DailyOrderResult): Promis
         '',
         '',
         team.amount,
+        '',
         '',
         '',
         '',
@@ -123,6 +196,7 @@ export async function buildDailyOrdersWorkbook(result: DailyOrderResult): Promis
       '',
       '',
       '',
+      '',
     ])
     applySubtotalStyle(managerSubtotal)
   }
@@ -132,18 +206,19 @@ export async function buildDailyOrdersWorkbook(result: DailyOrderResult): Promis
     '',
     '',
     '',
-    `当日总计（${result.total.orderCount} 单）`,
+    `当日总计（${exportResult.total.orderCount} 单）`,
     '',
     '',
     '',
-    result.total.amount,
+    exportResult.total.amount,
+    '',
     '',
     '',
     '',
   ])
   applySubtotalStyle(totalRow)
 
-  const widths = [12, 16, 20, 18, 28, 12, 12, 14, 12, 10, 16, 18]
+  const widths = [12, 16, 20, 18, 28, 12, 12, 14, 12, 10, 16, 10, 18]
   widths.forEach((width, index) => {
     worksheet.getColumn(index + 1).width = width
   })
@@ -151,8 +226,12 @@ export async function buildDailyOrdersWorkbook(result: DailyOrderResult): Promis
   return workbook
 }
 
-/** 生成并下载 Excel，文件名带查询日期 */
-export async function downloadDailyOrdersExcel(result: DailyOrderResult): Promise<void> {
-  const workbook = await buildDailyOrdersWorkbook(result)
-  await downloadWorkbook(workbook, `每日收单_${result.date}.xlsx`)
+/** 生成并下载 Excel，文件名带查询日期；仅已收单时在文件名标注 */
+export async function downloadDailyOrdersExcel(
+  result: DailyOrderResult,
+  options: DailyOrderExportOptions = {}
+): Promise<void> {
+  const workbook = await buildDailyOrdersWorkbook(result, options)
+  const suffix = options.scope === 'received' ? '_仅已收单' : ''
+  await downloadWorkbook(workbook, `每日收单_${result.date}${suffix}.xlsx`)
 }

@@ -34,6 +34,7 @@ vi.mock('../../data/index.js', () => ({
   insertOperationLog: vi.fn(),
   // H12：访客分享归因需校验分享人存在且启用
   readUser: vi.fn(async (id: string) => ({ id, status: 'active' })),
+  readOrderReceiptsByOrderIds: vi.fn(async () => new Map()),
 }))
 
 vi.mock('../../data-memory.js', () => ({
@@ -41,7 +42,7 @@ vi.mock('../../data-memory.js', () => ({
 }))
 
 import { orderService } from '../../services/index.js'
-import { insertOperationLog } from '../../data/index.js'
+import { insertOperationLog, readOrderReceiptsByOrderIds } from '../../data/index.js'
 import { getOrdersPaginated, type OrderRow } from '../../data-memory.js'
 import { AppError } from '@promo/shared'
 import {
@@ -350,6 +351,46 @@ describe('order.controller', () => {
       )
 
       expect(res.status).toHaveBeenCalledWith(400)
+    })
+
+    it('用户端订单列表下发已收单状态（一次批量查询）', async () => {
+      vi.mocked(orderService.getOrders).mockResolvedValue({
+        list: [{ id: 'o_1' } as OrderRow],
+        total: 1,
+      })
+      vi.mocked(readOrderReceiptsByOrderIds).mockResolvedValue(
+        new Map([
+          ['o_1', { orderId: 'o_1', markedBy: 'a_1', markedByName: '管理员甲', markedAt: '2026-11-17 10:00:00' }],
+        ])
+      )
+      const res = makeRes()
+
+      await getOrders(makeReq({ user: { id: 'u_1', role: 'user' } }), res)
+
+      expect(readOrderReceiptsByOrderIds).toHaveBeenCalledTimes(1)
+      expect(readOrderReceiptsByOrderIds).toHaveBeenCalledWith(['o_1'])
+      const data = jsonPayload(res).data as { list: Array<Record<string, unknown>> }
+      expect(data.list[0]).toMatchObject({
+        received: true,
+        receivedAt: '2026-11-17 10:00:00',
+        receivedByName: '管理员甲',
+      })
+    })
+
+    it('经理端订单列表不下发任何已收单字段', async () => {
+      vi.mocked(orderService.getOrders).mockResolvedValue({
+        list: [{ id: 'o_1' } as OrderRow],
+        total: 1,
+      })
+      const res = makeRes()
+
+      await getOrders(makeReq({ user: { id: 'm_1', role: 'manager' } }), res)
+
+      expect(readOrderReceiptsByOrderIds).not.toHaveBeenCalled()
+      const data = jsonPayload(res).data as { list: Array<Record<string, unknown>> }
+      expect('received' in data.list[0]).toBe(false)
+      expect('receivedAt' in data.list[0]).toBe(false)
+      expect('receivedByName' in data.list[0]).toBe(false)
     })
 
     it('数据库失败应降级到内存分页', async () => {

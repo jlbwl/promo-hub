@@ -393,23 +393,36 @@ export async function purgeOrder(id: string): Promise<void> {
  * 只读查询，不修改任何订单数据。
  */
 export async function readOrdersByCreatedDate(date: string): Promise<OrderRow[]> {
+  // 「已收单」标记随订单一次 JOIN 取回，避免按订单逐条查询（N+1）
   const rows = (await query(
-    `SELECT o.*, u.teamName AS userTeamName
+    `SELECT o.*, u.teamName AS userTeamName,
+            r.markedAt AS receivedMarkedAt, r.markedByName AS receivedMarkedByName
      FROM orders o
      LEFT JOIN users u ON u.id = o.userId
+     LEFT JOIN daily_order_receipts r ON r.orderId = o.id
      WHERE o.deleted = 0
        AND o.status <> 'merged'
        AND o.createdAt >= ?
        AND o.createdAt < DATE_ADD(?, INTERVAL 1 DAY)
      ORDER BY o.createdAt ASC`,
     [`${date} 00:00:00`, `${date} 00:00:00`]
-  )) as (OrderRow & { userTeamName?: string | null })[]
+  )) as (OrderRow & {
+    userTeamName?: string | null
+    receivedMarkedAt?: string | null
+    receivedMarkedByName?: string | null
+  })[]
 
-  return rows.map((order) => ({
-    ...order,
-    productPrice: Number(order.productPrice) || 0,
-    teamName: order.teamName || order.userTeamName || '',
-  }))
+  return rows.map((order) => {
+    const { userTeamName, receivedMarkedAt, receivedMarkedByName, ...rest } = order
+    return {
+      ...rest,
+      productPrice: Number(order.productPrice) || 0,
+      teamName: order.teamName || userTeamName || '',
+      received: !!receivedMarkedAt,
+      receivedAt: receivedMarkedAt || undefined,
+      receivedByName: receivedMarkedByName || '',
+    }
+  })
 }
 
 export async function getOrdersPaginated(params: {

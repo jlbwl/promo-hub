@@ -7,7 +7,7 @@ import { orderService } from '../services/index.js'
 import type { OrderViewer } from '../services/OrderService.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
-import { readUser } from '../data/index.js'
+import { readUser, readOrderReceiptsByOrderIds } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
 
 // 订单列表可筛选的状态白名单：支持逗号分隔传入多个
@@ -277,6 +277,25 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         page: clampedPage,
         pageSize: clampedPageSize,
       })
+    }
+
+    // 「已收单」角标仅用户端与管理后台可见：经理端响应不附带该字段（不依赖前端隐藏）
+    if (currentUser.role !== 'manager' && result.list.length > 0) {
+      try {
+        const receipts = await readOrderReceiptsByOrderIds(result.list.map((order) => order.id))
+        result.list = result.list.map((order) => {
+          const receipt = receipts.get(order.id)
+          return {
+            ...order,
+            received: !!receipt,
+            receivedAt: receipt?.markedAt || undefined,
+            receivedByName: receipt?.markedByName || '',
+          }
+        })
+      } catch (receiptError) {
+        // 标记读取失败不影响订单列表本身；此时按未标记展示
+        logger.warn('[获取订单] 读取已收单标记失败:', { error: getErrorMessage(receiptError) })
+      }
     }
 
     sendPagination(res, result.list, result.total, clampedPage, clampedPageSize)

@@ -120,6 +120,12 @@ export interface Order {
   dedupeKey?: string | null
   deleted?: boolean
   deletedAt?: string
+  /** 每日收单页「已收单」标记：按订单明细逐条标记，独立表持久化 */
+  received?: boolean
+  /** 标记时间（未标记时为空） */
+  receivedAt?: string
+  /** 标记人（管理员名称，便于追溯） */
+  receivedByName?: string
   createdAt: string
 }
 
