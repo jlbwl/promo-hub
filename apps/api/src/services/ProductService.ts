@@ -17,6 +17,12 @@ import {
 import { CacheService, CacheKeys, CacheTTL, getCacheService as getGlobalCacheService } from './cache/index.js'
 import { DatabaseService } from './DatabaseService.js'
 import { ErrorCode, throwNotFound, throwBadRequest, throwForbidden, throwConflict, type Product } from '@promo/shared'
+import {
+  MANAGER_WRITABLE_STATUSES,
+  isValidProductStatus,
+  validateProductFields,
+} from '../utils/productFields.js'
+import { normalizeStockInput } from '../utils/stock.js'
 
 /** 携带做单量的产品（列表场景） */
 export type ProductWithSales = Product & { sales: number }
@@ -49,6 +55,8 @@ export interface ProductCreateData {
   images?: string[]
   stock?: number
   options?: unknown[]
+  /** 发布人；经理侧强制为本人，管理员可指定 */
+  publishedBy?: string
 }
 
 export interface ProductUpdateData {
@@ -66,6 +74,7 @@ export interface ProductUpdateData {
   stock?: number
   options?: unknown[]
   publishedAt?: string | Date | null
+  publishedBy?: string
   offlineReason?: string
   offlineAt?: string | Date | null
 }
@@ -91,17 +100,25 @@ interface ProductIdRow {
 /** products 表原始行中 updateProduct 消费的字段 */
 interface ProductExistingRow {
   managerId?: string
+  status?: string
   publishedAt?: string | Date | null
 }
+
+export type ProductActorRole = 'admin' | 'manager' | 'user' | 'employee'
 
 export interface ProductService {
   getProducts(params: ProductListParams): Promise<{ list: ProductWithSales[]; total: number }>
 
   getProductById(id: string): Promise<{ product: ProductDetail; sales: number }>
 
-  createProduct(productData: ProductCreateData): Promise<Product>
+  createProduct(productData: ProductCreateData, actorRole?: ProductActorRole): Promise<Product>
 
-  updateProduct(id: string, managerId: string, updateData: ProductUpdateData): Promise<Product | null>
+  updateProduct(
+    id: string,
+    managerId: string,
+    updateData: ProductUpdateData,
+    actorRole?: ProductActorRole
+  ): Promise<Product | null>
 
   deleteProduct(id: string, managerId: string): Promise<void>
 }
@@ -177,7 +194,12 @@ export class ProductServiceImpl implements ProductService {
     return result
   }
 
-  async createProduct(productData: ProductCreateData) {
+  async createProduct(productData: ProductCreateData, actorRole?: ProductActorRole) {
+    const invalid = validateProductFields(productData as unknown as Record<string, unknown>)
+    if (invalid) {
+      throwBadRequest(invalid)
+    }
+
     const title = (productData.title || '').trim()
 
     if (!title) {
@@ -207,16 +229,31 @@ export class ProductServiceImpl implements ProductService {
     
     const now = new Date().toISOString()
     const normalizedStatus = (productData.status || 'published').toLowerCase().trim()
-    const validStatuses = ['draft', 'published', 'offline', 'admin_offline']
-    const finalStatus = validStatuses.includes(normalizedStatus) ? normalizedStatus : 'published'
-    
+    // 状态合法性 + 角色边界：经理不能把商品置为管理员下架态
+    if (!isValidProductStatus(normalizedStatus)) {
+      throwBadRequest('商品状态不合法')
+    }
+    if (actorRole === 'manager' && !(MANAGER_WRITABLE_STATUSES as readonly string[]).includes(normalizedStatus)) {
+      throwForbidden('经理无权设置该商品状态')
+    }
+    const finalStatus = normalizedStatus
+
+    // 库存：空值 = 不限量(-1)，0 = 售罄，正整数 = 剩余数量
+    const stock = normalizeStockInput(productData.stock)
+    if (stock === null) {
+      throwBadRequest('库存必须为 -1 到 1000000 的整数（-1 表示不限量）')
+    }
+
     const product = {
       id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       ...productData,
       managerId: managerId,
+      stock,
       categoryId: categoryInfo?.id || productData.categoryId || '',
       categoryNameSnapshot: categoryInfo?.name || productData.categoryNameSnapshot || '',
       status: finalStatus,
+      // 发布人只允许是当前经理本人，避免前端伪造
+      publishedBy: actorRole === 'manager' ? managerId : productData.publishedBy,
       publishedAt: finalStatus === 'published' ? now : undefined,
       createdAt: now,
       updatedAt: now,
@@ -234,7 +271,17 @@ export class ProductServiceImpl implements ProductService {
     return savedProduct as Product
   }
 
-  async updateProduct(id: string, _managerId: string, updateData: ProductUpdateData) {
+  async updateProduct(
+    id: string,
+    _managerId: string,
+    updateData: ProductUpdateData,
+    actorRole?: ProductActorRole
+  ) {
+    const invalid = validateProductFields(updateData as unknown as Record<string, unknown>)
+    if (invalid) {
+      throwBadRequest(invalid)
+    }
+
     const existing = await queryOne<ProductExistingRow>('SELECT * FROM products WHERE id = ?', [id])
     if (!existing) {
       throwNotFound('产品不存在', ErrorCode.PRODUCT_NOT_FOUND)
@@ -242,6 +289,23 @@ export class ProductServiceImpl implements ProductService {
 
     if (updateData.managerId && existing.managerId !== updateData.managerId) {
       throwForbidden('无权操作此产品')
+    }
+
+    // 状态与发布人边界：
+    // - 经理只能在 draft/published/offline 之间切换，且不能改变管理员下架态；
+    // - 发布人由服务端决定，经理不能伪造。
+    if (actorRole === 'manager') {
+      const nextStatus = updateData.status === undefined ? undefined : String(updateData.status).toLowerCase().trim()
+      if (nextStatus !== undefined) {
+        if (!(MANAGER_WRITABLE_STATUSES as readonly string[]).includes(nextStatus)) {
+          throwForbidden('经理无权设置该商品状态')
+        }
+        if ((existing.status || '').toLowerCase() === 'admin_offline') {
+          throwForbidden('该商品已被管理员下架，仅管理员可恢复')
+        }
+      }
+    } else if (updateData.status !== undefined && !isValidProductStatus(updateData.status)) {
+      throwBadRequest('商品状态不合法')
     }
 
     const title = (updateData.title || '').trim()
@@ -252,8 +316,21 @@ export class ProductServiceImpl implements ProductService {
       }
     }
 
-    let updatedFields = { ...updateData }
-    if (updateData.category || updateData.categoryId) {
+    let updatedFields: ProductUpdateData = { ...updateData }
+    if (actorRole === 'manager') {
+      delete updatedFields.publishedBy
+    }
+    if (updatedFields.status !== undefined) {
+      updatedFields.status = String(updatedFields.status).toLowerCase().trim()
+    }
+    if (updatedFields.stock !== undefined) {
+      const stock = normalizeStockInput(updatedFields.stock)
+      if (stock === null) {
+        throwBadRequest('库存必须为 -1 到 1000000 的整数（-1 表示不限量）')
+      }
+      updatedFields.stock = stock
+    }
+    if (updatedFields.category || updatedFields.categoryId) {
       const categoryInfo = await this.getCategoryInfo(updateData.category, updateData.categoryId)
       if (categoryInfo) {
         updatedFields.categoryId = categoryInfo.id
@@ -266,7 +343,7 @@ export class ProductServiceImpl implements ProductService {
 
     const now = new Date()
     const nowStr = now.toISOString().replace('T', ' ').substring(0, 19)
-    updatedFields.publishedAt = updateData.status === 'published' && !existing.publishedAt ? nowStr : existing.publishedAt
+    updatedFields.publishedAt = updatedFields.status === 'published' && !existing.publishedAt ? nowStr : existing.publishedAt
 
     await updateProduct(id, updatedFields)
     const updated = await readProduct(id)

@@ -145,6 +145,57 @@ describe('ProductService', () => {
       await expect(productService.createProduct({ title: '已存在', managerId: 'm1' })).rejects.toThrow('产品标题已存在')
     })
 
+    it('价格按真实字段 price 校验：负数与超上限均拒绝', async () => {
+      await expect(
+        productService.createProduct({ title: '负价', price: -1, managerId: 'm1' })
+      ).rejects.toThrow('产品价格需在 0-10000 之间')
+
+      await expect(
+        productService.createProduct({ title: '超限', price: 10001, managerId: 'm1' })
+      ).rejects.toThrow('产品价格需在 0-10000 之间')
+    })
+
+    it('价格最多两位小数', async () => {
+      await expect(
+        productService.createProduct({ title: '三位小数', price: 1.234, managerId: 'm1' })
+      ).rejects.toThrow('产品价格最多保留两位小数')
+    })
+
+    it('库存 -1 表示不限量并原样落库', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(queryOne).mockResolvedValueOnce(null)
+      vi.mocked(insertProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p_new' } as never)
+
+      await productService.createProduct({ title: '不限量', price: 10, stock: -1, managerId: 'm1' })
+
+      expect(insertProduct).toHaveBeenCalledWith(
+        expect.objectContaining({ stock: -1 })
+      )
+    })
+
+    it('经理不能创建 admin_offline 状态，publishedBy 强制为本人', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(queryOne).mockResolvedValueOnce(null)
+      await expect(
+        productService.createProduct({ title: '越权下架', status: 'admin_offline', managerId: 'm1' }, 'manager')
+      ).rejects.toThrow('经理无权设置该商品状态')
+
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(queryOne).mockResolvedValueOnce(null)
+      vi.mocked(insertProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p_new' } as never)
+
+      await productService.createProduct(
+        { title: '正常发布', status: 'published', managerId: 'm1', publishedBy: '伪造管理员' },
+        'manager'
+      )
+
+      expect(insertProduct).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'published', publishedBy: 'm1' })
+      )
+    })
+
     it('发布产品时只失效产品缓存，不得清空 refresh token / token 黑名单 / 管理员单设备令牌', async () => {
       // 预置与鉴权相关的缓存键（真实键名形如 promo:refresh_token:xxx）
       cacheMock.seed('refresh_token:user-refresh', { id: 'u1', role: 'user' })
@@ -179,6 +230,57 @@ describe('ProductService', () => {
       vi.mocked(queryOne).mockResolvedValue(null)
 
       await expect(productService.updateProduct('p999', 'm1', {})).rejects.toThrow('产品不存在')
+    })
+
+    it('经理不能把 admin_offline 商品改回 published', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'p1', managerId: 'm1', status: 'admin_offline' })
+
+      await expect(
+        productService.updateProduct('p1', 'm1', { status: 'published' }, 'manager')
+      ).rejects.toThrow('该商品已被管理员下架，仅管理员可恢复')
+    })
+
+    it('经理更新普通商品时去掉 publishedBy 伪造字段', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'p1', managerId: 'm1', status: 'published' })
+      vi.mocked(updateProduct).mockResolvedValue({ id: 'p1' } as never)
+
+      await productService.updateProduct(
+        'p1',
+        'm1',
+        { status: 'published', publishedBy: '伪造' },
+        'manager'
+      )
+
+      expect(updateProduct).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ status: 'published' })
+      )
+      const patch = vi.mocked(updateProduct).mock.calls[0][1] as Record<string, unknown>
+      expect(patch.publishedBy).toBeUndefined()
+    })
+
+    it('管理员可以恢复 admin_offline 商品', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'p1', managerId: 'm1', status: 'admin_offline' })
+      vi.mocked(updateProduct).mockResolvedValue({ id: 'p1' } as never)
+
+      await productService.updateProduct('p1', '', { status: 'published' }, 'admin')
+
+      expect(updateProduct).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ status: 'published' })
+      )
+    })
+
+    it('更新时负价与超限价直接拒绝，不触达数据层', async () => {
+      await expect(
+        productService.updateProduct('p1', 'm1', { price: -0.01 }, 'manager')
+      ).rejects.toThrow('产品价格需在 0-10000 之间')
+      await expect(
+        productService.updateProduct('p1', 'm1', { price: 20000 }, 'manager')
+      ).rejects.toThrow('产品价格需在 0-10000 之间')
+
+      expect(queryOne).not.toHaveBeenCalled()
+      expect(updateProduct).not.toHaveBeenCalled()
     })
   })
 

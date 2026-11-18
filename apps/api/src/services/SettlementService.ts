@@ -312,7 +312,14 @@ export class SettlementService {
       (manager?.teamName || manager?.name || orders[0].teamName || '').trim()
 
     const items = orders.map((order) => {
-      const cents = toCents(order.productPrice) ?? 0
+      // 价格非法时不能静默按 0 结算，必须中止并指出问题订单
+      const cents = toCents(order.productPrice)
+      if (cents === null) {
+        conflict('INVALID_ORDER_PRICE', '存在价格非法的订单，无法生成结算金额', {
+          orderId: order.id,
+          productPrice: order.productPrice,
+        })
+      }
       const commission = commissionMap.get(order.id)
       return {
         id: randomUUID(),
@@ -638,6 +645,12 @@ export class SettlementService {
       }
       if (result.reason === 'HAS_PAID_ITEMS') {
         conflict('BATCH_HAS_PAID_ITEMS', '批次内已有打款未确认的明细，不能取消')
+      }
+      if (result.reason === 'HAS_PARTIAL_PAYMENTS') {
+        conflict(
+          'BATCH_HAS_PARTIAL_PAYMENTS',
+          '批次内已有打款记录（含部分打款），不能取消；请继续完成打款或走人工核销'
+        )
       }
       conflict('INVALID_BATCH_STATUS', '当前批次状态不允许取消', { status: batch.status })
     }

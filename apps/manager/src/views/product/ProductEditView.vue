@@ -87,16 +87,16 @@
           </el-col>
           <el-col :span="isMobile ? 24 : 12">
             <el-form-item
-              label="库存"
+              label="库存（-1 不限量）"
               prop="stock"
             >
               <el-input-number
                 v-model="form.stock"
-                :min="0"
+                :min="-1"
                 :step="1"
                 controls-position="right"
                 style="width: 100%;"
-                placeholder="不限则留空"
+                placeholder="-1 表示不限量，0 表示售罄"
               />
             </el-form-item>
           </el-col>

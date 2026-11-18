@@ -3,6 +3,7 @@ import { getErrorMessage } from '@promo/shared'
 import { sendSuccess, sendError, sendPagination, sendServerError } from '../utils/response.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { sanitizeRichText } from '../utils/sanitize.js'
+import { normalizeProductFields, validateProductFields } from '../utils/productFields.js'
 import { productService } from '../services/index.js'
 import logger from '../utils/logger.js'
 import { ResourcePermissionChecker } from '../middleware/resourcePermission.js'
@@ -120,45 +121,27 @@ export const getProductById = async (req: Request, res: Response): Promise<void>
  * @returns 新创建的产品信息
  */
 /**
- * M5：价格/库存入参校验。
- * - 价格必须是有限数字，0 ≤ 价格 ≤ 10000，且最多两位小数
- * - 库存必须是整数，且落在 [-1, 1000000]（-1/0 的历史语义保持不变）
+ * M5：价格/库存入参校验（实现见 utils/productFields.ts）。
+ * 以真实落库字段 price 为准，0 ≤ 价格 ≤ 10000 且最多两位小数；
+ * 库存为 -1（不限量）到 1000000 的整数，0 表示售罄。
  * @returns 错误文案；合法返回 null
  */
-function validateProductFields(body: Record<string, unknown>): string | null {
-  if (body.productPrice !== undefined && body.productPrice !== null && body.productPrice !== '') {
-    const price = Number(body.productPrice)
-    if (!Number.isFinite(price) || price < 0 || price > 10000) {
-      return '产品价格需在 0-10000 之间'
-    }
-    if (Math.round(price * 100) !== price * 100) {
-      return '产品价格最多保留两位小数'
-    }
-  }
-  if (body.stock !== undefined && body.stock !== null && body.stock !== '') {
-    const stock = Number(body.stock)
-    if (!Number.isInteger(stock) || stock < -1 || stock > 1000000) {
-      return '库存必须为不小于 -1 的整数'
-    }
-  }
-  return null
-}
-
 export const createProduct = async (req: Request, res: Response): Promise<void> => {
   try {
     const user = req.user
-    const invalid = validateProductFields(req.body as Record<string, unknown>)
+    const body = normalizeProductFields(req.body as Record<string, unknown>)
+    const invalid = validateProductFields(body)
     if (invalid) {
       return sendError(res, invalid, 400)
     }
     // 富文本描述入库前净化，防存储型 XSS（用户端 v-html 渲染）
-    if (typeof req.body.description === 'string') {
-      req.body.description = sanitizeRichText(req.body.description)
+    if (typeof body.description === 'string') {
+      body.description = sanitizeRichText(body.description)
     }
     const productData = {
-      ...req.body,
+      ...body,
       // 确保managerId是当前用户的ID（经理自己创建自己的产品）
-      managerId: user?.role === 'manager' ? user.id : req.body.managerId
+      managerId: user?.role === 'manager' ? user.id : body.managerId
     }
 
     logger.info('[ProductController] 创建产品', {
@@ -167,7 +150,7 @@ export const createProduct = async (req: Request, res: Response): Promise<void> 
       managerId: productData.managerId
     })
 
-    const savedProduct = await productService.createProduct(productData)
+    const savedProduct = await productService.createProduct(productData as never, user?.role)
     logger.info('[ProductController] 产品创建成功', { productId: savedProduct.id })
     sendSuccess(res, savedProduct, '创建成功')
   } catch (error) {
@@ -189,16 +172,17 @@ export const updateProductById = async (req: Request, res: Response): Promise<vo
   const id = req.params.id as string
   try {
     const user = req.user
-    const invalid = validateProductFields(req.body as Record<string, unknown>)
+    const body = normalizeProductFields(req.body as Record<string, unknown>)
+    const invalid = validateProductFields(body)
     if (invalid) {
       return sendError(res, invalid, 400)
     }
     // 从用户信息中获取managerId（中间件已经验证了权限）
-    const managerId = user?.role === 'manager' ? user.id : (req.body.managerId || '')
+    const managerId = user?.role === 'manager' ? user.id : (body.managerId as string || '')
 
     // 富文本描述入库前净化，防存储型 XSS（用户端 v-html 渲染）
-    if (typeof req.body.description === 'string') {
-      req.body.description = sanitizeRichText(req.body.description)
+    if (typeof body.description === 'string') {
+      body.description = sanitizeRichText(body.description)
     }
 
     logger.info('[ProductController] 更新产品', {
@@ -207,7 +191,7 @@ export const updateProductById = async (req: Request, res: Response): Promise<vo
       role: user?.role
     })
 
-    const updated = await productService.updateProduct(id, managerId, req.body)
+    const updated = await productService.updateProduct(id, managerId, body, user?.role)
     logger.info('[ProductController] 产品更新成功', { productId: id })
     sendSuccess(res, updated, '更新成功')
   } catch (error) {

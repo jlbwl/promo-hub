@@ -37,7 +37,8 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
     id: productId,
     title: '',
     price: '0',
-    stock: 0,
+    // -1 = 不限量；0 = 售罄；正整数 = 剩余数量
+    stock: -1,
     sales: '0',
     rate: '-',
     images: [] as string[],
@@ -68,7 +69,7 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
           document.title = product.title
         }
         product.price = String(p.price || 0)
-        product.stock = p.stock || 0
+        product.stock = p.stock ?? -1
         product.sales = String(p.sales || 0)
         product.images = p.images && p.images.length > 0 ? p.images : (p.coverImage ? [p.coverImage] : [])
         product.description = p.description || ''

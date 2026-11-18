@@ -5,6 +5,7 @@ import type { Product, ProductOption } from '@promo/shared'
 import { query, queryOne } from '../db.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { deserialize, serialize, formatDateTime, columnExists } from './utils.js'
+import { stockFromRow } from '../utils/stock.js'
 
 // products 表原始行结构：价格/库存列可能返回字符串，requireName/requirePhone 以 0/1 存储，
 // images/options 为 JSON 序列化字符串（读取后经 deserialize 还原）
@@ -24,7 +25,7 @@ export async function readProducts(): Promise<Product[]> {
     ...row,
     price: Number(row.price) || 0,
     originalPrice: Number(row.originalPrice) || 0,
-    stock: Number(row.stock) || 0,
+    stock: stockFromRow(row.stock),
     requireName: Boolean(Number(row.requireName)),
     requirePhone: Boolean(Number(row.requirePhone)),
     images: deserialize<string>(row.images),
@@ -39,7 +40,7 @@ export async function readProduct(id: string): Promise<Product | null> {
     ...row,
     price: Number(row.price) || 0,
     originalPrice: Number(row.originalPrice) || 0,
-    stock: Number(row.stock) || 0,
+    stock: stockFromRow(row.stock),
     requireName: Boolean(Number(row.requireName)),
     requirePhone: Boolean(Number(row.requirePhone)),
     images: deserialize<string>(row.images),
@@ -63,7 +64,7 @@ export async function writeProducts(products: Product[]): Promise<void> {
       let updateValues: (string | number | null)[] = [
         p.title || '', p.description || '', p.coverImage || '', serialize(p.images),
         p.price || 0, p.originalPrice || 0, p.category || '', p.status || 'draft',
-        p.managerId || '', p.stock || 0, serialize(p.options), p.publishedBy || '',
+        p.managerId || '', p.stock ?? -1, serialize(p.options), p.publishedBy || '',
         formatDateTime(p.publishedAt), p.offlineReason || '', formatDateTime(p.offlineAt),
         p.requireName ? 1 : 0, p.requirePhone ? 1 : 0, p.id
       ]
@@ -90,7 +91,7 @@ export async function writeProducts(products: Product[]): Promise<void> {
       let insertValues: (string | number | null)[] = [
         p.id, p.title || '', p.description || '', p.coverImage || '', serialize(p.images),
         p.price || 0, p.originalPrice || 0, p.category || '', p.status || 'draft',
-        p.managerId || '', p.stock || 0, serialize(p.options), p.publishedBy || '',
+        p.managerId || '', p.stock ?? -1, serialize(p.options), p.publishedBy || '',
         formatDateTime(p.publishedAt), p.offlineReason || '', formatDateTime(p.offlineAt),
         p.requireName ? 1 : 0, p.requirePhone ? 1 : 0
       ]
@@ -148,7 +149,7 @@ export async function insertProduct(p: Product): Promise<void> {
   values.push(
     productStatus,
     p.managerId || '',
-    p.stock || 0,
+    p.stock ?? -1,
     serialize(p.options),
     p.publishedBy || '',
     publishedAtValue,
@@ -312,7 +313,7 @@ export async function getProductsPaginated(params: {
         ...product,
         price: Number(product.price) || 0,
         originalPrice: Number(product.originalPrice) || 0,
-        stock: Number(product.stock) || 0,
+        stock: stockFromRow(product.stock),
         requireName: Boolean(Number(product.requireName)),
         requirePhone: Boolean(Number(product.requirePhone)),
         images: deserialize<string>(product.images),
@@ -378,7 +379,7 @@ export async function getProductsPaginated(params: {
           ...product,
           price: Number(product.price) || 0,
           originalPrice: Number(product.originalPrice) || 0,
-          stock: Number(product.stock) || 0,
+          stock: stockFromRow(product.stock),
           requireName: Boolean(Number(product.requireName)),
           requirePhone: Boolean(Number(product.requirePhone)),
           images: product.images || [],

@@ -49,7 +49,8 @@ export function useProductEdit() {
     description: '',
     category: '',
     price: 0,
-    stock: 0,
+    // -1 = 不限量；0 = 售罄；正整数 = 剩余数量
+    stock: -1,
     cover: '',
     options: [] as ProductOptionItem[],
     requireName: false,
@@ -225,7 +226,7 @@ export function useProductEdit() {
         description: optimizedDescription,
         category: form.category,
         price: form.price,
-        stock: form.stock || 0,
+        stock: form.stock ?? -1,
         coverImage: form.cover,
         options: form.options.filter(o => o.label.trim()).map(({ label, limit, redirectUrl }) => ({
           label,
@@ -300,7 +301,7 @@ export function useProductEdit() {
           description: p.description || '',
           category: p.category || '',
           price: p.price || 0,
-          stock: p.stock || 0,
+          stock: p.stock ?? -1,
           cover: p.coverImage || '',
           options: p.options || [],
           requireName: p.requireName || false,

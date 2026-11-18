@@ -77,6 +77,47 @@ describe('settlement data layer', () => {
     ).toBe(true)
   })
 
+  it('存在部分打款（status 仍为 pending 但 paidAmountCents>0）时拒绝取消，不释放订单', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    conn.query
+      .mockResolvedValueOnce([[batchRow]])
+      .mockResolvedValueOnce([[{
+        confirmedCount: 0,
+        paidCount: 0,
+        partialPaidCount: 1,
+        paidCents: 6000,
+        approvedVoucherCount: 0,
+      }]])
+    setupTransaction(conn)
+
+    const result = await cancelSettlementBatch('b1', 'a1', '重复批次')
+
+    expect(result).toEqual({ ok: false, reason: 'HAS_PARTIAL_PAYMENTS' })
+    const sqls = conn.query.mock.calls.map((call) => String(call[0]))
+    expect(sqls.some((sql) => sql.includes('payoutBatchId = NULL'))).toBe(false)
+    expect(sqls.some((sql) => sql.includes('active = NULL'))).toBe(false)
+  })
+
+  it('存在已审核通过的付款凭证时同样拒绝取消（即使金额字段缺失）', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    conn.query
+      .mockResolvedValueOnce([[batchRow]])
+      .mockResolvedValueOnce([[{
+        confirmedCount: 0,
+        paidCount: 0,
+        partialPaidCount: 0,
+        paidCents: 0,
+        approvedVoucherCount: 1,
+      }]])
+    setupTransaction(conn)
+
+    const result = await cancelSettlementBatch('b1', 'a1', '重复批次')
+
+    expect(result).toEqual({ ok: false, reason: 'HAS_PARTIAL_PAYMENTS' })
+    const sqls = conn.query.mock.calls.map((call) => String(call[0]))
+    expect(sqls.some((sql) => sql.includes('payoutBatchId = NULL'))).toBe(false)
+  })
+
   it('部分打款按累计值写入，累计不超过应付', async () => {
     const conn: FakeConn = { query: vi.fn() }
     conn.query

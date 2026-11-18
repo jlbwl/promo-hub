@@ -50,7 +50,7 @@ describe('OrderService 价格一致性校验', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(readProducts).mockResolvedValue([mockProduct] as never)
-    vi.mocked(query).mockResolvedValue([{ affectedRows: 1 }] as never)
+    vi.mocked(query).mockResolvedValue({ affectedRows: 1 } as never)
   })
 
   it('前端价格与服务端不一致时拒绝下单，不扣库存也不写订单', async () => {
@@ -119,14 +119,59 @@ describe('OrderService 价格一致性校验', () => {
     )
   })
 
-  it('stock=0 仍表示不限库存：不扣减库存也能下单', async () => {
+  it('stock=0 表示售罄：拒绝下单，不扣库存也不写订单', async () => {
     vi.mocked(readProducts).mockResolvedValue([{ ...mockProduct, stock: 0 }] as never)
+
+    await expect(
+      orderService.createOrder({ ...baseOrder, expectedPrice: 199 })
+    ).rejects.toThrow('商品已售罄')
+
+    expect(query).not.toHaveBeenCalled()
+    expect(insertOrder).not.toHaveBeenCalled()
+  })
+
+  it('stock=-1 表示不限量：不扣库存也能下单，并标记 stockDeducted=0', async () => {
+    vi.mocked(readProducts).mockResolvedValue([{ ...mockProduct, stock: -1 }] as never)
 
     await orderService.createOrder({ ...baseOrder, expectedPrice: 199 })
 
     expect(query).not.toHaveBeenCalled()
     expect(insertOrder).toHaveBeenCalledWith(
-      expect.objectContaining({ productPrice: 199 })
+      expect.objectContaining({ productPrice: 199, stockDeducted: 0 })
     )
+  })
+
+  it('stock=null 兼容为不限量：不扣库存也能下单', async () => {
+    vi.mocked(readProducts).mockResolvedValue([{ ...mockProduct, stock: null }] as never)
+
+    await orderService.createOrder({ ...baseOrder, expectedPrice: 199 })
+
+    expect(query).not.toHaveBeenCalled()
+    expect(insertOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ stockDeducted: 0 })
+    )
+  })
+
+  it('限量商品下单扣减 1 件，并标记 stockDeducted=1', async () => {
+    vi.mocked(readProducts).mockResolvedValue([{ ...mockProduct, stock: 1 }] as never)
+    vi.mocked(query).mockResolvedValue({ affectedRows: 1 } as never)
+
+    const result = await orderService.createOrder({ ...baseOrder, expectedPrice: 199 })
+
+    expect(result.remainingStock).toBe(0)
+    expect(insertOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ stockDeducted: 1 })
+    )
+  })
+
+  it('并发抢最后一件：条件更新影响 0 行时拒绝下单，不写订单', async () => {
+    vi.mocked(readProducts).mockResolvedValue([{ ...mockProduct, stock: 1 }] as never)
+    vi.mocked(query).mockResolvedValue({ affectedRows: 0 } as never)
+
+    await expect(
+      orderService.createOrder({ ...baseOrder, expectedPrice: 199 })
+    ).rejects.toThrow('库存不足')
+
+    expect(insertOrder).not.toHaveBeenCalled()
   })
 })

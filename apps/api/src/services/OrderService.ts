@@ -34,6 +34,7 @@ import {
 } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
 import { buildOrderDedupeKey } from '../utils/orderDedupe.js'
+import { isUnlimitedStock, UNLIMITED_STOCK } from '../utils/stock.js'
 import { query } from '../db.js'
 import { DatabaseService } from './DatabaseService.js'
 import { AppError, ErrorCode, HttpStatus, throwNotFound, throwBadRequest, throwForbidden, CommissionStatus } from '@promo/shared'
@@ -462,6 +463,8 @@ export class OrderServiceImpl implements OrderService {
       const mergedOrder: OrderRow = {
         ...buildOrderBase(),
         status: 'merged',
+        // 合并单不扣减库存，驳回也不会经过审核
+        stockDeducted: 0,
         dedupeKey: null,
         mergedIntoId: master.id,
         // MySQL DATETIME 不接受 ISO 8601（带 T/Z），按北京时间格式化为 YYYY-MM-DD HH:mm:ss
@@ -471,7 +474,7 @@ export class OrderServiceImpl implements OrderService {
       await incrementOrderMergedCount(master.id)
       return {
         order: { ...master, mergedCount: (master.mergedCount || 0) + 1 },
-        remainingStock: product.stock ?? -1,
+        remainingStock: isUnlimitedStock(product.stock) ? UNLIMITED_STOCK : Number(product.stock),
       }
     }
 
@@ -483,12 +486,17 @@ export class OrderServiceImpl implements OrderService {
         return mergeInto(existingMaster)
       }
 
-      // P1-1: 使用乐观锁扣减库存，防止并发超卖
-      // SQL 条件: WHERE stock > 0，确保不会扣成负数
+      // P1-1：库存语义：-1/NULL = 不限量；0 = 售罄；>0 = 剩余数量。
+      // 限量商品先判售罄，再用 WHERE stock > 0 做乐观锁扣减，防止并发超卖。
       // 注意：db.ts 的 query() 返回 rows 本身（UPDATE 为 ResultSetHeader），不可数组解构
       let remainingStock: number
       let stockDeducted = false
-      if (product.stock && product.stock > 0) {
+      const unlimited = isUnlimitedStock(product.stock)
+      const currentStock = unlimited ? UNLIMITED_STOCK : Number(product.stock)
+      if (currentStock === 0) {
+        throwBadRequest('商品已售罄', ErrorCode.INSUFFICIENT_STOCK)
+      }
+      if (!unlimited) {
         const updateResult = (await query(
           'UPDATE products SET stock = stock - 1, updatedAt = NOW() WHERE id = ? AND stock > 0',
           [product.id]
@@ -498,13 +506,14 @@ export class OrderServiceImpl implements OrderService {
           throwBadRequest('库存不足，商品已被抢光', ErrorCode.INSUFFICIENT_STOCK)
         }
         stockDeducted = true
-        remainingStock = (product.stock || 0) - 1
+        remainingStock = currentStock - 1
       } else {
-        // 无库存限制或无限库存
-        remainingStock = product.stock ?? -1
+        // 不限量商品不扣减、不因并发被拦截
+        remainingStock = UNLIMITED_STOCK
       }
 
-      const order: OrderRow = { ...buildOrderBase(), status: 'pending', dedupeKey }
+      // stockDeducted 决定驳回时是否回补，不能再靠「当前库存 > 0」推断
+      const order: OrderRow = { ...buildOrderBase(), status: 'pending', dedupeKey, stockDeducted: stockDeducted ? 1 : 0 }
       try {
         await insertOrder(order)
       } catch (error) {
@@ -708,9 +717,17 @@ export class OrderServiceImpl implements OrderService {
         status: CommissionStatus.PENDING,
       })
     } else if (action === 'reject') {
-      // H11：仅真实限量（下单后仍 > 0）的商品回补库存；不限库存不回补，避免 0 → 1 漂移
+      // P1-1：按「下单时是否真实扣减过库存」回补，不再用当前库存推断。
+      // 历史订单没有 stockDeducted（NULL），按产品是否限量兼容判定；
+      // 不限量商品（-1/NULL）从未扣减，不回补，避免 -1 → 0 漂移。
       const product = order.productId ? await readProduct(order.productId) : null
-      const shouldRestoreStock = !!product && product.stock !== undefined && product.stock > 0
+      const deductedFlag = order.stockDeducted
+      const shouldRestoreStock =
+        deductedFlag === 1 || deductedFlag === true
+          ? true
+          : deductedFlag === 0 || deductedFlag === false
+            ? false
+            : !!product && !isUnlimitedStock(product.stock)
       // 事务：更新订单 + 库存回补，原子提交
       updated = await applyOrderReview(
         orderId,
@@ -718,7 +735,7 @@ export class OrderServiceImpl implements OrderService {
         transition.from,
         transition.to,
         undefined,
-        shouldRestoreStock ? product!.id : undefined
+        shouldRestoreStock && product ? product.id : undefined
       )
     } else {
       throwBadRequest('无效的审核操作')

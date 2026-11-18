@@ -881,7 +881,12 @@ export type CancelBatchResult =
   | { ok: true; releasedOrders: number }
   | {
       ok: false
-      reason: 'NOT_FOUND' | 'STATUS_CONFLICT' | 'HAS_CONFIRMED_ITEMS' | 'HAS_PAID_ITEMS'
+      reason:
+        | 'NOT_FOUND'
+        | 'STATUS_CONFLICT'
+        | 'HAS_CONFIRMED_ITEMS'
+        | 'HAS_PAID_ITEMS'
+        | 'HAS_PARTIAL_PAYMENTS'
     }
 
 /**
@@ -902,16 +907,27 @@ export async function cancelSettlementBatch(
       if (!batch) throw new TxAbort('NOT_FOUND')
       if (['completed', 'canceled'].includes(batch.status)) throw new TxAbort('STATUS_CONFLICT')
 
+      // 取消前核对「实际发生的打款」，不能只看 status：
+      // 部分打款后明细仍是 pending，但 paidAmountCents > 0，若按未支付释放订单会造成重复付款。
       const [countRows] = await conn.query(
         `SELECT
-           SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) AS confirmedCount,
-           SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paidCount
-         FROM settlement_items WHERE batchId = ?`,
-        [batchId]
+           (SELECT COUNT(*) FROM settlement_items WHERE batchId = ? AND status = 'confirmed') AS confirmedCount,
+           (SELECT COUNT(*) FROM settlement_items WHERE batchId = ? AND status = 'paid') AS paidCount,
+           (SELECT COUNT(*) FROM settlement_items
+             WHERE batchId = ? AND status IN ('pending','failed')
+               AND COALESCE(paidAmountCents, 0) > 0) AS partialPaidCount,
+           (SELECT COALESCE(SUM(paidAmountCents), 0) FROM settlement_items WHERE batchId = ?) AS paidCents,
+           (SELECT COUNT(*) FROM settlement_vouchers
+             WHERE batchId = ? AND scope = 'item_payout' AND reviewStatus = 'approved') AS approvedVoucherCount`,
+        [batchId, batchId, batchId, batchId, batchId]
       )
       const counts = (countRows as Array<Record<string, unknown>>)[0] || {}
       if (Number(counts.confirmedCount) > 0) throw new TxAbort('HAS_CONFIRMED_ITEMS')
       if (Number(counts.paidCount) > 0) throw new TxAbort('HAS_PAID_ITEMS')
+      if (Number(counts.partialPaidCount) > 0 || Number(counts.paidCents) > 0) {
+        throw new TxAbort('HAS_PARTIAL_PAYMENTS')
+      }
+      if (Number(counts.approvedVoucherCount) > 0) throw new TxAbort('HAS_PARTIAL_PAYMENTS')
 
       await execUpdate(
         conn,
@@ -943,7 +959,12 @@ export async function cancelSettlementBatch(
     if (error instanceof TxAbort) {
       return {
         ok: false,
-        reason: error.reason as 'NOT_FOUND' | 'STATUS_CONFLICT' | 'HAS_CONFIRMED_ITEMS' | 'HAS_PAID_ITEMS',
+        reason: error.reason as
+          | 'NOT_FOUND'
+          | 'STATUS_CONFLICT'
+          | 'HAS_CONFIRMED_ITEMS'
+          | 'HAS_PAID_ITEMS'
+          | 'HAS_PARTIAL_PAYMENTS',
       }
     }
     throw error

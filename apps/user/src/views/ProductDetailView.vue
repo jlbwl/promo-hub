@@ -20,7 +20,13 @@
         >
           <span class="price">{{ product.price }}</span>
           <span
-            v-if="product.stock > 0"
+            v-if="product.stock === 0"
+            class="stock-badge sold-out"
+          >
+            已售罄
+          </span>
+          <span
+            v-else-if="product.stock > 0"
             class="stock-badge"
           >
             库存 {{ product.stock }} 件
@@ -362,8 +368,8 @@ const handleGoOrder = async () => {
     return
   }
 
-  // 库存校验由后端乐观锁保证（stock > 0 为有限库存，否则无限库存），
-  // 前端不再做恒假的本地判断，避免误拦
+  // 库存校验由后端保证：-1/NULL 为不限量，0 为售罄，>0 为剩余数量。
+  // 前端只展示状态，不在本地误拦（最终以服务端扣减结果为准）
 
   // 做单必须填写客户姓名和手机号（与后端校验规则一致）
   infoForm.name = ''

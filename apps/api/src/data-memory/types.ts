@@ -10,6 +10,11 @@ export type OrderRow = Omit<Order, 'deleted' | 'deletedAt'> & {
   sharerId?: string
   deleted?: number | boolean
   deletedAt?: string | null
+  /**
+   * 下单时是否真实扣减过库存：1=扣减过，0=未扣减（不限量/合并单）。
+   * NULL 表示迁移前的历史订单，驳回时按产品是否为限量做兼容判定。
+   */
+  stockDeducted?: number | boolean | null
 }
 
 export interface AdminRow {

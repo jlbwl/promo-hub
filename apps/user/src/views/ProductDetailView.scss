@@ -71,6 +71,12 @@
     background: rgba(63, 107, 74, 0.08);
     border-color: rgba(63, 107, 74, 0.28);
   }
+
+  &.sold-out {
+    color: #b23b2e;
+    background: rgba(178, 59, 46, 0.08);
+    border-color: rgba(178, 59, 46, 0.28);
+  }
 }
 
 .title {
