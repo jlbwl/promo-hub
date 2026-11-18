@@ -1,657 +1,596 @@
 #!/usr/bin/env bash
-# 生产环境远端部署脚本（由 .github/workflows/deploy.yml 的 deploy job 上传后执行）。
+# 生产环境原子发布脚本（由 .github/workflows/deploy.yml 的 deploy job 上传后执行）。
 #
-# 为什么独立成文件：GitHub Actions 对单个 YAML 标量内的表达式长度上限为 21000 字符，
-# 整段脚本内联在 deploy.yml 的 script: 里会导致 workflow 直接解析失败、一个 job 都不创建。
+# 结构：
+#   $DEPLOY_DIR/
+#     ├── current -> releases/<ts>_<sha>     # 唯一切换点（符号链接，rename 原子替换）
+#     ├── releases/<ts>_<sha>/{admin/admin-dist, manager/manager-dist, user/user-dist, api, shared}
+#     ├── releases/.previous                 # 上一次成功发布的 release（自动回滚目标）
+#     ├── incoming/                          # CI 上传的暂存区，永远不是线上目录
+#     ├── data/uploads                       # 共享数据，不随发布切换
+#     └── RELEASE                            # 当前 commit SHA（兼容旧工具）
 #
-# 运行方式：bash <DEPLOY_DIR>/deploy/deploy-remote.sh
-# 环境变量（由 ssh-action 的 envs 传入）：
-#   DEPLOY_DIR / CERT_DIR / DOMAIN_NAMES / SSL_CERT_PATH / SSL_KEY_PATH / ACME_ROOT / API_URL / GIT_SHA
-#   以及写入 .env 用的 DB_* / JWT_SECRET / ALIBABA_* / ALIYUN_OCR_* / REDIS_* / DATA_DIR
-#   / SETTLEMENT_VOUCHER_DIR（结算凭证目录，必须在发布目录之外）
-# 注意：敏感变量的取值只在本进程环境里存在，写盘后必须 unset（见「3.5」），
-#      否则 dotenv 不覆盖已存在变量，会把 CI 的 secret 顶进服务器 .env 的人工配置。
+# 用法：
+#   bash deploy-remote.sh                     # 正常发布（incoming/ 已就绪）
+#   bash deploy-remote.sh --list              # 列出 release
+#   bash deploy-remote.sh --rollback [release] # 回滚到 .previous 或指定 release
+#   bash deploy-remote.sh --drill static|pm2  # 回滚演练（克隆当前版本，注入失败）
+#
+# 失败语义：任一步失败 → trap → current 回指 .previous → 重启旧 API → 探活 → 退出非 0。
+# 数据库迁移不回滚（方向性明确，脚本会打印提示）。
+set -Eeo pipefail
 
-set -e
 DEPLOY_DIR="${DEPLOY_DIR:-/www/wwwroot/promo-hub}"
 CERT_DIR="${CERT_DIR:-/etc/nginx/ssl}"
+APP_NAME="promo-api"
+CANARY_NAME="promo-api-canary"
+CANARY_PORT="${CANARY_PORT:-3001}"
+INCOMING_DIR="$DEPLOY_DIR/incoming"
+RELEASES_DIR="$DEPLOY_DIR/releases"
+CURRENT_LINK="$DEPLOY_DIR/current"
+PREV_FILE="$RELEASES_DIR/.previous"
+KEEP_RELEASES="${KEEP_RELEASES:-5}"
+HEALTH_TRIES="${HEALTH_TRIES:-15}"
+NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmjs.org}"
+NGINX_CONF="/etc/nginx/conf.d/promo-hub.conf"
+VERIFY_HOST="${VERIFY_HOST:-www.jlbtg.cn}"
 
-echo "=========================================="
-echo "⚠️ 注意：本部署仅更新业务代码"
-echo "⚠️ 不会覆盖已有的环境配置和 Nginx 配置"
-echo "=========================================="
+CURRENT_STEP="init"
+SWITCHED=0
+TRAP_ACTIVE=0
+REL_ABS=""
+PREV_ABS=""
+PREV_REL=""
+CREATE_MODE="deploy"
 
-mkdir -p /etc/nginx/conf.d
-mkdir -p "$DEPLOY_DIR"
-mkdir -p "$CERT_DIR"
+log() { echo "[$(date +%H:%M:%S)] $*"; }
+step() { CURRENT_STEP="$1"; echo ""; echo "===== $1 ====="; }
 
-# =======================
-# 1. 备份已有配置（保护措施）
-# =======================
-echo "📦 备份已有配置..."
-if [ -f "/etc/nginx/conf.d/promo-hub.conf" ]; then
-  cp /etc/nginx/conf.d/promo-hub.conf "/etc/nginx/conf.d/promo-hub.conf.backup.$(date +%Y%m%d_%H%M%S)"
-  echo "✅ Nginx 配置已备份"
-fi
+die() {
+  echo "❌ $*" >&2
+  if [ "$SWITCHED" = "1" ]; then
+    on_error 1
+  fi
+  if [ -n "$REL_ABS" ] && [ -d "$REL_ABS" ] && [ "$CREATE_MODE" = "deploy" ] \
+     && [ "$REL_ABS" != "$(current_abs)" ]; then
+    rm -rf "$REL_ABS"
+    echo "🧹 已清理半成品 release：$(rel_of "$REL_ABS")" >&2
+  fi
+  exit 1
+}
 
-if [ -f "$DEPLOY_DIR/api/.env" ]; then
-  cp "$DEPLOY_DIR/api/.env" "$DEPLOY_DIR/api/.env.backup.$(date +%Y%m%d_%H%M%S)"
-  echo "✅ .env 配置已备份"
-fi
+# ---------------------------------------------------------------- 基础工具
 
-# =======================
-# 2. 验证 Shared 目录
-# =======================
-echo "🔍 检查 Shared 目录..."
-cd "$DEPLOY_DIR/shared"
-if [ -f "package.json.build" ]; then
-  mv package.json.build package.json
-  echo "✅ package.json.build -> package.json"
-fi
-ls -la
+find_pm2() {
+  local p
+  p="$(command -v pm2 || true)"
+  if [ -z "$p" ]; then
+    for c in /usr/local/bin/pm2 /usr/bin/pm2 /root/.nvm/versions/node/*/bin/pm2; do
+      if [ -x "$c" ]; then p="$c"; break; fi
+    done
+  fi
+  [ -n "$p" ] || die "找不到 pm2，无法管理 API 进程"
+  printf '%s' "$p"
+}
 
-# =======================
-# 2.5 修复 Shared 目录结构
-# =======================
-echo "🔍 检查 Shared 目录结构..."
-cd "$DEPLOY_DIR/shared"
-if [ -d "shared-dist" ]; then
-  echo "✅ 找到 shared-dist 目录，正在复制内容..."
-  cp -r shared-dist/* ./ 2>&1
-  rm -rf shared-dist 2>&1
-  echo "✅ shared-dist 内容已复制"
-fi
-if [ -f "package.json.build" ]; then
-  mv package.json.build package.json
-  echo "✅ package.json.build -> package.json"
-fi
-ls -la
+env_get() {
+  local key="$1" file="$2"
+  grep -E "^${key}=" "$file" 2>/dev/null | head -n 1 | cut -d= -f2- || true
+}
 
-# =======================
-# 3. 检查并修复 API 目录结构
-# =======================
-echo "🔍 检查 API 目录内容..."
-cd "$DEPLOY_DIR/api"
-echo "📁 API 目录内容:"
-ls -la
+api_port() {
+  local p
+  p="$(env_get PORT "$1")"
+  echo "${p:-3000}"
+}
 
-# 如果有 api-dist 子目录，将其内容复制到当前目录
-if [ -d "api-dist" ]; then
-  echo "✅ 找到 api-dist 子目录，正在展开..."
-  cp -r api-dist/* ./ 2>&1
-  rm -rf api-dist 2>&1
-  echo "✅ api-dist 内容已展开到当前目录"
-  echo "📁 展开后的 API 目录内容:"
-  ls -la
-fi
+rel_of() { # 绝对路径 -> 相对 DEPLOY_DIR（用于符号链接）
+  local p="$1"
+  case "$p" in
+    "$DEPLOY_DIR"/*) printf '%s' "${p#"$DEPLOY_DIR"/}" ;;
+    *) printf '%s' "$p" ;;
+  esac
+}
 
-# =======================
-# 2.8 从发布快照恢复 .env 与上传文件（scp rm:true 清空了 api 目录）
-# =======================
-echo "🔄 从发布快照恢复 .env 与上传文件..."
-SNAP="$(cat "$DEPLOY_DIR/releases/.last" 2>/dev/null || true)"
-if [ -n "$SNAP" ] && [ -f "$SNAP/api.env" ]; then
-  cp -a "$SNAP/api.env" "$DEPLOY_DIR/api/.env"
-  chmod 600 "$DEPLOY_DIR/api/.env"
-  echo "✅ .env 已从快照恢复"
-fi
-if [ -n "$SNAP" ] && [ -f "$SNAP/uploads.tar.gz" ]; then
-  # 上传目录已迁到 $DEPLOY_DIR/data（发布目录之外）时，scp 覆盖 api 不会再碰到它，
-  # 此时恢复快照只会产生一份过期副本，因此跳过；首次迁移那一次仍需要恢复到临时位置再迁移。
-  if [ -d "$DEPLOY_DIR/data/uploads" ]; then
-    echo "ℹ️ 上传目录已在发布目录之外（$DEPLOY_DIR/data/uploads），跳过快照恢复"
+abs_of() {
+  local p="$1"
+  case "$p" in
+    /*) printf '%s' "$p" ;;
+    *) printf '%s/%s' "$DEPLOY_DIR" "$p" ;;
+  esac
+}
+
+current_abs() { readlink -f "$CURRENT_LINK" 2>/dev/null || true; }
+
+switch_current() { # $1 = 绝对或相对 release 路径
+  local target
+  target="$(rel_of "$1")"
+  ln -sfn "$target" "$DEPLOY_DIR/.current.tmp"
+  mv -Tf "$DEPLOY_DIR/.current.tmp" "$CURRENT_LINK"
+  log "🔗 current -> $target"
+}
+
+wait_health() { # $1=port $2=tries
+  local port="$1" tries="${2:-$HEALTH_TRIES}" i
+  for ((i = 1; i <= tries; i++)); do
+    if curl -sf -m 3 "http://127.0.0.1:${port}/api/health" >/dev/null 2>&1; then
+      log "✅ 健康检查通过（端口 ${port}，第 ${i} 次探测）"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "❌ 健康检查 ${tries}s 未通过（端口 ${port}）" >&2
+  return 1
+}
+
+pm2_start_api() { # $1=release 绝对路径 $2=入口（可选，默认 index.js）
+  local rel="$1" entry="${2:-index.js}" pm2
+  pm2="$(find_pm2)"
+  local script="$rel/api/$entry"
+  [ -f "$script" ] || die "API 入口不存在：$script"
+  "$pm2" delete "$APP_NAME" >/dev/null 2>&1 || true
+  "$pm2" start "$script" --name "$APP_NAME" --cwd "$rel/api" --time >/dev/null
+  if ! wait_health "$(api_port "$rel/api/.env")"; then
+    echo "--- pm2 状态 ---" >&2
+    "$pm2" list >&2 || true
+    echo "--- 最近错误日志 ---" >&2
+    tail -40 /root/.pm2/logs/${APP_NAME}-error.log 2>/dev/null >&2 || true
+    return 1
+  fi
+  "$pm2" save >/dev/null 2>&1 || log "⚠️ pm2 save 失败（不影响本次运行，但重启机器后进程清单可能过期）"
+  return 0
+}
+
+write_release() { # $1=sha $2=release（绝对或相对路径）
+  local sha="$1" abs rel
+  abs="$(abs_of "$2")"
+  rel="$(rel_of "$abs")"
+  printf '%s\n' "$sha" > "$DEPLOY_DIR/RELEASE"
+  printf '%s\n' "$rel" > "$RELEASES_DIR/.last"
+  {
+    printf 'sha=%s\n' "$sha"
+    printf 'release=%s\n' "$rel"
+    printf 'deployed_at=%s\n' "$(date -Is)"
+  } > "$abs/RELEASE" 2>/dev/null || true
+}
+
+release_sha() { # $1=release 绝对路径；兼容旧的纯 sha 文件
+  local f="$1/RELEASE"
+  [ -f "$f" ] || { echo ""; return; }
+  local s
+  s="$(sed -n 's/^sha=//p' "$f" | head -n1)"
+  [ -n "$s" ] || s="$(head -n1 "$f" | tr -d '[:space:]')"
+  echo "$s"
+}
+
+verify_static() { # $1=release 绝对路径
+  local rel="$1" fail=0 app code expect got asset
+  log "🔍 静态验收（以 current 实际内容为准）"
+  for app in user admin manager; do
+    code=$(curl -sk -m 10 --resolve "$VERIFY_HOST:443:127.0.0.1" -o /tmp/verify.body -w '%{http_code}' "https://$VERIFY_HOST/$app/" || true)
+    if [ "$code" != "200" ]; then
+      echo "❌ /$app/ http=$code" >&2
+      fail=1
+      continue
+    fi
+    expect="$rel/$app/$app-dist/index.html"
+    if [ ! -f "$expect" ]; then
+      echo "❌ 验收基准文件缺失：$expect" >&2
+      fail=1
+      continue
+    fi
+    got=$(sha256sum /tmp/verify.body | cut -d' ' -f1)
+    expect=$(sha256sum "$expect" | cut -d' ' -f1)
+    if [ "$got" = "$expect" ]; then
+      log "✅ /$app/ 200，body sha256 与 release 内 index.html 一致"
+    else
+      echo "❌ /$app/ 200 但内容不是本 release（hash 不一致）" >&2
+      fail=1
+    fi
+  done
+
+  for path in /favicon.ico /MP_verify_XGpX0TOr10ayUppj.txt /69584b3808d46aa560a28586227ad6c5.txt; do
+    code=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' --resolve "$VERIFY_HOST:443:127.0.0.1" "https://$VERIFY_HOST$path" || true)
+    [ "$code" = "200" ] && log "✅ $path 200" || { echo "❌ $path http=$code" >&2; fail=1; }
+  done
+
+  if [ -f "$rel/user/user-dist/index.html" ]; then
+    asset=$(grep -o '/user/assets/[^"]*\.js' "$rel/user/user-dist/index.html" | head -1 || true)
+    if [ -n "$asset" ]; then
+      code=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' --resolve "$VERIFY_HOST:443:127.0.0.1" "https://$VERIFY_HOST$asset" || true)
+      [ "$code" = "200" ] && log "✅ asset $asset 200" || { echo "❌ asset $asset http=$code" >&2; fail=1; }
+    fi
+  fi
+
+  if [ -f "$rel/.drill_fail_static" ]; then
+    echo "🧪 DRILL: 注入静态验收失败" >&2
+    fail=1
+  fi
+  return "$fail"
+}
+
+# ---------------------------------------------------------------- 回滚
+
+rollback_to() { # $1=目标 release 绝对路径；失败时不再递归回滚
+  local target="$1"
+  if [ ! -d "$target" ]; then
+    echo "❌ 回滚目标不存在：$target" >&2
+    return 1
+  fi
+  echo ""
+  echo "=============================================="
+  echo "🔙 回滚：$(basename "$(current_abs)") -> $(basename "$target")"
+  echo "=============================================="
+  switch_current "$target" || true
+  if ! pm2_start_api "$target"; then
+    echo "❌ 回滚后 API 仍无法启动，请立即人工介入（release: $target）" >&2
+    return 1
+  fi
+  write_release "$(release_sha "$target")" "$target"
+  if ! verify_static "$target"; then
+    echo "❌ 回滚后静态验收失败，请立即人工介入" >&2
+    return 1
+  fi
+  echo "✅ 回滚完成：$(rel_of "$target")（数据库不回滚）"
+}
+
+on_error() {
+  local rc="${1:-1}"
+  [ "$TRAP_ACTIVE" = "1" ] && return
+  TRAP_ACTIVE=1
+  trap - ERR
+  echo ""
+  echo "❌ 部署失败：步骤「${CURRENT_STEP}」退出码 ${rc}" >&2
+  if [ "$SWITCHED" = "1" ] && [ -n "$PREV_ABS" ]; then
+    if rollback_to "$PREV_ABS"; then
+      echo "✅ 已自动回滚到 $(basename "$PREV_ABS")，站点恢复可用" >&2
+    else
+      echo "🚨 自动回滚未能恢复，立即人工介入！当前 current=$(readlink "$CURRENT_LINK" 2>/dev/null)" >&2
+    fi
   else
-    mkdir -p "$DEPLOY_DIR/api/data"
-    tar xzf "$SNAP/uploads.tar.gz" -C "$DEPLOY_DIR/api/data"
-    echo "✅ 上传文件已从快照恢复到临时位置（$(find "$DEPLOY_DIR/api/data/uploads" -type f 2>/dev/null | wc -l) 个文件）"
+    echo "ℹ️ 尚未切换 current，线上未受影响" >&2
+    if [ -n "$REL_ABS" ] && [ -d "$REL_ABS" ] && [ "$CREATE_MODE" = "deploy" ]; then
+      rm -rf "$REL_ABS"
+      echo "🧹 已清理半成品 release：$(rel_of "$REL_ABS")" >&2
+    fi
+  fi
+  exit "$rc"
+}
+
+# ---------------------------------------------------------------- 模式
+
+MODE="deploy"
+DRILL=""
+case "${1:-}" in
+  --list|list) MODE="list" ;;
+  --rollback) MODE="rollback"; TARGET_REL="${2:-}" ;;
+  --drill) MODE="drill"; DRILL="${2:-}" ;;
+  --help|-h)
+    sed -n '2,26p' "$0"
+    exit 0
+    ;;
+  "") ;;
+  *) die "未知参数：$1（可用：--list / --rollback [release] / --drill static|pm2）" ;;
+esac
+
+trap 'on_error $?' ERR
+
+command -v curl >/dev/null || die "缺少 curl"
+mkdir -p "$DEPLOY_DIR" "$RELEASES_DIR" "$CERT_DIR" "$INCOMING_DIR"
+
+# ---------------------------------------------------------------- list
+
+if [ "$MODE" = "list" ]; then
+  cur="$(current_abs)"
+  prev="$(cat "$PREV_FILE" 2>/dev/null || true)"
+  echo "release 列表（新 -> 旧）："
+  for d in "$RELEASES_DIR"/*/; do
+    [ -d "$d" ] || continue
+    name="$(basename "$d")"
+    mark=""
+    [ "$(readlink -f "$d")" = "$cur" ] && mark="  <- current"
+    [ "$(readlink -f "$d")" = "$prev" ] && mark="$mark [previous]"
+    size=$(du -sh "$d" 2>/dev/null | cut -f1)
+    printf '  %-40s %6s%s\n' "$name" "$size" "$mark"
+  done
+  exit 0
+fi
+
+# ---------------------------------------------------------------- 回滚模式
+
+if [ "$MODE" = "rollback" ]; then
+  CUR_ABS="$(current_abs)"
+  [ -n "$CUR_ABS" ] || die "current 不存在，无法回滚"
+  if [ -n "$TARGET_REL" ]; then
+    TARGET_ABS="$(abs_of "$TARGET_REL")"
+  else
+    TARGET_ABS="$(cat "$PREV_FILE" 2>/dev/null || true)"
+  fi
+  [ -n "$TARGET_ABS" ] && [ -d "$TARGET_ABS" ] || die "回滚目标不存在（可用 --list 查看）"
+  [ "$TARGET_ABS" != "$CUR_ABS" ] || die "回滚目标与当前版本相同"
+  printf '%s\n' "$CUR_ABS" > "$PREV_FILE"
+  rollback_to "$TARGET_ABS" || exit 1
+  exit 0
+fi
+
+# ---------------------------------------------------------------- 目录基线
+
+if [ ! -e "$CURRENT_LINK" ]; then
+  # 兼容首次迁移：把现有 legacy 目录收进一个 bootstrap release
+  if [ -d "$DEPLOY_DIR/admin" ] && [ -d "$DEPLOY_DIR/api" ]; then
+    step "首次迁移：从现有目录创建 bootstrap release"
+    BSHA=$(cat "$DEPLOY_DIR/RELEASE" 2>/dev/null | head -n1 | tr -d '[:space:]' || true)
+    BSHA=${BSHA:-unknown}
+    BREL="$RELEASES_DIR/$(date +%Y%m%d_%H%M%S)_bootstrap_$(echo "$BSHA" | cut -c1-7)"
+    mkdir -p "$BREL"
+    cp -a "$DEPLOY_DIR/admin" "$DEPLOY_DIR/manager" "$DEPLOY_DIR/user" "$DEPLOY_DIR/api" "$DEPLOY_DIR/shared" "$BREL"/
+    printf '%s\n' "$BSHA" > "$BREL/RELEASE"
+    switch_current "$BREL"
+    log "✅ bootstrap release：$(rel_of "$BREL")"
+  else
+    die "current 与 legacy 目录都不存在，全新机器请先按 DEPLOY.md 初始化目录结构"
   fi
 fi
 
-# =======================
-# 2.9 上传目录迁移到发布目录之外（一次性、幂等、不覆盖、不删除源文件）
-# 背景：DATA_DIR 曾指向 $DEPLOY_DIR/api/data，而 scp 会整体替换 api 目录，
-#       导致部署窗口内的上传文件丢失（收银码上传 500 ENOENT 即由此引发）。
-# 新位置：$DEPLOY_DIR/data/uploads（与 api / admin / shared 同级，任何发布步骤都不会删除它）。
-# =======================
+CUR_ABS="$(current_abs)"
+[ -n "$CUR_ABS" ] || die "current 无法解析：$CURRENT_LINK"
+
+# ---------------------------------------------------------------- 演练模式
+
+if [ "$MODE" = "drill" ]; then
+  case "$DRILL" in
+    static|pm2) ;;
+    *) die "演练类型必须是 static 或 pm2" ;;
+  esac
+  step "演练准备：克隆当前 release（注入 ${DRILL} 失败）"
+  PREV_ABS="$CUR_ABS"
+  PREV_REL="$(rel_of "$CUR_ABS")"
+  DREL="$RELEASES_DIR/$(date +%Y%m%d_%H%M%S)_drill_$(basename "$CUR_ABS" | awk -F_ '{print $NF}')"
+  mkdir -p "$DREL"
+  cp -a "$CUR_ABS/." "$DREL/"
+  REL_ABS="$DREL"
+  CREATE_MODE="drill"
+  case "$DRILL" in
+    static) touch "$DREL/.drill_fail_static" ;;
+    pm2)
+      touch "$DREL/.drill_fail_pm2"
+      printf 'process.exit(1)\n' > "$DREL/api/__drill_fail__.js"
+      ;;
+  esac
+
+  echo "BEFORE current=$(readlink "$CURRENT_LINK") RELEASE=$(cat "$DEPLOY_DIR/RELEASE" 2>/dev/null) health=$(curl -sf -m 3 "http://127.0.0.1:$(api_port "$CUR_ABS/api/.env")/api/health" >/dev/null && echo ok || echo fail)"
+
+  printf '%s\n' "$PREV_ABS" > "$PREV_FILE"
+  SWITCHED=0
+  switch_current "$DREL"
+  SWITCHED=1
+  echo "AFTER_SWITCH current=$(readlink "$CURRENT_LINK")"
+
+  if [ "$DRILL" = "pm2" ]; then
+    step "演练：新进程启动失败"
+    pm2_start_api "$DREL" "__drill_fail__.js"
+  else
+    step "演练：先正常发布，再让静态验收失败"
+    pm2_start_api "$DREL"
+    verify_static "$DREL"
+  fi
+  # 正常情况不会走到这里（上面的命令必然失败触发 trap）
+  echo "❌ 演练未按预期失败（检查未能注入故障）" >&2
+  exit 1
+fi
+
+# ---------------------------------------------------------------- 正式发布
+
+step "0. 预检"
+[ -d "$INCOMING_DIR" ] || die "incoming 不存在：$INCOMING_DIR（请先上传产物）"
+SHA="${GIT_SHA:-unknown}"
+SHA_SHORT="$(echo "$SHA" | cut -c1-7)"
+REL_NAME="$(date +%Y%m%d_%H%M%S)_${SHA_SHORT}"
+REL_ABS="$RELEASES_DIR/$REL_NAME"
+[ ! -e "$REL_ABS" ] || die "release 已存在：$REL_NAME"
+
+FREE_KB=$(df -Pk "$DEPLOY_DIR" | awk 'NR==2 {print $4}')
+[ "${FREE_KB:-0}" -gt 2097152 ] || die "磁盘可用空间不足 2G（当前 ${FREE_KB}KB），拒绝发布"
+log "磁盘可用：$((FREE_KB / 1024))MB"
+
+mkdir -p "$REL_ABS"
+chmod 755 "$RELEASES_DIR" "$REL_ABS"
+
+step "1. 从 incoming 组装 release"
+for app in admin manager user api shared; do
+  [ -d "$INCOMING_DIR/$app" ] || die "incoming/$app 缺失"
+  mkdir -p "$REL_ABS/$app"
+  cp -a "$INCOMING_DIR/$app/." "$REL_ABS/$app/"
+done
+# scp 会保留一层 *-dist 目录：api / shared 需要展开到根
+if [ -d "$REL_ABS/api/api-dist" ]; then
+  cp -a "$REL_ABS/api/api-dist/." "$REL_ABS/api/"
+  rm -rf "$REL_ABS/api/api-dist"
+fi
+if [ -d "$REL_ABS/shared/shared-dist" ]; then
+  cp -a "$REL_ABS/shared/shared-dist/." "$REL_ABS/shared/"
+  rm -rf "$REL_ABS/shared/shared-dist"
+fi
+if [ -f "$REL_ABS/shared/package.json.build" ]; then
+  mv "$REL_ABS/shared/package.json.build" "$REL_ABS/shared/package.json"
+fi
+[ -f "$REL_ABS/admin/admin-dist/index.html" ] || die "admin 产物缺失（admin/admin-dist/index.html）"
+[ -f "$REL_ABS/manager/manager-dist/index.html" ] || die "manager 产物缺失"
+[ -f "$REL_ABS/user/user-dist/index.html" ] || die "user 产物缺失"
+[ -f "$REL_ABS/api/index.js" ] || [ -f "$REL_ABS/api/dist/index.js" ] || die "API 入口缺失"
+[ -f "$REL_ABS/shared/package.json" ] || die "shared/package.json 缺失"
+chmod -R a+rX "$REL_ABS/admin" "$REL_ABS/manager" "$REL_ABS/user"
+log "✅ 产物结构校验通过"
+
+step "2. 继承并校验 .env"
+SRC_ENV="$CUR_ABS/api/.env"
+if [ ! -f "$SRC_ENV" ]; then
+  SRC_ENV="$DEPLOY_DIR/api/.env"
+fi
+[ -f "$SRC_ENV" ] || die "找不到线上 .env（$CUR_ABS/api/.env），请先人工确认配置"
+cp -a "$SRC_ENV" "$REL_ABS/api/.env"
+chmod 600 "$REL_ABS/api/.env"
+ENV_FILE="$REL_ABS/api/.env"
+
+MISSING=""
+for KEY in DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME PORT JWT_SECRET; do
+  [ -n "$(env_get "$KEY" "$ENV_FILE")" ] || MISSING="$MISSING $KEY"
+done
+[ -z "$MISSING" ] || die ".env 缺少必填项：${MISSING}（本次发布已阻断）"
+log "✅ .env 必填项齐全"
+
 PERSIST_DATA_DIR="${DATA_DIR:-$DEPLOY_DIR/data}"
 case "$PERSIST_DATA_DIR" in
-  "$DEPLOY_DIR/api"|"$DEPLOY_DIR/api/"*)
-    echo "⚠️ 传入的 DATA_DIR 指向发布目录 api 内（${PERSIST_DATA_DIR}），会随部署被覆盖，改用 $DEPLOY_DIR/data"
-    PERSIST_DATA_DIR="$DEPLOY_DIR/data" ;;
+  "$DEPLOY_DIR/api"|"$DEPLOY_DIR/api/"*) PERSIST_DATA_DIR="$DEPLOY_DIR/data" ;;
 esac
-PERSIST_UPLOAD_DIR="$PERSIST_DATA_DIR/uploads"
-LEGACY_UPLOAD_DIR="$DEPLOY_DIR/api/data/uploads"
-mkdir -p "$PERSIST_UPLOAD_DIR/covers" "$PERSIST_UPLOAD_DIR/qrcodes"
-
-if [ -d "$LEGACY_UPLOAD_DIR" ]; then
-  LEGACY_COUNT=$(find "$LEGACY_UPLOAD_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')
-  # -n 不覆盖目标已存在的同名文件，-a 保留时间；源目录保持原样，作为回滚保险
-  cp -an "$LEGACY_UPLOAD_DIR/." "$PERSIST_UPLOAD_DIR/" 2>/dev/null || true
-  PERSIST_COUNT=$(find "$PERSIST_UPLOAD_DIR" -type f 2>/dev/null | wc -l | tr -d ' ')
-  echo "✅ 上传目录迁移：旧目录 $LEGACY_COUNT 个文件 / 持久目录 $PERSIST_COUNT 个文件（不覆盖、不删除源文件）"
-  if [ "$PERSIST_COUNT" -lt "$LEGACY_COUNT" ]; then
-    echo "❌ 迁移后持久目录文件数少于旧目录（${PERSIST_COUNT} < ${LEGACY_COUNT}），中止部署，请人工核对"
-    exit 1
-  fi
-else
-  echo "ℹ️ 旧上传目录不存在，跳过迁移（持久目录：${PERSIST_UPLOAD_DIR}）"
-fi
-
-# =======================
-# 2.10 结算凭证目录（发布目录之外）
-# 背景：结算凭证含银行流水与收款账户，只允许鉴权下载，且不能随 api 目录被 scp 替换。
-# 新位置：/www/wwwroot/promo-settlement-data/vouchers（与 promo-hub 同级，任何发布步骤都不会删除它）。
-# 这里只解析与建目录，.env 的幂等写入在「3.3」。
-# =======================
-DEFAULT_VOUCHER_DIR="/www/wwwroot/promo-settlement-data/vouchers"
-PERSIST_VOUCHER_DIR="${SETTLEMENT_VOUCHER_DIR:-$DEFAULT_VOUCHER_DIR}"
-case "$PERSIST_VOUCHER_DIR" in
-  "$DEPLOY_DIR"|"$DEPLOY_DIR"/*)
-    echo "⚠️ 传入的 SETTLEMENT_VOUCHER_DIR 指向发布目录内（${PERSIST_VOUCHER_DIR}），会随发布被覆盖，改用 $DEFAULT_VOUCHER_DIR"
-    PERSIST_VOUCHER_DIR="$DEFAULT_VOUCHER_DIR" ;;
-esac
-mkdir -p "$PERSIST_VOUCHER_DIR"
-echo "✅ 结算凭证目录就绪（持久）：$PERSIST_VOUCHER_DIR"
-
-# =======================
-# 3. 检查并创建 .env（仅在不存在时）
-# 取值全部来自步骤级 env + ssh-action envs，脚本正文里不出现 secret 表达式。
-# =======================
-ENV_FILE="$DEPLOY_DIR/api/.env"
-if [ -f "$ENV_FILE" ]; then
-  echo "🔒 .env 文件已存在，保持原样，不覆盖"
-else
-  echo "⚠️ .env 文件不存在，创建新的"
-
-  # 生成安全的随机密钥（如果 Secrets 未配置）
-  # SESSION_SECRET 已不再被代码使用，仅保留为 JWT_SECRET 的历史回退来源
-  GEN_JWT_SECRET="${JWT_SECRET:-}"
-  if [ -z "$GEN_JWT_SECRET" ]; then
-    GEN_JWT_SECRET="${SESSION_SECRET:-}"
-  fi
-  if [ -z "$GEN_JWT_SECRET" ]; then
-    GEN_JWT_SECRET=$(openssl rand -base64 32)
-    echo "🔑 自动生成了 JWT_SECRET"
-  fi
-
-  # 可选值统一在这里兜底；空值写成 KEY=（单行、无多余空格），不会产生畸形行
-  OPT_REDIS_PORT="${REDIS_PORT:-6379}"
-  OPT_REDIS_DB="${REDIS_DB:-0}"
-  # 上传目录必须落在发布目录之外（scp 会整体替换 api 目录）
-  OPT_DATA_DIR="${DATA_DIR:-$PERSIST_DATA_DIR}"
-
-  # 用 printf 写值：值不经过 shell 二次展开，$ / 反引号 / ! / 空格 / = 都按字面写入。
-  # 子 shell 内设 umask 077，文件从创建那一刻起就是 600。
-  (
-    umask 077
-    {
-      printf '%s\n' "# 数据库配置"
-      printf 'DB_HOST=%s\n' "$DB_HOST"
-      printf 'DB_PORT=%s\n' "$DB_PORT"
-      printf 'DB_USER=%s\n' "$DB_USER"
-      printf 'DB_PASSWORD=%s\n' "$DB_PASSWORD"
-      printf 'DB_NAME=%s\n' "$DB_NAME"
-      printf '\n'
-      printf '%s\n' "# 应用配置"
-      printf 'PORT=3000\n'
-      printf 'NODE_ENV=production\n'
-      printf '\n'
-      printf '%s\n' "# 鉴权密钥"
-      printf 'JWT_SECRET=%s\n' "$GEN_JWT_SECRET"
-      printf '\n'
-      printf '%s\n' "# 管理员配置"
-      printf 'ADMIN_PHONE=%s\n' "$ADMIN_PHONE"
-      printf 'ADMIN_PASSWORD=%s\n' "$ADMIN_PASSWORD"
-      printf '\n'
-      printf '%s\n' "# 阿里云 SMS 配置"
-      printf 'ALIBABA_CLOUD_ACCESS_KEY_ID=%s\n' "$ALIBABA_CLOUD_ACCESS_KEY_ID"
-      printf 'ALIBABA_CLOUD_ACCESS_KEY_SECRET=%s\n' "$ALIBABA_CLOUD_ACCESS_KEY_SECRET"
-      printf 'ALIBABA_CLOUD_SMS_SIGN_NAME=%s\n' "$ALIBABA_CLOUD_SMS_SIGN_NAME"
-      printf 'ALIBABA_CLOUD_SMS_TEMPLATE_CODE=%s\n' "$ALIBABA_CLOUD_SMS_TEMPLATE_CODE"
-      printf '\n'
-      printf '%s\n' "# 阿里云 OCR 配置（可选，未配置则回退本地识别，不影响启动）"
-      printf 'ALIYUN_OCR_ACCESS_KEY_ID=%s\n' "$ALIYUN_OCR_ACCESS_KEY_ID"
-      printf 'ALIYUN_OCR_ACCESS_KEY_SECRET=%s\n' "$ALIYUN_OCR_ACCESS_KEY_SECRET"
-      printf 'ALIYUN_OCR_ENDPOINT=%s\n' "$ALIYUN_OCR_ENDPOINT"
-      printf '\n'
-      printf '%s\n' "# Redis 配置（可选，未配置则使用内存缓存）"
-      printf 'REDIS_HOST=%s\n' "$REDIS_HOST"
-      printf 'REDIS_PORT=%s\n' "$OPT_REDIS_PORT"
-      printf 'REDIS_PASSWORD=%s\n' "$REDIS_PASSWORD"
-      printf 'REDIS_DB=%s\n' "$OPT_REDIS_DB"
-      printf '\n'
-      printf '%s\n' "# CORS 配置"
-      printf 'CORS_ORIGIN=https://www.jlbtg.cn,https://jlbtg.cn\n'
-      printf '\n'
-      printf '%s\n' "# 数据目录"
-      printf 'DATA_DIR=%s\n' "$OPT_DATA_DIR"
-    } > "$ENV_FILE"
-  )
-  chmod 600 "$ENV_FILE"
-  echo "✅ .env 文件已创建（首次部署，权限 600）"
-fi
-
-# 新建和从快照恢复两条路径都再收紧一次，避免历史文件残留 644
-chmod 600 "$ENV_FILE" 2>/dev/null || true
-
-# =======================
-# 3.1 .env 必填项校验（当前只打印，不阻断部署）
-# TODO: 观察一个发布周期确认各环境补齐后，把下面的告警分支改为 exit 1，
-#       让缺配置在部署阶段暴露，而不是等到健康检查超时才发现。
-# =======================
-ENV_FILE="$DEPLOY_DIR/api/.env"
-MISSING_ENV=""
-for KEY in DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME PORT JWT_SECRET; do
-  VAL=$(grep -E "^${KEY}=" "$ENV_FILE" 2>/dev/null | head -n 1 | cut -d= -f2-)
-  if [ -z "$VAL" ]; then
-    MISSING_ENV="$MISSING_ENV $KEY"
-  fi
-done
-if [ -n "$MISSING_ENV" ]; then
-  echo "⚠️ .env 缺少必填项:${MISSING_ENV}（本轮不阻断部署，补齐后应改为阻断）"
-else
-  echo "✅ .env 必填项齐全"
-fi
-for KEY in ALIYUN_OCR_ACCESS_KEY_ID ALIYUN_OCR_ACCESS_KEY_SECRET; do
-  VAL=$(grep -E "^${KEY}=" "$ENV_FILE" 2>/dev/null | head -n 1 | cut -d= -f2-)
-  if [ -z "$VAL" ]; then
-    echo "ℹ️ 未配置 ${KEY}，OCR 将回退本地识别"
-  fi
-done
-
-# =======================
-# 3.2 把 .env 的 DATA_DIR 收敛到持久目录（api 目录之外）
-# .env 默认"存在即不覆盖"，但 DATA_DIR 指向 api/data 会被发布覆盖删除，
-# 这里只改这一行，改动前再备份一次，其余配置保持原样。
-# =======================
-CURRENT_DATA_DIR=$(grep -E '^DATA_DIR=' "$ENV_FILE" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
-if [ "$CURRENT_DATA_DIR" = "$PERSIST_DATA_DIR" ]; then
-  echo "✅ .env 的 DATA_DIR 已是持久目录：$PERSIST_DATA_DIR"
-else
-  cp -a "$ENV_FILE" "$ENV_FILE.bak.datadir.$(date +%Y%m%d_%H%M%S)"
+CUR_DATA_DIR="$(env_get DATA_DIR "$ENV_FILE")"
+if [ "$CUR_DATA_DIR" != "$PERSIST_DATA_DIR" ]; then
   if grep -qE '^DATA_DIR=' "$ENV_FILE"; then
     sed -i "s|^DATA_DIR=.*|DATA_DIR=$PERSIST_DATA_DIR|" "$ENV_FILE"
   else
     printf 'DATA_DIR=%s\n' "$PERSIST_DATA_DIR" >> "$ENV_FILE"
   fi
-  chmod 600 "$ENV_FILE"
-  if ! grep -qxE "DATA_DIR=$PERSIST_DATA_DIR" "$ENV_FILE"; then
-    echo "❌ .env 的 DATA_DIR 更新失败，中止部署"
-    exit 1
-  fi
-  echo "✅ .env 的 DATA_DIR 已更新：${CURRENT_DATA_DIR:-<空>} -> $PERSIST_DATA_DIR"
+  grep -qxE "DATA_DIR=$PERSIST_DATA_DIR" "$ENV_FILE" || die "DATA_DIR 写入失败"
+  log "✅ DATA_DIR 已收敛：${CUR_DATA_DIR:-<空>} -> $PERSIST_DATA_DIR"
 fi
 
-# =======================
-# 3.3 把 .env 的 SETTLEMENT_VOUCHER_DIR 收敛到发布目录之外（幂等 + 备份）
-# .env 默认「存在即不覆盖」，但旧 .env 可能缺这个键，或仍指向 api 内；
-# 这里只改这一行，改写前备份，校验失败即中止，避免凭证写进会被发布删除的目录。
-# =======================
-CURRENT_VOUCHER_DIR=$(grep -E '^SETTLEMENT_VOUCHER_DIR=' "$ENV_FILE" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
-if [ "$CURRENT_VOUCHER_DIR" = "$PERSIST_VOUCHER_DIR" ]; then
-  echo "✅ .env 的 SETTLEMENT_VOUCHER_DIR 已是发布目录之外：$PERSIST_VOUCHER_DIR"
-else
-  cp -a "$ENV_FILE" "$ENV_FILE.bak.voucher.$(date +%Y%m%d_%H%M%S)"
+PERSIST_VOUCHER_DIR="${SETTLEMENT_VOUCHER_DIR:-/www/wwwroot/promo-settlement-data/vouchers}"
+case "$PERSIST_VOUCHER_DIR" in
+  "$DEPLOY_DIR"|"$DEPLOY_DIR"/*) PERSIST_VOUCHER_DIR="/www/wwwroot/promo-settlement-data/vouchers" ;;
+esac
+CUR_VOUCHER_DIR="$(env_get SETTLEMENT_VOUCHER_DIR "$ENV_FILE")"
+if [ "$CUR_VOUCHER_DIR" != "$PERSIST_VOUCHER_DIR" ]; then
   if grep -qE '^SETTLEMENT_VOUCHER_DIR=' "$ENV_FILE"; then
     sed -i "s|^SETTLEMENT_VOUCHER_DIR=.*|SETTLEMENT_VOUCHER_DIR=$PERSIST_VOUCHER_DIR|" "$ENV_FILE"
   else
     printf 'SETTLEMENT_VOUCHER_DIR=%s\n' "$PERSIST_VOUCHER_DIR" >> "$ENV_FILE"
   fi
-  chmod 600 "$ENV_FILE"
-  if ! grep -qxE "SETTLEMENT_VOUCHER_DIR=$PERSIST_VOUCHER_DIR" "$ENV_FILE"; then
-    echo "❌ .env 的 SETTLEMENT_VOUCHER_DIR 更新失败，中止部署"
-    exit 1
-  fi
-  echo "✅ .env 的 SETTLEMENT_VOUCHER_DIR 已更新：${CURRENT_VOUCHER_DIR:-<空>} -> $PERSIST_VOUCHER_DIR"
+  grep -qxE "SETTLEMENT_VOUCHER_DIR=$PERSIST_VOUCHER_DIR" "$ENV_FILE" || die "SETTLEMENT_VOUCHER_DIR 写入失败"
 fi
-mkdir -p "$PERSIST_VOUCHER_DIR"
+mkdir -p "$PERSIST_DATA_DIR/uploads/covers" "$PERSIST_DATA_DIR/uploads/qrcodes" "$PERSIST_VOUCHER_DIR"
 
-# =======================
-# 3.5 创建上传目录
-# =======================
-echo "📁 创建上传目录..."
-# 不 source .env：只按 KEY= 行取值，绝不执行文件内容。
-# 同时把 envs 透传进来的 Secret 从本 shell 环境清掉，避免后面的 npm/knex/pm2 子进程
-# 因 dotenv 不覆盖已有变量而用 CI 值顶掉服务器 .env 里人工维护的值。
+# 清掉 CI 透传的 Secret，避免 dotenv 不覆盖时顶掉服务器 .env
 unset DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME \
       JWT_SECRET SESSION_SECRET ADMIN_PHONE ADMIN_PASSWORD \
       ALIBABA_CLOUD_ACCESS_KEY_ID ALIBABA_CLOUD_ACCESS_KEY_SECRET \
       ALIBABA_CLOUD_SMS_SIGN_NAME ALIBABA_CLOUD_SMS_TEMPLATE_CODE \
       ALIYUN_OCR_ACCESS_KEY_ID ALIYUN_OCR_ACCESS_KEY_SECRET ALIYUN_OCR_ENDPOINT \
       REDIS_HOST REDIS_PORT REDIS_PASSWORD REDIS_DB DATA_DIR SETTLEMENT_VOUCHER_DIR 2>/dev/null || true
-CURRENT_DATA_DIR=$(cat "$ENV_FILE" 2>/dev/null | grep -E '^DATA_DIR=' | head -n 1 | cut -d= -f2- || true)
-CURRENT_DATA_DIR="${CURRENT_DATA_DIR:-$PERSIST_DATA_DIR}"
-mkdir -p "$CURRENT_DATA_DIR/uploads/covers" "$CURRENT_DATA_DIR/uploads/qrcodes"
-echo "✅ 上传目录已创建: $CURRENT_DATA_DIR/uploads"
 
-# =======================
-# 3.8 同步 Nginx 的 /uploads 别名到持久目录
-# Nginx 已在线的站点配置默认受保护不覆盖，但别名仍指向 api/data/uploads 时，
-# 迁移后的图片会 404；这里仅在检测到旧路径时改动，改完先 nginx -t，失败即还原。
-# =======================
-NGINX_CONF="/etc/nginx/conf.d/promo-hub.conf"
-if [ -f "$NGINX_CONF" ]; then
-  if grep -qF "alias $LEGACY_UPLOAD_DIR/;" "$NGINX_CONF"; then
-    NGINX_BAK="$NGINX_CONF.datadir.$(date +%Y%m%d_%H%M%S)"
-    cp -a "$NGINX_CONF" "$NGINX_BAK"
-    sed -i "s|alias $LEGACY_UPLOAD_DIR/;|alias $CURRENT_DATA_DIR/uploads/;|g" "$NGINX_CONF"
-    if nginx -t >/dev/null 2>&1; then
-      echo "✅ Nginx /uploads 别名已切换到：${CURRENT_DATA_DIR}/uploads（备份 $NGINX_BAK）"
-    else
-      cp -a "$NGINX_BAK" "$NGINX_CONF"
-      echo "❌ 修改 Nginx 别名后 nginx -t 失败，已还原配置并中止部署"
-      exit 1
-    fi
-  else
-    echo "ℹ️ Nginx /uploads 别名无需调整"
-  fi
-fi
-
-# =======================
-# 4. 检查 Nginx 配置（仅在不存在时创建）
-# =======================
-if [ -f "/etc/nginx/conf.d/promo-hub.conf" ]; then
-  echo "🔒 Nginx 配置已存在，保持原样，不覆盖（如需更新请手动操作）"
-else
-  echo "⚠️ Nginx 配置不存在，使用模板创建（首次部署 / 新机器重建）"
-  TEMPLATE="$DEPLOY_DIR/config/nginx.conf.template"
-  if [ ! -f "$TEMPLATE" ]; then
-    echo "❌ 站点配置与模板同时缺失：$TEMPLATE 不存在，无法创建 Nginx 配置，中止部署"
-    exit 1
-  fi
-
-  DOMAIN_NAMES="${DOMAIN_NAMES:-www.jlbtg.cn jlbtg.cn}"
-  SSL_CERT_PATH="${SSL_CERT_PATH:-/etc/nginx/ssl/www.jlbtg.cn.pem}"
-  SSL_KEY_PATH="${SSL_KEY_PATH:-/etc/nginx/ssl/www.jlbtg.cn.key}"
-  ACME_ROOT="${ACME_ROOT:-/var/www/html}"
-  API_URL="${API_URL:-http://127.0.0.1:3000/}"
-  PROJECT_ROOT="$DEPLOY_DIR"
-
-  for KV in "DOMAIN_NAMES=$DOMAIN_NAMES" "SSL_CERT_PATH=$SSL_CERT_PATH" "SSL_KEY_PATH=$SSL_KEY_PATH" "ACME_ROOT=$ACME_ROOT" "API_URL=$API_URL"; do
-    if [ -z "${KV#*=}" ]; then
-      echo "❌ 渲染变量为空：${KV%%=*}，无法生成 Nginx 配置，中止部署"
-      exit 1
-    fi
-  done
-
-  # 先渲染到临时文件并校验，校验通过才安装到 conf.d，避免留下半渲染配置
-  TMP_CONF="/tmp/promo-hub.conf.$$"
-  cp "$TEMPLATE" "$TMP_CONF"
-  sed -i "s|\${DOMAIN_NAMES}|$DOMAIN_NAMES|g" "$TMP_CONF"
-  sed -i "s|\${SSL_CERT_PATH}|$SSL_CERT_PATH|g" "$TMP_CONF"
-  sed -i "s|\${SSL_KEY_PATH}|$SSL_KEY_PATH|g" "$TMP_CONF"
-  sed -i "s|\${ACME_ROOT}|$ACME_ROOT|g" "$TMP_CONF"
-  sed -i "s|\${API_URL}|$API_URL|g" "$TMP_CONF"
-  sed -i "s|\${PROJECT_ROOT}|$PROJECT_ROOT|g" "$TMP_CONF"
-
-  LEFT_OVER=$(grep -oE '[$][{][A-Za-z_]+[}]' "$TMP_CONF" | sort -u | tr '\n' ' ')
-  if [ -n "$LEFT_OVER" ]; then
-    echo "❌ Nginx 模板渲染失败，仍有未替换占位符：${LEFT_OVER}，中止部署"
-    rm -f "$TMP_CONF"
-    exit 1
-  fi
-  for SNIPPET in "listen 443" "server_name $DOMAIN_NAMES" "ssl_certificate " "ssl_certificate_key " "location /api/"; do
-    if ! grep -qF "$SNIPPET" "$TMP_CONF"; then
-      echo "❌ 渲染结果缺少关键片段：${SNIPPET}，中止部署"
-      rm -f "$TMP_CONF"
-      exit 1
-    fi
-  done
-
-  install -m 644 "$TMP_CONF" /etc/nginx/conf.d/promo-hub.conf
-  rm -f "$TMP_CONF"
-  echo "✅ Nginx 配置已从模板创建（首次部署）"
-fi
-
-# =======================
-# 5. 检查 SSL 证书
-# =======================
-if [ -f "$CERT_DIR/www.jlbtg.cn.pem" ] && [ -f "$CERT_DIR/www.jlbtg.cn.key" ]; then
-  echo "✅ SSL证书已存在"
-else
-  echo "⚠️ SSL证书不存在，使用自签名证书进行测试"
-  openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
-    -keyout "$CERT_DIR/www.jlbtg.cn.key" \
-    -out "$CERT_DIR/www.jlbtg.cn.pem" \
-    -subj "/C=CN/ST=Beijing/L=Beijing/O=jlbwl/OU=IT/CN=www.jlbtg.cn" 2>/dev/null || true
-fi
-
-chmod 600 "$CERT_DIR/www.jlbtg.cn.key" 2>/dev/null || true
-chmod 644 "$CERT_DIR/www.jlbtg.cn.pem" 2>/dev/null || true
-
-# =======================
-# 6. 安装依赖
-# =======================
-if [ -f "package.json" ]; then
-  echo "✅ package.json已存在（从部署包获取）"
-  # 验证 package.json 是否包含必要的依赖
-  if ! grep -q "reflect-metadata" package.json; then
-    echo "⚠️ package.json 缺少 reflect-metadata，正在添加..."
-    npm pkg set dependencies.reflect-metadata="^0.2.2"
-  fi
-  if ! grep -q "tsyringe" package.json; then
-    echo "⚠️ package.json 缺少 tsyringe，正在添加..."
-    npm pkg set dependencies.tsyringe="^4.10.0"
-  fi
-  if ! grep -q "knex" package.json; then
-    echo "⚠️ package.json 缺少 knex，正在添加..."
-    npm pkg set dependencies.knex="^3.1.0"
-  fi
-else
-  echo "❌ package.json 不存在，创建包含所有依赖的完整版本"
-  printf '%s\n' \
-    '{"name":"@promo/api","version":"1.0.0","private":true,"type":"module","dependencies":{"@promo/shared":"workspace:*","bcryptjs":"^3.0.3","cookie-parser":"^1.4.7","cors":"^2.8.5","dotenv":"^17.4.2","express":"^4.21.0","express-rate-limit":"^8.5.1","jsonwebtoken":"^9.0.3","knex":"^3.1.0","multer":"^1.4.5-lts.1","mysql2":"^3.22.3","redis":"^5.12.1","reflect-metadata":"^0.2.2","sharp":"^0.33.5","tsyringe":"^4.10.0","uuid":"^11.0.0"},"overrides":{"qs":"^6.16.1","ip-address":"^10.7.4"}}' \
-    > package.json
-fi
-
-# 非交互 SSH 可能缺少 nvm/homebrew 的 PATH，显式补全
+step "3. 安装生产依赖"
 export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
 if [ -d "/root/.nvm" ] && [ -f "/root/.nvm/nvm.sh" ]; then
+  # shellcheck disable=SC1091
   source /root/.nvm/nvm.sh >/dev/null 2>&1 || true
 fi
-
-# 可复现安装：优先按 CI 生成的锁定文件精确安装（npm ci 自动清空重建 node_modules）
-# 服务器全局 npm 源是 npmmirror，会把 lock 中 registry.npmjs.org 的 resolved 改写成镜像 CDN，
-# 镜像同步滞后时个别 tarball 会 404（如 ws@8.22.2），因此这里强制官方源并保留一次降级重试
-NPM_OFFICIAL_REGISTRY="https://registry.npmjs.org"
+cd "$REL_ABS/api"
 if [ -f "package-lock.json" ]; then
-  npm ci --omit=dev --legacy-peer-deps --no-audit --no-fund --registry="$NPM_OFFICIAL_REGISTRY" \
-    || npm install --omit=dev --legacy-peer-deps --no-audit --no-fund --registry="$NPM_OFFICIAL_REGISTRY" \
-    || { echo "❌ 依赖安装失败（官方源 npm ci / npm install 均失败），终止部署"; exit 1; }
-  echo "✅ 依赖已按锁定文件精确安装（npm ci，官方源，可复现）"
+  npm ci --omit=dev --legacy-peer-deps --no-audit --no-fund --registry="$NPM_REGISTRY" \
+    || npm install --omit=dev --legacy-peer-deps --no-audit --no-fund --registry="$NPM_REGISTRY" \
+    || die "依赖安装失败"
 else
-  echo "⚠️ 缺少 package-lock.json，降级为 npm install（不可复现）"
-  npm install --omit=dev --legacy-peer-deps --no-audit --no-fund --registry="$NPM_OFFICIAL_REGISTRY" || { echo "❌ npm install 失败，终止部署"; exit 1; }
-fi
-echo "✅ npm依赖已安装（包括 reflect-metadata、tsyringe 和 knex）"
-# overrides 需要 npm >= 8.3；打印出来便于从部署日志判断断言失败的原因
-echo "ℹ️ 服务器 npm 版本：$(npm -v)（overrides 需 >= 8.3）"
-
-# =======================
-# 6.1 sharp 平台二进制自检（原生包漏装会导致 API 启动崩溃循环）
-# =======================
-echo "🔍 sharp 加载自检..."
-if node -e "import('sharp').then(()=>process.exit(0)).catch(()=>process.exit(1))"; then
-  echo "✅ sharp 自检通过"
-else
-  echo "⚠️ sharp 无法加载，补装 linux-x64 平台二进制..."
-  npm install --no-save --os=linux --cpu=x64 sharp 2>&1 || true
-  node -e "import('sharp').then(()=>console.log('✅ sharp 补装后自检通过')).catch((e)=>{console.error('❌ sharp 仍无法加载:', e.message); process.exit(1);})"
+  log "⚠️ 缺少 package-lock.json，降级 npm install（不可复现）"
+  npm install --omit=dev --legacy-peer-deps --no-audit --no-fund --registry="$NPM_REGISTRY" || die "依赖安装失败"
 fi
 
-# =======================
-# 6.5 执行数据库迁移
-# =======================
-echo "🔄 执行数据库迁移..."
-if [ -f "knexfile.ts" ] && [ -d "migrations" ]; then
-  # 先打印迁移清单（只读，失败也不影响部署），便于从日志判断本次是否动了 schema
-  npx --yes tsx node_modules/knex/bin/cli.js migrate:list --env production || true
-  # knexfile/迁移文件为 TS，通过 tsx 加载执行（缺失则临时下载）
-  npx --yes tsx node_modules/knex/bin/cli.js migrate:latest --env production || { echo "❌ 数据库迁移失败，终止部署"; exit 1; }
-  echo "✅ 数据库迁移完成"
-else
-  echo "❌ knexfile.ts 或 migrations 目录缺失，终止部署"
-  exit 1
+log "🔍 sharp 自检..."
+if ! node -e "import('sharp').then(()=>process.exit(0)).catch(()=>process.exit(1))"; then
+  log "⚠️ sharp 无法加载，补装 linux-x64 二进制"
+  npm install --no-save --os=linux --cpu=x64 sharp >/dev/null 2>&1 || true
+  node -e "import('sharp').then(()=>{}).catch((e)=>{console.error(e.message);process.exit(1)})" || die "sharp 仍无法加载"
 fi
 
-# =======================
-# 7. 验证 Shared 包并确保正确部署
-# =======================
-echo "🔍 检查 @promo/shared 包..."
-
-# npm install 会清掉非 package.json 声明的包（含内联的 @promo/shared），必须重建
-# 优先使用符号链接指向 ../shared（与构建产物 package.json 的 exports 一致）
-mkdir -p "node_modules/@promo"
-if [ ! -e "node_modules/@promo/shared" ]; then
-  if [ -d "../shared" ]; then
-    ln -sfn "$DEPLOY_DIR/shared" "node_modules/@promo/shared"
-    echo "✅ 已建立符号链接 node_modules/@promo/shared -> ../shared"
-  elif [ -d "dist/node_modules/@promo/shared" ]; then
-    cp -r dist/node_modules/@promo/shared node_modules/@promo/
-    echo "✅ 从 dist 复制 @promo/shared 成功"
-  else
-    echo "❌ 无法找到 @promo/shared 源，终止部署"
-    exit 1
-  fi
-fi
-
-# =======================
-# 7.5 关键依赖最终自检（npm install 失败/清包必须在此暴露）
-# =======================
-echo "🔍 关键依赖加载自检..."
+mkdir -p node_modules/@promo
+ln -sfn "$REL_ABS/shared" "node_modules/@promo/shared"
 node -e "
   Promise.all([import('@promo/shared'), import('reflect-metadata'), import('tsyringe'), import('sharp'), import('mysql2')])
-    .then(() => { console.log('✅ 关键依赖自检通过'); })
-    .catch((e) => { console.error('❌ 依赖自检失败:', e.message); process.exit(1); })
-"
+    .then(()=>console.log('✅ 关键依赖自检通过'))
+    .catch((e)=>{console.error('❌ 依赖自检失败:', e.message);process.exit(1)})
+" || die "关键依赖自检失败"
 
-# =======================
-# 7.6 依赖版本断言（只读；overrides 未生效或 npm < 8.3 时在这里暴露）
-# =======================
-echo "🔍 依赖版本断言（qs / ip-address / sanitize-html 修复下限）..."
-ASSERT_ROOT="$DEPLOY_DIR/api" node -e '
-  const fs = require("fs");
-  const path = require("path");
-  const root = process.env.ASSERT_ROOT || process.cwd();
-  const floors = {
-    "qs": "6.16.1",
-    "ip-address": "10.7.4",
-    "sanitize-html": "2.18.0",
-  };
-  const cmp = (a, b) => {
-    for (let i = 0; i < 3; i++) {
-      const x = a[i] || 0;
-      const y = b[i] || 0;
-      if (x !== y) return x - y;
-    }
-    return 0;
-  };
+ASSERT_ROOT="$REL_ABS/api" node -e '
+  const fs = require("fs"), path = require("path");
+  const root = process.env.ASSERT_ROOT;
+  const floors = { "qs": "6.16.1", "ip-address": "10.7.4", "sanitize-html": "2.18.0" };
+  const cmp = (a,b) => { for (let i=0;i<3;i++){ const x=a[i]||0,y=b[i]||0; if(x!==y) return x-y; } return 0; };
   const bad = [];
   for (const [name, floor] of Object.entries(floors)) {
     const p = path.join(root, "node_modules", name, "package.json");
-    if (!fs.existsSync(p)) {
-      bad.push(name + ": 未安装（要求 >= " + floor + "）");
-      continue;
-    }
-    const actual = JSON.parse(fs.readFileSync(p, "utf8")).version || "0.0.0";
-    const a = actual.replace(/^[^0-9]*/, "").split("-")[0].split(".").map(Number);
-    const b = floor.split(".").map(Number);
-    if (cmp(a, b) < 0) bad.push(name + ": 实际 " + actual + "，要求 >= " + floor);
-    else console.log("   ✅ " + name + " " + actual + " >= " + floor);
+    if (!fs.existsSync(p)) { bad.push(name + ": 未安装"); continue; }
+    const v = JSON.parse(fs.readFileSync(p,"utf8")).version || "0.0.0";
+    const a = v.replace(/^[^0-9]*/,"").split("-")[0].split(".").map(Number);
+    if (cmp(a, floor.split(".").map(Number)) < 0) bad.push(name + ": " + v + " < " + floor);
   }
-  if (bad.length) {
-    console.error("❌ 依赖版本断言失败（npm overrides 可能未生效，或 npm < 8.3）：");
-    bad.forEach((line) => console.error("   - " + line));
-    process.exit(1);
-  }
+  if (bad.length) { console.error("❌ 版本断言失败: " + bad.join("; ")); process.exit(1); }
   console.log("✅ 依赖版本断言通过");
-'
+' || die "依赖版本断言失败"
 
-# =======================
-# 8. 检查 index.js
-# =======================
-if [ -f "dist/index.js" ]; then
-  echo "✅ dist/index.js 存在"
-  API_ENTRY="dist/index.js"
-elif [ -f "index.js" ]; then
-  echo "✅ index.js 存在"
-  API_ENTRY="index.js"
+step "4. 数据库迁移（不回滚）"
+if [ -f "knexfile.ts" ] && [ -d "migrations" ]; then
+  npx --yes tsx node_modules/knex/bin/cli.js migrate:list --env production || true
+  npx --yes tsx node_modules/knex/bin/cli.js migrate:latest --env production || die "数据库迁移失败（schema 可能已前进，需人工评估）"
+  log "✅ 迁移完成（注意：数据库迁移不可回滚）"
 else
-  echo "❌ 错误：入口文件不存在！"
-  echo "🔍 当前目录内容："
-  ls -la
-  echo "🔍 dist目录内容（如果存在）："
-  ls -la dist 2>/dev/null || true
-  exit 1
+  die "knexfile.ts 或 migrations 缺失"
 fi
 
-# =======================
-# 9. 验证 Nginx 配置
-# =======================
-nginx -t || true
-
-# =======================
-# 10. 重启 API 服务（找不到 PM2 必须失败，绝不允许静默跳过）
-# =======================
-PM2_BIN="$(command -v pm2 || true)"
-if [ -z "$PM2_BIN" ]; then
-  for candidate in /usr/local/bin/pm2 /usr/bin/pm2 /root/.nvm/versions/node/*/bin/pm2; do
-    if [ -x "$candidate" ]; then PM2_BIN="$candidate"; break; fi
-  done
+step "5. canary 探活（不影响线上进程）"
+PM2="$(find_pm2)"
+"$PM2" delete "$CANARY_NAME" >/dev/null 2>&1 || true
+PORT="$CANARY_PORT" "$PM2" start "$REL_ABS/api/index.js" --name "$CANARY_NAME" --cwd "$REL_ABS/api" >/dev/null
+if ! wait_health "$CANARY_PORT" 20; then
+  echo "--- canary 错误日志 ---" >&2
+  tail -30 /root/.pm2/logs/${CANARY_NAME}-error.log 2>/dev/null >&2 || true
+  "$PM2" delete "$CANARY_NAME" >/dev/null 2>&1 || true
+  die "canary 探活失败，新版本未上线（线上未受影响）"
 fi
-if [ -n "$PM2_BIN" ]; then
-  "$PM2_BIN" delete promo-api 2>/dev/null || true
-  "$PM2_BIN" start "$API_ENTRY" --name promo-api --time
-  echo "✅ API服务已启动 (入口文件: $API_ENTRY)"
+"$PM2" delete "$CANARY_NAME" >/dev/null 2>&1 || true
+
+step "6. 原子切换 current"
+PREV_ABS="$CUR_ABS"
+PREV_REL="$(rel_of "$CUR_ABS")"
+printf '%s\n' "$PREV_ABS" > "$PREV_FILE"
+SWITCHED=1
+switch_current "$REL_ABS"
+
+step "7. 切换 API 进程"
+if [ -f "$REL_ABS/api/__drill_fail__.js" ]; then
+  pm2_start_api "$REL_ABS" "__drill_fail__.js"
 else
-  echo "❌ 错误：PM2 不可用，无法重启 API，终止部署"
-  exit 1
+  pm2_start_api "$REL_ABS"
 fi
 
-# =======================
-# 10.5 健康检查（重启后必须探测通过，否则判定部署失败）
-# =======================
-echo "🔍 API 健康检查..."
-HEALTH_OK=""
-for i in $(seq 1 15); do
-  sleep 2
-  if curl -sf -m 5 http://127.0.0.1:3000/api/health > /dev/null 2>&1; then
-    HEALTH_OK="yes"
-    echo "✅ API 健康检查通过（第 ${i} 次探测）"
-    break
-  fi
-  echo "⏳ 第 ${i} 次探测失败，等待重试..."
+step "8. 静态验收"
+verify_static "$REL_ABS" || die "静态验收失败（当前 current 已是新版本，将自动回滚）"
+
+step "9. 收尾"
+write_release "$SHA" "$REL_NAME"
+log "📌 RELEASE=$SHA release=$REL_NAME"
+
+KEEP="$KEEP_RELEASES"
+CUR_NOW="$(current_abs)"
+PREV_NOW="$(cat "$PREV_FILE" 2>/dev/null || true)"
+i=0
+for d in $(ls -1dt "$RELEASES_DIR"/*/ 2>/dev/null); do
+  i=$((i + 1))
+  [ "$i" -le "$KEEP" ] && continue
+  abs="$(readlink -f "$d")"
+  [ "$abs" = "$CUR_NOW" ] && continue
+  [ "$abs" = "$PREV_NOW" ] && continue
+  case "$(basename "$d")" in
+    *_bootstrap_*|*_drill_*) continue ;;
+  esac
+  rm -rf "$d"
+  log "🧹 清理旧 release：$(basename "$d")"
 done
-if [ -z "$HEALTH_OK" ]; then
-  echo "❌ API 健康检查 30 秒内未通过，部署失败！"
-  echo "--- pm2 状态 ---"
-  "$PM2_BIN" list || true
-  echo "--- 最近错误日志 ---"
-  tail -30 /root/.pm2/logs/promo-api-error.log 2>/dev/null || true
-  exit 1
-fi
 
-# 记录部署版本，便于核对线上运行版本
-echo "$GIT_SHA" > "$DEPLOY_DIR/RELEASE"
-echo "📌 部署版本: $GIT_SHA"
-
-# =======================
-# 11. 重载 Nginx
-# =======================
-nginx -t && nginx -s reload || true
-echo "✅ Nginx已重载"
+rm -rf "$INCOMING_DIR"/* 2>/dev/null || true
 
 echo ""
-echo "================================================"
-echo " 🎉 业务代码部署完成！"
-echo "================================================"
-echo ""
-echo "📋 保护的配置文件："
-echo "   - /etc/nginx/conf.d/promo-hub.conf 🔒"
-echo "   - $DEPLOY_DIR/api/.env 🔒"
-echo ""
-echo "💡 如需手动修改配置，请："
-echo "   1. SSH 连接到服务器"
-echo "   2. 编辑需要修改的配置文件"
-echo "   3. 运行 nginx -t && nginx -s reload（如修改 Nginx 配置）"
-echo "   4. 运行 pm2 restart promo-api（如修改 .env 配置）"
+echo "=============================================="
+echo " 🎉 发布完成"
+echo "   release : $REL_NAME"
+echo "   sha     : $SHA"
+echo "   previous: $PREV_REL"
+echo "   api     : $(pm2 jlist 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const p=JSON.parse(s).find(x=>x.name==="promo-api");console.log(p?p.pm2_env.status+" pid="+p.pid:"unknown")}catch(e){console.log("unknown")}})')"
+echo "=============================================="

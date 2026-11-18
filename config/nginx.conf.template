@@ -67,7 +67,7 @@ server {
 
     # Favicon（与线上一致：取用户端产物目录）
     location ~* ^/favicon\.(ico|svg|png)$ {
-        alias ${PROJECT_ROOT}/user/user-dist/;
+        alias ${PROJECT_ROOT}/current/user/user-dist/;
         expires 30d;
         add_header Cache-Control "public, immutable";
         try_files $uri $uri/ =404;
@@ -76,7 +76,7 @@ server {
     # 带内容哈希的构建产物：一年强缓存（Vite 产物文件名含 hash，内容变化即换名）
     # 注意：chunk 缺失时直接 404，禁止 fallback 到 index.html（避免 text/html MIME 报错掩盖问题）
     location ^~ /admin/assets/ {
-        alias ${PROJECT_ROOT}/admin/admin-dist/assets/;
+        alias ${PROJECT_ROOT}/current/admin/admin-dist/assets/;
         expires 1y;
         add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
         add_header Cache-Control "public, immutable";
@@ -84,7 +84,7 @@ server {
     }
 
     location ^~ /manager/assets/ {
-        alias ${PROJECT_ROOT}/manager/manager-dist/assets/;
+        alias ${PROJECT_ROOT}/current/manager/manager-dist/assets/;
         expires 1y;
         add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
         add_header Cache-Control "public, immutable";
@@ -92,7 +92,7 @@ server {
     }
 
     location ^~ /user/assets/ {
-        alias ${PROJECT_ROOT}/user/user-dist/assets/;
+        alias ${PROJECT_ROOT}/current/user/user-dist/assets/;
         expires 1y;
         add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
         add_header Cache-Control "public, immutable";
@@ -101,7 +101,7 @@ server {
 
     # 管理员后台：HTML 入口 no-cache 协商缓存，确保每次部署后浏览器立即拿到新入口
     location /admin/ {
-        alias ${PROJECT_ROOT}/admin/admin-dist/;
+        alias ${PROJECT_ROOT}/current/admin/admin-dist/;
         index index.html;
         add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
         add_header Cache-Control "no-cache";
@@ -111,7 +111,7 @@ server {
 
     # 渠道经理后台
     location /manager/ {
-        alias ${PROJECT_ROOT}/manager/manager-dist/;
+        alias ${PROJECT_ROOT}/current/manager/manager-dist/;
         index index.html;
         add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
         add_header Cache-Control "no-cache";
@@ -121,7 +121,7 @@ server {
 
     # 用户端
     location /user/ {
-        alias ${PROJECT_ROOT}/user/user-dist/;
+        alias ${PROJECT_ROOT}/current/user/user-dist/;
         index index.html;
         add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
         add_header Cache-Control "no-cache";
@@ -148,11 +148,11 @@ server {
 
     # 微信业务域名校验文件
     location = /69584b3808d46aa560a28586227ad6c5.txt {
-        alias ${PROJECT_ROOT}/user/user-dist/69584b3808d46aa560a28586227ad6c5.txt;
+        alias ${PROJECT_ROOT}/current/user/user-dist/69584b3808d46aa560a28586227ad6c5.txt;
         default_type text/plain;
     }
     location = /MP_verify_XGpX0TOr10ayUppj.txt {
-        alias ${PROJECT_ROOT}/user/user-dist/MP_verify_XGpX0TOr10ayUppj.txt;
+        alias ${PROJECT_ROOT}/current/user/user-dist/MP_verify_XGpX0TOr10ayUppj.txt;
         default_type text/plain;
     }
 

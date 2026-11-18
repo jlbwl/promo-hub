@@ -8,7 +8,8 @@ on:
 
 concurrency:
   group: deploy-production
-  # 不要在部署中途取消：scp 的 rm:true 会先清空目标目录，中途取消会把前端留在 404 状态。
+  # 发布走 releases/<ts>_<sha> + current 符号链接切换，产物的 rm:true 只作用于 incoming/，
+  # 中途取消不会把线上目录清空。仍保持串行，避免两个发布同时改 current 与 pm2。
   # 副作用：连续 push 时正在执行的那次会跑完；GitHub 对挂起队列只保留最新一条，中间提交会被跳过。
   cancel-in-progress: false
 
@@ -340,7 +341,7 @@ jobs:
           strip_components: 1
           rm: false
 
-      - name: 创建发布快照（备份失败则中止部署）
+      - name: 预部署备份（.env / 上传文件 / 结算凭证 / nginx 配置）
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.SERVER_HOST }}
@@ -350,102 +351,58 @@ jobs:
           script: |
             set -e
             DEPLOY_DIR="${{ env.DEPLOY_DIR }}"
-            RELEASES_DIR="$DEPLOY_DIR/releases"
-            KEEP_RELEASES=3
+            BK="$DEPLOY_DIR/backups/pre-deploy-$(date +%Y%m%d_%H%M%S)"
+            mkdir -p "$BK"
+            chmod 700 "$BK"
 
-            # 首次部署（api 目录不存在）没有可备份内容，直接跳过
-            if [ ! -d "$DEPLOY_DIR/api" ]; then
-              echo "ℹ️ api 目录不存在，判定为首次部署，跳过快照"
-              exit 0
-            fi
-
-            PREV_SHA=$(cat "$DEPLOY_DIR/RELEASE" 2>/dev/null | tr -d '[:space:]' || true)
-            PREV_SHA=${PREV_SHA:-unknown}
-            SHORT_SHA=$(echo "$PREV_SHA" | cut -c1-7)
-            SNAP="$RELEASES_DIR/$(date +%Y%m%d_%H%M%S)_$SHORT_SHA"
-
-            umask 077
-            mkdir -p "$SNAP"
-            chmod 700 "$RELEASES_DIR" "$SNAP"
-            echo "$PREV_SHA" > "$SNAP/REVISION"
-
-            # 1) .env：存在即必须备份成功，否则中止（避免删除后无法恢复配置）
-            if [ ! -f "$DEPLOY_DIR/api/.env" ]; then
-              echo "❌ 未找到 $DEPLOY_DIR/api/.env，中止部署（请先人工确认配置）"
+            # 代码历史由 releases/ 保留（current/.previous），这里只备份“不可重建”的内容
+            ENV_SRC="$DEPLOY_DIR/current/api/.env"
+            [ -f "$ENV_SRC" ] || ENV_SRC="$DEPLOY_DIR/api/.env"
+            if [ ! -f "$ENV_SRC" ]; then
+              echo "❌ 未找到 .env，中止部署（请先人工确认配置）"
               exit 1
             fi
-            cp -a "$DEPLOY_DIR/api/.env" "$SNAP/api.env"
-            chmod 600 "$SNAP/api.env"
-            if ! cmp -s "$DEPLOY_DIR/api/.env" "$SNAP/api.env"; then
-              echo "❌ .env 快照校验失败，中止部署"
+            cp -a "$ENV_SRC" "$BK/api.env"
+            chmod 600 "$BK/api.env"
+            if ! cmp -s "$ENV_SRC" "$BK/api.env"; then
+              echo "❌ .env 备份校验失败，中止部署"
               exit 1
             fi
-            echo "✅ .env 快照完成"
+            echo "✅ .env 备份完成（来源 $ENV_SRC）"
 
-            # 2) 上传文件：存在即必须打包成功且可读，否则中止
-            # 上传目录已迁到发布目录之外（$DEPLOY_DIR/data/uploads），优先快照它；
-            # 迁移前仍兼容旧位置 api/data/uploads。
             UPLOADS_SRC="$DEPLOY_DIR/data/uploads"
             if [ ! -d "$UPLOADS_SRC" ]; then
               UPLOADS_SRC="$DEPLOY_DIR/api/data/uploads"
             fi
             if [ -d "$UPLOADS_SRC" ]; then
-              tar czf "$SNAP/uploads.tar.gz" -C "$(dirname "$UPLOADS_SRC")" uploads
-              tar -tzf "$SNAP/uploads.tar.gz" > /dev/null
-              chmod 600 "$SNAP/uploads.tar.gz"
-              echo "✅ uploads 快照完成（来源 $UPLOADS_SRC）"
+              tar czf "$BK/uploads.tar.gz" -C "$(dirname "$UPLOADS_SRC")" uploads
+              tar -tzf "$BK/uploads.tar.gz" > /dev/null
+              chmod 600 "$BK/uploads.tar.gz"
+              echo "✅ uploads 备份完成（来源 $UPLOADS_SRC）"
             fi
 
-            # 2.5) 结算凭证：位于发布目录之外（默认 /www/wwwroot/promo-settlement-data/vouchers），
-            #      scp 替换 api 目录不会影响它；这里按 .env 的 SETTLEMENT_VOUCHER_DIR 打一份快照，
-            #      与 rollback.sh 的恢复逻辑保持一致（回滚时仅在目标目录为空才恢复，不覆盖新凭证）。
-            VOUCHER_DIR=$(grep -E '^SETTLEMENT_VOUCHER_DIR=' "$DEPLOY_DIR/api/.env" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
+            VOUCHER_DIR=$(grep -E '^SETTLEMENT_VOUCHER_DIR=' "$BK/api.env" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
             VOUCHER_DIR="${VOUCHER_DIR:-/www/wwwroot/promo-settlement-data/vouchers}"
             case "$VOUCHER_DIR" in
               "$DEPLOY_DIR"|"$DEPLOY_DIR"/*)
-                echo "⚠️ SETTLEMENT_VOUCHER_DIR 指向发布目录内（$VOUCHER_DIR），跳过结算凭证快照" ;;
+                echo "⚠️ SETTLEMENT_VOUCHER_DIR 指向发布目录内（$VOUCHER_DIR），跳过凭证备份" ;;
               *)
                 if [ -d "$VOUCHER_DIR" ] && [ -n "$(find "$VOUCHER_DIR" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
-                  tar czf "$SNAP/settlement-vouchers.tar.gz" -C "$(dirname "$VOUCHER_DIR")" "$(basename "$VOUCHER_DIR")"
-                  tar -tzf "$SNAP/settlement-vouchers.tar.gz" > /dev/null
-                  chmod 600 "$SNAP/settlement-vouchers.tar.gz"
-                  echo "✅ 结算凭证快照完成（来源 $VOUCHER_DIR）"
+                  tar czf "$BK/settlement-vouchers.tar.gz" -C "$(dirname "$VOUCHER_DIR")" "$(basename "$VOUCHER_DIR")"
+                  tar -tzf "$BK/settlement-vouchers.tar.gz" > /dev/null
+                  chmod 600 "$BK/settlement-vouchers.tar.gz"
+                  echo "✅ 结算凭证备份完成（来源 $VOUCHER_DIR）"
                 fi ;;
             esac
 
-            # 3) API 产物（排除可重建的 node_modules 与运行时数据）
-            mkdir -p "$SNAP/api"
-            tar cf - -C "$DEPLOY_DIR/api" --exclude=node_modules --exclude=data --exclude=.env . | tar xf - -C "$SNAP/api"
-            if [ ! -f "$SNAP/api/index.js" ] && [ ! -f "$SNAP/api/dist/index.js" ]; then
-              echo "❌ API 产物快照不完整（缺少 index.js），中止部署"
-              exit 1
-            fi
-            echo "✅ API 产物快照完成"
-
-            # 4) 三端前端产物与 shared 包（必须在 scp rm:true 之前完成）
-            for APP in admin manager user; do
-              if [ -d "$DEPLOY_DIR/$APP" ]; then
-                cp -a "$DEPLOY_DIR/$APP" "$SNAP/$APP"
-                if [ ! -d "$SNAP/$APP" ]; then
-                  echo "❌ $APP 前端快照失败，中止部署"
-                  exit 1
-                fi
-                echo "✅ $APP 快照完成"
-              fi
-            done
-            if [ -d "$DEPLOY_DIR/shared" ]; then
-              cp -a "$DEPLOY_DIR/shared" "$SNAP/shared"
-              [ -d "$SNAP/shared" ] || { echo "❌ shared 快照失败，中止部署"; exit 1; }
-              echo "✅ shared 快照完成"
+            if [ -f /etc/nginx/conf.d/promo-hub.conf ]; then
+              cp -a /etc/nginx/conf.d/promo-hub.conf "$BK/promo-hub.conf"
+              echo "✅ nginx 配置备份完成"
             fi
 
-            # 5) 记录最近一次快照，供部署过程中的恢复步骤与回滚脚本使用
-            echo "$SNAP" > "$RELEASES_DIR/.last"
-
-            # 6) 仅保留最近 KEEP_RELEASES 份快照
-            cd "$RELEASES_DIR"
-            ls -1dt */ 2>/dev/null | tail -n +$((KEEP_RELEASES + 1)) | xargs -r rm -rf
-            echo "✅ 快照完成：${SNAP}（当前保留 $(ls -1d */ 2>/dev/null | wc -l | tr -d ' ') 份）"
+            echo "$BK" > "$DEPLOY_DIR/backups/.last"
+            ls -1dt "$DEPLOY_DIR"/backups/pre-deploy-* 2>/dev/null | tail -n +6 | xargs -r rm -rf
+            echo "✅ 预部署备份：$BK"
 
       - name: Upload Admin to server
         uses: appleboy/scp-action@v0.1.7
@@ -455,7 +412,7 @@ jobs:
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: ${{ secrets.SERVER_PORT || 22 }}
           source: "admin-dist/"
-          target: "${{ env.DEPLOY_DIR }}/admin/"
+          target: "${{ env.DEPLOY_DIR }}/incoming/admin/"
           rm: true
 
       - name: Upload Manager to server
@@ -466,7 +423,7 @@ jobs:
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: ${{ secrets.SERVER_PORT || 22 }}
           source: "manager-dist/"
-          target: "${{ env.DEPLOY_DIR }}/manager/"
+          target: "${{ env.DEPLOY_DIR }}/incoming/manager/"
           rm: true
 
       - name: Upload User to server
@@ -477,7 +434,7 @@ jobs:
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: ${{ secrets.SERVER_PORT || 22 }}
           source: "user-dist/"
-          target: "${{ env.DEPLOY_DIR }}/user/"
+          target: "${{ env.DEPLOY_DIR }}/incoming/user/"
           rm: true
 
       - name: Upload API files to server
@@ -488,7 +445,7 @@ jobs:
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: ${{ secrets.SERVER_PORT || 22 }}
           source: "api-dist/"
-          target: "${{ env.DEPLOY_DIR }}/api/"
+          target: "${{ env.DEPLOY_DIR }}/incoming/api/"
           rm: true
 
       - name: Upload Shared to server
@@ -499,7 +456,7 @@ jobs:
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: ${{ secrets.SERVER_PORT || 22 }}
           source: "shared-dist/"
-          target: "${{ env.DEPLOY_DIR }}/shared/"
+          target: "${{ env.DEPLOY_DIR }}/incoming/shared/"
           rm: true
 
       - name: 部署业务代码（保护已有配置）
