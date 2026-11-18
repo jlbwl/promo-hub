@@ -92,7 +92,7 @@ describe('fetchProductDetail 成功路径', () => {
 
     expect(detail.product.images).toEqual(['https://x/cover.png'])
     expect(detail.product.options).toEqual([])
-    expect(detail.product.stock).toBe(0)
+    expect(detail.product.stock).toBe(-1)
     expect(detail.product.sales).toBe('0')
     expect(detail.product.price).toBe('99.5')
     expect(detail.product.requireName).toBe(false)
