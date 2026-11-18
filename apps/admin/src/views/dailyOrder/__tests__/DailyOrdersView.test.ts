@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, inject, nextTick, provide, ref } from 'vue'
+import type { VNode } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { Order } from '@promo/shared/types'
 import type { DailyOrderResult } from '../types'
@@ -189,6 +190,64 @@ const ElTableColumnStub = defineComponent({
   },
 })
 
+const ElDrawerStub = defineComponent({
+  name: 'ElDrawer',
+  props: {
+    modelValue: Boolean,
+    direction: { type: String, default: 'rtl' },
+    size: { type: [String, Number], default: '30%' },
+    withHeader: { type: Boolean, default: true },
+    appendToBody: Boolean,
+  },
+  emits: ['update:modelValue'],
+  setup(props, { slots }) {
+    return () =>
+      props.modelValue
+        ? h('div', { class: 'el-drawer-stub' }, slots.default?.())
+        : null
+  },
+})
+
+const ElCalendarStub = defineComponent({
+  name: 'ElCalendar',
+  props: { modelValue: { type: Date, default: () => new Date() } },
+  emits: ['update:modelValue'],
+  setup(_, { slots }) {
+    return () => {
+      const cells: VNode[] = []
+      for (const day of ['2026-11-17', '2026-11-18']) {
+        const rendered = slots['date-cell']?.({ data: { day, type: 'current-month' } })
+        if (rendered) cells.push(...rendered)
+      }
+      return h('div', { class: 'el-calendar-stub' }, cells)
+    }
+  },
+})
+
+const ElPopoverStub = defineComponent({
+  name: 'ElPopover',
+  props: {
+    placement: { type: String, default: 'bottom' },
+    width: { type: [String, Number], default: 150 },
+    trigger: { type: String, default: 'click' },
+    teleported: Boolean,
+  },
+  setup(_, { slots }) {
+    const open = ref(false)
+    return () =>
+      h('div', { class: 'el-popover-stub' }, [
+        h(
+          'div',
+          { class: 'el-popover-reference-stub', onClick: () => (open.value = !open.value) },
+          slots.reference?.()
+        ),
+        open.value
+          ? h('div', { class: 'el-popover-content-stub' }, slots.default?.())
+          : null,
+      ])
+  },
+})
+
 const LoadFailedStub = defineComponent({
   name: 'LoadFailed',
   props: { message: String, retrying: Boolean },
@@ -218,6 +277,9 @@ const mountView = async () => {
         ElDropdown: ElDropdownStub,
         ElDropdownMenu: ElDropdownMenuStub,
         ElDropdownItem: ElDropdownItemStub,
+        ElDrawer: ElDrawerStub,
+        ElCalendar: ElCalendarStub,
+        ElPopover: ElPopoverStub,
         LoadFailed: LoadFailedStub,
       },
       directives: {
@@ -273,6 +335,73 @@ describe('每日收单页面', () => {
     expect(get).toHaveBeenLastCalledWith('/admin/daily-orders', { date: '2026-11-10' })
     expect(wrapper.find('.summary-value').text()).toBe('2026-11-10')
     vi.useRealTimers()
+  })
+
+  it('移动端筛选区合并日期与导出，日期按钮直接展示当前日期', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-17T02:00:00.000Z'))
+    state.mobile = true
+    const wrapper = await mountView()
+
+    expect(wrapper.find('.mobile-toolbar').exists()).toBe(true)
+    // 移动端去掉「日期」标签，用日历图标 + 当前日期代替
+    expect(wrapper.find('.toolbar-label').exists()).toBe(false)
+    expect(wrapper.find('.date-picker-stub').exists()).toBe(false)
+    expect(wrapper.find('.date-trigger').find('.date-trigger-icon').exists()).toBe(true)
+    expect(wrapper.find('.date-trigger-text').text()).toBe('2026-11-17')
+    // 导出按钮压缩为「图标 + 导出」，导出菜单口径不变
+    expect(wrapper.find('.mobile-export-btn').text()).toContain('导出')
+    expect(wrapper.findAll('.el-dropdown-item-stub').map((item) => item.text())).toEqual([
+      '导出全部',
+      '仅导出已收单',
+    ])
+    // 统计说明默认折叠，不在页面中占位
+    expect(wrapper.find('.caliber-note').exists()).toBe(false)
+    vi.useRealTimers()
+  })
+
+  it('移动端点击日期按钮弹出底部日期选择，选中后立即按新日期取数', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-17T02:00:00.000Z'))
+    state.mobile = true
+    const wrapper = await mountView()
+
+    expect(wrapper.find('.el-drawer-stub').exists()).toBe(false)
+    await wrapper.find('.date-trigger').trigger('click')
+
+    const drawer = wrapper.find('.el-drawer-stub')
+    expect(drawer.exists()).toBe(true)
+    expect(drawer.find('.date-drawer-head').text()).toContain('选择日期')
+
+    const days = drawer.findAll('.calendar-day')
+    expect(days).toHaveLength(2)
+    expect(days[0].classes()).toContain('is-active')
+
+    state.response = makeResult('2026-11-18')
+    await days[1].trigger('click')
+    await flushPromises()
+
+    expect(get).toHaveBeenLastCalledWith('/admin/daily-orders', { date: '2026-11-18' })
+    expect(wrapper.find('.date-trigger-text').text()).toBe('2026-11-18')
+    expect(wrapper.find('.summary-value').text()).toBe('2026-11-18')
+    expect(wrapper.find('.el-drawer-stub').exists()).toBe(false)
+  })
+
+  it('移动端统计说明默认隐藏，点击后浮层展示原文案', async () => {
+    state.mobile = true
+    const wrapper = await mountView()
+
+    expect(wrapper.find('.caliber-note').exists()).toBe(false)
+    expect(wrapper.find('.note-trigger').text()).toContain('统计说明')
+
+    await wrapper.find('.note-trigger').trigger('click')
+    await nextTick()
+
+    const content = wrapper.find('.el-popover-content-stub')
+    expect(content.exists()).toBe(true)
+    expect(content.text()).toContain('统计口径')
+    expect(content.text()).toContain('createdAt，北京时间自然日')
+    expect(content.text()).toContain('驳回单金额按 0 计')
   })
 
   it('渲染团队小计、经理小计与当日总计，并给出已收单数量', async () => {

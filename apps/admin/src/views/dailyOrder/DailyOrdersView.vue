@@ -2,58 +2,179 @@
   <div class="daily-orders">
     <!-- 查询工具条：日期切换即重新取数 -->
     <div class="toolbar">
-      <div class="toolbar-main">
-        <span class="toolbar-label">日期</span>
-        <el-date-picker
-          v-model="date"
-          class="date-picker"
-          type="date"
-          value-format="YYYY-MM-DD"
-          format="YYYY-MM-DD"
-          :clearable="false"
-          :editable="false"
-          placeholder="选择日期"
-          @change="handleDateChange"
-        />
-        <el-dropdown
-          class="export-dropdown"
-          trigger="click"
-          :disabled="loading || !hasData"
-          @command="handleExport"
+      <!-- 移动端：日期与导出同一行，统计说明折叠为浮层 -->
+      <div
+        v-if="isMobile"
+        class="mobile-toolbar"
+      >
+        <button
+          type="button"
+          class="date-trigger"
+          aria-label="选择日期"
+          @click="openDateDrawer"
         >
-          <el-button
-            class="export-btn"
-            type="primary"
-            :loading="exporting"
+          <el-icon class="date-trigger-icon">
+            <Calendar />
+          </el-icon>
+          <span class="date-trigger-text">{{ date }}</span>
+          <el-icon class="date-trigger-arrow">
+            <ArrowDown />
+          </el-icon>
+        </button>
+
+        <div class="mobile-toolbar-actions">
+          <el-dropdown
+            class="export-dropdown"
+            trigger="click"
             :disabled="loading || !hasData"
+            @command="handleExport"
           >
-            导出 Excel
-            <el-icon class="el-icon--right">
-              <ArrowDown />
-            </el-icon>
-          </el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item
-                command="all"
-                :disabled="exporting"
+            <button
+              type="button"
+              class="export-btn mobile-export-btn"
+              :disabled="loading || !hasData"
+            >
+              <el-icon><Download /></el-icon>
+              <span>导出</span>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  command="all"
+                  :disabled="exporting"
+                >
+                  导出全部
+                </el-dropdown-item>
+                <el-dropdown-item
+                  command="received"
+                  :disabled="exporting"
+                >
+                  仅导出已收单
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+
+          <el-popover
+            placement="bottom-end"
+            :width="280"
+            trigger="click"
+            :teleported="true"
+            popper-class="daily-caliber-popover"
+          >
+            <template #reference>
+              <button
+                type="button"
+                class="note-trigger"
+                aria-label="统计说明"
               >
-                导出全部
-              </el-dropdown-item>
-              <el-dropdown-item
-                command="received"
-                :disabled="exporting"
-              >
-                仅导出已收单
-              </el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
+                <el-icon><InfoFilled /></el-icon>
+                <span>统计说明</span>
+              </button>
+            </template>
+            <p class="caliber-note mobile-caliber-note">
+              统计口径：按<strong>做单时间（createdAt，北京时间自然日）</strong>统计；已排除已删除、已合并去重记录；驳回单金额按 0 计。
+            </p>
+          </el-popover>
+        </div>
       </div>
-      <p class="caliber-note">
-        统计口径：按<strong>做单时间（createdAt，北京时间自然日）</strong>统计；已排除已删除、已合并去重记录；驳回单金额按 0 计。
-      </p>
+
+      <!-- 桌面端：保持原有布局 -->
+      <template v-else>
+        <div class="toolbar-main">
+          <span class="toolbar-label">日期</span>
+          <el-date-picker
+            v-model="date"
+            class="date-picker"
+            type="date"
+            value-format="YYYY-MM-DD"
+            format="YYYY-MM-DD"
+            :clearable="false"
+            :editable="false"
+            placeholder="选择日期"
+            @change="handleDateChange"
+          />
+          <el-dropdown
+            class="export-dropdown"
+            trigger="click"
+            :disabled="loading || !hasData"
+            @command="handleExport"
+          >
+            <el-button
+              class="export-btn"
+              type="primary"
+              :loading="exporting"
+              :disabled="loading || !hasData"
+            >
+              导出 Excel
+              <el-icon class="el-icon--right">
+                <ArrowDown />
+              </el-icon>
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  command="all"
+                  :disabled="exporting"
+                >
+                  导出全部
+                </el-dropdown-item>
+                <el-dropdown-item
+                  command="received"
+                  :disabled="exporting"
+                >
+                  仅导出已收单
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
+        <p class="caliber-note">
+          统计口径：按<strong>做单时间（createdAt，北京时间自然日）</strong>统计；已排除已删除、已合并去重记录；驳回单金额按 0 计。
+        </p>
+      </template>
     </div>
+
+    <!-- 移动端日期选择：底部抽屉 + 月历，选中即重新取数 -->
+    <el-drawer
+      v-model="dateDrawerVisible"
+      direction="btt"
+      size="auto"
+      :with-header="false"
+      append-to-body
+      class="date-picker-drawer"
+    >
+      <div class="date-drawer">
+        <div class="date-drawer-head">
+          <span>选择日期</span>
+          <el-button
+            link
+            type="primary"
+            @click="dateDrawerVisible = false"
+          >
+            取消
+          </el-button>
+        </div>
+        <el-calendar
+          v-model="calendarDate"
+          class="date-calendar"
+        >
+          <template #date-cell="{ data: cell }">
+            <button
+              type="button"
+              class="calendar-day"
+              :class="{
+                'is-active': cell.day === date,
+                'is-other-month': cell.type !== 'current-month',
+              }"
+              @click="handleMobileDateSelect(cell.day)"
+            >
+              {{ Number(cell.day.slice(-2)) }}
+            </button>
+          </template>
+        </el-calendar>
+      </div>
+    </el-drawer>
 
     <LoadFailed
       v-if="loadError"
@@ -384,7 +505,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ArrowDown } from '@element-plus/icons-vue'
+import { ArrowDown, Calendar, Download, InfoFilled } from '@element-plus/icons-vue'
 import { get, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { Order } from '@promo/shared/types'
@@ -416,6 +537,9 @@ const expandedManagerId = ref<string | null>(null)
 const openOrderId = ref<string | null>(null)
 // 正在提交标记的订单，防止重复点击
 const togglingId = ref<string | null>(null)
+// 移动端底部日期抽屉
+const dateDrawerVisible = ref(false)
+const calendarDate = ref(new Date(`${date.value}T00:00:00`))
 
 const groups = computed<DailyOrderManagerGroup[]>(() => data.value?.groups || [])
 const hasData = computed(() => (data.value?.total.orderCount || 0) > 0)
@@ -445,6 +569,20 @@ const handleDateChange = (value?: string | null) => {
     date.value = todayDate()
   }
   fetchData()
+}
+
+// 移动端：打开底部日期抽屉时定位到当前选中日期
+const openDateDrawer = () => {
+  calendarDate.value = new Date(`${date.value}T00:00:00`)
+  dateDrawerVisible.value = true
+}
+
+// 移动端：选中日期后收起抽屉并重新取数
+const handleMobileDateSelect = (day?: string) => {
+  if (!day) return
+  date.value = day
+  dateDrawerVisible.value = false
+  handleDateChange(day)
 }
 
 const toggleManager = (managerId: string) => {
@@ -588,6 +726,177 @@ onBeforeUnmount(() => {
 
   strong {
     color: #606266;
+  }
+}
+
+/* 移动端筛选区：日期 + 导出同一行，统计说明折叠为浮层 */
+.mobile-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-width: 0;
+}
+
+.mobile-toolbar-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+  align-items: center;
+}
+
+/*
+ * 视觉高度 38px；::after 相对 padding box 上下各扩 4px（叠加 1px 边框后
+ * 实际覆盖 44px），保证可点区域不低于 44px，且不撑高筛选区。
+ */
+.date-trigger,
+.mobile-export-btn,
+.note-trigger {
+  position: relative;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 12px;
+  color: #303133;
+  cursor: pointer;
+  background: #f5f7fa;
+  border: 1px solid #dcdfe6;
+  border-radius: 8px;
+
+  &::after {
+    position: absolute;
+    top: -4px;
+    right: 0;
+    bottom: -4px;
+    left: 0;
+    content: '';
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+}
+
+.date-trigger {
+  flex: 1 1 auto;
+  justify-content: flex-start;
+  min-width: 0;
+  max-width: 180px;
+  background: #fff;
+}
+
+.date-trigger-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.date-trigger-icon {
+  flex-shrink: 0;
+  color: #409eff;
+}
+
+.date-trigger-arrow {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: #909399;
+}
+
+.mobile-export-btn {
+  color: #fff;
+  background: #409eff;
+  border-color: #409eff;
+}
+
+.note-trigger {
+  padding: 0 6px;
+  color: #606266;
+  background: #fff;
+}
+
+.mobile-caliber-note {
+  margin: 0;
+  color: #606266;
+}
+
+/* 浮层挂到 body，避免被筛选区/安全区裁切 */
+:global(.daily-caliber-popover) {
+  max-width: calc(100vw - 24px);
+}
+
+/* 底部日期抽屉 */
+.date-drawer {
+  padding: 4px 8px calc(12px + env(safe-area-inset-bottom));
+}
+
+.date-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.date-calendar {
+  :deep(.el-calendar__header) {
+    padding: 4px 8px 0;
+  }
+
+  :deep(.el-calendar__body) {
+    padding: 4px 0 0;
+  }
+
+  :deep(.el-calendar-table td) {
+    border: 0;
+  }
+
+  :deep(.el-calendar-table .el-calendar-day) {
+    height: 44px;
+    padding: 0;
+  }
+
+  :deep(.el-calendar-table .el-calendar-day:hover) {
+    background: transparent;
+  }
+}
+
+.calendar-day {
+  width: 100%;
+  height: 44px;
+  padding: 0;
+  font: inherit;
+  font-size: 14px;
+  color: #303133;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+
+  &:hover {
+    background: #ecf5ff;
+  }
+
+  &.is-other-month {
+    color: #c0c4cc;
+  }
+
+  &.is-active {
+    color: #fff;
+    background: #409eff;
   }
 }
 
@@ -851,21 +1160,14 @@ onBeforeUnmount(() => {
 
 @media (max-width: 768px) {
   .toolbar {
-    padding: 12px;
-  }
-
-  .toolbar-main {
-    width: 100%;
-  }
-
-  .date-picker {
-    flex: 1 1 140px;
-    width: auto;
-    min-width: 0;
+    /* 8 + 38 + 8 = 54px，符合 50~60px 的筛选区高度 */
+    padding: 8px 12px;
   }
 
   .summary-card {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    /* 与筛选区保持 12px 间距 */
+    margin-top: 12px;
     padding: 12px;
   }
 
@@ -882,6 +1184,26 @@ onBeforeUnmount(() => {
 
   .export-dropdown {
     flex: 0 0 auto;
+  }
+}
+
+/* 320 级窄屏：压缩间距与内边距，保证日期完整展示且不横向溢出 */
+@media (max-width: 360px) {
+  .mobile-toolbar,
+  .mobile-toolbar-actions {
+    gap: 6px;
+  }
+
+  .date-trigger {
+    padding: 0 6px;
+  }
+
+  .mobile-export-btn {
+    padding: 0 6px;
+  }
+
+  .note-trigger {
+    padding: 0 4px;
   }
 }
 </style>
