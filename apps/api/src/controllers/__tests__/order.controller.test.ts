@@ -377,6 +377,31 @@ describe('order.controller', () => {
       })
     })
 
+    it('管理端订单列表（佣金管理页数据源）下发已收单状态', async () => {
+      vi.mocked(orderService.getOrders).mockResolvedValue({
+        list: [{ id: 'o_1' } as OrderRow],
+        total: 1,
+      })
+      vi.mocked(readOrderReceiptsByOrderIds).mockResolvedValue(
+        new Map([
+          ['o_1', { orderId: 'o_1', markedBy: 'a_1', markedByName: '管理员甲', markedAt: '2026-11-17 10:00:00' }],
+        ])
+      )
+      const res = makeRes()
+
+      await getOrders(makeReq({ user: { id: 'a_1', role: 'admin' } }), res)
+
+      // 一次 IN 批量查询，不逐行查
+      expect(readOrderReceiptsByOrderIds).toHaveBeenCalledTimes(1)
+      expect(readOrderReceiptsByOrderIds).toHaveBeenCalledWith(['o_1'])
+      const data = jsonPayload(res).data as { list: Array<Record<string, unknown>> }
+      expect(data.list[0]).toMatchObject({
+        received: true,
+        receivedAt: '2026-11-17 10:00:00',
+        receivedByName: '管理员甲',
+      })
+    })
+
     it('经理端订单列表不下发任何已收单字段', async () => {
       vi.mocked(orderService.getOrders).mockResolvedValue({
         list: [{ id: 'o_1' } as OrderRow],

@@ -109,6 +109,21 @@
         </el-tag>
       </template>
     </el-table-column>
+    <!-- 已收单标记：只读展示，维护入口在「每日收单」页 -->
+    <el-table-column
+      label="已收单"
+      width="100"
+      align="center"
+    >
+      <template #default="{ row }">
+        <el-tag
+          :type="row.received ? 'success' : 'info'"
+          :effect="row.received ? 'dark' : 'plain'"
+        >
+          {{ row.received ? '已收单' : '未收单' }}
+        </el-tag>
+      </template>
+    </el-table-column>
     <el-table-column
       label="做单时间"
       width="170"

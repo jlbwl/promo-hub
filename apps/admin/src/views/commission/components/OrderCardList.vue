@@ -47,10 +47,15 @@
           </div>
 
           <div class="card-body">
-            <div
-              v-if="row.fundAccount || isMergedOrder(row)"
-              class="tag-row"
-            >
+            <div class="tag-row">
+              <!-- 已收单标记：只读展示，维护入口在「每日收单」页 -->
+              <el-tag
+                size="small"
+                :type="row.received ? 'success' : 'info'"
+                :effect="row.received ? 'dark' : 'plain'"
+              >
+                {{ row.received ? '已收单' : '未收单' }}
+              </el-tag>
               <el-tag
                 v-if="row.fundAccount"
                 size="small"
