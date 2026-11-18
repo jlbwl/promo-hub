@@ -552,7 +552,7 @@ const handleSheetReset = () => {
 }
 
 // 手机：审核日期起止改为上下两行，避免两个日期框互相挤压
-@media (max-width: 767px) {
+@media (max-width: 768px) {
   .date-fields {
     flex-direction: column;
     align-items: stretch;

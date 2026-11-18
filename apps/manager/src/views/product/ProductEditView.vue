@@ -197,7 +197,7 @@ const {
 }
 
 // 手机：表单项标签置顶，卡片内边距收紧
-@media (max-width: 767px) {
+@media (max-width: 768px) {
   .product-edit-page {
     :deep(.el-card__header) {
       padding: 12px;

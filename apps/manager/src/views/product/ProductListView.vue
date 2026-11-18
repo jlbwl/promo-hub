@@ -938,7 +938,7 @@ watch(searchStatus, (status) => {
 }
 
 // ===== 移动端：纵向搜索栏、卡片列表、加载更多与失败重试 =====
-@media (max-width: 767px) {
+@media (max-width: 768px) {
   .product-list-page {
     .search-bar--mobile {
       flex-direction: column;

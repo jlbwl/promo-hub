@@ -295,7 +295,7 @@ onMounted(() => {
 }
 
 // 手机：四张统计卡片两列紧凑展示，避免首屏只有卡片
-@media (max-width: 767px) {
+@media (max-width: 768px) {
   .dashboard-page {
     .stat-cards {
       margin-bottom: 8px;

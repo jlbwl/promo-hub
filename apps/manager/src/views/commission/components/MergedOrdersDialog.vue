@@ -310,8 +310,10 @@ watch(
 
 @media (max-width: 768px) {
   .merged-orders {
-    // 全屏弹窗：扣掉标题栏与内边距，长列表在弹窗内部滚动
+    // 全屏弹窗：扣掉标题栏与内边距，长列表在弹窗内部滚动；
+    // 高度用 dvh 跟随可视视口（iOS 地址栏/键盘变化），并垫掉底部安全区
     max-height: calc(100vh - 92px);
+    max-height: calc(100dvh - 92px - env(safe-area-inset-bottom, 0px));
   }
 }
 </style>

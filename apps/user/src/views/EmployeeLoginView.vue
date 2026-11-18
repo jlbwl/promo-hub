@@ -135,6 +135,8 @@ const goBack = () => {
 <style scoped lang="scss">
 .employee-login-page {
   min-height: 100vh;
+  /* iOS Safari / 微信地址栏收缩时 vh 大于可视高度，用 dvh 兜底，避免底部内容被裁 */
+  min-height: 100dvh;
   background: var(--paper);
   display: flex;
   flex-direction: column;

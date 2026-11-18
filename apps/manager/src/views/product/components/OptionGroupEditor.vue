@@ -249,7 +249,7 @@ const openBatchAdd = () => {
 }
 
 // 手机：表格转为竖向卡片，避免四列横向溢出
-@media (max-width: 767px) {
+@media (max-width: 768px) {
   .option-group-config {
     .option-group-header {
       flex-wrap: wrap;

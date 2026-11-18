@@ -777,7 +777,7 @@ onMounted(() => {
 }
 
 // 手机：表单项标签置顶、卡片内边距收紧、验证码按钮换行铺满
-@media (max-width: 767px) {
+@media (max-width: 768px) {
   .profile-page {
     :deep(.el-card__header) {
       padding: 12px;

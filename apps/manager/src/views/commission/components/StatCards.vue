@@ -168,7 +168,8 @@ const handleCardClick = (card: StatCardItem) => {
   background-color: #f5f9ff;
 }
 
-// 窄屏换行：平板两列
+// 平板过渡：991px 是独立的「中屏」档（991~1200 由 4 列降为 2 列），刻意保留，
+// 不随 useIsMobile 的 768px 移动断点一起改
 @media (max-width: 991px) {
   .stat-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));

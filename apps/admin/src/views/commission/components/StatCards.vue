@@ -93,14 +93,16 @@ const getCardValue = (card: StatCardItem) => {
   .card-badge { position: absolute; top: 12px; right: 12px; padding: 2px 8px; border-radius: 10px; font-size: 11px; color: #fff; background: linear-gradient(135deg, #409eff, #66b1ff); }
 }
 
+// 平板过渡：991px 是独立的「中屏」档（991~1200 由 4 列降为 2 列），刻意保留，
+// 不随 useIsMobile 的 768px 移动断点一起改
 @media (max-width: 991px) {
   .stat-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-// 手机：3 列 2 行，「已发放」跨 2 列填满第二行
-@media (max-width: 767px) {
+// 手机：3 列 2 行，「已发放」跨 2 列填满第二行（与 useIsMobile 的 768 判定对齐）
+@media (max-width: 768px) {
   .stat-cards {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
