@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { createRouter, createWebHistory, type NavigationGuardNext, type RouteLocationNormalized, type RouteRecordRaw } from 'vue-router'
 import { showToast } from 'vant'
 
 // 获取当前登录类型
@@ -9,8 +9,8 @@ const getLoginType = (): 'user' | 'employee' | null => {
   return null
 }
 
-// 路由配置
-const routes: RouteRecordRaw[] = [
+// 路由配置（导出供单测构造独立 router）
+export const routes: RouteRecordRaw[] = [
   {
     path: '/login',
     name: 'Login',
@@ -94,8 +94,8 @@ router.onError((error: unknown) => {
   }
 })
 
-// 全局前置守卫
-router.beforeEach((to, _from, next) => {
+// 全局前置守卫（导出供单测直接验证）
+export const authGuard = (to: RouteLocationNormalized, _from: RouteLocationNormalized, next: NavigationGuardNext) => {
   // 设置页面标题
   if (to.meta.title) {
     document.title = to.meta.title as string
@@ -112,13 +112,10 @@ router.beforeEach((to, _from, next) => {
         next()
         return
       }
-      // 访客访问收藏/佣金页：提示并留在当前页，不跳转登录页
+      // 访客访问收藏/佣金页：提示后跳登录页并带回跳路径。
+      // 不能 next(false)：首次导航被中止会导致根路由组件从未渲染，整页白屏。
       if (to.path === '/cart' || to.path === '/commissions') {
-        setTimeout(() => {
-          showToast('访客模式不支持该功能')
-        }, 50)
-        next(false)
-        return
+        showToast('访客模式不支持该功能')
       }
       next({ name: 'Login', query: { redirect: to.fullPath } })
       return
@@ -144,6 +141,8 @@ router.beforeEach((to, _from, next) => {
   }
 
   next()
-})
+}
+
+router.beforeEach(authGuard)
 
 export default router

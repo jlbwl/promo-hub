@@ -278,6 +278,9 @@ interface EmployeeLoginResult {
   employee: Employee
 }
 
+// 登录后的回跳路径（守卫跳登录页时通过 query 携带；无则回首页）
+const getRedirectTarget = () => (route.query.redirect as string) || '/home'
+
 // 通用登录成功处理
 const onLoginSuccess = (data: UserLoginResult) => {
   // 普通登录与员工登录互斥：清除员工态，避免请求层继续携带旧员工 token
@@ -291,8 +294,7 @@ const onLoginSuccess = (data: UserLoginResult) => {
     localStorage.setItem('user_refresh_token', data.refreshToken)
   }
   showToast('登录成功')
-  const redirect = (route.query.redirect as string) || '/home'
-  router.replace(redirect)
+  router.replace(getRedirectTarget())
 }
 
 // 密码登录
@@ -328,7 +330,7 @@ const handlePasswordLogin = async () => {
 
         showToast('员工登录成功')
         setTimeout(() => {
-          router.replace('/home')
+          router.replace(getRedirectTarget())
         }, 1000)
       },
       notify: showToast,
@@ -386,9 +388,10 @@ const handleGuestLogin = () => {
   router.replace('/home')
 }
 
-// 员工登录入口
+// 员工登录入口（保留回跳参数，登录成功后可回到原目标页）
 const goEmployeeLogin = () => {
-  router.replace('/employee/login')
+  const redirect = route.query.redirect as string | undefined
+  router.replace({ path: '/employee/login', query: redirect ? { redirect } : undefined })
 }
 </script>
 

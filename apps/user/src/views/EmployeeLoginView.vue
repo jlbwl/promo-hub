@@ -66,7 +66,7 @@
 
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { showToast } from 'vant'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -83,6 +83,7 @@ interface EmployeeLoginResult {
 }
 
 const router = useRouter()
+const route = useRoute()
 
 const loading = ref(false)
 
@@ -115,7 +116,8 @@ const handleSubmit = async () => {
 
       showToast('登录成功')
       setTimeout(() => {
-        router.replace('/home')
+        // 保留从守卫带来的回跳路径（如游客直达 /cart、/commissions）
+        router.replace((route.query.redirect as string) || '/home')
       }, 1000)
     } else {
       showToast(res.message || '登录失败')
