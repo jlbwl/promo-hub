@@ -15,9 +15,11 @@
 #   bash deploy-remote.sh --list              # 列出 release
 #   bash deploy-remote.sh --rollback [release] # 回滚到 .previous 或指定 release
 #   bash deploy-remote.sh --drill static|pm2  # 回滚演练（克隆当前版本，注入失败）
+#   bash deploy-remote.sh --drill migrate     # 迁移失败演练（只跑快照+迁移，不切换）
 #
 # 失败语义：任一步失败 → trap → current 回指 .previous → 重启旧 API → 探活 → 退出非 0。
-# 数据库迁移不回滚（方向性明确，脚本会打印提示）。
+# 数据库迁移不回滚；迁移前必有一份可恢复快照（backups/db/pre-migrate-*）。
+# 健康检查分档：canary/切换后用 ready（DB 硬失败），回滚用 live（避免 DB 外部故障误判回滚失败）。
 set -Eeo pipefail
 
 DEPLOY_DIR="${DEPLOY_DIR:-/www/wwwroot/promo-hub}"
@@ -110,27 +112,28 @@ switch_current() { # $1 = 绝对或相对 release 路径
   log "🔗 current -> $target"
 }
 
-wait_health() { # $1=port $2=tries
-  local port="$1" tries="${2:-$HEALTH_TRIES}" i
+wait_health() { # $1=port $2=tries $3=ready|live（默认 ready）
+  local port="$1" tries="${2:-$HEALTH_TRIES}" mode="${3:-ready}" path i
+  if [ "$mode" = "live" ]; then path="/api/health/live"; else path="/api/health"; fi
   for ((i = 1; i <= tries; i++)); do
-    if curl -sf -m 3 "http://127.0.0.1:${port}/api/health" >/dev/null 2>&1; then
-      log "✅ 健康检查通过（端口 ${port}，第 ${i} 次探测）"
+    if curl -sf -m 3 "http://127.0.0.1:${port}${path}" >/dev/null 2>&1; then
+      log "✅ ${mode} 探活通过（端口 ${port}，第 ${i} 次探测）"
       return 0
     fi
     sleep 1
   done
-  echo "❌ 健康检查 ${tries}s 未通过（端口 ${port}）" >&2
+  echo "❌ ${mode} 探活 ${tries}s 未通过（端口 ${port}）" >&2
   return 1
 }
 
-pm2_start_api() { # $1=release 绝对路径 $2=入口（可选，默认 index.js）
-  local rel="$1" entry="${2:-index.js}" pm2
+pm2_start_api() { # $1=release 绝对路径 $2=入口（可选，默认 index.js） $3=探针 ready|live（默认 ready）
+  local rel="$1" entry="${2:-index.js}" probe="${3:-ready}" pm2
   pm2="$(find_pm2)"
   local script="$rel/api/$entry"
   [ -f "$script" ] || die "API 入口不存在：$script"
   "$pm2" delete "$APP_NAME" >/dev/null 2>&1 || true
   "$pm2" start "$script" --name "$APP_NAME" --cwd "$rel/api" --time >/dev/null
-  if ! wait_health "$(api_port "$rel/api/.env")"; then
+  if ! wait_health "$(api_port "$rel/api/.env")" "$HEALTH_TRIES" "$probe"; then
     echo "--- pm2 状态 ---" >&2
     "$pm2" list >&2 || true
     echo "--- 最近错误日志 ---" >&2
@@ -224,7 +227,8 @@ rollback_to() { # $1=目标 release 绝对路径；失败时不再递归回滚
   echo "🔙 回滚：$(basename "$(current_abs)") -> $(basename "$target")"
   echo "=============================================="
   switch_current "$target" || true
-  if ! pm2_start_api "$target"; then
+  # 回滚用 live：DB 外部故障时也要能把代码切回旧版本，不能把「DB 不可用」误报成「回滚失败」
+  if ! pm2_start_api "$target" "index.js" "live"; then
     echo "❌ 回滚后 API 仍无法启动，请立即人工介入（release: $target）" >&2
     return 1
   fi
@@ -268,11 +272,11 @@ case "${1:-}" in
   --rollback) MODE="rollback"; TARGET_REL="${2:-}" ;;
   --drill) MODE="drill"; DRILL="${2:-}" ;;
   --help|-h)
-    sed -n '2,26p' "$0"
+    sed -n '2,22p' "$0"
     exit 0
     ;;
   "") ;;
-  *) die "未知参数：$1（可用：--list / --rollback [release] / --drill static|pm2）" ;;
+  *) die "未知参数：$1（可用：--list / --rollback [release] / --drill static|pm2|migrate）" ;;
 esac
 
 trap 'on_error $?' ERR
@@ -336,6 +340,69 @@ fi
 
 CUR_ABS="$(current_abs)"
 [ -n "$CUR_ABS" ] || die "current 无法解析：$CURRENT_LINK"
+
+# ---------------------------------------------------------------- 迁移失败演练
+
+if [ "$MODE" = "drill" ] && [ "$DRILL" = "migrate" ]; then
+  DREL="$RELEASES_DIR/$(date +%Y%m%d_%H%M%S)_drill_migrate"
+  DCNF="$(mktemp /tmp/.drillmigrate.XXXXXX)"
+  trap 'rm -f "$DCNF" /tmp/drill-migrate.log; if [ -n "${DREL:-}" ]; then rm -rf "$DREL"; fi' EXIT
+  chmod 600 "$DCNF"
+
+  step "演练准备：克隆当前 release，注入必失败迁移"
+  mkdir -p "$DREL"
+  cp -a "$CUR_ABS/." "$DREL/"
+  cat > "$DREL/api/migrations/9999_zz_drill_fail.ts" <<'TS'
+export async function up(): Promise<void> {
+  throw new Error('DRILL: 迁移失败演练（在任何 DDL 之前抛出）')
+}
+
+export async function down(): Promise<void> {}
+TS
+
+  ENVF="$DREL/api/.env"
+  [ -f "$ENVF" ] || die "演练 release 缺少 .env"
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENVF"
+  set +a
+  printf '[client]\nhost=%s\nport=%s\nuser=%s\npassword=%s\n' \
+    "$DB_HOST" "$DB_PORT" "$DB_USER" "$DB_PASSWORD" > "$DCNF"
+  BEFORE_MIG="$(mysql --defaults-extra-file="$DCNF" -N -e "SELECT COUNT(*) FROM \`$DB_NAME\`.knex_migrations")"
+  DB_NAMES="$(mysql --defaults-extra-file="$DCNF" -N -e "SELECT name FROM \`$DB_NAME\`.knex_migrations")"
+  PENDING="$(comm -23 <(ls -1 "$DREL/api/migrations" | sort) <(printf '%s\n' "$DB_NAMES" | sort) | tr '\n' ' ')"
+  # 只允许演练迁移本身待执行；否则本次演练会顺手跑真实迁移，污染结果
+  [ "$PENDING" = "9999_zz_drill_fail.ts " ] || die "演练中止：存在其他待执行迁移（${PENDING:-无}）"
+  echo "BEFORE_RELEASE=$(cat "$DEPLOY_DIR/RELEASE" 2>/dev/null) current=$(readlink "$CURRENT_LINK") migrations=$BEFORE_MIG health=$(curl -sf -m 3 "http://127.0.0.1:$(api_port "$ENVF")/api/health" >/dev/null && echo ok || echo fail)"
+
+  step "演练：迁移前快照"
+  SNAP_OUT="$(bash "$DEPLOY_DIR/deploy/db-backup.sh" pre-migrate "$ENVF" "drill-$(head -n1 "$DEPLOY_DIR/RELEASE" | cut -c1-7)")" || {
+    echo "$SNAP_OUT" >&2
+    die "演练失败：迁移前快照未生成"
+  }
+  echo "$SNAP_OUT"
+  SNAP="$(printf '%s\n' "$SNAP_OUT" | sed -n 's/^.*SNAPSHOT_PATH=//p' | tail -1)"
+  [ -n "$SNAP" ] && [ -s "$SNAP" ] || die "演练失败：拿不到快照路径"
+
+  step "演练：执行必失败迁移"
+  set +e
+  (cd "$DREL/api" && npx --yes tsx node_modules/knex/bin/cli.js migrate:latest --env production) \
+    > /tmp/drill-migrate.log 2>&1
+  MIG_RC=$?
+  set -e
+  AFTER_MIG="$(mysql --defaults-extra-file="$DCNF" -N -e "SELECT COUNT(*) FROM \`$DB_NAME\`.knex_migrations")"
+  echo "AFTER current=$(readlink "$CURRENT_LINK") RELEASE=$(cat "$DEPLOY_DIR/RELEASE" 2>/dev/null) migrations=$AFTER_MIG"
+  tail -5 /tmp/drill-migrate.log | sed 's/^/  | /'
+
+  [ "$MIG_RC" -ne 0 ] || die "演练失败：迁移本应失败却成功（检查注入）"
+  [ "$AFTER_MIG" = "$BEFORE_MIG" ] || die "演练失败：knex_migrations 记录变化（$BEFORE_MIG -> $AFTER_MIG）"
+  [ "$(readlink "$CURRENT_LINK")" = "$(rel_of "$CUR_ABS")" ] || die "演练失败：current 被切换"
+  curl -sf -m 3 "http://127.0.0.1:$(api_port "$CUR_ABS/api/.env")/api/health/live" >/dev/null \
+    || die "演练失败：站点存活探针不通过"
+
+  echo "DRILL_PASS migrate rc=$MIG_RC migrations=$AFTER_MIG snapshot=$(basename "$SNAP") current=$(readlink "$CURRENT_LINK")"
+  exit 0
+fi
 
 # ---------------------------------------------------------------- 演练模式
 
@@ -527,16 +594,29 @@ ASSERT_ROOT="$REL_ABS/api" node -e '
   console.log("✅ 依赖版本断言通过");
 ' || die "依赖版本断言失败"
 
-step "4. 数据库迁移（不回滚）"
+step "4. 迁移前数据库快照（失败即阻断）"
+DB_BACKUP="$DEPLOY_DIR/deploy/db-backup.sh"
+[ -f "$DB_BACKUP" ] || die "缺少 db-backup.sh（应与部署脚本一起上传）"
+SNAP_OUT="$(bash "$DB_BACKUP" pre-migrate "$REL_ABS/api/.env" "$SHA" 2>&1)" || {
+  echo "$SNAP_OUT" >&2
+  die "迁移前数据库快照失败，本次发布已阻断（线上未切换）"
+}
+echo "$SNAP_OUT"
+SNAP_FILE="$(printf '%s\n' "$SNAP_OUT" | sed -n 's/^.*SNAPSHOT_PATH=//p' | tail -1)"
+[ -n "$SNAP_FILE" ] && [ -s "$SNAP_FILE" ] || die "迁移前快照路径异常（未拿到可恢复文件）"
+log "✅ 迁移前快照：$(basename "$SNAP_FILE")"
+
+step "5. 数据库迁移（不回滚）"
 if [ -f "knexfile.ts" ] && [ -d "migrations" ]; then
   npx --yes tsx node_modules/knex/bin/cli.js migrate:list --env production || true
-  npx --yes tsx node_modules/knex/bin/cli.js migrate:latest --env production || die "数据库迁移失败（schema 可能已前进，需人工评估）"
+  npx --yes tsx node_modules/knex/bin/cli.js migrate:latest --env production \
+    || die "数据库迁移失败（发布已阻断，线上未切换；恢复快照：$SNAP_FILE）"
   log "✅ 迁移完成（注意：数据库迁移不可回滚）"
 else
   die "knexfile.ts 或 migrations 缺失"
 fi
 
-step "5. canary 探活（不影响线上进程）"
+step "6. canary 探活（ready：DB 必须可用，不影响线上进程）"
 PM2="$(find_pm2)"
 "$PM2" delete "$CANARY_NAME" >/dev/null 2>&1 || true
 PORT="$CANARY_PORT" "$PM2" start "$REL_ABS/api/index.js" --name "$CANARY_NAME" --cwd "$REL_ABS/api" >/dev/null
@@ -548,24 +628,24 @@ if ! wait_health "$CANARY_PORT" 20; then
 fi
 "$PM2" delete "$CANARY_NAME" >/dev/null 2>&1 || true
 
-step "6. 原子切换 current"
+step "7. 原子切换 current"
 PREV_ABS="$CUR_ABS"
 PREV_REL="$(rel_of "$CUR_ABS")"
 printf '%s\n' "$PREV_ABS" > "$PREV_FILE"
 SWITCHED=1
 switch_current "$REL_ABS"
 
-step "7. 切换 API 进程"
+step "8. 切换 API 进程"
 if [ -f "$REL_ABS/api/__drill_fail__.js" ]; then
   pm2_start_api "$REL_ABS" "__drill_fail__.js"
 else
   pm2_start_api "$REL_ABS"
 fi
 
-step "8. 静态验收"
+step "9. 静态验收"
 verify_static "$REL_ABS" || die "静态验收失败（当前 current 已是新版本，将自动回滚）"
 
-step "9. 收尾"
+step "10. 收尾"
 write_release "$SHA" "$REL_NAME"
 log "📌 RELEASE=$SHA release=$REL_NAME"
 

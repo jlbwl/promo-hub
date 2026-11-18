@@ -1,6 +1,6 @@
 import 'reflect-metadata'
 import 'dotenv/config'
-import express, { type Request, type Response } from 'express'
+import express, { type Response } from 'express'
 import cors from 'cors'
 import helmet from 'helmet'
 import { existsSync, mkdirSync } from 'fs'
@@ -19,7 +19,8 @@ import { errorHandler, sendError, sendUploadError } from './utils/response.js'
 import { classifyUploadError } from './utils/uploadError.js'
 import { createQrcodeUpload, ensureQrcodeDir } from './utils/qrcodeStorage.js'
 import { logRequest } from './utils/logger.js'
-import { initializeCache, closeCache, getCacheService } from './services/index.js'
+import { initializeCache, closeCache } from './services/index.js'
+import { liveCheckHandler, readyCheckHandler } from './controllers/health.controller.js'
 import { resolve } from './container.js'
 import type { ConfigService } from './services/ConfigService.js'
 import {
@@ -298,22 +299,11 @@ app.use('/uploads', (req, res, next) => {
 app.use('/uploads', express.static(UPLOAD_DIR))
 
 // 健康检查：生产 Nginx 的 /api/ 代理会剥离前缀（/api/health -> /health），因此两个路径都要注册
-function healthCheckHandler(_req: Request, res: Response) {
-  const cacheService = getCacheService()
-  const stats = cacheService.getStats()
-  res.json({
-    code: 0,
-    message: 'ok',
-    data: {
-      uptime: process.uptime(),
-      cache: stats
-    }
-  })
-}
-
-app.get('/health', healthCheckHandler)
-// 兼容直连 3000 端口且带 /api 前缀的探针（CI 部署脚本），与 /health 同一处理函数
-app.get('/api/health', healthCheckHandler)
+// 分档：live 只判进程；/health 与 /api/health 为 ready（DB 硬失败 503，Redis 软失败 200+degraded）
+app.get('/health/live', liveCheckHandler)
+app.get('/api/health/live', liveCheckHandler)
+app.get('/health', readyCheckHandler)
+app.get('/api/health', readyCheckHandler)
 
 // 缓存清理接口（仅管理员；O14：路径不写 /api 前缀，Nginx 转发前已剥离）
 // 只清理产品域缓存，禁止使用 flush()（Redis FLUSHDB 会清空令牌键空间）

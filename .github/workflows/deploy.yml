@@ -62,7 +62,7 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       # 只审计生产依赖：picomatch ReDoS（GHSA-fc5q-39xc-vjpf）目前无修复版本，
       # 且仅出现在 vite / eslint 插件等构建期 devDependency 链中；它不应阻断部署，
@@ -99,7 +99,7 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Build Admin
         env:
@@ -261,6 +261,33 @@ jobs:
           fi
           echo "✅ package-lock.json 已生成（依赖版本钉死）"
 
+      - name: 校验线上依赖与 pnpm 锁同源
+        run: |
+          pnpm --filter @promo/api list --prod --depth 0 --json > /tmp/pnpm-api-deps.json
+          node << 'EOF'
+          const fs = require('fs')
+          const projects = JSON.parse(fs.readFileSync('/tmp/pnpm-api-deps.json', 'utf8'))
+          const deps = (Array.isArray(projects) ? projects[0] : projects).dependencies || {}
+          const lock = JSON.parse(fs.readFileSync('apps/api/dist/package-lock.json', 'utf8'))
+          const pkgs = lock.packages || {}
+          const bad = []
+          let checked = 0
+          for (const [name, info] of Object.entries(deps)) {
+            if (name === '@promo/shared') continue // 部署包内是内联产物，不参与比对
+            checked += 1
+            const entry = pkgs['node_modules/' + name]
+            const npmVersion = entry && entry.version
+            if (npmVersion !== info.version) {
+              bad.push(`${name}: pnpm=${info.version} npm=${npmVersion || 'missing'}`)
+            }
+          }
+          if (bad.length) {
+            console.error('❌ 线上依赖与 pnpm 锁不一致：\n' + bad.join('\n'))
+            process.exit(1)
+          }
+          console.log(`✅ ${checked} 个直接生产依赖与 pnpm 锁一致`)
+          EOF
+
       - name: Upload API artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -288,6 +315,19 @@ jobs:
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: ${{ secrets.SERVER_PORT || 22 }}
           source: "scripts/deploy-remote.sh"
+          target: "${{ env.DEPLOY_DIR }}/deploy/"
+          strip_components: 1
+          rm: false
+
+      # 与部署脚本同目录；远端脚本在迁移前调用它拍库快照，缺失会阻断发布
+      - name: Upload db backup script to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ secrets.SERVER_PORT || 22 }}
+          source: "scripts/db-backup.sh"
           target: "${{ env.DEPLOY_DIR }}/deploy/"
           strip_components: 1
           rm: false
