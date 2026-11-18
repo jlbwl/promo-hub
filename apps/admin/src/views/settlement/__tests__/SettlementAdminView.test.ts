@@ -243,3 +243,60 @@ describe('线下结算批次列表', () => {
     )
   })
 })
+
+describe('移动端日期筛选', () => {
+  const confirmDrawer = async (wrapper: Awaited<ReturnType<typeof mountView>>, start: string, end: string) => {
+    const pickers = wrapper.findAllComponents({ name: 'ElDatePicker' })
+    expect(pickers).toHaveLength(2)
+    await pickers[0].vm.$emit('update:modelValue', start)
+    await pickers[1].vm.$emit('update:modelValue', end)
+    await flushPromises()
+    vi.mocked(fetchBatches).mockClear()
+    wrapper.findComponent({ name: 'MobileFilterDrawer' }).vm.$emit('confirm')
+    await flushPromises()
+  }
+
+  const lastParams = () => {
+    const calls = vi.mocked(fetchBatches).mock.calls
+    return calls[calls.length - 1]?.[0] as Record<string, unknown> | undefined
+  }
+
+  it('只选结束日期时，该日期仍作为上界，不会挤到 startDate 造成区间反转', async () => {
+    state.mobile = true
+    const wrapper = await mountView()
+
+    await confirmDrawer(wrapper, '', '2026-11-10')
+
+    expect(lastParams()).toMatchObject({ endDate: '2026-11-10' })
+    expect(lastParams()?.startDate).toBeUndefined()
+  })
+
+  it('只选开始日期时，该日期仍作为下界', async () => {
+    state.mobile = true
+    const wrapper = await mountView()
+
+    await confirmDrawer(wrapper, '2026-11-01', '')
+
+    expect(lastParams()).toMatchObject({ startDate: '2026-11-01' })
+    expect(lastParams()?.endDate).toBeUndefined()
+  })
+
+  it('两端都选时按原样下发区间', async () => {
+    state.mobile = true
+    const wrapper = await mountView()
+
+    await confirmDrawer(wrapper, '2026-11-01', '2026-11-10')
+
+    expect(lastParams()).toMatchObject({ startDate: '2026-11-01', endDate: '2026-11-10' })
+  })
+
+  it('两端都不选时不带日期参数', async () => {
+    state.mobile = true
+    const wrapper = await mountView()
+
+    await confirmDrawer(wrapper, '', '')
+
+    expect(lastParams()?.startDate).toBeUndefined()
+    expect(lastParams()?.endDate).toBeUndefined()
+  })
+})

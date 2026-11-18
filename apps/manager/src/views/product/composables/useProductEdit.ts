@@ -39,6 +39,9 @@ export function useProductEdit() {
   // 分类数据
   const categories = ref<ProductCategory[]>([])
   const categoriesLoading = ref(false)
+  // 分类字典加载失败：需在表单里给出可见提示与重试入口，
+  // 否则下拉为空、保存被必填规则拦住，用户看不出原因
+  const categoriesError = ref(false)
 
   // 是否为编辑模式
   const isEdit = computed(() => !!route.params.id)
@@ -276,6 +279,7 @@ export function useProductEdit() {
   // 获取分类列表
   const fetchCategories = async () => {
     categoriesLoading.value = true
+    categoriesError.value = false
     try {
       const res = await get<{ list: ProductCategory[] }>('/categories')
       if (res.data?.list) {
@@ -283,6 +287,9 @@ export function useProductEdit() {
       }
     } catch (error) {
       logger.error('获取分类失败:', error)
+      categories.value = []
+      categoriesError.value = true
+      ElMessage.error(getErrorMessage(error, '分类加载失败，请重试'))
     } finally {
       categoriesLoading.value = false
     }
@@ -325,6 +332,8 @@ export function useProductEdit() {
     formRules,
     categories,
     categoriesLoading,
+    categoriesError,
+    fetchCategories,
     isEdit,
     saving,
     addOption,

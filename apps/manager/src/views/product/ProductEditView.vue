@@ -58,6 +58,7 @@
             placeholder="请选择分类"
             style="width: 100%;"
             :loading="categoriesLoading"
+            :no-data-text="categoriesError ? '分类加载失败' : '暂无分类'"
           >
             <el-option
               v-for="category in categories"
@@ -66,6 +67,21 @@
               :value="category.value"
             />
           </el-select>
+          <div
+            v-if="categoriesError"
+            class="category-load-error"
+          >
+            <span>分类加载失败，请重试</span>
+            <el-button
+              link
+              type="primary"
+              size="small"
+              :loading="categoriesLoading"
+              @click="fetchCategories"
+            >
+              重新加载
+            </el-button>
+          </div>
         </el-form-item>
 
         <!-- 价格与库存 -->
@@ -173,6 +189,8 @@ const {
   formRules,
   categories,
   categoriesLoading,
+  categoriesError,
+  fetchCategories,
   isEdit,
   saving,
   addOption,
@@ -193,6 +211,18 @@ const {
     color: #909399;
     line-height: 1.4;
     margin-top: 4px;
+  }
+
+  // 分类字典加载失败：与下拉框同宽，明确给出重试入口
+  .category-load-error {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--el-color-danger);
   }
 }
 

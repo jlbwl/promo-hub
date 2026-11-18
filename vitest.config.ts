@@ -10,6 +10,8 @@ export default defineConfig({
       '@/composables/useLocalStorage': resolve(__dirname, './apps/user/src/composables/useLocalStorage'),
       // manager 端组件同样存在 `@/composables/*` 自引用
       '@/composables/useIsMobile': resolve(__dirname, './apps/manager/src/composables/useIsMobile'),
+      // manager 端组件里存在 `@/components/*` 自引用
+      '@/components': resolve(__dirname, './apps/manager/src/components'),
       '@': resolve(__dirname, './packages/shared/src'),
       '@promo/admin': resolve(__dirname, './apps/admin/src'),
       '@promo/manager': resolve(__dirname, './apps/manager/src'),

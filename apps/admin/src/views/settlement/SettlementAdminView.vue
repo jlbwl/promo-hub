@@ -143,6 +143,7 @@
         value-format="YYYY-MM-DD"
         placeholder="开始日期"
         :editable="false"
+        :disabled-date="disableStartDate"
         popper-class="admin-date-popper"
         clearable
       />
@@ -152,6 +153,7 @@
         value-format="YYYY-MM-DD"
         placeholder="结束日期"
         :editable="false"
+        :disabled-date="disableEndDate"
         popper-class="admin-date-popper"
         clearable
       />
@@ -498,6 +500,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { get } from '@promo/shared/utils/request'
 import { formatCents, formatCentsWithSymbol } from '@promo/shared/utils/helpers'
 import { SETTLEMENT_BATCH_STATUS_OPTIONS } from '@promo/shared/utils/constants'
@@ -507,7 +510,15 @@ import type {
   SettlementReconciliation,
 } from '@promo/shared/types'
 import { exportItemsCsv, fetchBatches, fetchReconciliation, saveBlob } from './api'
-import { batchStatusTag, batchStatusText, showSettlementError } from './utils'
+import {
+  batchStatusTag,
+  batchStatusText,
+  dateRangeQuery,
+  formatDateValue,
+  isDateRangeReversed,
+  showSettlementError,
+  toDateRange,
+} from './utils'
 import { useIsMobile } from '../../composables/useIsMobile'
 import MobileFilterDrawer from '../../components/MobileFilterDrawer.vue'
 
@@ -565,8 +576,7 @@ const fetchBatchesData = async () => {
       managerId: filterManager.value || undefined,
       status: filterStatus.value || undefined,
       keyword: filterKeyword.value.trim() || undefined,
-      startDate: filterDateRange.value?.[0],
-      endDate: filterDateRange.value?.[1],
+      ...dateRangeQuery(filterDateRange.value),
       page: pagination.page,
       pageSize: pagination.pageSize,
     })
@@ -604,11 +614,21 @@ const openFilterDrawer = () => {
 }
 
 const handleDrawerConfirm = () => {
-  filterDateRange.value = drawerStartDate.value || drawerEndDate.value
-    ? [drawerStartDate.value, drawerEndDate.value].filter(Boolean)
-    : null
+  if (isDateRangeReversed(drawerStartDate.value, drawerEndDate.value)) {
+    ElMessage.warning('开始日期不能晚于结束日期')
+    return
+  }
+  // 只选一端时保留其位置：开始日期仍是下界、结束日期仍是上界，
+  // 不能压缩数组，否则只选结束日期会被当成开始日期造成区间反转
+  filterDateRange.value = toDateRange(drawerStartDate.value, drawerEndDate.value)
   handleFilterChange()
 }
+
+// 移动端两个单日选择器互相限制，避免选出倒置区间
+const disableStartDate = (date: Date) =>
+  Boolean(drawerEndDate.value) && formatDateValue(date) > drawerEndDate.value
+const disableEndDate = (date: Date) =>
+  Boolean(drawerStartDate.value) && formatDateValue(date) < drawerStartDate.value
 
 // 移动端筛选抽屉重置：清空条件后刷新并收起抽屉
 const handleDrawerReset = () => {
@@ -630,8 +650,7 @@ const handleExportItems = async () => {
       managerId: filterManager.value || undefined,
       status: filterStatus.value || undefined,
       keyword: filterKeyword.value.trim() || undefined,
-      startDate: filterDateRange.value?.[0],
-      endDate: filterDateRange.value?.[1],
+      ...dateRangeQuery(filterDateRange.value),
     })
     saveBlob(blob, `结算明细_${new Date().toISOString().slice(0, 10)}.csv`)
   } catch (error) {

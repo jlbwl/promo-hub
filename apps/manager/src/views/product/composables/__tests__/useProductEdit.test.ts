@@ -4,6 +4,8 @@
  */
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import type { FormItemRule } from 'element-plus'
+import { ElMessage } from 'element-plus'
+import { get } from '@promo/shared/utils/request'
 import { useProductEdit } from '../useProductEdit'
 
 const routeState = vi.hoisted(() => ({ params: {} as Record<string, string> }))
@@ -16,6 +18,13 @@ vi.mock('vue-router', () => ({
 vi.mock('element-plus', () => ({
   ElMessage: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
   ElMessageBox: { confirm: vi.fn(), prompt: vi.fn() },
+}))
+
+vi.mock('@promo/shared/utils/request', () => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  put: vi.fn(),
+  clearAuthStorage: vi.fn(),
 }))
 
 type DescValidator = (rule: unknown, value: string, callback: (error?: string | Error) => void) => void
@@ -85,5 +94,29 @@ describe('描述校验规则', () => {
     expect((tooLong as Error).message).toBe('描述不能超过5000个字符')
 
     expect(await run('<p>hello</p>')).toBeUndefined()
+  })
+})
+
+describe('分类字典加载', () => {
+  it('接口失败时给出可见提示并标记错误态，重试成功后恢复', async () => {
+    vi.mocked(get).mockRejectedValueOnce({})
+
+    const api = useProductEdit()
+    await api.fetchCategories()
+
+    expect(api.categoriesError.value).toBe(true)
+    expect(api.categories.value).toEqual([])
+    expect(api.categoriesLoading.value).toBe(false)
+    expect(ElMessage.error).toHaveBeenCalledWith('分类加载失败，请重试')
+
+    vi.mocked(get).mockResolvedValueOnce({
+      data: { list: [{ id: 'c1', name: '综合-立返', value: 'rebate' }] },
+    } as never)
+
+    await api.fetchCategories()
+
+    expect(api.categoriesError.value).toBe(false)
+    expect(api.categories.value).toHaveLength(1)
+    expect(api.categories.value[0]).toMatchObject({ id: 'c1', value: 'rebate' })
   })
 })
