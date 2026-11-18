@@ -144,6 +144,8 @@ pm2_start_api() { # $1=release 绝对路径 $2=入口（可选，默认 index.js
 write_release() { # $1=sha $2=release（绝对或相对路径）
   local sha="$1" abs rel
   abs="$(abs_of "$2")"
+  # 允许传 releases 下的目录名；不存在时按 $DEPLOY_DIR/<name> 解析会写错位置
+  [ -d "$abs" ] || abs="$RELEASES_DIR/$2"
   rel="$(rel_of "$abs")"
   printf '%s\n' "$sha" > "$DEPLOY_DIR/RELEASE"
   printf '%s\n' "$rel" > "$RELEASES_DIR/.last"
