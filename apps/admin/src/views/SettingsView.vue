@@ -12,15 +12,25 @@
         ref="securityFormRef"
         :model="securityForm"
         :rules="securityRules"
-        label-width="140px"
+        :label-position="isMobile ? 'top' : 'right'"
+        :label-width="isMobile ? undefined : '140px'"
         style="max-width: 600px;"
         @submit.prevent="handleSecuritySave"
       >
-        <el-form-item label="当前手机号">
-          <span>{{ currentPhone }}</span>
-        </el-form-item>
+        <!-- 移动端：手机号收成一行只读小字，不再占用一整行表单 -->
+        <p
+          v-if="isMobile"
+          class="phone-hint"
+        >
+          当前手机号 {{ currentPhone || '—' }}
+        </p>
+        <template v-else>
+          <el-form-item label="当前手机号">
+            <span>{{ currentPhone }}</span>
+          </el-form-item>
 
-        <el-divider />
+          <el-divider />
+        </template>
 
         <el-form-item
           label="验证码"
@@ -72,15 +82,19 @@
           />
         </el-form-item>
 
-        <el-form-item>
+        <el-form-item class="form-actions">
           <el-button
             type="primary"
+            class="submit-btn"
             :loading="securitySaving"
             @click="handleSecuritySave"
           >
             修改密码
           </el-button>
-          <el-button @click="handleSecurityReset">
+          <el-button
+            class="reset-btn"
+            @click="handleSecurityReset"
+          >
             重置
           </el-button>
         </el-form-item>
@@ -95,8 +109,10 @@ import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormItemRule, type FormRules } from 'element-plus'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { useIsMobile } from '../composables/useIsMobile'
 
 const router = useRouter()
+const { isMobile } = useIsMobile()
 const securityFormRef = ref<FormInstance>()
 const securitySaving = ref(false)
 
@@ -232,6 +248,8 @@ onMounted(() => {
 
     :deep(.el-card__body) {
       padding: 12px;
+      // iPhone 底部横条不遮挡操作按钮
+      padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
     }
 
     :deep(.el-card__header) {
@@ -242,18 +260,93 @@ onMounted(() => {
       max-width: 100%;
     }
 
+    // 上标签下输入框：标签 13px，与输入框间距 8px
+    :deep(.el-form-item) {
+      display: block;
+      margin-bottom: 16px;
+      // 软键盘弹出时滚动留白，输入框不被遮挡
+      scroll-margin-bottom: 96px;
+    }
+
     :deep(.el-form-item__label) {
-      width: 90px !important;
+      display: block;
+      width: auto !important;
+      height: auto;
+      padding: 0 0 8px;
       font-size: 13px;
+      line-height: 20px;
+      text-align: left;
     }
 
     :deep(.el-form-item__content) {
-      margin-left: 90px !important;
+      margin-left: 0 !important;
     }
 
+    .phone-hint {
+      margin: 0 0 12px;
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--el-text-color-secondary);
+      word-break: break-all;
+    }
+
+    // 输入框统一 44px 高、占满整行
     :deep(.el-input),
     .code-input {
       width: 100%;
+    }
+
+    :deep(.el-input__wrapper) {
+      min-height: 44px;
+      padding-top: 0;
+      padding-bottom: 0;
+    }
+
+    // 验证码：输入框撑满，按钮固定宽度不换行
+    :deep(.el-input-group) {
+      flex-wrap: nowrap;
+    }
+
+    :deep(.el-input-group__append) {
+      flex: 0 0 auto;
+      height: 44px;
+      padding: 0 12px;
+      white-space: nowrap;
+    }
+
+    :deep(.el-input-group__append .el-button) {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+    }
+
+    .form-actions {
+      margin-bottom: 0;
+
+      :deep(.el-form-item__content) {
+        display: block;
+      }
+
+      .submit-btn {
+        width: 100%;
+        height: 48px;
+        font-size: 16px;
+      }
+
+      // 重置：按钮下方居中灰色文字链接
+      .reset-btn {
+        display: block;
+        width: auto;
+        height: auto;
+        margin: 14px auto 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--el-text-color-secondary);
+        font-size: 14px;
+      }
     }
 
     :deep(.el-divider) {
