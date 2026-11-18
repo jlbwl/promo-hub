@@ -182,6 +182,10 @@ jobs:
 
       - name: Prepare API deployment package
         run: |
+          # 记录 pnpm 锁解析出的精确版本，下面把部署包的直接依赖钉到这些版本，
+          # 避免 npm 在生成 package-lock 时把 ^ 范围解析到更新的补丁版（三套依赖漂移）
+          pnpm --filter @promo/api list --prod --depth 0 --json > /tmp/pnpm-api-deps.json
+
           cd apps/api
           
           # 1. 复制 package.json 并修改 workspace 依赖为本地路径
@@ -200,17 +204,28 @@ jobs:
           cp knexfile.ts dist/knexfile.ts
           echo "✅ knexfile.ts 已复制到 dist"
           
-          # 3. 修改 package.json，移除 workspace:* 依赖（因为我们会内联 shared）
+          # 3. 修改 package.json：移除 workspace 依赖，并把生产依赖钉到 pnpm 锁的精确版本
           node << 'EOF'
             const fs = require('fs');
             const pkg = JSON.parse(fs.readFileSync('dist/package.json', 'utf8'));
-            
+            const locked = JSON.parse(fs.readFileSync('/tmp/pnpm-api-deps.json', 'utf8'))[0].dependencies || {};
+
             // 移除 workspace:* 依赖（部署环境不支持）
             if (pkg.dependencies && pkg.dependencies['@promo/shared']) {
               delete pkg.dependencies['@promo/shared'];
               console.log("✅ 已移除 @promo/shared workspace 依赖");
             }
-            
+
+            let pinned = 0;
+            for (const name of Object.keys(pkg.dependencies || {})) {
+              const info = locked[name];
+              if (info && info.version && !info.version.startsWith('link:')) {
+                pkg.dependencies[name] = info.version;
+                pinned += 1;
+              }
+            }
+            console.log(`✅ 已将 ${pinned} 个生产依赖钉到 pnpm 锁版本`);
+
             fs.writeFileSync('dist/package.json', JSON.stringify(pkg, null, 2));
           EOF
           
