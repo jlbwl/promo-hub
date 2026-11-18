@@ -173,6 +173,7 @@
       />
 
       <el-table
+        v-if="!isMobile"
         v-loading="loading"
         :data="list"
         border
@@ -256,6 +257,64 @@
         </template>
       </el-table-column>
     </el-table>
+
+    <!-- 移动端：批次卡片，字段与桌面表格一致 -->
+    <div
+      v-else
+      v-loading="loading"
+      class="batch-card-list"
+    >
+      <el-empty
+        v-if="!loading && list.length === 0"
+        description="暂无结算批次"
+      />
+      <article
+        v-for="batch in list"
+        :key="batch.id"
+        class="batch-card"
+      >
+        <header class="batch-card-head">
+          <span class="batch-no">{{ batch.batchNo }}</span>
+          <el-tag :type="batchStatusTag(batch.status)">
+            {{ batchStatusText(batch.status) }}
+          </el-tag>
+        </header>
+        <p class="batch-manager">
+          {{ batch.managerNameSnapshot || '—' }}
+        </p>
+        <div class="batch-stats">
+          <div class="batch-stat">
+            <span>应付总额</span>
+            <strong class="amount">{{ formatCents(batch.totalPayableCents) }}</strong>
+          </div>
+          <div class="batch-stat">
+            <span>到账金额</span>
+            <strong class="amount">
+              {{ batch.fundingAmountCents === null ? '—' : formatCents(batch.fundingAmountCents) }}
+            </strong>
+          </div>
+          <div class="batch-stat">
+            <span>打款/确认/总数</span>
+            <strong>{{ batch.paidItemCount }} / {{ batch.confirmedItemCount }} / {{ batch.itemCount }}</strong>
+          </div>
+        </div>
+        <div class="batch-card-foot">
+          <span class="batch-time">
+            创建 {{ batch.createdAt }}
+            <template v-if="batch.completedAt">
+              · 完成 {{ batch.completedAt }}
+            </template>
+          </span>
+          <button
+            type="button"
+            class="batch-detail-btn"
+            @click="openDetail(batch)"
+          >
+            详情
+          </button>
+        </div>
+      </article>
+    </div>
 
     <div class="pagination-container">
       <span
@@ -702,6 +761,94 @@ onMounted(() => {
 
 .amount {
   font-variant-numeric: tabular-nums;
+}
+
+.batch-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.batch-card {
+  padding: 12px;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 10px;
+}
+
+.batch-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.batch-no {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+  overflow-wrap: anywhere;
+}
+
+.batch-manager {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #606266;
+  overflow-wrap: anywhere;
+}
+
+.batch-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.batch-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+
+  span {
+    font-size: 11px;
+    color: #909399;
+  }
+
+  strong {
+    font-size: 13px;
+    color: #303133;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+}
+
+.batch-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.batch-time {
+  min-width: 0;
+  font-size: 11px;
+  color: #909399;
+  overflow-wrap: anywhere;
+}
+
+.batch-detail-btn {
+  flex: 0 0 auto;
+  height: 44px;
+  padding: 0 16px;
+  font: inherit;
+  font-size: 13px;
+  color: #409eff;
+  cursor: pointer;
+  background: #ecf5ff;
+  border: 1px solid #b3d8ff;
+  border-radius: 8px;
 }
 
 .pagination-container {
