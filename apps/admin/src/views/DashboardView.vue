@@ -178,8 +178,8 @@
             align="center"
           >
             <template #default="{ row }">
-              <span :style="{ color: row.stock > 0 ? '#e6a23c' : '#67c23a' }">
-                {{ row.stock > 0 ? row.stock : '不限' }}
+              <span :style="{ color: row.stock === 0 ? '#f56c6c' : row.stock > 0 ? '#e6a23c' : '#67c23a' }">
+                {{ row.stock === 0 ? '售罄' : row.stock > 0 ? row.stock : '不限' }}
               </span>
             </template>
           </el-table-column>
