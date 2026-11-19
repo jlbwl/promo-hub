@@ -103,11 +103,17 @@ dump_to() {
     echo "❌ 建表数不符（dump=$got 期望>=$expected）" >&2
     return 1
   fi
-  if ! zcat "$TMP_DUMP" | head -20 | grep -q 'MySQL dump'; then
-    rm -f "$TMP_DUMP"; TMP_DUMP=""
-    echo "❌ dump 头部异常" >&2
-    return 1
-  fi
+  # 注意：不能直接 `zcat | head | grep -q`，pipefail 下 head 提前退出会让 zcat 收到 SIGPIPE
+  local head_text
+  head_text="$(zcat "$TMP_DUMP" 2>/dev/null | head -20 || true)"
+  case "$head_text" in
+    *"MySQL dump"*) ;;
+    *)
+      rm -f "$TMP_DUMP"; TMP_DUMP=""
+      echo "❌ dump 头部异常" >&2
+      return 1
+      ;;
+  esac
 
   mv -f "$TMP_DUMP" "$target"
   TMP_DUMP=""

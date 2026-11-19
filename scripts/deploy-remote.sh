@@ -385,11 +385,13 @@ TS
   [ -n "$SNAP" ] && [ -s "$SNAP" ] || die "演练失败：拿不到快照路径"
 
   step "演练：执行必失败迁移"
-  set +e
-  (cd "$DREL/api" && npx --yes tsx node_modules/knex/bin/cli.js migrate:latest --env production) \
-    > /tmp/drill-migrate.log 2>&1
-  MIG_RC=$?
-  set -e
+  # 放在 if 条件里执行：ERR trap 不会把「预期内的失败」当成部署失败
+  if (cd "$DREL/api" && npx --yes tsx node_modules/knex/bin/cli.js migrate:latest --env production) \
+    > /tmp/drill-migrate.log 2>&1; then
+    MIG_RC=0
+  else
+    MIG_RC=$?
+  fi
   AFTER_MIG="$(mysql --defaults-extra-file="$DCNF" -N -e "SELECT COUNT(*) FROM \`$DB_NAME\`.knex_migrations")"
   echo "AFTER current=$(readlink "$CURRENT_LINK") RELEASE=$(cat "$DEPLOY_DIR/RELEASE" 2>/dev/null) migrations=$AFTER_MIG"
   tail -5 /tmp/drill-migrate.log | sed 's/^/  | /'
