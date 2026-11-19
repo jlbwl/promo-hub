@@ -147,9 +147,10 @@ server {
         access_log off;
     }
 
-    # 拒绝上传目录中的可执行/可渲染脚本类文件（H13，放在 server 级才能覆盖 /uploads/ 的 alias）
-    location ~* ^/uploads/.*\.(html?|js|mjs|svg)$ {
-        return 403;
+    # 上传目录只对外提供图片（P3-7）：其他扩展名一律 404，
+    # 避免文档/可执行文件被误放进 UPLOAD_DIR 后公开可读（正则 location 优先于上方 alias）
+    location ~* ^/uploads/(?!.*\.(?:jpe?g|png|webp)$) {
+        return 404;
     }
 
     # API 反向代理
