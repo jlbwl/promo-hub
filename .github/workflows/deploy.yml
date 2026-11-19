@@ -8,12 +8,12 @@ on:
 
 concurrency:
   group: deploy-production
-  # 发布走 releases/<ts>_<sha> + current 符号链接切换，产物的 rm:true 只作用于 incoming/，
+  # 发布走 releases/<ts>_<sha> + current 符号链接切换，incoming/ 只是产物暂存区，
   # 中途取消不会把线上目录清空。仍保持串行，避免两个发布同时改 current 与 pm2。
   # 副作用：连续 push 时正在执行的那次会跑完；GitHub 对挂起队列只保留最新一条，中间提交会被跳过。
   cancel-in-progress: false
 
-# 部署只需读取仓库内容（SSH/SCP 走 secrets，不依赖 GITHUB_TOKEN 写权限）
+# 部署只需读取仓库内容（SSH 走 secrets，产物经 OSS 中转，不依赖 GITHUB_TOKEN 写权限）
 permissions:
   contents: read
 
@@ -321,39 +321,14 @@ jobs:
     name: 部署业务代码到服务器
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     environment: production
     steps:
-      # 远端部署脚本来自仓库文件，不再内联进 workflow：GitHub 对单个标量内的表达式长度上限为 21000，
-      # 整段脚本内联会让 workflow 解析失败（jobs total_count = 0）。
-      # 该上传必须排在任何 rm:true 的 scp 之前：上传失败即中止，此时线上目录尚未被改动。
+      # 传输链路：runner -> OSS（分片上传）-> ECS 内网下载，不再使用跨境 SCP。
+      # 远端部署脚本仍来自仓库文件，随 meta 包走 OSS；GitHub 对单个标量内的表达式长度上限为 21000，
+      # 长脚本不内联，避免 workflow 解析失败。
       - name: Checkout code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-
-      - name: Upload deploy script to server
-        uses: appleboy/scp-action@917f8b81dfc1ccd331fef9e2d61bdc6c8be94634 # v0.1.7
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          port: ${{ secrets.SERVER_PORT || 22 }}
-          source: "scripts/deploy-remote.sh"
-          target: "${{ env.DEPLOY_DIR }}/deploy/"
-          strip_components: 1
-          rm: false
-
-      # 与部署脚本同目录；远端脚本在迁移前调用它拍库快照，缺失会阻断发布
-      - name: Upload db backup script to server
-        uses: appleboy/scp-action@917f8b81dfc1ccd331fef9e2d61bdc6c8be94634 # v0.1.7
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          port: ${{ secrets.SERVER_PORT || 22 }}
-          source: "scripts/db-backup.sh"
-          target: "${{ env.DEPLOY_DIR }}/deploy/"
-          strip_components: 1
-          rm: false
 
       - name: Download Admin artifacts
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -385,24 +360,96 @@ jobs:
           name: shared-dist
           path: shared-dist
 
-      # 模板只用于「服务器上还没有站点配置」时创建配置，现有服务器不会被覆盖。
-      # 传输失败不阻断部署：远端脚本会判断站点配置是否存在，存在则跳过，不存在则明确报错中止。
-      # 直接上传 checkout 出来的仓库文件：scp-action 会保留源路径的目录层级，
-      # 单文件源 + strip_components: 1 剥掉 config/，落点为 $DEPLOY_DIR/config/nginx.conf.template，
-      # 与远端脚本读取的路径一致（同样的写法已由 deploy-remote.sh 上传在线上实测验证）。
-      - name: Upload Nginx config template to server
-        id: nginx_template_upload
-        continue-on-error: true
-        uses: appleboy/scp-action@917f8b81dfc1ccd331fef9e2d61bdc6c8be94634 # v0.1.7
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          port: ${{ secrets.SERVER_PORT || 22 }}
-          source: "config/nginx.conf.template"
-          target: "${{ env.DEPLOY_DIR }}/config/"
-          strip_components: 1
-          rm: false
+      # 单文件上限超过触发值后 ossutil 自动分片（8M 阈值），大包中断可断点续传/重试。
+      # 产物路径固定为 deploy/{module}/{sha}.tar.gz；meta 包携带远端部署脚本与 nginx 模板。
+      - name: Package deploy bundles
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          SHA="$GITHUB_SHA"
+          OUT="oss/deploy"
+          rm -rf "$OUT"
+          for module in admin manager user api shared; do
+            mkdir -p "$OUT/$module"
+            tar czf "$OUT/$module/$SHA.tar.gz" -C . "$module-dist"
+          done
+          mkdir -p "$OUT/meta"
+          tar czf "$OUT/meta/$SHA.tar.gz" -C . \
+            scripts/deploy-from-oss.sh scripts/deploy-remote.sh scripts/db-backup.sh \
+            config/nginx.conf.template
+          echo "📦 待上传产物："
+          find "$OUT" -type f -name "*.tar.gz" -exec du -h {} + | sort -k2
+
+      - name: Install ossutil
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          OSSUTIL_VERSION="1.7.18"
+          BIN="$HOME/.local/bin/ossutil"
+          mkdir -p "$(dirname "$BIN")"
+          if [ -x "$BIN" ] && "$BIN" --version >/dev/null 2>&1; then
+            echo "✅ ossutil 已存在：$("$BIN" --version | head -n 1)"
+          else
+            for attempt in 1 2 3; do
+              if curl -fL --retry 5 --retry-delay 5 --connect-timeout 15 \
+                -o "$BIN.tmp" "https://gosspublic.alicdn.com/ossutil/${OSSUTIL_VERSION}/ossutil64"; then
+                chmod 755 "$BIN.tmp"
+                mv "$BIN.tmp" "$BIN"
+                break
+              fi
+              if [ "$attempt" = "3" ]; then
+                echo "❌ ossutil 下载失败"
+                exit 1
+              fi
+              echo "⚠️ ossutil 第 $attempt 次下载失败，10s 后重试"
+              sleep 10
+            done
+            "$BIN" --version
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Publish bundles to OSS
+        id: publish
+        timeout-minutes: 20
+        env:
+          OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+          # 复用短信 AK：该 RAM 用户需具备 oss:PutObject/GetObject/DeleteObject（限 deploy/*）
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          for attempt in 1 2 3; do
+            if ossutil cp -r -f oss/deploy/ "oss://${OSS_BUCKET}/deploy/" \
+              -e "$OSS_ENDPOINT" -i "$ALIBABA_CLOUD_ACCESS_KEY_ID" -k "$ALIBABA_CLOUD_ACCESS_KEY_SECRET" \
+              --bigfile-threshold 8M --part-size 4M --jobs 4 --retry-times 10; then
+              echo "✅ OSS 上传完成（第 $attempt 次）"
+              break
+            fi
+            if [ "$attempt" = "3" ]; then
+              echo "❌ OSS 上传三次均失败"
+              exit 1
+            fi
+            echo "⚠️ OSS 上传失败，10s 后重试（第 $attempt 次）"
+            sleep 10
+          done
+
+      - name: Verify objects in OSS
+        timeout-minutes: 10
+        env:
+          OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          for module in admin manager user api shared meta; do
+            ossutil stat "oss://${OSS_BUCKET}/deploy/${module}/${GITHUB_SHA}.tar.gz" \
+              -e "$OSS_ENDPOINT" -i "$ALIBABA_CLOUD_ACCESS_KEY_ID" -k "$ALIBABA_CLOUD_ACCESS_KEY_SECRET" >/dev/null
+            echo "✅ deploy/${module}/${GITHUB_SHA}.tar.gz"
+          done
 
       - name: 预部署备份（.env / 上传文件 / 结算凭证 / nginx 配置）
         uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17 # v1.2.0
@@ -467,62 +514,8 @@ jobs:
             ls -1dt "$DEPLOY_DIR"/backups/pre-deploy-* 2>/dev/null | tail -n +6 | xargs -r rm -rf
             echo "✅ 预部署备份：$BK"
 
-      - name: Upload Admin to server
-        uses: appleboy/scp-action@917f8b81dfc1ccd331fef9e2d61bdc6c8be94634 # v0.1.7
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          port: ${{ secrets.SERVER_PORT || 22 }}
-          source: "admin-dist/"
-          target: "${{ env.DEPLOY_DIR }}/incoming/admin/"
-          rm: true
-
-      - name: Upload Manager to server
-        uses: appleboy/scp-action@917f8b81dfc1ccd331fef9e2d61bdc6c8be94634 # v0.1.7
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          port: ${{ secrets.SERVER_PORT || 22 }}
-          source: "manager-dist/"
-          target: "${{ env.DEPLOY_DIR }}/incoming/manager/"
-          rm: true
-
-      - name: Upload User to server
-        uses: appleboy/scp-action@917f8b81dfc1ccd331fef9e2d61bdc6c8be94634 # v0.1.7
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          port: ${{ secrets.SERVER_PORT || 22 }}
-          source: "user-dist/"
-          target: "${{ env.DEPLOY_DIR }}/incoming/user/"
-          rm: true
-
-      - name: Upload API files to server
-        uses: appleboy/scp-action@917f8b81dfc1ccd331fef9e2d61bdc6c8be94634 # v0.1.7
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          port: ${{ secrets.SERVER_PORT || 22 }}
-          source: "api-dist/"
-          target: "${{ env.DEPLOY_DIR }}/incoming/api/"
-          rm: true
-
-      - name: Upload Shared to server
-        uses: appleboy/scp-action@917f8b81dfc1ccd331fef9e2d61bdc6c8be94634 # v0.1.7
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          port: ${{ secrets.SERVER_PORT || 22 }}
-          source: "shared-dist/"
-          target: "${{ env.DEPLOY_DIR }}/incoming/shared/"
-          rm: true
-
       - name: 部署业务代码（保护已有配置）
+        timeout-minutes: 30
         uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17 # v1.2.0
         # 敏感值只进入本步骤的进程环境，由 ssh-action 的 envs 透传到远端 shell，
         # 不参与脚本正文拼接（避免 secret 被插值进脚本、也避免远端 shell 二次展开）。
@@ -556,13 +549,93 @@ jobs:
           REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
           REDIS_DB: ${{ secrets.REDIS_DB }}
           DATA_DIR: ${{ secrets.DATA_DIR }}
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+          OSS_INTERNAL_ENDPOINT: ${{ secrets.OSS_INTERNAL_ENDPOINT }}
+          OSS_ECS_RAM_ROLE: ${{ secrets.OSS_ECS_RAM_ROLE }}
+          OSS_PREFIX: ${{ secrets.OSS_PREFIX || 'deploy' }}
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: ${{ secrets.SERVER_PORT || 22 }}
-          envs: DB_HOST,DB_PORT,DB_USER,DB_PASSWORD,DB_NAME,JWT_SECRET,SESSION_SECRET,ADMIN_PHONE,ADMIN_PASSWORD,ALIBABA_CLOUD_ACCESS_KEY_ID,ALIBABA_CLOUD_ACCESS_KEY_SECRET,ALIBABA_CLOUD_SMS_SIGN_NAME,ALIBABA_CLOUD_SMS_TEMPLATE_CODE,ALIYUN_OCR_ACCESS_KEY_ID,ALIYUN_OCR_ACCESS_KEY_SECRET,ALIYUN_OCR_ENDPOINT,REDIS_HOST,REDIS_PORT,REDIS_PASSWORD,REDIS_DB,DATA_DIR,DEPLOY_DIR,CERT_DIR,DOMAIN_NAMES,SSL_CERT_PATH,SSL_KEY_PATH,ACME_ROOT,API_URL,GIT_SHA
-          # 真正的部署逻辑在 scripts/deploy-remote.sh（已在上方上传到 $DEPLOY_DIR/deploy/）。
-          # 本步骤只负责通过 envs 透传变量并执行它，workflow 正文里不再出现长脚本。
+          envs: DB_HOST,DB_PORT,DB_USER,DB_PASSWORD,DB_NAME,JWT_SECRET,SESSION_SECRET,ADMIN_PHONE,ADMIN_PASSWORD,ALIBABA_CLOUD_ACCESS_KEY_ID,ALIBABA_CLOUD_ACCESS_KEY_SECRET,ALIBABA_CLOUD_SMS_SIGN_NAME,ALIBABA_CLOUD_SMS_TEMPLATE_CODE,ALIYUN_OCR_ACCESS_KEY_ID,ALIYUN_OCR_ACCESS_KEY_SECRET,ALIYUN_OCR_ENDPOINT,REDIS_HOST,REDIS_PORT,REDIS_PASSWORD,REDIS_DB,DATA_DIR,DEPLOY_DIR,CERT_DIR,DOMAIN_NAMES,SSL_CERT_PATH,SSL_KEY_PATH,ACME_ROOT,API_URL,GIT_SHA,OSS_BUCKET,OSS_INTERNAL_ENDPOINT,OSS_ECS_RAM_ROLE,OSS_PREFIX
+          # 上方 checkout 的 scripts/ 已随 meta 包传到 OSS；这里只做引导：
+          # 确保 ossutil 存在 -> 内网拉取 meta -> 执行 scripts/deploy-from-oss.sh（下载五端产物、校验、解压、切换、重启）。
           script: |
-            bash "${{ env.DEPLOY_DIR }}/deploy/deploy-remote.sh"
+            set -Eeuo pipefail
+
+            if ! ossutil --version 2>/dev/null | grep -q "1\.7"; then
+              for i in 1 2 3; do
+                if curl -fL --retry 5 --retry-delay 5 --connect-timeout 15 \
+                  -o /tmp/ossutil.new "https://gosspublic.alicdn.com/ossutil/1.7.18/ossutil64"; then
+                  chmod 755 /tmp/ossutil.new
+                  mv /tmp/ossutil.new /usr/local/bin/ossutil
+                  break
+                fi
+                [ "$i" = "3" ] && { echo "❌ ECS 上 ossutil 安装失败"; exit 1; }
+                echo "⚠️ ossutil 第 $i 次安装失败，10s 后重试"
+                sleep 10
+              done
+            fi
+            ossutil --version >/dev/null
+
+            META="/tmp/promo-meta-$GIT_SHA"
+            rm -rf "$META"
+            mkdir -p "$META"
+
+            # 凭据：仅使用 ECS 实例 RAM 角色（STS 临时凭证），不读取任何 AK/SK
+            # ossutil 1.7.x 的角色名参数是 --ecs-role-name；--ram-role-name 不存在
+            OSS_AUTH="--mode EcsRamRole --ecs-role-name ${OSS_ECS_RAM_ROLE:-EcsOssReadRole}"
+
+            for i in 1 2 3; do
+              # shellcheck disable=SC2086
+              if timeout 600 ossutil cp -f "oss://$OSS_BUCKET/${OSS_PREFIX:-deploy}/meta/$GIT_SHA.tar.gz" \
+                "$META/meta.tar.gz" -e "$OSS_INTERNAL_ENDPOINT" $OSS_AUTH --retry-times 10; then
+                break
+              fi
+              [ "$i" = "3" ] && { echo "❌ meta 包下载失败"; exit 1; }
+              echo "⚠️ meta 包第 $i 次下载失败，10s 后重试"
+              sleep 10
+            done
+            tar -tzf "$META/meta.tar.gz" >/dev/null
+
+            exec bash "$META/scripts/deploy-from-oss.sh"
+
+      - name: 部署后校验（RELEASE / 健康检查 / pm2）
+        timeout-minutes: 10
+        uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17 # v1.2.0
+        env:
+          DEPLOY_DIR: ${{ env.DEPLOY_DIR }}
+          GIT_SHA: ${{ github.sha }}
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ secrets.SERVER_PORT || 22 }}
+          envs: DEPLOY_DIR,GIT_SHA
+          script: |
+            set -Eeuo pipefail
+            RELEASE="$(head -n1 "$DEPLOY_DIR/RELEASE")"
+            [ "$RELEASE" = "$GIT_SHA" ] || { echo "❌ RELEASE=$RELEASE 与提交 $GIT_SHA 不一致"; exit 1; }
+            curl -sf -m 5 "http://127.0.0.1:3000/api/health" >/dev/null
+            pm2 jlist | python3 -c "import json,sys; d=json.load(sys.stdin); p=[x for x in d if x['name']=='promo-api']; assert p and p[0]['pm2_env']['status']=='online', 'promo-api 不在线'; print('✅ RELEASE=%s health=ok promo-api=online restarts=%s' % ('$RELEASE', p[0]['pm2_env']['restart_time']))"
+
+      # 失败清理：本次提交的产物没有形成有效发布时，删除 OSS 上的 6 个对象，避免脏包被后续误用。
+      # 成功路径由 Bucket 生命周期规则（deploy/ 7 天过期）回收，不再额外删除，保留短期回溯能力。
+      - name: 清理失败构建的 OSS 产物
+        if: failure() && steps.publish.outcome == 'success'
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          for module in admin manager user api shared meta; do
+            ossutil rm -f "oss://${OSS_BUCKET}/deploy/${module}/${GITHUB_SHA}.tar.gz" \
+              -e "$OSS_ENDPOINT" -i "$ALIBABA_CLOUD_ACCESS_KEY_ID" -k "$ALIBABA_CLOUD_ACCESS_KEY_SECRET" || true
+            echo "🧹 removed deploy/${module}/${GITHUB_SHA}.tar.gz"
+          done
