@@ -12,35 +12,40 @@
 
 | 软件 | 版本 | 说明 |
 |------|------|------|
-| Node.js | v18.20.6 | 后端运行环境 |
+| Node.js | 22.x（当前 22.14.0） | CI 固定 22，仓库 `.nvmrc` 与 `engines` 均为 22；部署脚本会校验服务器 Node 主版本 ≥ 22 |
 | Nginx | 1.20.1 | Web 服务器 |
-| PM2 | 6.0.14 | 进程管理 |
+| PM2 | 7.0.3 | 进程管理 |
 | Git | 2.43.7 | 版本控制 |
-| pnpm | >= 9 | 包管理器 |
+| pnpm | >= 10 | 本地 / CI 包管理器；服务器不装 pnpm，产物依赖用 `npm ci` 安装 |
 
 ## 三、服务配置
 
 | 服务 | 状态 | 启动方式 |
 |------|------|----------|
 | nginx | active | systemctl start nginx |
-| mysqld | active | systemctl start mysqld |
-| promo-api | online | PM2 管理 |
+| MySQL | 阿里云 RDS（托管，不在本机） | 控制台管理，本机无 mysqld |
+| promo-api | online | PM2 管理（fork 模式，单实例） |
 
 ## 四、项目结构
 
 ```
 /www/wwwroot/promo-hub/
-├── admin/              # 管理后台前端
-├── manager/           # 管理端前端
-├── user/              # 用户端前端
-├── api/               # Node.js 后端
-│   └── index.js       # 入口文件
-├── config/            # 配置目录
-│   └── nginx.conf.template  # Nginx 配置模板（已纳入版本控制）
-├── node_modules/      # 依赖包
-├── package.json       # 项目配置
-├── pnpm-lock.yaml     # 包锁定文件（使用 pnpm）
-└── .env               # 环境变量配置（不上传 Git）
+├── current -> releases/<ts>_<sha>   # 原子切换的符号链接（线上唯一入口）
+├── releases/                        # 每次发布一个独立目录，保留最近 5 个
+│   └── 20261119_081317_2de3dfd/
+│       ├── admin/admin-dist/        # 管理后台构建产物
+│       ├── manager/manager-dist/    # 经理端构建产物
+│       ├── user/user-dist/          # 用户端构建产物
+│       ├── api/                     # Node.js 后端（index.js 入口 + .env + node_modules）
+│       ├── shared/                  # 内联的 @promo/shared 产物
+│       └── RELEASE                  # 本次发布元数据（sha / release / deployed_at）
+├── incoming/                        # CI 上传产物的临时目录（每次发布前清空）
+├── deploy/                          # 服务器侧脚本（deploy-remote.sh、db-backup.sh）
+├── config/                          # nginx 模板（仅首次建站使用，不覆盖已有配置）
+├── data/uploads/                    # 上传文件（发布目录之外，避免被发布覆盖）
+├── backups/                         # 发布前文件备份 + 数据库快照（db/）
+├── RELEASE                          # 当前线上 commit sha（纯文本）
+└── releases/.previous               # 上一个可用 release，供 --rollback 使用
 ```
 
 ## 五、Nginx 配置要点
@@ -50,8 +55,8 @@
 **重要改进**: 现在使用模板文件管理 Nginx 配置，而非硬编码。
 
 - **模板文件**: `config/nginx.conf.template`（已纳入版本控制）
-- **生成的配置**: `/etc/nginx/conf.d/promo-hub.conf`（动态生成，不上传 Git）
-- **模板变量替换**: CI/CD 部署时自动从 GitHub Secrets 读取变量值
+- **线上配置**: `/etc/nginx/conf.d/promo-hub.conf`（人工维护，不在 Git）
+- **生效规则**: 部署只上传模板；服务器已有站点配置时**不会覆盖**，修改 nginx 需人工改 `/etc/nginx/conf.d/promo-hub.conf` 后 `nginx -t && nginx -s reload`（每次部署前会自动备份到 `backups/pre-deploy-<ts>/`）
 
 ### 模板变量说明
 
@@ -144,7 +149,9 @@ server {
 - **API 代理**: `/api/` → `http://127.0.0.1:3000`
 - **前端路由**: SPA 需要 `try_files $uri $uri/ /index.html` 支持
 
-### 手动从模板生成配置（如果需要）
+### 手动从模板生成配置（仅首次建站）
+
+⚠️ 以下命令会**覆盖**现有 `/etc/nginx/conf.d/promo-hub.conf`，线上已有配置时不要执行；日常修改请直接编辑该文件。
 
 ```bash
 # 使用 sed 替换变量生成配置
@@ -241,9 +248,23 @@ DATA_DIR=/www/wwwroot/promo-hub/data
 
 ### 进程信息
 - **进程名**: `promo-api`
-- **启动脚本**: `/www/wwwroot/promo-hub/api/index.js`
-- **工作目录**: `/www/wwwroot/promo-hub/api`
-- **配置保存**: `pm2 save`
+- **启动脚本**: `/www/wwwroot/promo-hub/current/api/index.js`
+- **工作目录**: `/www/wwwroot/promo-hub/current/api`
+- **运行模式**: fork（单实例；鉴权降级依赖进程内存，不能开 cluster）
+- **内存上限**: `--max-memory-restart 600M`（由 deploy-remote.sh 启动时传入，超限自动重启）
+- **配置保存**: 每次发布成功后自动 `pm2 save`
+
+### 日志轮转（pm2-logrotate）
+
+服务器已安装 `pm2-logrotate` 模块，当前参数（换机器需按此重装）：
+
+```bash
+pm2 set pm2-logrotate:max_size 10M
+pm2 set pm2-logrotate:retain 7
+pm2 set pm2-logrotate:compress false
+pm2 set pm2-logrotate:rotateInterval '0 0 * * *'
+pm2 install pm2-logrotate   # 新机器上先安装再设置以上参数
+```
 
 ### PM2 常用命令
 
@@ -287,133 +308,109 @@ firewall-cmd --reload
 
 ### 部署流程概述
 
-完整的 CI/CD 部署流程如下：
+代码推送到 `main` 后由 GitHub Actions 执行，**服务器上不做 `git pull` / `pnpm build`**，只接收构建产物并按「原子发布」切换：
 
 ```
-1. 代码推送到 main 分支 → GitHub Actions 触发
-2. 部署前检查（检查是否有 .env 等敏感文件被提交）
-3. 代码质量检查（TypeScript 类型检查 + ESLint）
-4. 构建应用（Admin/Manager/User 前端 + API 后端）
-5. 上传构建产物到服务器
-6. 上传 Nginx 配置模板
-7. 在服务器上从模板生成 Nginx 配置（替换变量）
-8. 创建/更新 .env 环境变量文件
-9. 安装依赖
-10. 重启 PM2 进程
-11. 重载 Nginx
+1. 部署前检查（禁止 .env 等敏感文件进入仓库）
+2. 代码质量检查（frozen-lockfile 安装 + type-check + lint + test + 生产依赖审计）
+3. 构建应用（Admin / Manager / User / Shared / API），并校验部署包直接依赖与 pnpm 锁同源
+4. 上传 scripts/deploy-remote.sh、scripts/db-backup.sh 到 $DEPLOY_DIR/deploy/
+5. 预部署备份（.env / uploads / 结算凭证 / nginx 配置 → backups/pre-deploy-<ts>/）
+6. 上传产物到 incoming/（rm:true 只作用于 incoming，不碰线上目录）
+7. 在服务器执行 deploy-remote.sh：
+   0) 预检（incoming、磁盘 ≥2G、Node 主版本 ≥22）
+   1) 从 incoming 组装 releases/<ts>_<sha>/
+   2) 继承并校验 .env
+   3) 安装生产依赖（npm ci，按构建期生成的 lock）
+   4) 迁移前数据库快照（失败即阻断发布）
+   5) knex migrate:latest（只前进，失败即阻断，线上不切换）
+   6) canary 探活（备用端口，ready 探针：DB 必须可用）
+   7) 原子切换 current 符号链接（ln -sfn + mv -Tf）
+   8) 启动并探活 API（ready），失败自动回滚到 releases/.previous
+   9) 静态验收（三端 index.html / 资源 / body 哈希）
+   10) 收尾（pm2 save、保留最近 5 个 release）
 ```
+
+- 任一步失败：`trap` 自动把 `current` 切回 `releases/.previous` 并重启 API，站点保持上一个可用版本；
+- **数据库不回滚**：迁移失败时用第 4 步生成的 `backups/db/pre-migrate-*.sql.gz` 人工恢复（见第十一节）；
+- 保留策略：release 保留 5 个；数据库快照 pre-migrate 10 份、daily 14 份。
 
 ### 部署前备份
 
-```bash
-# 备份 Nginx 配置
-cp -r /etc/nginx/conf.d/promo-hub.conf /etc/nginx/conf.d/promo-hub.conf.backup
+预部署备份由 workflow 自动完成（`backups/pre-deploy-<ts>/`，保留最近 5 份），内容包括 `.env`（600）、uploads、结算凭证、`/etc/nginx/conf.d/promo-hub.conf`。数据库备份由 `db-backup.sh` 在迁移前自动执行，无需手工干预。
 
-# 备份 PM2 进程列表
-pm2 save --force
-```
-
-### 自动化部署步骤
-
-#### 1. 拉取最新代码
+### 手动执行 / 演练
 
 ```bash
 cd /www/wwwroot/promo-hub
-git pull origin main
-```
-
-#### 2. 安装依赖（使用 pnpm）
-
-```bash
-pnpm install
-```
-
-#### 3. 构建前端
-
-```bash
-pnpm build
-```
-
-#### 4. 重启后端服务
-
-```bash
-pm2 restart promo-api
-```
-
-#### 5. 重载 Nginx
-
-```bash
-nginx -t && nginx -s reload
+bash deploy/deploy-remote.sh --help          # 查看支持的模式
+bash deploy/deploy-remote.sh --drill static  # 演练：静态验收失败 → 自动回滚
+bash deploy/deploy-remote.sh --drill pm2     # 演练：API 启动失败 → 自动回滚
+bash deploy/deploy-remote.sh --drill migrate # 演练：迁移失败 → 阻断发布、current 不变
 ```
 
 ### CI/CD 配置文件
 
-完整的 CI/CD 配置文件见 `.github/workflows/deploy.yml`
+- 部署：`.github/workflows/deploy.yml`
+- 持续集成：`.github/workflows/ci.yml`
 
 ## 十、关键检查点
 
-- ✅ Node.js 版本必须为 **18.20.6**
-- ✅ 使用 **pnpm** 而非 npm（有 `pnpm-lock.yaml`）
-- ✅ 环境变量必须正确配置
+- ✅ Node.js 版本必须为 **22.x**（CI、`.nvmrc`、`engines`、服务器一致）
+- ✅ 使用 **pnpm** 安装依赖（有 `pnpm-lock.yaml`，CI 走 `--frozen-lockfile`）；服务器产物依赖用 `npm ci`
+- ✅ 环境变量必须正确配置（CI 由 GitHub Secrets 注入）
 - ✅ SSL 证书路径不能改变
 - ✅ PM2 进程名保持 `promo-api`
 - ✅ 数据库连接信息正确
 - ✅ CORS 配置包含所有域名
-- ✅ Nginx 配置使用模板文件，避免硬编码路径
+- ✅ Nginx 配置以 `/etc/nginx/conf.d/promo-hub.conf` 为准；模板只在首次建站时使用，**不会覆盖已有配置**
 - ✅ 敏感信息仅存储在 GitHub Secrets 中，不上传 Git
+- ✅ 发布必须走 `releases/` + `current` 符号链接，禁止改回就地覆盖
 
 ## 十一、回滚方案
+
+### 代码 / 服务回滚（推荐）
+
+```bash
+ssh root@www.jlbtg.cn
+cd /www/wwwroot/promo-hub
+
+# 查看可用 release 与上一个版本
+bash deploy/deploy-remote.sh --list
+cat releases/.previous
+
+# 原子切回上一个 release 并重启 API（脚本内含 ready 探活与静态验收）
+bash deploy/deploy-remote.sh --rollback          # 回滚到 .previous
+bash deploy/deploy-remote.sh --rollback <release目录名>  # 回滚到指定版本
+```
+
+部署过程中任何一步失败时，`deploy-remote.sh` 的 `trap` 会自动执行同样的回滚，无需人工介入。
+
+### 数据库不回滚
+
+迁移只前进，回滚脚本**不会**恢复数据库。若迁移本身有破坏性：
+
+```bash
+# 1. 确认要恢复的快照（迁移前生成）
+ls -lt /www/wwwroot/promo-hub/backups/db/pre-migrate-*.sql.gz | head
+
+# 2. 停 API 写入
+pm2 stop promo-api
+
+# 3. 用快照覆盖生产库（务必先确认 DB_NAME 与连接串）
+gunzip -c /www/wwwroot/promo-hub/backups/db/pre-migrate-<ts>_<sha>.sql.gz \
+  | mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p "$DB_NAME"
+
+# 4. 启动并验收
+pm2 start promo-api
+curl -fsS https://www.jlbtg.cn/api/health
+```
 
 ### Nginx 配置回滚
 
 ```bash
-cp /etc/nginx/conf.d/promo-hub.conf.backup /etc/nginx/conf.d/promo-hub.conf
-nginx -s reload
-```
-
-### PM2 回滚
-
-```bash
-pm2 restart promo-api
-```
-
-### 代码回滚
-
-```bash
-cd /www/wwwroot/promo-hub
-git revert HEAD  # 回滚上一次提交
-# 或
-git reset --hard <commit_hash>  # 回滚到指定提交
-```
-
-### 完整回滚脚本
-
-```bash
-#!/bin/bash
-set -e
-
-echo "开始回滚..."
-
-# 停止服务
-pm2 stop promo-api
-
-# 切换到上一个稳定版本
-cd /www/wwwroot/promo-hub
-git checkout HEAD~1
-
-# 安装依赖
-pnpm install
-
-# 构建
-pnpm build
-
-# 重启服务
-pm2 restart promo-api
-
-# 重载 Nginx
-nginx -s reload
-
-echo "回滚完成！"
+cp /www/wwwroot/promo-hub/backups/pre-deploy-<ts>/promo-hub.conf /etc/nginx/conf.d/promo-hub.conf
+nginx -t && nginx -s reload
 ```
 
 ## 十二、健康检查
@@ -423,7 +420,6 @@ echo "回滚完成！"
 ```bash
 # 检查系统服务状态
 systemctl is-active nginx
-systemctl is-active mysqld
 
 # 检查 PM2 进程
 pm2 list
@@ -438,15 +434,17 @@ ss -tlnp | grep -E ':(80|443|3000)'
 ### HTTP 健康检查
 
 ```bash
-# 检查前端
-curl -I https://www.jlbtg.cn
+# 就绪探针：DB 不可用返回 503；Redis 不可用返回 200 + degraded:true
+curl -fsS https://www.jlbtg.cn/api/health | jq .
+# {"code":0,"message":"ok","data":{"ready":true,"degraded":false,
+#  "checks":{"db":{"ok":true,"latencyMs":1},"redis":{"ok":true,"latencyMs":1}},"uptime":...}}
 
-# 检查 API
-curl -I https://www.jlbtg.cn/api/health
+# 存活探针：只表示进程能响应，恒 200
+curl -fsS https://www.jlbtg.cn/api/health/live
 
-# 检查响应时间
-curl -o /dev/null -s -w '%{http_code}\n' https://www.jlbtg.cn
-curl -o /dev/null -s -w '%{time_total}s\n' https://www.jlbtg.cn
+# 诊断提示：
+# - ready=false / 503 → 数据库问题，先查 RDS 连通性与 DB_* 配置
+# - degraded=true     → Redis 不可用，站点已降级到进程内缓存（refresh token 重启失效）
 ```
 
 ### 日志检查
@@ -464,32 +462,32 @@ tail -50 /var/log/nginx/error.log
 
 ## 十三、数据库迁移注意事项
 
-### 备份数据库
+迁移由部署脚本自动执行（`knex migrate:latest`），**执行前必有一份可恢复快照**；快照失败会阻断发布。
 
 ```bash
-mysqldump -h $DB_HOST -P $DB_PORT -u $DB_USER -p$DB_PASSWORD $DB_NAME > backup_$(date +%Y%m%d_%H%M%S).sql
+# 手动备份（脚本用法）
+bash deploy/db-backup.sh pre-migrate current/api/.env <sha>  # 迁移前快照
+bash deploy/db-backup.sh daily                              # 每日备份（cron 03:30）
+bash deploy/db-backup.sh --list                             # 列出快照
+bash deploy/db-backup.sh --verify backups/db/<file>.sql.gz  # 恢复到临时库并比对行数，完成后自动 drop
 ```
 
-### 执行迁移
-
-```bash
-# 检查迁移脚本
-ls -la /www/wwwroot/promo-hub/api/dist_migrate/
-
-# 执行迁移
-node /www/wwwroot/promo-hub/api/dist_migrate/*.js
-```
+- 备份位置：`/www/wwwroot/promo-hub/backups/db/`，pre-migrate 保留 10 份、daily 保留 14 份；
+- 定时任务：`/etc/cron.d/promo-db-backup`（每日 03:30，日志 `/var/log/promo-db-backup.log`）；
+- 迁移只前进，失败时用迁移前快照人工恢复（见第十一节）。
 
 ## 十四、性能优化建议
 
-### PM2 集群模式
+### PM2 运行模式
+
+当前固定 **fork 单实例**（`deploy-remote.sh` 中 `pm2 start ... --max-memory-restart 600M`）：鉴权在 Redis 不可用时会降级到进程内缓存，多实例/cluster 会让各进程状态不一致，**不要改成 `-i max`**。
 
 ```bash
-# 使用集群模式运行
-pm2 start /www/wwwroot/promo-hub/api/index.js -i max --name promo-api
-
-# 查看 CPU 使用
+# 查看 CPU / 内存
 pm2 monit
+
+# 查看进程列表（确认 max_memory_restart 生效）
+pm2 jlist | jq '.[] | {name, pm2_env: {max_memory_restart: .pm2_env.max_memory_restart}}'
 ```
 
 ### Nginx 缓存配置

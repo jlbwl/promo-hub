@@ -132,7 +132,7 @@ pm2_start_api() { # $1=release 绝对路径 $2=入口（可选，默认 index.js
   local script="$rel/api/$entry"
   [ -f "$script" ] || die "API 入口不存在：$script"
   "$pm2" delete "$APP_NAME" >/dev/null 2>&1 || true
-  "$pm2" start "$script" --name "$APP_NAME" --cwd "$rel/api" --time >/dev/null
+  "$pm2" start "$script" --name "$APP_NAME" --cwd "$rel/api" --time --max-memory-restart 600M >/dev/null
   if ! wait_health "$(api_port "$rel/api/.env")" "$HEALTH_TRIES" "$probe"; then
     echo "--- pm2 状态 ---" >&2
     "$pm2" list >&2 || true
@@ -456,6 +456,8 @@ step "0. 预检"
 [ -d "$INCOMING_DIR" ] || die "incoming 不存在：$INCOMING_DIR（请先上传产物）"
 SHA="${GIT_SHA:-unknown}"
 SHA_SHORT="$(echo "$SHA" | cut -c1-7)"
+NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+[ "${NODE_MAJOR:-0}" -ge 22 ] || die "服务器 Node 版本不满足要求（当前 $(node -v 2>/dev/null || echo 未安装)，要求 >=22，与 CI 一致）"
 REL_NAME="$(date +%Y%m%d_%H%M%S)_${SHA_SHORT}"
 REL_ABS="$RELEASES_DIR/$REL_NAME"
 [ ! -e "$REL_ABS" ] || die "release 已存在：$REL_NAME"

@@ -21,10 +21,19 @@ echo -e "${BLUE}  Promo-Hub 环境初始化工具${NC}"
 echo -e "${BLUE}===============================================${NC}"
 echo ""
 
-# 检查是否已经有 .env 文件
+# 检查是否已经有 .env 文件（实际写入 apps/api 与三个前端目录，不读根目录 .env）
 check_existing_env() {
-    if [ -f "$PROJECT_ROOT/.env" ]; then
-        echo -e "${YELLOW}⚠️  检测到已存在 .env 文件${NC}"
+    local existing=() f
+    for f in "$PROJECT_ROOT/apps/api/.env" \
+             "$PROJECT_ROOT/apps/admin/.env" \
+             "$PROJECT_ROOT/apps/manager/.env" \
+             "$PROJECT_ROOT/apps/user/.env"; do
+        [ -f "$f" ] && existing+=("${f#"$PROJECT_ROOT"/}")
+    done
+
+    if [ ${#existing[@]} -gt 0 ]; then
+        echo -e "${YELLOW}⚠️  检测到已存在的环境配置文件：${NC}"
+        printf '   - %s\n' "${existing[@]}"
         read -p "是否要覆盖？(y/N): " -n 1 -r
         echo
         if [[ ! $REPLY =~ ^[Yy]$ ]]; then
