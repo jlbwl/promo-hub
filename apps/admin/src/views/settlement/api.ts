@@ -157,5 +157,6 @@ export function saveBlob(blob: Blob, fileName: string): void {
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
-  URL.revokeObjectURL(url)
+  // Safari 在点击后立即释放 blob URL 可能中断下载，延迟释放
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

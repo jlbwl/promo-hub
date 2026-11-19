@@ -92,7 +92,10 @@
             <span class="page-title">{{ pageTitle }}</span>
           </div>
           <div class="header-right">
-            <span class="admin-name">管理员</span>
+            <span
+              class="admin-name"
+              :title="adminPhone"
+            >{{ adminName }}</span>
             <el-button
               type="danger"
               text
@@ -135,6 +138,19 @@ const activeMenu = computed(() => route.path)
 
 // 页面标题
 const pageTitle = computed(() => (route.meta.title as string) || '管理后台')
+
+// 顶栏展示当前登录管理员，避免多人共用电脑时无法确认账号
+const readAdminInfo = (): { name?: string; phone?: string } | null => {
+  try {
+    const raw = localStorage.getItem('admin_info')
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
+const adminInfo = ref(readAdminInfo())
+const adminName = computed(() => adminInfo.value?.name || '管理员')
+const adminPhone = computed(() => adminInfo.value?.phone || '')
 
 // 是否是移动端
 const { isMobile } = useIsMobile()

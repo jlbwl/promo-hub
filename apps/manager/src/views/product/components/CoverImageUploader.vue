@@ -78,7 +78,7 @@
 import { logger } from '@promo/shared/utils/logger'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { post } from '@promo/shared/utils/request'
-import { ref } from 'vue'
+import { ref, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox, type UploadProps } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
 
@@ -144,6 +144,16 @@ const triggerUpload = () => {
   uploadRef.value?.$el.querySelector('input[type="file"]')?.click()
 }
 
+// 上传进度定时器（成功/失败/卸载时统一清理，避免泄漏）
+let progressInterval: ReturnType<typeof setInterval> | null = null
+
+const clearProgressTimer = () => {
+  if (progressInterval) {
+    clearInterval(progressInterval)
+    progressInterval = null
+  }
+}
+
 // 上传封面图片
 const uploadCoverImage = async (file: File) => {
   uploading.value = true
@@ -153,8 +163,9 @@ const uploadCoverImage = async (file: File) => {
     const formData = new FormData()
     formData.append('cover', file)
 
-    // 模拟上传进度
-    const progressInterval = setInterval(() => {
+    // 模拟上传进度（真实进度需改用 onUploadProgress）
+    clearProgressTimer()
+    progressInterval = setInterval(() => {
       if (uploadProgress.value < 90) {
         uploadProgress.value += 10
       }
@@ -171,7 +182,7 @@ const uploadCoverImage = async (file: File) => {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
 
-    clearInterval(progressInterval)
+    clearProgressTimer()
     uploadProgress.value = 100
 
     if (result.code === 0 && result.data) {
@@ -196,8 +207,14 @@ const uploadCoverImage = async (file: File) => {
     ElMessage.error(getErrorMessage(error, '上传失败，请重试'))
     uploading.value = false
     uploadProgress.value = 0
+  } finally {
+    // 失败路径同样要清理，否则定时器会持续到组件销毁
+    clearProgressTimer()
   }
 }
+
+// 组件卸载时清理进度定时器
+onUnmounted(clearProgressTimer)
 
 // 删除封面图片
 const removeCover = () => {

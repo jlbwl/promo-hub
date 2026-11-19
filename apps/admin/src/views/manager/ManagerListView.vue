@@ -266,6 +266,8 @@
           <el-input
             v-model="teamNameForm.teamName"
             placeholder="请输入渠道名称"
+            maxlength="200"
+            show-word-limit
             :disabled="teamNameLoading"
             @keyup.enter="handleSaveTeamName"
           />

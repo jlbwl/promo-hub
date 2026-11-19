@@ -90,7 +90,8 @@ export function useCommissionList() {
         const lastPage = Math.max(1, Math.ceil(pagination.total / pagination.pageSize))
         if (pagination.page > lastPage) {
           pagination.page = lastPage
-          return fetchData()
+          // 必须等待内层请求完成，否则外层 finally 会提前把 loading 置回 false
+          await fetchData()
         }
       }
       return true

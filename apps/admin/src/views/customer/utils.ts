@@ -282,7 +282,8 @@ export async function downloadWorkbook(workbook: ExcelJS.Workbook, fileName: str
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  // Safari 在点击后立即释放 blob URL 可能中断下载，延迟释放
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 /** 当天日期字符串，用于导出文件名 */

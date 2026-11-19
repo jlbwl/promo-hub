@@ -56,7 +56,8 @@ const emit = defineEmits<{
 }>()
 
 const ACCEPTED = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
-const MAX_SIZE = 10 * 1024 * 1024
+// nginx client_max_body_size 为 10m，multipart 有边界与头部开销，10MB 整文件会被网关拒绝，前端留余量
+const MAX_SIZE = 8 * 1024 * 1024
 
 const inputRef = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
@@ -77,7 +78,7 @@ const handleFileChange = async (event: Event) => {
     return
   }
   if (file.size > MAX_SIZE) {
-    ElMessage.warning('凭证文件不能超过 10MB')
+    ElMessage.warning('凭证文件不能超过 8MB')
     return
   }
   uploading.value = true

@@ -294,9 +294,20 @@ watch(activeTab, (tab) => {
 // 翻页/改每页条数后清空勾选，保证「合计」与当前展示一致
 watch(() => [candidatePagination.page, candidatePagination.pageSize], clearSelection)
 
+// 首屏只拉当前页签的数据，切换页签时按需补拉，避免同时请求两份列表
+const loadedTabs: Record<TabName, boolean> = { candidates: false, batches: false }
+
+const loadTab = (tab: TabName) => {
+  if (loadedTabs[tab]) return
+  loadedTabs[tab] = true
+  if (tab === 'candidates') fetchCandidates()
+  else fetchBatches()
+}
+
+watch(activeTab, loadTab)
+
 onMounted(() => {
-  fetchCandidates()
-  fetchBatches()
+  loadTab(activeTab.value)
 })
 </script>
 

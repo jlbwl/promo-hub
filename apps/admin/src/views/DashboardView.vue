@@ -333,21 +333,39 @@ const offlineProduct = ref<Product | null>(null)
 // 经理列表（用于显示经理姓名）
 const managers = ref<Manager[]>([])
 
-// 分类映射
-const getCategoryName = (category: string) => {
-  const map: Record<string, string> = {
-    'comprehensive-instant': '综合-立返',
-    'comprehensive-data': '综合-数据',
-    'personal-insurance': '个养和加挂',
-    'limit3-instant': '限三-立返',
-    'limit3-data': '限三-数据',
-    'no-limit3-instant': '不限三-立返',
-    'no-limit3-data': '不限三-数据',
-    'third-party-instant': '三方-立返',
-    'third-party-data': '三方-数据',
-    'other': '其它',
+// 分类映射：以分类管理的数据为准；接口异常时退回内置默认值
+const DEFAULT_CATEGORY_NAMES: Record<string, string> = {
+  'comprehensive-instant': '综合-立返',
+  'comprehensive-data': '综合-数据',
+  'personal-insurance': '个养和加挂',
+  'limit3-instant': '限三-立返',
+  'limit3-data': '限三-数据',
+  'no-limit3-instant': '不限三-立返',
+  'no-limit3-data': '不限三-数据',
+  'third-party-instant': '三方-立返',
+  'third-party-data': '三方-数据',
+  'other': '其它',
+}
+const categoryNames = ref<Record<string, string>>({ ...DEFAULT_CATEGORY_NAMES })
+
+const getCategoryName = (category: string) =>
+  categoryNames.value[category] || category || '--'
+
+// 分类名称随「分类管理」变更，这里拉取最新映射，避免新增分类显示原始 slug
+const fetchCategoryNames = async () => {
+  try {
+    const res = await get<{ list: Array<{ name: string; value: string }> }>('/categories')
+    const list = res.data?.list
+    if (Array.isArray(list) && list.length > 0) {
+      const latest: Record<string, string> = {}
+      list.forEach((item) => {
+        if (item.value) latest[item.value] = item.name
+      })
+      categoryNames.value = { ...DEFAULT_CATEGORY_NAMES, ...latest }
+    }
+  } catch (error) {
+    logger.error('获取分类映射失败，使用默认分类名:', error)
   }
-  return map[category] || category || '--'
 }
 
 // 获取经理名称
@@ -438,6 +456,7 @@ const handleOffline = async (row: Product) => {
 
 onMounted(() => {
   fetchStats()
+  fetchCategoryNames()
 })
 </script>
 

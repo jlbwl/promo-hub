@@ -91,11 +91,9 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = data.admin || data.manager || data.user || data.employee || null
     
     if (user.value) {
-      // 保存到 localStorage
+      // 只写当前角色专属 key，避免同域多端共用通用 token 造成身份串用
       localStorage.setItem(config.value.tokenKey, token.value)
       localStorage.setItem(config.value.userKey, JSON.stringify(user.value))
-      // 兼容性：也设置通用的 token key（便于某些代码使用）
-      localStorage.setItem('token', token.value)
     }
   }
 
@@ -141,8 +139,7 @@ export const useAuthStore = defineStore('auth', () => {
     // 清除当前角色的存储
     localStorage.removeItem(config.value.tokenKey)
     localStorage.removeItem(config.value.userKey)
-    localStorage.removeItem('token') // 同时清除通用 token
-    
+
     token.value = ''
     user.value = null
   }

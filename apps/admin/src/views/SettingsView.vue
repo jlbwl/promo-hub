@@ -104,7 +104,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormItemRule, type FormRules } from 'element-plus'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
@@ -158,6 +158,8 @@ const phoneCooldown = ref(0)
 let phoneTimer: ReturnType<typeof setInterval> | null = null
 
 const handleSendPhoneCode = async () => {
+  // 倒计时期间或请求未返回时重复点击会叠加 interval
+  if (phoneCooldown.value > 0 || phoneTimer) return
   if (!currentPhone.value) return ElMessage.warning('获取当前手机号失败')
   if (!/^1[3-9]\d{9}$/.test(currentPhone.value)) return ElMessage.warning('当前手机号格式不正确')
 
@@ -176,6 +178,14 @@ const handleSendPhoneCode = async () => {
     ElMessage.error(getErrorMessage(e, '发送失败'))
   }
 }
+
+// 页面卸载时清理倒计时定时器
+onUnmounted(() => {
+  if (phoneTimer) {
+    clearInterval(phoneTimer)
+    phoneTimer = null
+  }
+})
 
 const handleSecuritySave = async () => {
   if (!securityFormRef.value) return

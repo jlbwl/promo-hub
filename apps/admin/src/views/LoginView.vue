@@ -118,7 +118,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive } from 'vue'
+import { onUnmounted, reactive, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { post } from '@promo/shared/utils/request'
@@ -211,6 +211,9 @@ const handlePasswordLogin = async () => {
         }
         ElMessage.success('登录成功')
         router.push(resolveRedirect(route.query.redirect))
+      } else {
+        // 接口成功但未返回 token：明确告知失败原因，避免“点了没反应”
+        ElMessage.error('登录失败：未获取到登录凭证，请重试')
       }
     } catch (error) {
       ElMessage.error(getErrorMessage(error, '登录失败，请重试'))
@@ -221,6 +224,8 @@ const handlePasswordLogin = async () => {
 }
 
 const handleSendSms = async () => {
+  // 倒计时期间或请求未返回时重复点击，会叠加 interval 导致倒计时双倍递减
+  if (smsCooldown.value > 0 || smsTimer) return
   if (!smsForm.phone) return ElMessage.warning('请输入手机号')
   if (!/^1[3-9]\d{9}$/.test(smsForm.phone)) return ElMessage.warning('请输入正确的手机号')
 
@@ -239,6 +244,14 @@ const handleSendSms = async () => {
     ElMessage.error(getErrorMessage(e, '发送失败'))
   }
 }
+
+// 页面卸载时清理倒计时，避免定时器在路由切换后继续运行
+onUnmounted(() => {
+  if (smsTimer) {
+    clearInterval(smsTimer)
+    smsTimer = null
+  }
+})
 
 const handleSmsLogin = async () => {
   if (!smsFormRef.value) return

@@ -5,7 +5,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import type { FormItemRule } from 'element-plus'
 import { ElMessage } from 'element-plus'
-import { get } from '@promo/shared/utils/request'
+import { get, post } from '@promo/shared/utils/request'
 import { useProductEdit } from '../useProductEdit'
 
 const routeState = vi.hoisted(() => ({ params: {} as Record<string, string> }))
@@ -94,6 +94,28 @@ describe('描述校验规则', () => {
     expect((tooLong as Error).message).toBe('描述不能超过5000个字符')
 
     expect(await run('<p>hello</p>')).toBeUndefined()
+  })
+})
+
+describe('保存产品的发布人', () => {
+  it('publishedBy 只写经理 ID，不把 token 回退写入', async () => {
+    localStorage.setItem('manager_info', JSON.stringify({ id: 'mgr1', name: '经理A' }))
+    localStorage.setItem('manager_token', 'secret-token')
+    vi.mocked(post).mockResolvedValueOnce({ code: 0, data: {} } as never)
+
+    const api = useProductEdit()
+    api.formRef.value = { validate: vi.fn().mockResolvedValue(true) } as never
+    api.form.title = '测试产品'
+    api.form.description = '<p>hello</p>'
+    api.form.price = 10
+    api.form.stock = 1
+
+    await api.handleSave()
+
+    expect(post).toHaveBeenCalledTimes(1)
+    const payload = vi.mocked(post).mock.calls[0][1] as Record<string, unknown>
+    expect(payload.publishedBy).toBe('mgr1')
+    expect(JSON.stringify(payload)).not.toContain('secret-token')
   })
 })
 

@@ -428,7 +428,8 @@ export const downloadWorkbook = async (workbook: ExcelJS.Workbook, fileName: str
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  // Safari 在点击后立即释放 blob URL 可能中断下载，延迟释放
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 // 触发文件下载（图片导出用）：优先转成 Blob URL，Safari 等对 data: URL 下载支持较差

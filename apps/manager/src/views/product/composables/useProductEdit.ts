@@ -238,7 +238,8 @@ export function useProductEdit() {
         })), // 只保存有名称的选项
         status: 'published',
         managerId: managerInfo.id,
-        publishedBy: managerInfo.id || localStorage.getItem('manager_token') || 'manager',
+        // 只记录经理 ID；不要回退到 token 或固定串，避免凭证被写进产品记录
+        publishedBy: managerInfo.id,
         requireName: form.requireName,
         requirePhone: form.requirePhone
       }
