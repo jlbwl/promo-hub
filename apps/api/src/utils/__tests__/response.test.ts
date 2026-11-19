@@ -7,6 +7,7 @@ import {
   sendAppError,
   sendServerError,
   errorHandler,
+  notFoundHandler,
   AppError,
   HttpStatus,
   ErrorCode,
@@ -46,6 +47,15 @@ describe('response utils', () => {
 
   afterEach(() => {
     vi.clearAllMocks()
+  })
+
+  describe('notFoundHandler', () => {
+    it('未匹配路由返回 JSON 404（而不是 Express 默认 HTML）', () => {
+      notFoundHandler({} as Request, mockRes)
+
+      expect(mockRes.status).toHaveBeenCalledWith(404)
+      expect(mockRes.json).toHaveBeenCalledWith({ code: 404, message: '接口不存在', data: null })
+    })
   })
 
   describe('sendSuccess', () => {

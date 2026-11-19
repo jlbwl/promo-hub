@@ -112,9 +112,9 @@ describe('ProductService', () => {
     it('should get product by id with sales count', async () => {
       const mockProduct = { id: 'p1', title: '测试产品' }
       const mockOrders = [
-        { id: 'o1', productId: 'p1' },
-        { id: 'o2', productId: 'p1' },
-        { id: 'o3', productId: 'p2' }
+        { id: 'o1', productId: 'p1', status: 'approved' },
+        { id: 'o2', productId: 'p1', status: 'pending_payment' },
+        { id: 'o3', productId: 'p2', status: 'settled' }
       ]
 
       vi.mocked(readProducts).mockResolvedValue([mockProduct])
@@ -123,6 +123,24 @@ describe('ProductService', () => {
       const result = await productService.getProductById('p1')
 
       expect(result.product).toEqual(mockProduct)
+      expect(result.sales).toBe(2)
+    })
+
+    it('销量不计入待审核、已驳回与已合并订单', async () => {
+      const mockProduct = { id: 'p1', title: '测试产品' }
+      const mockOrders = [
+        { id: 'o1', productId: 'p1', status: 'approved' },
+        { id: 'o2', productId: 'p1', status: 'settled' },
+        { id: 'o3', productId: 'p1', status: 'pending' },
+        { id: 'o4', productId: 'p1', status: 'rejected' },
+        { id: 'o5', productId: 'p1', status: 'merged' }
+      ]
+
+      vi.mocked(readProducts).mockResolvedValue([mockProduct])
+      vi.mocked(readOrders).mockResolvedValue(mockOrders)
+
+      const result = await productService.getProductById('p1')
+
       expect(result.sales).toBe(2)
     })
 

@@ -178,6 +178,14 @@ const resolveLogStatus = (err: Error): number => {
 }
 
 /**
+ * 未匹配路由兜底（P3-8）：统一返回 JSON 404，
+ * 避免 Express 默认 HTML 响应让 API 客户端 JSON 解析失败、错误码体系不一致。
+ */
+export const notFoundHandler = (_req: Request, res: Response): void => {
+  res.status(HttpStatus.NOT_FOUND).json({ code: ErrorCode.NOT_FOUND, message: '接口不存在', data: null })
+}
+
+/**
  * 全局错误处理中间件
  */
 export const errorHandler = (

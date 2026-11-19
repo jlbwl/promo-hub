@@ -26,10 +26,23 @@ const RICH_TEXT_OPTIONS: sanitizeHtml.IOptions = {
     font: ['color', 'face', 'size'],
     td: ['colspan', 'rowspan'],
     th: ['colspan', 'rowspan'],
-    // 富文本编辑器（execCommand）会为对齐/颜色生成内联样式
+    // 富文本编辑器（execCommand）会为对齐/颜色生成内联样式，
+    // 具体可用属性由下方 allowedStyles 白名单限制，避免 position/background:url() 等被利用
     '*': ['style'],
   },
-  allowedSchemes: ['http', 'https', 'mailto', 'data'],
+  allowedStyles: {
+    '*': {
+      'text-align': [/^(?:left|right|center|justify)$/],
+      'color': [/^#[0-9a-f]{3,8}$/i, /^rgba?\([\d\s.,%]+\)$/i, /^[a-z]{3,20}$/i],
+      'background-color': [/^#[0-9a-f]{3,8}$/i, /^rgba?\([\d\s.,%]+\)$/i, /^[a-z]{3,20}$/i],
+      'font-size': [/^\d+(?:\.\d+)?(?:px|pt|em|rem|%)$/],
+      'font-weight': [/^(?:normal|bold|bolder|lighter|[1-9]00)$/],
+      'text-decoration': [/^(?:none|underline|line-through|overline)(?:\s+(?:none|underline|line-through|overline))*$/],
+      'line-height': [/^\d+(?:\.\d+)?(?:px|pt|em|rem|%)?$/],
+    },
+  },
+  // data: 仅允许 img（编辑器 base64 上传），链接与其他标签一律不允许
+  allowedSchemes: ['http', 'https', 'mailto'],
   allowedSchemesByTag: { img: ['http', 'https', 'data'] },
   allowProtocolRelative: false,
   transformTags: {

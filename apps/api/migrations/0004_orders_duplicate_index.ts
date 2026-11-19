@@ -5,7 +5,7 @@ import type { Knex } from 'knex'
  * EXISTS 子查询按 userPhone + productId + status 关联同客户同产品的在流程订单，
  * 新增 (userPhone, productId, status) 复合索引以命中该关联条件。
  *
- * 仅新增索引，不改变表结构与数据；本文件仅入库，尚未执行。
+ * 仅新增索引，不改变表结构与数据；生产环境已按迁移流程执行。
  *
  * 幂等说明：MySQL 的 DDL 不是事务性的，迁移中途失败不会写入 knex_migrations，
  * 重试会重跑 up，已建好的索引会报 `Duplicate key name`。

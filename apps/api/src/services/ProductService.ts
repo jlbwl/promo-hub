@@ -23,6 +23,8 @@ import {
   validateProductFields,
 } from '../utils/productFields.js'
 import { normalizeStockInput } from '../utils/stock.js'
+import { likeContains } from '../utils/like.js'
+import { isSaleOrderStatus } from '../utils/orderSales.js'
 
 /** 携带做单量的产品（列表场景） */
 export type ProductWithSales = Product & { sales: number }
@@ -147,7 +149,7 @@ export class ProductServiceImpl implements ProductService {
     }
 
     if (categoryValue) {
-      const category = await queryOne<CategoryRow>('SELECT * FROM product_categories WHERE name LIKE ? AND status = ?', [`%${categoryValue}%`, 'active'])
+      const category = await queryOne<CategoryRow>("SELECT * FROM product_categories WHERE name LIKE ? ESCAPE '!' AND status = ?", [likeContains(categoryValue), 'active'])
       if (category) return category
     }
     
@@ -187,7 +189,8 @@ export class ProductServiceImpl implements ProductService {
     }
 
     const orders = await this.db.readOrders()
-    const sales = orders.filter((o) => o.productId === product.id).length
+    // 销量只统计成交口径订单（已通过/待发放/已结算），待审核与已驳回不计入
+    const sales = orders.filter((o) => o.productId === product.id && isSaleOrderStatus(o.status)).length
     const result = { product, sales }
 
     await this.cache.set(cacheKey, result, CacheTTL.MEDIUM)

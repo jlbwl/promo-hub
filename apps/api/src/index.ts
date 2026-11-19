@@ -15,7 +15,8 @@ import { csrfGenerate, csrfVerify, getCsrfToken } from './middleware/csrf-v2.js'
 import routes from './routes/index.js'
 import { clearBusinessCache } from './controllers/cache.controller.js'
 import { uploadCustomerQrcode } from './controllers/customer.controller.js'
-import { errorHandler, sendError, sendUploadError } from './utils/response.js'
+import { errorHandler, notFoundHandler, sendError, sendUploadError } from './utils/response.js'
+import { isPublicUploadPathAllowed } from './utils/uploadGuard.js'
 import { classifyUploadError } from './utils/uploadError.js'
 import { createQrcodeUpload, ensureQrcodeDir } from './utils/qrcodeStorage.js'
 import { logRequest } from './utils/logger.js'
@@ -287,10 +288,11 @@ app.use('/uploads', (_req, res, next) => {
   res.setHeader('Cache-Control', 'public, max-age=2592000, immutable')
   next()
 })
-// H13：上传目录不允许提供可执行/可渲染的文档类文件，防止被当作 HTML 执行
+// H13 / P3-7：上传目录只对外暴露图片，其他扩展名一律按不存在处理，
+// 避免文档/可执行文件被误放进 UPLOAD_DIR 后通过 /uploads 公开下载
 app.use('/uploads', (req, res, next) => {
-  if (/\.(?:html?|js|mjs|svg)$/i.test(req.path)) {
-    res.status(403).json({ code: 403, message: '禁止访问', data: null })
+  if (!isPublicUploadPathAllowed(req.path)) {
+    res.status(404).json({ code: 404, message: '文件不存在', data: null })
     return
   }
   next()
@@ -311,6 +313,9 @@ app.post('/cache/clear', requireAdmin, clearBusinessCache)
 
 // 主路由（不添加 /api 前缀，已由 Nginx 代理处理）
 app.use('/', routes)
+
+// P3-8：未匹配路由统一返回 JSON 404（必须在路由之后、错误处理之前）
+app.use(notFoundHandler)
 
 // 全局错误处理 - 必须在路由之后注册
 app.use(errorHandler)

@@ -19,6 +19,7 @@ import { hashPassword, verifyPassword } from '../utils/password.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
 import { parseOperationLogFilters } from '../utils/operationLogQuery.js'
+import { validatePlainText } from '../utils/textInput.js'
 
 /** 产品状态展示文案 */
 const productStatusLabel = (status?: string): string => {
@@ -252,9 +253,10 @@ export const adminPasswordUpdate = async (req: Request, res: Response): Promise<
 export const adminOfflineProduct = async (req: Request, res: Response): Promise<void> => {
   const id = req.params.id as string
   try {
-    const reason = String(req.body?.reason || '').trim()
-    if (!reason) {
-      return sendError(res, '请输入下架理由', 400)
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : ''
+    const invalidReason = validatePlainText(reason, { label: '下架理由', maxLength: 200 })
+    if (invalidReason) {
+      return sendError(res, invalidReason, 400)
     }
 
     const product = await queryOne<{ id: string; title: string; status: string }>(

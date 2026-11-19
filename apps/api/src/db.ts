@@ -35,6 +35,10 @@ const pool = mysql.createPool({
   queueLimit: POOL_QUEUE_LIMIT,
   charset: 'utf8mb4',
   connectTimeout: 10000,
+  // P3-3：显式约定 DATETIME 与 JS Date 的换算时区为 +08:00。
+  // 生产 MySQL 会话时区已核对为 +08:00，此处对齐后即使部署机 TZ 变化，
+  // 日期边界（'YYYY-MM-DD 00:00:00'）也不会发生偏移。
+  timezone: '+08:00',
 })
 
 export async function query(sql: string, params?: unknown[]): Promise<unknown> {

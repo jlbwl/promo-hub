@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { query, queryOne } from '../db.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
+import { likeContains } from '../utils/like.js'
 import type { OperationLogRow } from '../data-memory.js'
 
 // 读取后的日志记录：createdAt 统一转为 ISO 字符串（可能为 null）
@@ -64,8 +65,9 @@ function buildOperationLogFilters(params?: OperationLogFilters): { conditions: s
     values.push(`${params.endTime} 00:00:00`)
   }
   if (params?.keyword) {
-    conditions.push('(targetName LIKE ? OR targetId LIKE ?)')
-    values.push(`%${params.keyword}%`, `%${params.keyword}%`)
+    conditions.push("(targetName LIKE ? ESCAPE '!' OR targetId LIKE ? ESCAPE '!')")
+    const like = likeContains(params.keyword)
+    values.push(like, like)
   }
 
   return { conditions, values }

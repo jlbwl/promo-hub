@@ -287,6 +287,43 @@ describe('data/product.ts', () => {
       expect(countSql).toContain('SELECT COUNT(1) as total FROM products WHERE managerId = ?')
     })
 
+    it('关键词转义 LIKE 通配符并按字面匹配', async () => {
+      mockQueryOne.mockResolvedValue({ total: 0 } as never)
+      mockQuery.mockResolvedValue([])
+
+      await getProductsPaginated({ keyword: '50%_off!', status: 'published', page: 1, pageSize: 10 })
+
+      const countSql = String(mockQueryOne.mock.calls[0]?.[0])
+      const countParams = (mockQueryOne.mock.calls[0]?.[1] || []) as unknown[]
+      expect(countSql).toContain("title LIKE ? ESCAPE '!'")
+      expect(countParams).toContain('%50!%!_off!!%')
+    })
+
+    it('销量只统计已通过/待发放/已结算订单', async () => {
+      mockQueryOne.mockResolvedValue({ total: 1 } as never)
+      mockQuery.mockResolvedValueOnce([
+        {
+          id: 'p1',
+          title: '产品A',
+          price: '10',
+          originalPrice: '0',
+          stock: 3,
+          requireName: 0,
+          requirePhone: 0,
+          images: '[]',
+          options: '[]',
+          status: 'published',
+        },
+      ])
+      mockQuery.mockResolvedValueOnce([{ productId: 'p1', salesCount: 2 }])
+
+      const result = await getProductsPaginated({ page: 1, pageSize: 10 })
+
+      const salesSql = lastSql()
+      expect(salesSql).toContain("status IN ('approved','pending_payment','settled')")
+      expect(result.list[0]?.sales).toBe(2)
+    })
+
     it('非经理端（用户端）保持发布时间倒序不变', async () => {
       mockQueryOne.mockResolvedValue({ total: 0 } as never)
       mockQuery.mockResolvedValue([])

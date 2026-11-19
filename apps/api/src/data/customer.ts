@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { PoolConnection } from 'mysql2/promise'
 import { query, queryOne, withTransaction } from '../db.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
+import { likeContains } from '../utils/like.js'
 
 /** customers 表原始行结构 */
 export interface CustomerRow {
@@ -82,8 +83,8 @@ function buildFilters(params: CustomerListParams): { where: string; values: unkn
   const values: unknown[] = []
 
   if (params.keyword) {
-    conditions.push('(groupName LIKE ? OR contactName LIKE ? OR cardNo LIKE ?)')
-    const kw = `%${params.keyword}%`
+    conditions.push("(groupName LIKE ? ESCAPE '!' OR contactName LIKE ? ESCAPE '!' OR cardNo LIKE ? ESCAPE '!')")
+    const kw = likeContains(params.keyword)
     values.push(kw, kw, kw)
   }
   if (params.payMethod) {

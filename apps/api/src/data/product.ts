@@ -6,6 +6,8 @@ import { query, queryOne } from '../db.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { deserialize, serialize, formatDateTime, columnExists } from './utils.js'
 import { stockFromRow } from '../utils/stock.js'
+import { likeContains } from '../utils/like.js'
+import { isSaleOrderStatus } from '../utils/orderSales.js'
 
 // products 表原始行结构：价格/库存列可能返回字符串，requireName/requirePhone 以 0/1 存储，
 // images/options 为 JSON 序列化字符串（读取后经 deserialize 还原）
@@ -267,8 +269,9 @@ export async function getProductsPaginated(params: {
     }
 
     if (params.keyword) {
-      whereConditions.push('(title LIKE ? OR description LIKE ?)')
-      values.push(`%${params.keyword}%`, `%${params.keyword}%`)
+      whereConditions.push("(title LIKE ? ESCAPE '!' OR description LIKE ? ESCAPE '!')")
+      const like = likeContains(params.keyword)
+      values.push(like, like)
     }
 
     const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : ''
@@ -300,7 +303,9 @@ export async function getProductsPaginated(params: {
     if (productIds.length > 0) {
       const placeholders = productIds.map(() => '?').join(',')
       const salesResult = (await query(
-        `SELECT productId, COUNT(1) as salesCount FROM orders WHERE deleted = 0 AND status <> 'merged' AND productId IN (${placeholders}) GROUP BY productId`,
+        `SELECT productId, COUNT(1) as salesCount FROM orders
+         WHERE deleted = 0 AND status IN ('approved','pending_payment','settled') AND productId IN (${placeholders})
+         GROUP BY productId`,
         productIds
       )) as { productId: string; salesCount?: number | string }[]
       salesResult.forEach(item => {
@@ -351,7 +356,7 @@ export async function getProductsPaginated(params: {
 
       const orders = await readOrders()
       const salesMap = new Map<string, number>()
-      orders.forEach(o => {
+      orders.filter(o => isSaleOrderStatus(o.status)).forEach(o => {
         const count = salesMap.get(o.productId) || 0
         salesMap.set(o.productId, count + 1)
       })

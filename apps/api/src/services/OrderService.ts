@@ -35,6 +35,7 @@ import {
 import type { OrderRow } from '../data-memory.js'
 import { buildOrderDedupeKey } from '../utils/orderDedupe.js'
 import { isUnlimitedStock, UNLIMITED_STOCK } from '../utils/stock.js'
+import { validatePlainText } from '../utils/textInput.js'
 import { query } from '../db.js'
 import { DatabaseService } from './DatabaseService.js'
 import { AppError, ErrorCode, HttpStatus, throwNotFound, throwBadRequest, throwForbidden, CommissionStatus } from '@promo/shared'
@@ -169,6 +170,11 @@ function assertOperatorCanHandle(order: OrderRow, operator?: OrderOperator): voi
 
 // H6：已进入资金流程的订单禁止用户自行删除/永久删除，保留财务凭证
 const FINANCIAL_ORDER_STATUSES = new Set(['approved', 'pending_payment', 'settled'])
+
+// P3-2：对账字段长度上限（orders.fundAccount/teamName 列均为 varchar(200)，
+// 资金账号按业务实际形态收得更紧，避免异常超长内容进入对账导出）
+const FUND_ACCOUNT_MAX_LENGTH = 64
+const ORDER_TEAM_NAME_MAX_LENGTH = 200
 
 /**
  * 做单幂等缓存：覆盖超时重试、返回上一页重提、弱网重复点击的短窗口。
@@ -664,7 +670,12 @@ export class OrderServiceImpl implements OrderService {
       throwBadRequest('该订单已进入结算流程，不可修改资金账号')
     }
 
-    await updateOrder(orderId, { fundAccount })
+    const invalid = validatePlainText(fundAccount, { label: '资金账号', maxLength: FUND_ACCOUNT_MAX_LENGTH })
+    if (invalid) {
+      throwBadRequest(invalid)
+    }
+
+    await updateOrder(orderId, { fundAccount: fundAccount.trim() })
   }
 
   async reviewOrder(orderId: string, params: OrderReviewParams): Promise<OrderRow> {
@@ -790,7 +801,16 @@ export class OrderServiceImpl implements OrderService {
     if (!order) {
       throwNotFound('订单不存在')
     }
-    await updateOrder(orderId, { teamName })
+    // 团队名称允许清空（订单沿用用户当前团队归属），但拒绝超长与控制字符
+    const invalid = validatePlainText(teamName, {
+      label: '团队名称',
+      maxLength: ORDER_TEAM_NAME_MAX_LENGTH,
+      allowEmpty: true,
+    })
+    if (invalid) {
+      throwBadRequest(invalid)
+    }
+    await updateOrder(orderId, { teamName: teamName.trim() })
     // 返回更新前的订单快照，供调用方记录「旧值 → 新值」
     return order
   }

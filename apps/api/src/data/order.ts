@@ -3,6 +3,7 @@ import logger from '../utils/logger.js'
 import { getErrorMessage } from '@promo/shared'
 import type { OrderStats } from '@promo/shared'
 import { query, queryOne, withTransaction } from '../db.js'
+import { likeContains } from '../utils/like.js'
 import type { OrderRow } from '../data-memory.js'
 
 export async function readOrders(): Promise<OrderRow[]> {
@@ -484,13 +485,11 @@ export async function getOrdersPaginated(params: {
   }
   if (params.keyword) {
     // 产品名称列同时展示通用名称（productName）与具体产品名（optionLabel），关键词需同时覆盖两者
-    whereConditions.push('(productName LIKE ? OR optionLabel LIKE ? OR userName LIKE ? OR userPhone LIKE ?)')
-    values.push(
-      `%${params.keyword}%`,
-      `%${params.keyword}%`,
-      `%${params.keyword}%`,
-      `%${params.keyword}%`
+    whereConditions.push(
+      "(productName LIKE ? ESCAPE '!' OR optionLabel LIKE ? ESCAPE '!' OR userName LIKE ? ESCAPE '!' OR userPhone LIKE ? ESCAPE '!')"
     )
+    const like = likeContains(params.keyword)
+    values.push(like, like, like, like)
   }
   if (params.reviewedStartDate) {
     whereConditions.push('reviewedAt >= ?')

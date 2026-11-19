@@ -41,6 +41,21 @@ describe('sanitizeRichText', () => {
     expect(out).not.toContain('vbscript:')
   })
 
+  it('should keep whitelisted inline styles but strip layout/tracking styles', () => {
+    const html = '<p style="text-align:center;color:#333;position:fixed;background:url(https://evil/t.png)">x</p>'
+    const out = sanitizeRichText(html)
+    expect(out).toContain('text-align:center')
+    expect(out).toContain('color:#333')
+    expect(out).not.toContain('position')
+    expect(out).not.toContain('url(')
+  })
+
+  it('should only allow data: scheme for images, not links', () => {
+    const out = sanitizeRichText('<a href="data:text/html;base64,PHNjcmlwdD4=">x</a><video src="data:video/mp4;base64,AAAA"></video>')
+    expect(out).not.toContain('data:text/html')
+    expect(out).not.toContain('data:video')
+  })
+
   it('should return empty string for falsy input', () => {
     expect(sanitizeRichText('')).toBe('')
     expect(sanitizeRichText(undefined)).toBe('')

@@ -1,5 +1,6 @@
 import { query, queryOne, withTransaction } from '../db.js'
 import { formatMySQLDateTime } from './utils.js'
+import { likeContains } from '../utils/like.js'
 
 /**
  * 线下结算记账闭环 · 数据访问层
@@ -300,8 +301,8 @@ export async function readSettlementCandidates(
     values.push(params.managerId)
   }
   if (params.keyword) {
-    where.push('(o.productName LIKE ? OR o.userName LIKE ? OR o.userPhone LIKE ? OR o.id LIKE ?)')
-    const like = `%${params.keyword}%`
+    where.push("(o.productName LIKE ? ESCAPE '!' OR o.userName LIKE ? ESCAPE '!' OR o.userPhone LIKE ? ESCAPE '!' OR o.id LIKE ? ESCAPE '!')")
+    const like = likeContains(params.keyword)
     values.push(like, like, like, like)
   }
   const whereClause = where.join(' AND ')
@@ -358,8 +359,8 @@ export async function listSettlementBatches(
     }
   }
   if (params.keyword) {
-    where.push('(batchNo LIKE ? OR managerNameSnapshot LIKE ?)')
-    const like = `%${params.keyword}%`
+    where.push("(batchNo LIKE ? ESCAPE '!' OR managerNameSnapshot LIKE ? ESCAPE '!')")
+    const like = likeContains(params.keyword)
     values.push(like, like)
   }
   if (params.startDate) {
@@ -422,8 +423,8 @@ export async function listSettlementItems(
     }
   }
   if (params.keyword) {
-    where.push('(b.batchNo LIKE ? OR i.orderId LIKE ? OR i.payeeNameSnapshot LIKE ?)')
-    const like = `%${params.keyword}%`
+    where.push("(b.batchNo LIKE ? ESCAPE '!' OR i.orderId LIKE ? ESCAPE '!' OR i.payeeNameSnapshot LIKE ? ESCAPE '!')")
+    const like = likeContains(params.keyword)
     values.push(like, like, like)
   }
   if (params.startDate) {

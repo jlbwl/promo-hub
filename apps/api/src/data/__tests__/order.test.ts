@@ -363,6 +363,19 @@ describe('data/order.ts', () => {
       expect(params.filter(p => p === '%1163%')).toHaveLength(4)
     })
 
+    it('关键词中的 LIKE 通配符会被转义，避免越界匹配', async () => {
+      mockQueryOne.mockResolvedValue({ total: 0 })
+
+      await getOrdersPaginated({ keyword: '50%_off', pageSize: 10 })
+
+      const sql = String(mockQueryOne.mock.calls[0][0])
+      const params = (mockQueryOne.mock.calls[0][1] || []) as unknown[]
+
+      expect(sql).toContain("ESCAPE '!'")
+      expect(params.filter(p => p === '%50!%!_off%')).toHaveLength(4)
+      expect(params).not.toContain('%50%_off%')
+    })
+
     it('审核日期按自然日边界过滤，单日与区间共用同一条件', async () => {
       mockQueryOne.mockResolvedValue({ total: 0 })
 

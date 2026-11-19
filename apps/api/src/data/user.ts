@@ -3,6 +3,7 @@ import type { PoolConnection } from 'mysql2/promise'
 import logger from '../utils/logger.js'
 import { query, queryOne } from '../db.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
+import { likeContains } from '../utils/like.js'
 import { serialize, deserialize, columnExists } from './utils.js'
 
 // users 表原始行结构：昵称列为 nickname（与 shared User 的 name 不同名），
@@ -52,13 +53,13 @@ export async function readUsersPaged(params?: {
     values.push(params.status === 1 ? 'active' : 'disabled')
   }
   if (params?.keyword) {
-    conditions.push('(nickname LIKE ? OR phone LIKE ? OR teamName LIKE ?)')
-    const kw = `%${params.keyword}%`
+    conditions.push("(nickname LIKE ? ESCAPE '!' OR phone LIKE ? ESCAPE '!' OR teamName LIKE ? ESCAPE '!')")
+    const kw = likeContains(params.keyword)
     values.push(kw, kw, kw)
   }
   if (params?.teamName) {
-    conditions.push('teamName LIKE ?')
-    values.push(`%${params.teamName}%`)
+    conditions.push("teamName LIKE ? ESCAPE '!'")
+    values.push(likeContains(params.teamName))
   }
 
   if (conditions.length > 0) {
