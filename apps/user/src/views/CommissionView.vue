@@ -1,25 +1,10 @@
 <template>
   <div class="commission-page">
-    <!-- 顶部 hero（与产品大厅一致：大标题在这里，不再用导航栏重复） -->
-    <div class="commission-mast">
-      <div class="mast-inner">
-        <div class="mast-row">
-          <span class="mast-brand">COMMISSION</span>
-          <span
-            class="recycle-link"
-            @click="openRecycleBin"
-          >
-            回收站
-          </span>
-        </div>
-        <div class="title-row">
-          <h1>我的佣金</h1>
-        </div>
-      </div>
-    </div>
-
     <!-- 概览与状态筛选置于下拉刷新之外：筛选条需要吸顶（下拉刷新容器自带 overflow: hidden 会破坏 sticky） -->
-    <OverviewCard :overview="overview" />
+    <OverviewCard
+      :overview="overview"
+      @open-recycle="openRecycleBin"
+    />
 
     <!-- 状态筛选：与产品大厅分类胶囊保持同一形态 -->
     <div class="status-bar">
@@ -166,66 +151,6 @@ const handleFundSubmitted = (record: Order, fundAccount: string) => {
   background-color: var(--paper);
 }
 
-.commission-mast {
-  position: relative;
-  overflow: hidden;
-  padding: 10px 14px 14px;
-  background: var(--mast);
-  border-bottom: 1px solid var(--mast-bottom);
-  color: var(--mast-ink);
-
-  &::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: repeating-linear-gradient(
-      96deg,
-      var(--stripe) 0 1px,
-      transparent 1px 7px
-    );
-  }
-}
-
-.mast-inner {
-  position: relative;
-  z-index: 1;
-}
-
-.mast-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 28px;
-
-  .mast-brand {
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.22em;
-    color: var(--mast-accent);
-  }
-
-  .recycle-link {
-    font-size: 12px;
-    color: var(--mast-accent);
-  }
-}
-
-.title-row {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  margin-top: 8px;
-
-  h1 {
-    margin: 0;
-    font-size: var(--fs-display);
-    font-weight: 650;
-    letter-spacing: 0.01em;
-    color: var(--mast-ink);
-  }
-}
-
 // 翻页回到列表顶部时避开吸顶的筛选条
 .commission-page :deep(.record-list) {
   scroll-margin-top: 48px;
@@ -247,15 +172,6 @@ const handleFundSubmitted = (record: Order, fundAccount: string) => {
 
 // 桌面 / 宽屏：主视觉、概览卡、Tab 与记录列表统一限宽居中
 @include desktop {
-  .commission-mast {
-    padding: 14px 24px 16px;
-  }
-
-  .mast-inner {
-    max-width: 1180px;
-    margin: 0 auto;
-  }
-
   .commission-page :deep(.commission-overview) {
     max-width: 1180px;
     margin: 0 auto;

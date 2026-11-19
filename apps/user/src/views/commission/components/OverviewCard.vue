@@ -2,6 +2,12 @@
   <!-- 佣金概览卡片 -->
   <div class="commission-overview">
     <div class="overview-card">
+      <span
+        class="recycle-link"
+        @click="emit('open-recycle')"
+      >
+        回收站
+      </span>
       <div class="total-commission">
         <span class="label">累计佣金 · 已发放</span>
         <span class="amount"><i class="cur">¥</i>{{ displayAmount }}</span>
@@ -43,6 +49,10 @@ const props = defineProps<{
   }
 }>()
 
+const emit = defineEmits<{
+  (e: 'open-recycle'): void
+}>()
+
 const displayAmount = computed(() => (Number(props.overview.settledAmount) || 0).toFixed(2))
 </script>
 
@@ -78,6 +88,17 @@ const displayAmount = computed(() => (Number(props.overview.settledAmount) || 0)
 .commission-details {
   position: relative;
   z-index: 1;
+}
+
+.recycle-link {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 2;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--mast-accent);
+  cursor: pointer;
 }
 
 .total-commission {
