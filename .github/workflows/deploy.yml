@@ -420,10 +420,29 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"
+          # 逐文件上传：不使用 cp -r。cp -r 会额外创建以 "/" 结尾的目录对象，
+          # 在私有桶 + 阻止公共访问下这类对象写入会被 ACL 拒绝（403 because of bucket acl）。
+          # 显式不传 --acl，对象继承桶 ACL。
+          files=()
+          while IFS= read -r f; do files+=("$f"); done < <(find oss/deploy -type f -name '*.tar.gz' | sort)
+          if [ "${#files[@]}" -ne 6 ]; then
+            echo "❌ 待上传产物数量异常：${#files[@]}（期望 6 个）"
+            printf '%s\n' "${files[@]}"
+            exit 1
+          fi
           for attempt in 1 2 3; do
-            if ossutil cp -r -f oss/deploy/ "oss://${OSS_BUCKET}/deploy/" \
-              -e "$OSS_ENDPOINT" -i "$ALIBABA_CLOUD_ACCESS_KEY_ID" -k "$ALIBABA_CLOUD_ACCESS_KEY_SECRET" \
-              --jobs 4 --retry-times 10; then
+            upload_failed=0
+            for f in "${files[@]}"; do
+              key="deploy/${f#oss/deploy/}"
+              if ! ossutil cp -f "$f" "oss://${OSS_BUCKET}/${key}" \
+                -e "$OSS_ENDPOINT" -i "$ALIBABA_CLOUD_ACCESS_KEY_ID" -k "$ALIBABA_CLOUD_ACCESS_KEY_SECRET" \
+                --retry-times 10; then
+                echo "❌ 上传失败：$key"
+                upload_failed=1
+                break
+              fi
+            done
+            if [ "$upload_failed" = "0" ]; then
               echo "✅ OSS 上传完成（第 $attempt 次）"
               break
             fi
