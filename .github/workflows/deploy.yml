@@ -360,7 +360,7 @@ jobs:
           name: shared-dist
           path: shared-dist
 
-      # 单文件上限超过触发值后 ossutil 自动分片（8M 阈值），大包中断可断点续传/重试。
+      # 大包由 ossutil 按默认阈值（100M）自动分片，分片大小自动计算；不做手工调参。
       # 产物路径固定为 deploy/{module}/{sha}.tar.gz；meta 包携带远端部署脚本与 nginx 模板。
       - name: Package deploy bundles
         timeout-minutes: 10
@@ -423,7 +423,7 @@ jobs:
           for attempt in 1 2 3; do
             if ossutil cp -r -f oss/deploy/ "oss://${OSS_BUCKET}/deploy/" \
               -e "$OSS_ENDPOINT" -i "$ALIBABA_CLOUD_ACCESS_KEY_ID" -k "$ALIBABA_CLOUD_ACCESS_KEY_SECRET" \
-              --bigfile-threshold 8M --part-size 4M --jobs 4 --retry-times 10; then
+              --jobs 4 --retry-times 10; then
               echo "✅ OSS 上传完成（第 $attempt 次）"
               break
             fi
