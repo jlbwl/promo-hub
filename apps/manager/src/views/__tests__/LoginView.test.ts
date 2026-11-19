@@ -9,11 +9,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import LoginView from '../LoginView.vue'
 import { post } from '@promo/shared/utils/request'
 
-const { msgSuccess, msgError, msgWarning, push } = vi.hoisted(() => ({
+const { msgSuccess, msgError, msgWarning, push, queryState } = vi.hoisted(() => ({
   msgSuccess: vi.fn(),
   msgError: vi.fn(),
   msgWarning: vi.fn(),
   push: vi.fn(),
+  queryState: { query: {} as Record<string, string> },
 }))
 
 vi.mock('@promo/shared/utils/request', () => ({
@@ -32,7 +33,7 @@ vi.mock('element-plus', () => ({
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push }),
-  useRoute: () => ({ query: {} }),
+  useRoute: () => ({ query: queryState.query }),
 }))
 
 // el-form 需要暴露 validate；el-input 需要支持 v-model 写入
@@ -94,6 +95,23 @@ const submitSmsLogin = async (wrapper: ReturnType<typeof mountLogin>) => {
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
+  queryState.query = {}
+})
+
+describe('会话过期提示', () => {
+  it('带 expired=1 进入登录页时显示过期提示', () => {
+    queryState.query = { expired: '1' }
+
+    mountLogin()
+
+    expect(msgWarning).toHaveBeenCalledWith('账号已被删除或禁用，请重新登录')
+  })
+
+  it('无 expired 参数时不显示过期提示', () => {
+    mountLogin()
+
+    expect(msgWarning).not.toHaveBeenCalled()
+  })
 })
 
 describe('经理端密码登录', () => {

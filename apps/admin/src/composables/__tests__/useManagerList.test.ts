@@ -303,4 +303,19 @@ describe('团队名编辑', () => {
 
     expect(msgError).toHaveBeenCalledWith('渠道名已存在')
   })
+
+  it('重名失败（服务端唯一性报错）：显示服务端文案且弹窗保持打开，便于纠正', async () => {
+    put.mockRejectedValue(new Error('该渠道名称已存在'))
+    const { handleEditTeamName, handleSaveTeamName, teamNameForm, teamNameDialogVisible } =
+      useManagerList()
+    handleEditTeamName(makeManager({ id: 'm1', teamName: '旧名字' }))
+    teamNameForm.teamName = '已存在的名字'
+
+    await handleSaveTeamName()
+
+    expect(put).toHaveBeenCalledWith('/managers/m1/team-name', { teamName: '已存在的名字' })
+    expect(msgError).toHaveBeenCalledWith('该渠道名称已存在')
+    expect(teamNameDialogVisible.value).toBe(true)
+    expect(teamNameForm.teamName).toBe('已存在的名字')
+  })
 })

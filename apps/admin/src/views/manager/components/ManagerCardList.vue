@@ -1,5 +1,5 @@
 <template>
-  <!-- 移动端渠道卡片：左滑菜单承载启用/禁用、删除 -->
+  <!-- 移动端渠道卡片：左滑菜单承载改名、启用/禁用、删除 -->
   <div
     v-loading="loading && data.length > 0"
     class="manager-card-list"
@@ -52,6 +52,14 @@
         <!-- 按当前状态只显示可执行的那一项 -->
         <template #actions="{ open }">
           <button
+            type="button"
+            class="swipe-action is-edit"
+            :tabindex="open ? 0 : -1"
+            @click="handleEditName(row)"
+          >
+            改名
+          </button>
+          <button
             v-if="row.status !== 'active'"
             type="button"
             class="swipe-action is-success"
@@ -102,6 +110,7 @@ defineProps<{
 const emit = defineEmits<{
   'toggle-status': [row: ManagerItem, status: 'active' | 'inactive']
   delete: [row: ManagerItem]
+  'edit-name': [row: ManagerItem]
 }>()
 
 const formatTime = (iso?: string | null) => formatTimeBase(iso || undefined, '--')
@@ -115,6 +124,12 @@ const handleSwipeOpen = (row: ManagerItem, open: boolean) => {
   } else if (openId.value === row.id) {
     openId.value = null
   }
+}
+
+// 改名：复用桌面端同一弹窗与保存接口，先收起菜单再通知父级
+const handleEditName = (row: ManagerItem) => {
+  openId.value = null
+  emit('edit-name', row)
 }
 
 // 先收起菜单，再触发页面原有确认流程

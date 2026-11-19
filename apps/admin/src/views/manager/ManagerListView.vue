@@ -180,6 +180,7 @@
           v-else
           :data="filteredData"
           :loading="loading"
+          @edit-name="handleEditTeamName"
           @toggle-status="handleToggleManagerStatus"
           @delete="handleDelete"
         />
