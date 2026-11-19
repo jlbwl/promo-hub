@@ -228,6 +228,16 @@
 
   .info-form-footer {
     padding: 16px 20px 24px;
+
+    .info-form-error {
+      margin-bottom: 12px;
+      padding: 8px 12px;
+      border-radius: var(--r-sm);
+      background: var(--danger-soft, rgba(198, 40, 40, 0.08));
+      color: var(--danger, #c62828);
+      font-size: 13px;
+      line-height: 1.5;
+    }
   }
 }
 

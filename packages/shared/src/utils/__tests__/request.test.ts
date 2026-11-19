@@ -334,7 +334,7 @@ describe('request module', () => {
       expect((result as { data: { code: number } }).data.code).toBe(0)
     })
 
-    it('should clear tokens when replayed request fails after refresh', async () => {
+    it('should keep session when replay fails after successful refresh', async () => {
       const expiredHandler = vi.fn()
       setSessionExpiredHandler(expiredHandler)
       vi.mocked(localStorage.getItem).mockImplementation((key: string) =>
@@ -343,7 +343,7 @@ describe('request module', () => {
       axiosPostMock.mockResolvedValue({
         data: { code: 0, data: { token: 'new-token' } },
       })
-      // 重放请求失败
+      // 重放请求失败（网络抖动）：刷新本身成功，不应登出
       mockAxiosInstanceFn.mockRejectedValue(new Error('replay failed'))
 
       const mockResponse = {
@@ -351,25 +351,94 @@ describe('request module', () => {
         config: { headers: {}, url: '/orders' },
       }
       await expect(responseSuccessInterceptor(mockResponse)).rejects.toThrow('replay failed')
-      expect(expiredHandler).toHaveBeenCalledTimes(1)
+      expect(expiredHandler).not.toHaveBeenCalled()
+      expect(localStorage.removeItem).not.toHaveBeenCalled()
       expect(window.location.reload).not.toHaveBeenCalled()
     })
 
-    it('should invoke session expired handler when refresh fails', async () => {
+    it('should keep session and reject retryable error when refresh hits network failure', async () => {
       const expiredHandler = vi.fn()
       setSessionExpiredHandler(expiredHandler)
       vi.mocked(localStorage.getItem).mockImplementation((key: string) =>
-        key === 'user_refresh_token' ? 'stale-refresh' : 'old-token'
+        key === 'user_refresh_token' ? 'valid-refresh' : 'old-token'
       )
-      axiosPostMock.mockRejectedValue(new Error('refresh failed'))
+      // 无 response：超时/断网，无法判定凭证是否有效
+      axiosPostMock.mockRejectedValue(new Error('timeout of 30000ms exceeded'))
 
       const mockResponse = {
         data: { code: 401, message: 'Unauthorized' },
         config: { headers: {}, url: '/orders' },
       }
-      await expect(responseSuccessInterceptor(mockResponse)).rejects.toThrow('refresh failed')
-      expect(expiredHandler).toHaveBeenCalledTimes(1)
+      const error = await responseSuccessInterceptor(mockResponse).catch((e: Error & { sessionRetained?: boolean }) => e)
+
+      expect((error as Error).message).toBe('网络异常，请稍后重试')
+      expect((error as Error & { sessionRetained?: boolean }).sessionRetained).toBe(true)
+      expect(expiredHandler).not.toHaveBeenCalled()
+      expect(localStorage.removeItem).not.toHaveBeenCalled()
       expect(window.location.reload).not.toHaveBeenCalled()
+    })
+
+    it('should keep session when refresh endpoint returns 5xx', async () => {
+      const expiredHandler = vi.fn()
+      setSessionExpiredHandler(expiredHandler)
+      vi.mocked(localStorage.getItem).mockImplementation((key: string) =>
+        key === 'user_refresh_token' ? 'valid-refresh' : 'old-token'
+      )
+      axiosPostMock.mockRejectedValue(
+        Object.assign(new Error('Request failed with status code 502'), {
+          response: { status: 502, data: { message: 'Bad Gateway' } },
+        })
+      )
+
+      const mockResponse = {
+        data: { code: 401, message: 'Unauthorized' },
+        config: { headers: {}, url: '/orders' },
+      }
+      await expect(responseSuccessInterceptor(mockResponse)).rejects.toThrow('网络异常，请稍后重试')
+      expect(expiredHandler).not.toHaveBeenCalled()
+      expect(localStorage.removeItem).not.toHaveBeenCalled()
+    })
+
+    it('should log out when refresh endpoint explicitly rejects the token with 401', async () => {
+      const expiredHandler = vi.fn()
+      setSessionExpiredHandler(expiredHandler)
+      vi.mocked(localStorage.getItem).mockImplementation((key: string) =>
+        key === 'user_refresh_token' ? 'stale-refresh' : 'old-token'
+      )
+      axiosPostMock.mockRejectedValue(
+        Object.assign(new Error('刷新令牌无效或已过期'), {
+          response: { status: 401, data: { code: 401, message: '刷新令牌无效或已过期' } },
+        })
+      )
+
+      const mockResponse = {
+        data: { code: 401, message: 'Unauthorized' },
+        config: { headers: {}, url: '/orders' },
+      }
+      await expect(responseSuccessInterceptor(mockResponse)).rejects.toThrow('刷新令牌无效或已过期')
+      expect(expiredHandler).toHaveBeenCalledTimes(1)
+      expect(localStorage.removeItem).toHaveBeenCalledWith('user_token')
+      expect(localStorage.removeItem).toHaveBeenCalledWith('user_refresh_token')
+      expect(window.location.reload).not.toHaveBeenCalled()
+    })
+
+    it('should log out when refresh returns business code 401 with HTTP 200', async () => {
+      const expiredHandler = vi.fn()
+      setSessionExpiredHandler(expiredHandler)
+      vi.mocked(localStorage.getItem).mockImplementation((key: string) =>
+        key === 'user_refresh_token' ? 'stale-refresh' : 'old-token'
+      )
+      axiosPostMock.mockResolvedValue({
+        data: { code: 401, message: '刷新令牌无效或已过期' },
+      })
+
+      const mockResponse = {
+        data: { code: 401, message: 'Unauthorized' },
+        config: { headers: {}, url: '/orders' },
+      }
+      await expect(responseSuccessInterceptor(mockResponse)).rejects.toThrow('刷新令牌无效或已过期')
+      expect(expiredHandler).toHaveBeenCalledTimes(1)
+      expect(localStorage.removeItem).toHaveBeenCalledWith('user_token')
     })
   })
 

@@ -122,13 +122,16 @@ export const buildOrderPayload = (input: {
 const ORDER_IDEMPOTENCY_TTL_MS = 10 * 60 * 1000
 const ORDER_IDEMPOTENCY_STORAGE_PREFIX = 'order_idem:'
 
-/** 做单意图签名：同签名视为同一次提交尝试 */
+/**
+ * 做单意图签名：同签名视为同一次提交尝试。
+ * 刻意不包含客户姓名/手机号：提交失败后用户修改填写内容再重试时，
+ * 仍复用同一个幂等键，避免「上次其实已落单、本次换签名又落一单」。
+ * 独立购买靠成功后的 rotateOrderIdempotencyKey 区分，不依赖客户信息。
+ */
 export const buildOrderIdempotencySignature = (payload: OrderPayload): string =>
   [
     payload.productId,
     payload.optionLabel || '',
-    payload.userName || '',
-    payload.userPhone || '',
     payload.userId || '',
     payload.sharerId || '',
   ].join('|')

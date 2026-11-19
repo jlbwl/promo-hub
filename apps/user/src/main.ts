@@ -8,6 +8,7 @@ import 'vant/es/dialog/style'
 import 'vant/es/image-preview/style'
 // 图片懒加载指令：van-image 的 lazy-load 依赖全局注册的 v-lazy，VantResolver 不会自动注册指令
 import Lazyload from 'vant/es/lazyload'
+import { showToast } from 'vant'
 import { setSessionExpiredHandler } from '@promo/shared/utils/request'
 import './styles/theme.scss'
 import './styles/global.scss'
@@ -28,6 +29,7 @@ app.use(Lazyload)
 setSessionExpiredHandler(() => {
   const current = router.currentRoute.value
   if (current.path === '/login' || current.path === '/employee/login') return
+  showToast('登录已过期，请重新登录')
   router.replace({ path: '/login', query: { redirect: current.fullPath } })
 })
 

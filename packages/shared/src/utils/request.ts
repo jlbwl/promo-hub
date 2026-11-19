@@ -89,6 +89,18 @@ function toRouterPath(pathname: string): string {
 }
 
 /**
+ * 刷新令牌失败是否为「凭证明确失效」。
+ * 只有服务端明确判定 refresh token 无效（HTTP 401 或业务码 401）才登出；
+ * 超时、断网、5xx 等不确定失败保留登录态，允许调用方重试。
+ */
+function isRefreshTokenInvalid(error: unknown): boolean {
+  const e = error as { response?: { status?: number; data?: { code?: number } }; code?: number }
+  if (e?.response?.status === 401) return true
+  if (e?.response?.data?.code === 401) return true
+  return e?.code === 401
+}
+
+/**
  * 会话彻底失效：清理登录态并引导登录，不再整页刷新（避免丢失表单与刷新循环）
  */
 function handleSessionExpired(): void {
@@ -132,7 +144,10 @@ export async function refreshTokens(): Promise<string> {
 
     return newToken
   } else {
-    throw new Error('刷新令牌失败')
+    // 业务异常同样携带 code，供上层区分「刷新令牌失效」与「服务端临时异常」
+    const refreshError = new Error(res.data.message || '刷新令牌失败') as Error & { code?: number }
+    refreshError.code = res.data.code
+    throw refreshError
   }
 }
 
@@ -201,9 +216,6 @@ function createRequest(): AxiosInstance {
         // 重放前标记，防止重放结果再次 401 时无限续期循环
         ;(config as AxiosRequestConfig & { _retryAuth?: boolean })._retryAuth = true
         return instance(config)
-      }).catch((error: Error) => {
-        handleSessionExpired()
-        return Promise.reject(error)
       })
     }
 
@@ -214,10 +226,17 @@ function createRequest(): AxiosInstance {
       // 重放前标记，防止重放结果再次 401 时无限续期循环
       ;(config as AxiosRequestConfig & { _retryAuth?: boolean })._retryAuth = true
       return instance(config)
-    }).catch((error: Error) => {
-      processQueue('', error)
-      handleSessionExpired()
-      return Promise.reject(error)
+    }, (error: Error) => {
+      // 只有凭证明确失效才登出；网络/超时/5xx 保留登录态，交给调用方提示重试
+      if (isRefreshTokenInvalid(error)) {
+        processQueue('', error)
+        handleSessionExpired()
+        return Promise.reject(error)
+      }
+      const retryableError = new Error('网络异常，请稍后重试') as Error & { sessionRetained?: boolean }
+      retryableError.sessionRetained = true
+      processQueue('', retryableError)
+      return Promise.reject(retryableError)
     }).finally(() => {
       isRefreshing = false
     })

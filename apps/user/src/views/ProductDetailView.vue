@@ -198,6 +198,7 @@
       v-model:show="infoFormVisible"
       position="bottom"
       round
+      :close-on-click-overlay="!submitting"
       :style="{ height: 'auto' }"
     >
       <div class="info-form-container">
@@ -205,7 +206,7 @@
           <span class="info-form-title">请填写您的信息</span>
           <van-icon
             name="cross"
-            @click="infoFormVisible = false"
+            @click="closeInfoForm"
           />
         </div>
         <van-form @submit="submitInfoForm">
@@ -230,6 +231,13 @@
             />
           </van-cell-group>
           <div class="info-form-footer">
+            <!-- 提交失败在弹窗内提示，并保留已填内容，便于直接重试 -->
+            <div
+              v-if="submitError"
+              class="info-form-error"
+            >
+              {{ submitError }}
+            </div>
             <van-button
               type="primary"
               native-type="submit"
@@ -237,7 +245,7 @@
               :loading="submitting"
               :disabled="submitting"
             >
-              确认提交并做单
+              {{ submitting ? '提交中...' : '确认提交并做单' }}
             </van-button>
           </div>
         </van-form>
@@ -262,8 +270,8 @@ import {
   resolveOrderIdempotencyKey,
   resolveSharerId,
   rotateOrderIdempotencyKey,
-} from '@/composables/useProductOrder'
-import { useProductDetail } from '@/composables/useProductDetail'
+} from '../composables/useProductOrder'
+import { useProductDetail } from '../composables/useProductDetail'
 
 // 路由实例
 const router = useRouter()
@@ -323,6 +331,8 @@ const infoForm = reactive({
   name: '',
   phone: ''
 })
+// 弹窗内错误提示：失败时保留输入，用户可直接重试
+const submitError = ref('')
 
 onMounted(async () => {
   await initDetail()
@@ -360,6 +370,8 @@ const requireLogin = async (action: string): Promise<boolean> => {
 
 // 去做单
 const handleGoOrder = async () => {
+  // 请求进行中不重复打开/重置表单
+  if (submitting.value) return
   if (!(await requireLogin('去做单'))) return
 
   // 如果有单选框组，必须先选择
@@ -371,23 +383,25 @@ const handleGoOrder = async () => {
   // 库存校验由后端保证：-1/NULL 为不限量，0 为售罄，>0 为剩余数量。
   // 前端只展示状态，不在本地误拦（最终以服务端扣减结果为准）
 
-  // 做单必须填写客户姓名和手机号（与后端校验规则一致）
-  infoForm.name = ''
-  infoForm.phone = ''
+  // 保留上次失败时填写的内容，避免用户重填；成功后才会清空
+  submitError.value = ''
   infoFormVisible.value = true
+}
+
+// 关闭信息弹窗（提交中禁止关闭，避免请求与界面状态脱节）
+const closeInfoForm = () => {
+  if (submitting.value) return
+  infoFormVisible.value = false
 }
 
 // 提交信息表单
 const submitInfoForm = () => {
   if (submitting.value) return
-  const userName = infoForm.name
-  const userPhone = infoForm.phone
-  infoFormVisible.value = false
-  submitGoOrder(userName, userPhone)
+  submitGoOrder(infoForm.name, infoForm.phone)
 }
 
 // 执行做单
-const submitGoOrder = (userName: string, userPhone: string) => {
+const submitGoOrder = async (userName: string, userPhone: string): Promise<void> => {
   const { payload, jumpUrl } = buildOrderPayload({
     productId: product.id,
     options: product.options,
@@ -407,14 +421,21 @@ const submitGoOrder = (userName: string, userPhone: string) => {
   }
 
   submitting.value = true
+  submitError.value = ''
   const idempotencySignature = buildOrderIdempotencySignature(payload)
-  // 先提交订单，成功后再跳转；幂等键让重试/重提落到同一订单
-  post('/orders', payload, {
-    headers: { 'Idempotency-Key': resolveOrderIdempotencyKey(idempotencySignature) },
-  }).then((res) => {
+  try {
+    // 先提交订单，成功后再跳转；幂等键让重试/重提落到同一订单
+    const res = await post('/orders', payload, {
+      headers: { 'Idempotency-Key': resolveOrderIdempotencyKey(idempotencySignature) },
+    })
     // 成功响应已拿到：立即轮换幂等键，下一次做单生成新键（允许同客户同产品再次购买）
     rotateOrderIdempotencyKey(idempotencySignature)
     logger.debug('[做单] 成功, 响应:', JSON.stringify(res))
+
+    // 成功后关闭弹窗并清空，失败时保持原样以便重试
+    infoFormVisible.value = false
+    infoForm.name = ''
+    infoForm.phone = ''
 
     // 归因只对本次分享访问有效：移除地址栏参数，刷新后不再复用；
     // 内存中的访问归因保留，同页继续做单仍归到该分享人
@@ -433,12 +454,13 @@ const submitGoOrder = (userName: string, userPhone: string) => {
       fetchProductDetail()
       showToast('做单成功')
     }
-  }).catch((error: unknown) => {
+  } catch (error) {
     logger.error('[做单] 失败:', error)
-    showToast(getErrorMessage(error, '做单失败'))
-  }).finally(() => {
+    // 弹窗内提示，弹窗保持打开、输入保留
+    submitError.value = getErrorMessage(error, '做单失败')
+  } finally {
     submitting.value = false
-  })
+  }
 }
 
 // ============ 保存海报 ============
