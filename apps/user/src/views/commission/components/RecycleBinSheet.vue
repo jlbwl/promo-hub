@@ -70,7 +70,7 @@
                 >手机：{{ maskPhone(order.userPhone) }}</span>
               </div>
               <div class="deleted-price-row">
-                <span class="deleted-price">{{ order.productPrice }}</span>
+                <span class="deleted-price">{{ formatMoney(Number(order.productPrice) || 0) }}</span>
                 <span class="deleted-time">删除于 {{ formatTime(order.deletedAt) }}</span>
               </div>
               <p
@@ -112,6 +112,7 @@
 
 <script setup lang="ts">
 import { formatTime, maskPhone } from '../utils'
+import { formatMoney } from '@promo/shared/utils/helpers'
 import { canPurgeOrder, purgeDisabledReason } from '../orderActions'
 import { useSwipeRow } from '../../../composables/useSwipeRow'
 import type { Order } from '@promo/shared/types'

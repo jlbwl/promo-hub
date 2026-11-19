@@ -264,16 +264,17 @@ const loadProducts = async (replace = false): Promise<boolean> => {
       return true
     }
 
-    if (list.length === 0 || products.value.length >= total) {
+    // 追加本页后按追加结果判断是否还有下一页：
+    // 旧逻辑在 total 恰为 pageSize 整数倍时会多发一次空页请求
+    products.value.push(...newProducts)
+    page.value++
+    if (newProducts.length === 0 || products.value.length >= total) {
       finished.value = true
-    } else {
-      products.value.push(...newProducts)
-      page.value++
+    }
 
-      // 如果是第一页且有用户ID，检查购物车状态
-      if (page.value === 2 && getUserId()) {
-        await checkCartStatus()
-      }
+    // 如果是第一页且有用户ID，检查购物车状态
+    if (newProducts.length > 0 && page.value === 2 && getUserId()) {
+      await checkCartStatus()
     }
     return true
   } catch (error) {

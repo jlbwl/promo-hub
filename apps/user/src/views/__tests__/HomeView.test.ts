@@ -2,11 +2,13 @@
  * HomeView 单元测试：产品列表加载失败必须呈现可重试的错误态，而不是「没有更多了」空态
  */
 /* eslint-disable vue/one-component-per-file */
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { defineComponent } from 'vue'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import HomeView from '../HomeView.vue'
 import { get } from '@promo/shared/utils/request'
+
+enableAutoUnmount(afterEach)
 
 vi.mock('@promo/shared/utils/request', () => ({
   get: vi.fn(),
@@ -36,6 +38,7 @@ const VanListStub = defineComponent({
   template: `
     <div class="van-list-stub">
       <slot />
+      <span class="finished-flag">{{ finished }}</span>
       <span class="finished-text">{{ finishedText }}</span>
     </div>
   `,
@@ -97,5 +100,34 @@ describe('产品列表加载失败', () => {
     const productCallsAfter = mockGet.mock.calls.filter(([url]) => url === '/products').length
 
     expect(productCallsAfter).toBeGreaterThan(productCallsBefore)
+  })
+
+  it('total 恰为整页时不再多发一次空页请求', async () => {
+    const pageSize = 10
+    const makeList = (page: number) =>
+      page <= 2
+        ? Array.from({ length: pageSize }, (_, i) => ({ id: `p${page}-${i}`, title: `产品${page}-${i}` }))
+        : []
+    mockGet.mockImplementation((url: string, params?: { page?: number }) => {
+      if (url === '/categories') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: [] } })
+      }
+      const page = params?.page || 1
+      return Promise.resolve({ code: 0, message: 'ok', data: { list: makeList(page), total: pageSize * 2 } })
+    })
+
+    const wrapper = mountHome()
+    await flushPromises()
+
+    // 手动触发第二页（模拟 Vant List 滚动到底）
+    wrapper.findComponent({ name: 'VanList' }).vm.$emit('load')
+    await flushPromises()
+
+    const productPages = mockGet.mock.calls
+      .filter(([url]) => url === '/products')
+      .map(([, params]) => (params as { page?: number } | undefined)?.page)
+    // 两页正好取完 total：请求到第 2 页为止，且列表进入 finished
+    expect(productPages).toEqual([1, 2])
+    expect(wrapper.find('.finished-flag').text()).toBe('true')
   })
 })

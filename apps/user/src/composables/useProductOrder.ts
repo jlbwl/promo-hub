@@ -214,6 +214,8 @@ export const jumpToUrl = (url: string) => {
       // window.open 成功时返回的窗口对象 closed === false；
       // 被拦截时返回 null 或一个已关闭（closed === true）的对象
       const newWindow = window.open(url, '_blank')
+      // 切断 window.opener，避免第三方落地页通过 opener 反向操作本页
+      if (newWindow) newWindow.opener = null
       if (!newWindow || newWindow.closed) {
         logger.debug('[做单] window.open 被拦截，降级为当前页跳转')
         window.location.href = url

@@ -125,6 +125,8 @@
           type="primary"
           block
           class="btn-confirm"
+          :loading="submitting"
+          :disabled="submitting"
           @click="handleCreateEmployee"
         >
           {{ editingEmployee ? '保存修改' : '创建账户' }}
@@ -152,6 +154,8 @@ const emit = defineEmits<{
 // 弹窗可见性
 const visible = ref(false)
 const editingEmployee = ref<Employee | null>(null)
+// 提交中标记：按钮 loading + 防重复提交
+const submitting = ref(false)
 
 // 员工表单
 const employeeForm = reactive({
@@ -184,6 +188,8 @@ const close = () => {
 
 // 创建或更新员工子账户
 const handleCreateEmployee = async () => {
+  // 提交中忽略重复点击，避免创建出多个员工账户
+  if (submitting.value) return
   // 创建时验证手机号
   if (!editingEmployee.value) {
     if (!employeeForm.phone || !/^1[3-9]\d{9}$/.test(employeeForm.phone)) {
@@ -208,6 +214,7 @@ const handleCreateEmployee = async () => {
     return showToast('有效期至少1小时')
   }
 
+  submitting.value = true
   try {
     let res: ApiResponse<unknown>
 
@@ -241,6 +248,8 @@ const handleCreateEmployee = async () => {
     }
   } catch (e) {
     showToast(getErrorMessage(e, editingEmployee.value ? '更新失败' : '创建失败'))
+  } finally {
+    submitting.value = false
   }
 }
 

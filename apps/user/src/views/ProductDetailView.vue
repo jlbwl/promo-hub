@@ -342,6 +342,16 @@ onMounted(async () => {
   }
 })
 
+// 同组件内切换产品（路由 id 变化）时重新加载，避免继续展示/下单上一个产品
+watch(
+  () => route.params.id,
+  (id, oldId) => {
+    if (!id || id === oldId) return
+    selectedOption.value = -1
+    initDetail()
+  }
+)
+
 // 检查是否已登录（支持员工账户）
 const isLoggedIn = () => !!localStorage.getItem('user_token') || !!localStorage.getItem('employee_token')
 

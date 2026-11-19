@@ -77,7 +77,7 @@
             >驳回原因：{{ record.rejectReason }}</span>
           </div>
           <div class="record-right">
-            <span class="record-price">{{ record.productPrice }}</span>
+            <span class="record-price">{{ formatMoney(Number(record.productPrice) || 0) }}</span>
             <van-tag
               :type="statusType(record.status)"
               size="medium"
@@ -116,6 +116,8 @@
                   type="primary"
                   size="small"
                   text="提交"
+                  :loading="submittingFundIds.includes(record.id)"
+                  :disabled="submittingFundIds.includes(record.id)"
                   @click.stop="submitFundAccount(record)"
                 />
               </div>
@@ -196,6 +198,7 @@ import { reactive, ref } from 'vue'
 import { showToast } from 'vant'
 import { post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { formatMoney } from '@promo/shared/utils/helpers'
 import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
 import { getUserId, statusType, statusLabel, formatTime, maskPhone } from '../utils'
 import {
@@ -267,6 +270,9 @@ const switchingIds = ref<string[]>([])
 
 // 正在显示资金号输入框的记录ID列表
 const fundInputIds = ref<string[]>([])
+
+// 资金号提交中的记录ID列表（防止重复提交）
+const submittingFundIds = ref<string[]>([])
 
 // 存储用户输入的资金号（响应式）
 const fundAccountNumbers = reactive<Record<string, string>>({})
@@ -341,6 +347,8 @@ const handleShowFundInput = (record: Order) => {
 
 // 提交资金号
 const submitFundAccount = async (record: Order) => {
+  // 同一订单提交中忽略重复点击/回车，避免重复写资金号
+  if (submittingFundIds.value.includes(record.id)) return
   if (!canSubmitFundAccount(record.status)) {
     showToast('仅待审核订单可修改资金号')
     return
@@ -351,6 +359,7 @@ const submitFundAccount = async (record: Order) => {
     return
   }
 
+  submittingFundIds.value.push(record.id)
   try {
     const res = await post('/user/orders/fund-account', {
       userId: getUserId(),
@@ -373,6 +382,9 @@ const submitFundAccount = async (record: Order) => {
   } catch (error) {
     logger.error('提交资金号失败:', error)
     showToast(getErrorMessage(error, '提交失败'))
+  } finally {
+    const idx = submittingFundIds.value.indexOf(record.id)
+    if (idx > -1) submittingFundIds.value.splice(idx, 1)
   }
 }
 

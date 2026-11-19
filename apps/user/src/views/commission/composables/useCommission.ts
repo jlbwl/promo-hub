@@ -1,5 +1,5 @@
 import { logger } from '@promo/shared/utils/logger'
-import { ref, reactive, computed, onMounted, onActivated } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
 import { get, post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -288,18 +288,8 @@ export function useCommission() {
     refreshing.value = false
   }
 
-  // 页面首次挂载与 keep-alive 激活都会触发加载，跳过首次激活避免重复请求
-  let skipNextActivated = false
+  // 页面首次挂载时加载数据（当前路由未启用 keep-alive，无需 onActivated 兜底）
   onMounted(() => {
-    initData()
-    skipNextActivated = true
-  })
-
-  onActivated(() => {
-    if (skipNextActivated) {
-      skipNextActivated = false
-      return
-    }
     initData()
   })
 

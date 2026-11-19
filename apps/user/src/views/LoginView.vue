@@ -181,7 +181,7 @@
                   <van-button
                     size="small"
                     type="primary"
-                    :disabled="smsCooldown > 0"
+                    :disabled="smsCooldown > 0 || sendingSms"
                     :text="smsCooldown > 0 ? `${smsCooldown}s` : '获取验证码'"
                     style="min-width: 90px;"
                     @click="handleSendSms"
@@ -192,6 +192,7 @@
                 v-model="smsForm.teamName"
                 label="团队名称"
                 placeholder="选填，用于区分不同团队"
+                maxlength="200"
                 clearable
               />
             </van-cell-group>
@@ -253,6 +254,8 @@ const pwdForm = reactive({ phone: '', password: '' })
 // 短信登录
 const smsForm = reactive({ phone: '', code: '', teamName: '' })
 const smsCooldown = ref(0)
+// 发送验证码请求进行中：防止连点重复发送
+const sendingSms = ref(false)
 let smsTimer: ReturnType<typeof setInterval> | null = null
 
 onUnmounted(() => {
@@ -350,9 +353,11 @@ const goRegister = () => {
 
 // 发送短信验证码
 const handleSendSms = async () => {
+  if (sendingSms.value) return
   if (!smsForm.phone) return showToast('请输入手机号')
   if (!/^1[3-9]\d{9}$/.test(smsForm.phone)) return showToast('手机号格式不正确')
 
+  sendingSms.value = true
   try {
     await post('/users/sms/send', { phone: smsForm.phone })
     showToast('验证码已发送')
@@ -363,12 +368,15 @@ const handleSendSms = async () => {
     }, 1000)
   } catch (e) {
     showToast(getErrorMessage(e, '发送失败'))
+  } finally {
+    sendingSms.value = false
   }
 }
 
 // 短信验证码登录
 const handleSmsLogin = async () => {
   if (!smsForm.phone) return showToast('请输入手机号')
+  if (!/^1[3-9]\d{9}$/.test(smsForm.phone)) return showToast('手机号格式不正确')
   if (!smsForm.code) return showToast('请输入验证码')
 
   loading.value = true

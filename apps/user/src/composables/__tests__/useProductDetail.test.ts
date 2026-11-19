@@ -65,8 +65,6 @@ describe('fetchProductDetail 成功路径', () => {
     expect(detail.product.images).toEqual(['https://x/1.png', 'https://x/2.png'])
     expect(detail.product.description).toBe('详情描述')
     expect(detail.product.options).toEqual([{ label: 'A套餐' }, { label: 'B套餐' }])
-    expect(detail.product.requireName).toBe(true)
-    expect(detail.product.requirePhone).toBe(true)
     expect(detail.selectedOption.value).toBe(0)
     expect(document.title).toBe('产品A')
   })
@@ -82,8 +80,6 @@ describe('fetchProductDetail 成功路径', () => {
         options: undefined,
         stock: undefined,
         sales: undefined,
-        requireName: undefined,
-        requirePhone: undefined,
       },
     })
     const detail = useProductDetail(makeRoute())
@@ -95,8 +91,6 @@ describe('fetchProductDetail 成功路径', () => {
     expect(detail.product.stock).toBe(-1)
     expect(detail.product.sales).toBe('0')
     expect(detail.product.price).toBe('99.5')
-    expect(detail.product.requireName).toBe(false)
-    expect(detail.product.requirePhone).toBe(false)
     expect(detail.selectedOption.value).toBe(-1)
   })
 
@@ -114,6 +108,28 @@ describe('fetchProductDetail 成功路径', () => {
     expect(detail.product.price).toBe('0')
     expect(detail.selectedOption.value).toBe(-1)
     expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('路由 id 变化后按新 id 重新请求，不沿用旧产品', async () => {
+    const route = makeRoute()
+    vi.mocked(get).mockResolvedValueOnce({ code: 0, message: 'ok', data: fullDetail })
+    const detail = useProductDetail(route)
+
+    await detail.fetchProductDetail()
+    expect(get).toHaveBeenLastCalledWith('/products/p_1')
+
+    // 同一路由组件内切换到另一个产品
+    ;(route.params as { id: string }).id = 'p_2'
+    vi.mocked(get).mockResolvedValueOnce({
+      code: 0,
+      message: 'ok',
+      data: { ...fullDetail, id: 'p_2', title: '产品C' },
+    })
+    await detail.fetchProductDetail()
+
+    expect(get).toHaveBeenLastCalledWith('/products/p_2')
+    expect(detail.product.id).toBe('p_2')
+    expect(detail.product.title).toBe('产品C')
   })
 })
 
