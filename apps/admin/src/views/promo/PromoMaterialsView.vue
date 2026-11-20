@@ -35,4 +35,12 @@ const activeTab = ref<'materials' | 'banners'>('materials')
   border-radius: 8px;
   padding: 8px 16px 20px;
 }
+
+/* 移动端：贴边利用宽度，页签与卡片区留出触屏边距 */
+@media (max-width: 768px) {
+  .promo-view {
+    border-radius: 0;
+    padding: 4px 10px 16px;
+  }
+}
 </style>

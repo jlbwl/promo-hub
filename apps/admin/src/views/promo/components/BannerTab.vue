@@ -20,6 +20,7 @@
       v-loading="loading"
       :data="list"
       row-key="id"
+      class="desktop-only"
     >
       <el-table-column
         label="预览"
@@ -136,10 +137,107 @@
       </el-table-column>
       <template #empty>
         <div class="empty">
-          还没有后台轮播。既有 3 张静态轮播不受影响，新轮播会排在它们之后
+          还没有后台轮播。未配置时用户端首页不展示轮播区
         </div>
       </template>
     </el-table>
+
+    <!-- 移动端：横向滑动卡片，覆盖预览、备注、跳转、排序、状态与操作 -->
+    <div
+      v-loading="loading"
+      class="mobile-list"
+    >
+      <article
+        v-for="row in list"
+        :key="row.id"
+        class="promo-card banner-card"
+      >
+        <div
+          class="card-cover"
+          :style="{ backgroundImage: `url(${row.imageUrl})` }"
+        />
+        <div class="card-body">
+          <div class="card-title">
+            {{ row.title || '未填写备注' }}
+          </div>
+          <div class="card-jump">
+            <template v-if="row.linkType === 'material'">
+              <span>跳转攻略：{{ row.materialTitle || '（攻略已删除）' }}</span>
+              <el-tag
+                v-if="row.materialStatus && row.materialStatus !== 'published'"
+                type="info"
+                size="small"
+              >
+                攻略未发布，轮播不展示
+              </el-tag>
+            </template>
+            <span
+              v-else-if="row.linkType === 'url'"
+              class="link"
+            >外链：{{ row.linkUrl }}</span>
+            <span
+              v-else
+              class="muted"
+            >不可点击</span>
+          </div>
+          <div class="card-meta">
+            <el-tag
+              :type="row.status === 'published' ? 'success' : row.status === 'draft' ? 'warning' : 'info'"
+              size="small"
+            >
+              {{ statusLabel(row.status) }}
+            </el-tag>
+            <span>排序 {{ row.sort }}</span>
+          </div>
+          <div class="card-time">
+            更新 {{ formatTime(row.updatedAt) }}
+          </div>
+          <div class="card-actions">
+            <el-button
+              link
+              type="primary"
+              @click="openEdit(row)"
+            >
+              编辑
+            </el-button>
+            <el-button
+              v-if="row.status === 'published'"
+              link
+              type="warning"
+              @click="handleToggleStatus(row, 'draft')"
+            >
+              下线
+            </el-button>
+            <el-button
+              v-else-if="row.status === 'draft'"
+              link
+              type="success"
+              @click="handleToggleStatus(row, 'published')"
+            >
+              上线
+            </el-button>
+            <el-button
+              v-if="row.status !== 'archived'"
+              link
+              type="danger"
+              @click="handleArchive(row)"
+            >
+              归档
+            </el-button>
+            <span
+              v-else
+              class="muted"
+            >已归档</span>
+          </div>
+        </div>
+      </article>
+      <div
+        v-if="!loading && list.length === 0"
+        class="empty"
+      >
+        还没有后台轮播。未配置时用户端首页不展示轮播区
+      </div>
+    </div>
 
     <BannerEditDialog
       v-model="dialogVisible"
@@ -269,5 +367,102 @@ onMounted(() => {
   padding: 24px;
   color: var(--el-text-color-secondary);
   font-size: 13px;
+}
+
+/* 移动端卡片列表：默认隐藏，768px 以下启用横向吸附滑动 */
+.mobile-list {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .desktop-only {
+    display: none;
+  }
+
+  .tip {
+    flex: 1 1 100%;
+  }
+
+  .mobile-list {
+    display: flex;
+    gap: 12px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 4px 2px 12px;
+    scrollbar-width: none;
+  }
+
+  .mobile-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .promo-card {
+    flex: 0 0 82%;
+    scroll-snap-align: start;
+    background: #fff;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 4%);
+  }
+
+  .card-cover {
+    height: 118px;
+    background-size: cover;
+    background-position: center;
+    background-color: var(--el-fill-color-light);
+  }
+
+  .card-body {
+    padding: 10px 12px 6px;
+  }
+
+  .card-title {
+    font-size: 14px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .card-jump {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    word-break: break-all;
+  }
+
+  .card-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 8px;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+  }
+
+  .card-time {
+    margin-top: 6px;
+    color: var(--el-text-color-placeholder);
+    font-size: 12px;
+  }
+
+  .card-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 6px;
+    border-top: 1px solid var(--el-border-color-lighter);
+    padding-top: 6px;
+    margin-bottom: 4px;
+  }
 }
 </style>

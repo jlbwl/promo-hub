@@ -5,7 +5,10 @@
       :gutter="20"
       class="stat-row"
     >
-      <el-col :span="8">
+      <el-col
+        :xs="24"
+        :sm="8"
+      >
         <el-card
           shadow="hover"
           class="stat-card"
@@ -22,7 +25,10 @@
           </el-statistic>
         </el-card>
       </el-col>
-      <el-col :span="8">
+      <el-col
+        :xs="24"
+        :sm="8"
+      >
         <el-card
           shadow="hover"
           class="stat-card"
@@ -40,7 +46,10 @@
         </el-card>
       </el-col>
       <!-- 上架产品 - 可点击按钮 -->
-      <el-col :span="8">
+      <el-col
+        :xs="24"
+        :sm="8"
+      >
         <el-card
           shadow="hover"
           class="stat-card clickable"
@@ -160,6 +169,7 @@
           border
           size="small"
           max-height="450"
+          class="desktop-only"
           style="width: 100%;"
         >
           <el-table-column
@@ -177,8 +187,8 @@
               <el-image
                 v-if="row.coverImage"
                 :src="row.coverImage"
-                style="width: 48px; height: 48px; border-radius: 4px;"
-                fit="cover"
+                style="width: 56px; height: 42px; border-radius: 4px; background: #f5f7fa;"
+                fit="contain"
                 :preview-src-list="[row.coverImage]"
                 preview-teleported
               />
@@ -265,6 +275,70 @@
             </template>
           </el-table-column>
         </el-table>
+
+        <!-- 移动端：纵向卡片列表，信息与表格列一致，封面完整展示 -->
+        <div
+          v-loading="productLoading"
+          class="mobile-list product-cards"
+        >
+          <article
+            v-for="(row, index) in publishedProducts"
+            :key="row.id"
+            class="product-card"
+          >
+            <div class="product-cover">
+              <el-image
+                v-if="row.coverImage"
+                :src="row.coverImage"
+                fit="contain"
+                :preview-src-list="[row.coverImage]"
+                preview-teleported
+                class="product-cover-img"
+              />
+              <span
+                v-else
+                class="muted"
+              >无图</span>
+            </div>
+            <div class="product-main">
+              <div class="product-title">
+                <span class="product-index">{{ index + 1 }}</span>
+                {{ row.title }}
+              </div>
+              <div class="product-meta">
+                <span>推广费 <strong>{{ row.price }}</strong></span>
+                <span :style="{ color: stockColor(row.stock) }">
+                  库存 {{ stockText(row.stock) }}
+                </span>
+                <el-tag size="small">
+                  {{ getCategoryName(row.category) }}
+                </el-tag>
+              </div>
+              <div class="product-sub">
+                所属经理：{{ getManagerName(row.managerId) }}
+              </div>
+              <div class="product-sub">
+                上架时间：{{ formatTime(row.publishedAt || row.createdAt) }}
+              </div>
+            </div>
+            <div class="product-actions">
+              <el-button
+                type="danger"
+                text
+                size="small"
+                @click="handleOffline(row)"
+              >
+                下架
+              </el-button>
+            </div>
+          </article>
+          <div
+            v-if="!productLoading && publishedProducts.length === 0"
+            class="muted"
+          >
+            暂无上架产品
+          </div>
+        </div>
 
         <div class="payment-actions">
           <el-button @click="productDialogVisible = false">
@@ -418,6 +492,17 @@ const getManagerName = (managerId?: string) => {
 
 // 格式化时间（shared 统一北京时区实现）
 const formatTime = (iso: string) => formatTimeBase(iso, '--')
+
+/** 库存展示：0 售罄、正数为剩余、未设置视为不限（与表格口径一致） */
+const stockText = (stock?: number): string => {
+  if (stock === 0) return '售罄'
+  return stock && stock > 0 ? String(stock) : '不限'
+}
+
+const stockColor = (stock?: number): string => {
+  if (stock === 0) return '#f56c6c'
+  return stock && stock > 0 ? '#e6a23c' : '#67c23a'
+}
 
 // 获取全局统计数据
 const fetchStats = async () => {
@@ -673,7 +758,100 @@ onMounted(() => {
   }
 }
 
+.mobile-list {
+  display: none;
+}
+
+.muted {
+  color: var(--el-text-color-placeholder);
+  font-size: 12px;
+}
+
 @media (max-width: 768px) {
+  .desktop-only {
+    display: none;
+  }
+
+  .mobile-list {
+    display: block;
+  }
+
+  .product-card {
+    display: flex;
+    gap: 10px;
+    padding: 10px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 8px;
+    background: #fff;
+
+    & + .product-card {
+      margin-top: 10px;
+    }
+  }
+
+  // 封面用固定容器 + contain：原图比例变化时留白，不裁切、不撑塌卡片
+  .product-cover {
+    display: flex;
+    flex: 0 0 88px;
+    align-items: center;
+    justify-content: center;
+    height: 66px;
+    overflow: hidden;
+    background: #f5f7fa;
+    border-radius: 6px;
+
+    :deep(.el-image) {
+      width: 100%;
+      height: 100%;
+    }
+  }
+
+  .product-main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .product-title {
+    overflow: hidden;
+    color: #303133;
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .product-index {
+    display: inline-block;
+    min-width: 16px;
+    margin-right: 4px;
+    color: #c0c4cc;
+    font-weight: 400;
+  }
+
+  .product-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 6px;
+    color: #606266;
+    font-size: 12px;
+  }
+
+  .product-sub {
+    margin-top: 2px;
+    overflow: hidden;
+    color: #909399;
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .product-actions {
+    flex: 0 0 auto;
+    align-self: flex-start;
+  }
+
   .dashboard {
     .stat-row {
       :deep(.el-col) {
@@ -681,7 +859,15 @@ onMounted(() => {
       }
 
       .stat-card {
+        // 移动端数据卡片改为横向：标题在左、数值在右
+        :deep(.el-statistic) {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+        }
+
         :deep(.el-statistic__head) {
+          margin: 0;
           font-size: 12px;
         }
 

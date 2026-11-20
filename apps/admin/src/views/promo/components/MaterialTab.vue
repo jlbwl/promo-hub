@@ -49,7 +49,7 @@
       v-loading="loading"
       :data="list"
       row-key="id"
-      class="material-table"
+      class="material-table desktop-only"
     >
       <el-table-column
         label="封面"
@@ -166,6 +166,97 @@
         </div>
       </template>
     </el-table>
+
+    <!-- 移动端：横向滑动卡片，信息与表格列一一对应 -->
+    <div
+      v-loading="loading"
+      class="mobile-list"
+    >
+      <article
+        v-for="row in list"
+        :key="row.id"
+        class="promo-card material-card"
+      >
+        <div
+          v-if="row.coverImage"
+          class="card-cover"
+          :style="{ backgroundImage: `url(${row.coverImage})` }"
+        />
+        <div
+          v-else
+          class="card-cover card-cover-empty"
+        >
+          未上传封面
+        </div>
+        <div class="card-body">
+          <div class="card-title">
+            {{ row.title }}
+          </div>
+          <div
+            v-if="row.summary"
+            class="card-sub"
+          >
+            {{ row.summary }}
+          </div>
+          <div class="card-meta">
+            <el-tag
+              :type="statusTagType(row.status)"
+              size="small"
+            >
+              {{ statusLabel(row.status) }}
+            </el-tag>
+            <span>排序 {{ row.sort }}</span>
+            <span>引用 {{ row.bannerRefCount || 0 }} 张</span>
+          </div>
+          <div class="card-time">
+            更新 {{ formatTime(row.updatedAt) }}
+          </div>
+          <div class="card-actions">
+            <el-button
+              link
+              type="primary"
+              @click="openEdit(row)"
+            >
+              编辑
+            </el-button>
+            <el-button
+              v-if="row.status === 'published'"
+              link
+              type="warning"
+              @click="handleToggleStatus(row, 'draft')"
+            >
+              下线
+            </el-button>
+            <el-button
+              v-else-if="row.status === 'draft'"
+              link
+              type="success"
+              @click="handleToggleStatus(row, 'published')"
+            >
+              上线
+            </el-button>
+            <el-button
+              v-if="row.status !== 'archived'"
+              link
+              type="danger"
+              @click="handleArchive(row)"
+            >
+              归档
+            </el-button>
+            <span
+              v-else
+              class="muted"
+            >已归档</span>
+          </div>
+        </div>
+      </article>
+      <div
+        v-if="!loading && list.length === 0"
+        class="empty"
+      >
+        还没有攻略，先「新建攻略」并上传封面与正文
+      </div>
+    </div>
 
     <div class="pager">
       <el-pagination
@@ -348,5 +439,115 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;
+}
+
+/* 移动端卡片列表：默认不渲染占位，断点内才显示 */
+.mobile-list {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .desktop-only {
+    display: none;
+  }
+
+  .mobile-list {
+    display: flex;
+    gap: 12px;
+    /* 横向滑动 + 吸附；body 纵向滚动交给页面本身 */
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 4px 2px 12px;
+    scrollbar-width: none;
+  }
+
+  .mobile-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .promo-card {
+    flex: 0 0 82%;
+    scroll-snap-align: start;
+    background: #fff;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 4%);
+  }
+
+  .card-cover {
+    height: 120px;
+    background-size: cover;
+    background-position: center;
+    background-color: var(--el-fill-color-light);
+  }
+
+  .card-cover-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--el-text-color-placeholder);
+    font-size: 12px;
+  }
+
+  .card-body {
+    padding: 10px 12px 6px;
+  }
+
+  .card-title {
+    font-size: 14px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .card-sub {
+    margin-top: 2px;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .card-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 8px;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+  }
+
+  .card-time {
+    margin-top: 6px;
+    color: var(--el-text-color-placeholder);
+    font-size: 12px;
+  }
+
+  .card-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 6px;
+    border-top: 1px solid var(--el-border-color-lighter);
+    padding-top: 6px;
+    margin-bottom: 4px;
+  }
+
+  .toolbar-search,
+  .toolbar-status {
+    width: auto;
+    flex: 1 1 140px;
+  }
+
+  .pager {
+    justify-content: center;
+  }
 }
 </style>
