@@ -194,16 +194,21 @@ onMounted(() => {
   }
 
   .toolbar-actions > :deep(.el-dropdown) {
+    grid-row: 3;
+    grid-column: 1 / -1;
     width: 100%;
     min-width: 0;
   }
 
+  /* 移动端位置对调：「网址转二维码」提到第一行右侧，「一键派单」下移为整行 */
   .qr-btn {
-    grid-column: 1 / -1;
+    grid-row: 1;
+    grid-column: 2;
   }
 
   /* 派单日期整行：标签固定，今天/明天等分撑满，触控高度 44px */
   .dispatch-date {
+    grid-row: 2;
     grid-column: 1 / -1;
     min-height: 44px;
   }
