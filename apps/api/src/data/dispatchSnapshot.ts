@@ -98,11 +98,14 @@ export async function insertDispatchSnapshot(
 
 /** 只保留最近 KEEP_SNAPSHOTS 份；清理失败不影响本次写入结果 */
 async function trimSnapshots(): Promise<void> {
-  const cutoff = (await queryOne(
-    `SELECT id FROM dispatch_export_snapshots ORDER BY id DESC LIMIT 1 OFFSET ?`,
-    [KEEP_SNAPSHOTS - 1]
-  )) as { id: number | string } | null
+  try {
+    const cutoff = (await queryOne(
+      `SELECT id FROM dispatch_export_snapshots ORDER BY id DESC LIMIT 1 OFFSET ${KEEP_SNAPSHOTS - 1}`
+    )) as { id: number | string } | null
 
-  if (!cutoff) return
-  await query('DELETE FROM dispatch_export_snapshots WHERE id < ?', [Number(cutoff.id)])
+    if (!cutoff) return
+    await query('DELETE FROM dispatch_export_snapshots WHERE id < ?', [Number(cutoff.id)])
+  } catch {
+    // 清理属于后台维护动作，失败时保留历史数据即可，不能让导出方看到「保存失败」
+  }
 }
