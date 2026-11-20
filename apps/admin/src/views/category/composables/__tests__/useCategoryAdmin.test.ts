@@ -6,6 +6,10 @@ import type { Product } from '@promo/shared/types'
 
 const {
   get,
+  post,
+  buildDispatchRows,
+  buildSnapshotItems,
+  computeDispatchDiff,
   createDispatchWorkbook,
   appendQrCodeToWorkbook,
   createDispatchImageDataUrl,
@@ -13,8 +17,13 @@ const {
   msgSuccess,
   msgError,
   msgInfo,
+  msgWarning,
 } = vi.hoisted(() => ({
   get: vi.fn(),
+  post: vi.fn(),
+  buildDispatchRows: vi.fn(),
+  buildSnapshotItems: vi.fn(),
+  computeDispatchDiff: vi.fn(),
   createDispatchWorkbook: vi.fn(),
   appendQrCodeToWorkbook: vi.fn(),
   createDispatchImageDataUrl: vi.fn(),
@@ -22,17 +31,21 @@ const {
   msgSuccess: vi.fn(),
   msgError: vi.fn(),
   msgInfo: vi.fn(),
+  msgWarning: vi.fn(),
 }))
 
-vi.mock('@promo/shared/utils/request', () => ({ get, put: vi.fn(), del: vi.fn() }))
+vi.mock('@promo/shared/utils/request', () => ({ get, post, put: vi.fn(), del: vi.fn() }))
 vi.mock('@promo/shared/utils/logger', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
 vi.mock('element-plus', () => ({
-  ElMessage: { success: msgSuccess, error: msgError, info: msgInfo, warning: vi.fn() },
+  ElMessage: { success: msgSuccess, error: msgError, info: msgInfo, warning: msgWarning },
   ElMessageBox: { confirm: vi.fn() },
 }))
 vi.mock('../../utils', () => ({
+  buildDispatchRows,
+  buildSnapshotItems,
+  computeDispatchDiff,
   createDispatchWorkbook,
   appendQrCodeToWorkbook,
   createDispatchImageDataUrl,
@@ -64,6 +77,9 @@ function mockProducts(total: number, options: { stopAfterPages?: number } = {}) 
       return Promise.resolve(ok({ list, total, page, pageSize }))
     }
     if (url === '/categories') return Promise.resolve(ok({ list: [] }))
+    if (url === '/admin/dispatch-export/baseline') {
+      return Promise.resolve(ok({ items: [{ id: 'old', categoryName: 'c1', title: '旧产品', price: 10, description: '', options: [] }] }))
+    }
     if (url === '/admin/qrcodes/default') return Promise.resolve(ok(null))
     return Promise.resolve(ok(null))
   })
@@ -74,6 +90,10 @@ beforeEach(() => {
   createDispatchWorkbook.mockResolvedValue({ marker: 'workbook' })
   createDispatchImageDataUrl.mockResolvedValue('data:image/png;base64,img')
   downloadWorkbook.mockResolvedValue(undefined)
+  buildDispatchRows.mockReturnValue([])
+  buildSnapshotItems.mockReturnValue([])
+  computeDispatchDiff.mockReturnValue({ statusById: new Map(), offlineRows: [] })
+  post.mockResolvedValue(ok({ id: 1 }))
 })
 
 describe('useCategoryAdmin - exportProducts', () => {
@@ -117,6 +137,52 @@ describe('useCategoryAdmin - exportProducts', () => {
     expect(msgInfo).toHaveBeenCalledWith('暂无开放的产品')
     expect(createDispatchWorkbook).not.toHaveBeenCalled()
     expect(downloadWorkbook).not.toHaveBeenCalled()
+  })
+
+  it('首次导出无基线：状态列留空，导出后写入快照建立基线', async () => {
+    get.mockImplementation((url: string) => {
+      if (url === '/products') return Promise.resolve(ok({ list: [makeProduct(1), makeProduct(2)], total: 2 }))
+      if (url === '/categories') return Promise.resolve(ok({ list: [] }))
+      if (url === '/admin/dispatch-export/baseline') return Promise.resolve(ok({ items: [] }))
+      return Promise.resolve(ok(null))
+    })
+    buildDispatchRows.mockReturnValue([{ productId: 'p1' }, { productId: 'p2' }])
+    buildSnapshotItems.mockReturnValue([{ id: 'p1' }, { id: 'p2' }])
+    computeDispatchDiff.mockReturnValue({ statusById: new Map(), offlineRows: [] })
+
+    const { exportProducts } = useCategoryAdmin()
+    await exportProducts('fallback-qr')
+
+    expect(computeDispatchDiff).toHaveBeenCalledWith(expect.any(Array), [])
+    expect(post).toHaveBeenCalledWith('/admin/dispatch-export/snapshots', { items: [{ id: 'p1' }, { id: 'p2' }] })
+    expect(msgSuccess).toHaveBeenCalledWith('派单表导出成功，已建立对比基线')
+  })
+
+  it('基线读取失败时仍导出，状态列留空且不推进基线', async () => {
+    get.mockImplementation((url: string) => {
+      if (url === '/products') return Promise.resolve(ok({ list: [makeProduct(1)], total: 1 }))
+      if (url === '/categories') return Promise.resolve(ok({ list: [] }))
+      if (url === '/admin/dispatch-export/baseline') return Promise.reject(new Error('network'))
+      return Promise.resolve(ok(null))
+    })
+
+    const { exportProducts } = useCategoryAdmin()
+    await exportProducts('fallback-qr')
+
+    expect(downloadWorkbook).toHaveBeenCalledTimes(1)
+    expect(post).not.toHaveBeenCalled()
+    expect(msgWarning).toHaveBeenCalledWith(expect.stringContaining('未能读取上次导出基线'))
+  })
+
+  it('快照保存失败时提示基线未更新，不影响已导出的文件', async () => {
+    mockProducts(2)
+    post.mockRejectedValue(new Error('db down'))
+
+    const { exportProducts } = useCategoryAdmin()
+    await exportProducts('fallback-qr')
+
+    expect(downloadWorkbook).toHaveBeenCalledTimes(1)
+    expect(msgWarning).toHaveBeenCalledWith(expect.stringContaining('对比基线保存失败'))
   })
 })
 

@@ -14,6 +14,10 @@ import {
   adminOfflineProduct,
 } from '../controllers/admin.controller.js'
 import { exportOperationLogs } from '../controllers/operationLogExport.controller.js'
+import {
+  getDispatchExportBaseline,
+  saveDispatchExportSnapshot,
+} from '../controllers/dispatchSnapshot.controller.js'
 import { getDailyOrders, updateDailyOrderReceived } from '../controllers/dailyOrder.controller.js'
 import {
   getCustomers,
@@ -41,6 +45,9 @@ router.get('/admin/operation-logs/admins', requireAdmin, getOperationLogAdmins)
 // 导出必须与列表使用同一套筛选参数；requireAdmin 保证权限一致
 router.get('/admin/operation-logs/export', requireAdmin, exportOperationLogs)
 router.put('/admin/products/:id/offline', requireAdmin, adminOfflineProduct)
+// 一键派单导出快照：读取上次基线 / 写入本次快照
+router.get('/admin/dispatch-export/baseline', requireAdmin, getDispatchExportBaseline)
+router.post('/admin/dispatch-export/snapshots', requireAdmin, saveDispatchExportSnapshot)
 // 每日收单：只读聚合，日期过滤与分组均在服务端完成
 router.get('/admin/daily-orders', requireAdmin, getDailyOrders)
 // 每日收单「已收单」逐条标记/取消（独立表持久化，记录标记人与时间）

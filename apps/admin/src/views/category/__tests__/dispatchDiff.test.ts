@@ -1,0 +1,185 @@
+/**
+ * 派单表「更新状态」对比逻辑单元测试：
+ * 覆盖首次导出、涨价/降价（精确到分）、换文件（选项组增删改）、上新、下架与组合标记。
+ */
+import { describe, expect, it } from 'vitest'
+import type { Product, ProductCategory } from '@promo/shared/types'
+import {
+  DISPATCH_HEADERS,
+  DISPATCH_SHEET_HEADERS,
+  UPDATE_STATUS,
+  buildDispatchRows,
+  buildSnapshotItems,
+  computeDispatchDiff,
+  createDispatchWorkbook,
+} from '../utils'
+import type { DispatchSnapshotItem } from '../utils'
+
+const categories: ProductCategory[] = [
+  { value: 'c1', name: '不限三' },
+  { value: 'c2', name: '三方' },
+] as ProductCategory[]
+
+const makeProduct = (id: string, overrides: Partial<Product> = {}): Product => ({
+  id,
+  title: `产品-${id}`,
+  category: 'c1',
+  price: 10,
+  description: '<p>描述</p>',
+  options: [{ label: '标准单', limit: '10', redirectUrl: 'https://a.example.com' }],
+  ...overrides,
+}) as Product
+
+const baselineOf = (products: Product[]): DispatchSnapshotItem[] =>
+  buildSnapshotItems(buildDispatchRows(products, categories))
+
+describe('派单表更新状态 - 列定义', () => {
+  it('表格为 5 列且「更新状态」插在推广费与产品描述之间，图片仍为 4 列', () => {
+    expect(DISPATCH_SHEET_HEADERS).toEqual(['产品分类', '产品名称', '推广费', '更新状态', '产品描述'])
+    expect(DISPATCH_HEADERS).toEqual(['产品分类', '产品名称', '推广费', '产品描述'])
+  })
+})
+
+describe('computeDispatchDiff', () => {
+  it('首次导出无基线：所有状态留空，不产生下架行', () => {
+    const rows = buildDispatchRows([makeProduct('p1'), makeProduct('p2')], categories)
+    const diff = computeDispatchDiff(rows, [])
+    expect(diff.statusById.size).toBe(0)
+    expect(diff.offlineRows).toEqual([])
+  })
+
+  it('价格精确到分：10.00 → 10.01 标涨价，10.00 → 9.99 标降价', () => {
+    const rows = buildDispatchRows([
+      makeProduct('p1', { price: 10.01 }),
+      makeProduct('p2', { price: 9.99 }),
+    ], categories)
+    const baseline = baselineOf([
+      makeProduct('p1', { price: 10 }),
+      makeProduct('p2', { price: 10 }),
+    ])
+    const diff = computeDispatchDiff(rows, baseline)
+    expect(diff.statusById.get('p1')).toBe(UPDATE_STATUS.UP)
+    expect(diff.statusById.get('p2')).toBe(UPDATE_STATUS.DOWN)
+  })
+
+  it('价格相同且选项组相同：不标记', () => {
+    const products = [makeProduct('p1')]
+    const diff = computeDispatchDiff(buildDispatchRows(products, categories), baselineOf(products))
+    expect(diff.statusById.size).toBe(0)
+  })
+
+  it('选项组新增、删除、修改任一字段都标「换文件」', () => {
+    const base = makeProduct('p1', {
+      options: [
+        { label: '标准单', limit: '10', redirectUrl: 'https://a.example.com' },
+        { label: '加急单', limit: '5', redirectUrl: 'https://b.example.com' },
+      ],
+    })
+    const baseline = baselineOf([base])
+
+    const added = makeProduct('p1', {
+      options: [
+        { label: '标准单', limit: '10', redirectUrl: 'https://a.example.com' },
+        { label: '加急单', limit: '5', redirectUrl: 'https://b.example.com' },
+        { label: '新选项', limit: '', redirectUrl: '' },
+      ],
+    })
+    expect(computeDispatchDiff(buildDispatchRows([added], categories), baseline).statusById.get('p1'))
+      .toBe(UPDATE_STATUS.FILE)
+
+    const removed = makeProduct('p1', {
+      options: [{ label: '标准单', limit: '10', redirectUrl: 'https://a.example.com' }],
+    })
+    expect(computeDispatchDiff(buildDispatchRows([removed], categories), baseline).statusById.get('p1'))
+      .toBe(UPDATE_STATUS.FILE)
+
+    const renamed = makeProduct('p1', {
+      options: [
+        { label: '标准单选', limit: '10', redirectUrl: 'https://a.example.com' },
+        { label: '加急单', limit: '5', redirectUrl: 'https://b.example.com' },
+      ],
+    })
+    expect(computeDispatchDiff(buildDispatchRows([renamed], categories), baseline).statusById.get('p1'))
+      .toBe(UPDATE_STATUS.FILE)
+
+    const limitChanged = makeProduct('p1', {
+      options: [
+        { label: '标准单', limit: '20', redirectUrl: 'https://a.example.com' },
+        { label: '加急单', limit: '5', redirectUrl: 'https://b.example.com' },
+      ],
+    })
+    expect(computeDispatchDiff(buildDispatchRows([limitChanged], categories), baseline).statusById.get('p1'))
+      .toBe(UPDATE_STATUS.FILE)
+
+    const urlChanged = makeProduct('p1', {
+      options: [
+        { label: '标准单', limit: '10', redirectUrl: 'https://c.example.com' },
+        { label: '加急单', limit: '5', redirectUrl: 'https://b.example.com' },
+      ],
+    })
+    expect(computeDispatchDiff(buildDispatchRows([urlChanged], categories), baseline).statusById.get('p1'))
+      .toBe(UPDATE_STATUS.FILE)
+  })
+
+  it('描述文本变化但选项组未变：不标「换文件」', () => {
+    const baseline = baselineOf([makeProduct('p1', { description: '<p>旧描述</p>' })])
+    const rows = buildDispatchRows([makeProduct('p1', { description: '<p>新描述</p>' })], categories)
+    expect(computeDispatchDiff(rows, baseline).statusById.size).toBe(0)
+  })
+
+  it('相对上次导出新增产品标「上新」', () => {
+    const baseline = baselineOf([makeProduct('p1')])
+    const rows = buildDispatchRows([makeProduct('p1'), makeProduct('p2')], categories)
+    expect(computeDispatchDiff(rows, baseline).statusById.get('p2')).toBe(UPDATE_STATUS.NEW)
+  })
+
+  it('下架产品进入表尾并保留快照数据，按分类排序', () => {
+    const baseline = baselineOf([
+      makeProduct('p1'),
+      makeProduct('p2', { category: 'c2' }),
+      makeProduct('p3', { category: 'c2' }),
+    ])
+    const diff = computeDispatchDiff(buildDispatchRows([makeProduct('p1')], categories), baseline)
+    expect(diff.offlineRows.map(item => item.id)).toEqual(['p2', 'p3'])
+    expect(diff.offlineRows[0].categoryName).toBe('三方')
+    expect(diff.offlineRows[0].title).toBe('产品-p2')
+  })
+
+  it('同时涨价与换文件时用顿号组合表达', () => {
+    const baseline = baselineOf([makeProduct('p1', { price: 10 })])
+    const rows = buildDispatchRows([
+      makeProduct('p1', {
+        price: 12,
+        options: [{ label: '改名单', limit: '10', redirectUrl: 'https://a.example.com' }],
+      }),
+    ], categories)
+    expect(computeDispatchDiff(rows, baseline).statusById.get('p1')).toBe('涨价、换文件')
+  })
+})
+
+describe('createDispatchWorkbook - 5 列版式', () => {
+  it('写入 5 列表头、两位数价格格式，并为下架行追加灰度行', async () => {
+    const baseline = baselineOf([makeProduct('p1'), makeProduct('p2', { category: 'c2', price: 3 })])
+    const rows = buildDispatchRows([makeProduct('p1', { price: 10.5 })], categories)
+    const diff = computeDispatchDiff(rows, baseline)
+    const workbook = await createDispatchWorkbook([makeProduct('p1', { price: 10.5 })], categories, diff)
+    const worksheet = workbook.getWorksheet('派单表')!
+
+    const headerRow = worksheet.getRow(3)
+    expect([1, 2, 3, 4, 5].map(col => headerRow.getCell(col).value))
+      .toEqual(['产品分类', '产品名称', '推广费', '更新状态', '产品描述'])
+
+    const firstDataRow = worksheet.getRow(4)
+    expect(firstDataRow.getCell(3).numFmt).toBe('¥#,##0.00')
+    expect(firstDataRow.getCell(4).value).toBe(UPDATE_STATUS.UP)
+
+    const offlineRow = worksheet.getRow(5)
+    expect(offlineRow.getCell(4).value).toBe(UPDATE_STATUS.OFFLINE)
+    expect(offlineRow.getCell(1).font?.color?.argb).toBe('FFA6A6A6')
+    expect(offlineRow.getCell(1).fill).toMatchObject({
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFF7F7F7' },
+    })
+  })
+})

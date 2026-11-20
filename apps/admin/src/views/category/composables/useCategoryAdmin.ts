@@ -1,15 +1,18 @@
 import { logger } from '@promo/shared/utils/logger'
 import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { get, put } from '@promo/shared/utils/request'
+import { get, post, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import {
   appendQrCodeToWorkbook,
+  buildDispatchRows,
+  buildSnapshotItems,
+  computeDispatchDiff,
   createDispatchImageDataUrl,
   createDispatchWorkbook,
   downloadWorkbook,
 } from '../utils'
-import type { QrCodeItem } from '../utils'
+import type { DispatchSnapshotItem, QrCodeItem } from '../utils'
 import type { PaginatedResponse, Product, ProductCategory } from '@promo/shared/types'
 
 /**
@@ -114,8 +117,23 @@ export function useCategoryAdmin() {
       if (!ensureProductsComplete(products, total)) return
 
       const categories = await get<{ list: ProductCategory[] }>('/categories')
+      const categoryList = categories.data?.list || []
 
-      const workbook = await createDispatchWorkbook(products, categories.data?.list || [])
+      // 上一次导出的快照作为对比基线；读取失败不阻断导出，状态列留空且本次不推进基线
+      let baselineItems: DispatchSnapshotItem[] = []
+      let baselineLoaded = false
+      try {
+        const baselineRes = await get<{ items: DispatchSnapshotItem[] }>('/admin/dispatch-export/baseline')
+        baselineItems = baselineRes.data?.items || []
+        baselineLoaded = true
+      } catch (error) {
+        logger.error('读取派单导出基线失败:', error)
+      }
+
+      const rows = buildDispatchRows(products, categoryList)
+      const diff = computeDispatchDiff(rows, baselineItems)
+
+      const workbook = await createDispatchWorkbook(products, categoryList, diff)
 
       let currentQrCodeDataUrl = fallbackQrDataUrl
       try {
@@ -133,7 +151,26 @@ export function useCategoryAdmin() {
 
       await downloadWorkbook(workbook, fileName)
 
-      ElMessage.success('派单表导出成功')
+      // 下载触发成功后再写快照；基线读取失败时不写，避免跳过对比后丢失变化
+      let snapshotSaved = false
+      if (baselineLoaded) {
+        try {
+          await post('/admin/dispatch-export/snapshots', { items: buildSnapshotItems(rows) })
+          snapshotSaved = true
+        } catch (error) {
+          logger.error('保存派单导出快照失败:', error)
+        }
+      }
+
+      if (!baselineLoaded) {
+        ElMessage.warning('未能读取上次导出基线，本次「更新状态」列为空，未更新对比基线')
+      } else if (!snapshotSaved) {
+        ElMessage.warning('派单表已导出，但对比基线保存失败，下次导出可能重复标记')
+      } else if (baselineItems.length === 0) {
+        ElMessage.success('派单表导出成功，已建立对比基线')
+      } else {
+        ElMessage.success('派单表导出成功')
+      }
     } catch (error) {
       ElMessage.error(getErrorMessage(error, '导出失败'))
     }

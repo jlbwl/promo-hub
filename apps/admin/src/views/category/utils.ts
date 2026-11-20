@@ -6,7 +6,7 @@ import type ExcelJS from 'exceljs'
 import { logger } from '@promo/shared/utils/logger'
 import { formatDate } from '@promo/shared/utils/helpers'
 import { ElMessage } from 'element-plus'
-import type { Product, ProductCategory } from '@promo/shared/types'
+import type { Product, ProductCategory, ProductOption } from '@promo/shared/types'
 
 // 二维码条目（/admin/qrcodes 返回结构）
 export interface QrCodeItem {
@@ -102,34 +102,154 @@ export const addTextToQrCode = async (qrCodeDataUrl: string, topText: string, ce
   })
 }
 
-// 派单表列名：表格导出与图片导出共用，保证两份文件列一致
+// 派单表列名：图片导出沿用四列，保证图片导出不受「更新状态」列影响
 export const DISPATCH_HEADERS = ['产品分类', '产品名称', '推广费', '产品描述']
+
+// 表格导出列名：在「推广费」与「产品描述」之间插入「更新状态」
+export const DISPATCH_SHEET_HEADERS = ['产品分类', '产品名称', '推广费', '更新状态', '产品描述']
+
+// 「更新状态」标记：相对上一次导出发生的变化
+export const UPDATE_STATUS = {
+  NEW: '上新',
+  UP: '涨价',
+  DOWN: '降价',
+  FILE: '换文件',
+  OFFLINE: '下架',
+} as const
 
 // 派单表声明文案：表格导出与图片导出共用，保证两份文件内容一致
 export const DISPATCH_DECLARATION = '声明：填写人需承诺所填信息已获授权，不侵犯他人合法权益；您提交的个人信息仅用于本次收集审核，我们承诺会严格保护您的隐私，不得将信息用于审核以外的任何用途，审核完毕也会定时删除清理。提交数据即表示您已充分理解并同意本条款，请自觉履行公民隐私保护义务，共同维护良好网络生态。'
 
 // 派单数据行：表格导出与图片导出共用同一口径（分类名映射、清洗描述、按分类排序）
 export interface DispatchRow {
+  productId: string
   categoryName: string
   title: string
   price: number
   description: string
+  /** 单选框组完整内容，用于和上一次导出快照逐项比对 */
+  options: DispatchSnapshotOption[]
 }
+
+/** 单选框组内的可编辑字段（与 ProductOption 对齐，统一归一为字符串） */
+export interface DispatchSnapshotOption {
+  label: string
+  limit: string
+  redirectUrl: string
+}
+
+/** 导出快照条目：与变化判定所需字段严格对齐 */
+export interface DispatchSnapshotItem {
+  id: string
+  categoryName: string
+  title: string
+  price: number
+  description: string
+  options: DispatchSnapshotOption[]
+}
+
+/** 本次导出相对上一次导出的差异 */
+export interface DispatchDiff {
+  /** productId → 更新状态文案（空字符串表示无变化） */
+  statusById: Map<string, string>
+  /** 上一次导出有、本次没有的产品（表尾灰行） */
+  offlineRows: DispatchSnapshotItem[]
+}
+
+/** 归一化单选框组：只保留可编辑字段，统一转字符串，保持原顺序 */
+export const normalizeOptions = (options?: ProductOption[]): DispatchSnapshotOption[] =>
+  (options || []).map(option => ({
+    label: String(option.label ?? '').trim(),
+    limit: String(option.limit ?? '').trim(),
+    redirectUrl: String(option.redirectUrl ?? '').trim(),
+  }))
 
 export const buildDispatchRows = (products: Product[], categories: ProductCategory[]): DispatchRow[] => {
   const categoryMap = new Map(categories.map(c => [c.value, c.name]))
   return products
     .map((product: Product) => ({
+      productId: product.id,
       categoryName: categoryMap.get(product.category) || product.category || '未分类',
       title: product.title,
       price: product.price,
-      description: stripHtmlTags(product.description || '')
+      description: stripHtmlTags(product.description || ''),
+      options: normalizeOptions(product.options),
     }))
     .sort((a, b) => a.categoryName.localeCompare(b.categoryName, 'zh-CN'))
 }
 
+/** 价格折算为「分」，避免浮点误差；判定口径精确到分 */
+const toCents = (price: number): number => Math.round(Number(price) * 100)
+
+/** 单选框组逐项比对：新增/删除/修改任一可编辑字段均视为变化 */
+const isOptionsChanged = (current: DispatchSnapshotOption[], previous: DispatchSnapshotOption[]): boolean => {
+  if (current.length !== previous.length) return true
+  return current.some((option, index) => {
+    const prev = previous[index]
+    return option.label !== prev.label
+      || option.limit !== prev.limit
+      || option.redirectUrl !== prev.redirectUrl
+  })
+}
+
+/**
+ * 计算本次导出相对上一次导出的差异。
+ * 无基线（首次导出）时所有状态留空，且不产生下架行。
+ */
+export const computeDispatchDiff = (
+  rows: DispatchRow[],
+  baselineItems: DispatchSnapshotItem[] | null | undefined
+): DispatchDiff => {
+  const statusById = new Map<string, string>()
+  if (!baselineItems || baselineItems.length === 0) {
+    return { statusById, offlineRows: [] }
+  }
+
+  const baselineMap = new Map(baselineItems.map(item => [item.id, item]))
+  const currentIds = new Set(rows.map(row => row.productId))
+
+  rows.forEach((row) => {
+    const baseline = baselineMap.get(row.productId)
+    if (!baseline) {
+      statusById.set(row.productId, UPDATE_STATUS.NEW)
+      return
+    }
+
+    const marks: string[] = []
+    const currentCents = toCents(row.price)
+    const baselineCents = toCents(baseline.price)
+    if (currentCents > baselineCents) marks.push(UPDATE_STATUS.UP)
+    if (currentCents < baselineCents) marks.push(UPDATE_STATUS.DOWN)
+    if (isOptionsChanged(row.options, baseline.options || [])) marks.push(UPDATE_STATUS.FILE)
+
+    if (marks.length > 0) statusById.set(row.productId, marks.join('、'))
+  })
+
+  const offlineRows = baselineItems
+    .filter(item => !currentIds.has(item.id))
+    .sort((a, b) => a.categoryName.localeCompare(b.categoryName, 'zh-CN')
+      || a.title.localeCompare(b.title, 'zh-CN'))
+
+  return { statusById, offlineRows }
+}
+
+/** 由当前行构造本次导出快照条目 */
+export const buildSnapshotItems = (rows: DispatchRow[]): DispatchSnapshotItem[] =>
+  rows.map(row => ({
+    id: row.productId,
+    categoryName: row.categoryName,
+    title: row.title,
+    price: row.price,
+    description: row.description,
+    options: row.options,
+  }))
+
 // 构建派单表工作簿：声明行、标题行、按分类分组的表头与数据行、列宽
-export const createDispatchWorkbook = async (products: Product[], categories: ProductCategory[]): Promise<ExcelJS.Workbook> => {
+export const createDispatchWorkbook = async (
+  products: Product[],
+  categories: ProductCategory[],
+  diff?: DispatchDiff
+): Promise<ExcelJS.Workbook> => {
   const exceljsModule = await import('exceljs')
 
   const mappedProducts = buildDispatchRows(products, categories)
@@ -161,12 +281,13 @@ export const createDispatchWorkbook = async (products: Product[], categories: Pr
     }
   })
 
-  // 「更新备注」列在产品数据模型中没有来源（Product 无备注字段），已移除
-  const headers = DISPATCH_HEADERS
+  // 「更新备注」列在产品数据模型中没有来源（Product 无备注字段），已移除；
+  // 本次在「推广费」与「产品描述」之间插入「更新状态」列（图片导出仍用 4 列常量）
+  const headers = DISPATCH_SHEET_HEADERS
 
   const declaration = DISPATCH_DECLARATION
   const declarationRow = worksheet.addRow([declaration])
-  worksheet.mergeCells('A1:D1')
+  worksheet.mergeCells('A1:E1')
   declarationRow.eachCell((cell) => {
     cell.font = {
       name: FONT_NAME,
@@ -184,7 +305,7 @@ export const createDispatchWorkbook = async (products: Product[], categories: Pr
   const nextDayStr = getNextDayStr()
   // 标题只保留日期，与渠道方确认的版式一致
   const titleRow = worksheet.addRow([`金卢比网络派单表（${nextDayStr}）`])
-  worksheet.mergeCells('A2:D2')
+  worksheet.mergeCells('A2:E2')
   titleRow.eachCell((cell) => {
     cell.font = {
       name: FONT_NAME,
@@ -244,6 +365,7 @@ export const createDispatchWorkbook = async (products: Product[], categories: Pr
         index === 0 ? categoryName : null,
         product.title,
         product.price,
+        diff?.statusById.get(product.productId) || '',
         product.description
       ])
       // 数据行固定行高 25 磅，配合不换行的单行文本，避免行高随内容跳动
@@ -256,7 +378,7 @@ export const createDispatchWorkbook = async (products: Product[], categories: Pr
         }
         cell.alignment = {
           vertical: 'middle',
-          horizontal: colNumber === 3 ? 'center' : colNumber === 1 ? 'center' : 'left',
+          horizontal: colNumber === 3 || colNumber === 4 || colNumber === 1 ? 'center' : 'left',
           // 固定行高下内容不换行，列宽由下方自适应逻辑保证能完整容纳
           wrapText: false
         }
@@ -267,7 +389,7 @@ export const createDispatchWorkbook = async (products: Product[], categories: Pr
           right: { style: 'thin' }
         }
         if (colNumber === 3) {
-          cell.numFmt = '¥#,##0'
+          cell.numFmt = '¥#,##0.00'
         }
       })
     })
@@ -278,11 +400,68 @@ export const createDispatchWorkbook = async (products: Product[], categories: Pr
     }
   })
 
+  // 下架行：表尾单独一块，按原分类排序；数据完全来自上次导出快照，整行灰字 + 极浅灰底
+  const offlineRows = diff?.offlineRows || []
+  if (offlineRows.length > 0) {
+    const offlineGroups = offlineRows.reduce((acc, item) => {
+      if (!acc[item.categoryName]) acc[item.categoryName] = []
+      acc[item.categoryName].push(item)
+      return acc
+    }, {} as Record<string, DispatchSnapshotItem[]>)
+
+    Object.keys(offlineGroups).forEach((categoryName) => {
+      const groupItems = offlineGroups[categoryName]
+      const firstRowNumber = worksheet.rowCount + 1
+
+      groupItems.forEach((item, index) => {
+        const dataRow = worksheet.addRow([
+          index === 0 ? categoryName : null,
+          item.title,
+          item.price,
+          UPDATE_STATUS.OFFLINE,
+          item.description
+        ])
+        dataRow.height = 25
+        dataRows.push(dataRow)
+        dataRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+          cell.font = {
+            name: FONT_NAME,
+            size: BODY_SIZE,
+            color: { argb: 'FFA6A6A6' }
+          }
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFF7F7F7' }
+          }
+          cell.alignment = {
+            vertical: 'middle',
+            horizontal: colNumber === 3 || colNumber === 4 || colNumber === 1 ? 'center' : 'left',
+            wrapText: false
+          }
+          cell.border = {
+            top: { style: 'thin' },
+            left: { style: 'thin' },
+            bottom: { style: 'thin' },
+            right: { style: 'thin' }
+          }
+          if (colNumber === 3) {
+            cell.numFmt = '¥#,##0.00'
+          }
+        })
+      })
+
+      if (groupItems.length > 1) {
+        worksheet.mergeCells(`A${firstRowNumber}:A${worksheet.rowCount}`)
+      }
+    })
+  }
+
   // 12pt Microsoft YaHei 的实际显示宽度（96dpi）：中文全角 16px、半角字母/数字 9px
   const textPxWidth = (value: string): number =>
     Array.from(value).reduce((px, ch) => px + (ch.charCodeAt(0) > 127 ? 16 : 9), 0)
 
-  const maxTextPx: number[] = [0, 0, 0, 0]
+  const maxTextPx: number[] = [0, 0, 0, 0, 0]
   dataRows.forEach((row) => {
     row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
       if (colNumber > headers.length) return
@@ -299,7 +478,7 @@ export const createDispatchWorkbook = async (products: Product[], categories: Pr
   // WPS 实测约 6.5px/单位（同一 width 值渲染更窄）。按更保守的 6.5 反算并多留 1 个单位，
   // 保证两个阅读器都不裁剪；Excel 下会略宽一点。
   const WPS_PX_PER_UNIT = 6.5
-  const columnMinWidths: number[] = [8, 24, 10, 40]
+  const columnMinWidths: number[] = [8, 24, 12, 12, 40]
   worksheet.columns.forEach((col, index) => {
     const min = columnMinWidths[index] || 20
     col.width = Math.max(Math.ceil(maxTextPx[index] / WPS_PX_PER_UNIT) + 1, min)
@@ -308,13 +487,13 @@ export const createDispatchWorkbook = async (products: Product[], categories: Pr
   return workbook
 }
 
-// 将二维码追加到派单表末尾：最后一行合并 A-D 列，图片在合并单元格内水平/垂直居中
+// 将二维码追加到派单表末尾：最后一行合并 A-E 列，图片在合并单元格内水平/垂直居中
 // （插入失败仅警告，不中断导出）
 export const appendQrCodeToWorkbook = (workbook: ExcelJS.Workbook, qrCodeDataUrl: string) => {
   const worksheet = workbook.getWorksheet('派单表')
   if (!worksheet || !qrCodeDataUrl) return
 
-  const qrCodeRow = worksheet.addRow([null, null, null, null])
+  const qrCodeRow = worksheet.addRow([null, null, null, null, null])
 
   // 先给整行加样式和边框，再合并，保证合并区域四周都有与表体一致的细边框
   qrCodeRow.eachCell({ includeEmpty: true }, (cell) => {
@@ -358,11 +537,11 @@ export const appendQrCodeToWorkbook = (workbook: ExcelJS.Workbook, qrCodeDataUrl
 
     // 行高 = 图片高 + 上下留白（磅 = 像素 * 0.75），保证图片完整落在最后一行内
     qrCodeRow.height = (imgHeightPx + paddingPx * 2) * 0.75
-    worksheet.mergeCells(`A${qrCodeRow.number}:D${qrCodeRow.number}`)
+    worksheet.mergeCells(`A${qrCodeRow.number}:E${qrCodeRow.number}`)
 
-    // 估算 A-D 合并区域的像素宽度（Excel 列宽单位 ≈ 7px，与默认字体 Calibri 11 一致）
+    // 估算 A-E 合并区域的像素宽度（Excel 列宽单位 ≈ 7px，与默认字体 Calibri 11 一致）
     const colWidthToPx = (width?: number) => (width ? Math.round(width * 7) + 5 : 64)
-    const mergedWidthPx = [1, 2, 3, 4].reduce(
+    const mergedWidthPx = [1, 2, 3, 4, 5].reduce(
       (sum, col) => sum + colWidthToPx(worksheet.getColumn(col).width),
       0
     )
@@ -374,7 +553,7 @@ export const appendQrCodeToWorkbook = (workbook: ExcelJS.Workbook, qrCodeDataUrl
     // 二维码因此贴左、不是整表居中。这里把偏移拆成「列 + 列内剩余偏移」，保证 colOff 永远小于该列宽度。
     let anchorCol = 1
     let anchorColOffPx = offsetXPx
-    while (anchorCol < 4) {
+    while (anchorCol < 5) {
       const colPx = colWidthToPx(worksheet.getColumn(anchorCol).width)
       if (anchorColOffPx < colPx) break
       anchorColOffPx -= colPx
@@ -399,7 +578,7 @@ export const appendQrCodeToWorkbook = (workbook: ExcelJS.Workbook, qrCodeDataUrl
   // 二维码说明行（含用途与导出时间），避免渠道方拿到图后不知道用途/版本
   const captionRow = worksheet.addRow([`扫码开户 · 导出时间：${formatTime(new Date().toISOString())}`])
   captionRow.height = 18
-  worksheet.mergeCells(`A${captionRow.number}:D${captionRow.number}`)
+  worksheet.mergeCells(`A${captionRow.number}:E${captionRow.number}`)
   captionRow.eachCell((cell) => {
     cell.font = {
       name: 'Microsoft YaHei',
@@ -413,7 +592,7 @@ export const appendQrCodeToWorkbook = (workbook: ExcelJS.Workbook, qrCodeDataUrl
   })
 
   // 打印区域覆盖到最后的说明行；第 2-3 行（标题/表头）作为重复表头，不重复声明行
-  worksheet.pageSetup.printArea = `A1:D${captionRow.number}`
+  worksheet.pageSetup.printArea = `A1:E${captionRow.number}`
   worksheet.pageSetup.printTitlesRow = '2:3'
 }
 
