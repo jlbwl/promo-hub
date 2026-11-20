@@ -29,6 +29,20 @@ import {
   importCustomers,
   exportCustomers,
 } from '../controllers/customer.controller.js'
+import {
+  adminListMaterials,
+  adminCreateMaterial,
+  adminGetMaterial,
+  adminUpdateMaterial,
+  adminSetMaterialStatus,
+  adminArchiveMaterial,
+  adminListBanners,
+  adminCreateBanner,
+  adminUpdateBanner,
+  adminSetBannerStatus,
+  adminArchiveBanner,
+} from '../controllers/promo.controller.js'
+import { asyncHandler } from '../utils/response.js'
 
 const router: Router = Router()
 
@@ -64,5 +78,18 @@ router.get('/admin/customers/by-team/:userId', requireAdmin, getCustomerByTeam)
 router.put('/admin/customers/:id/qrcode', requireAdmin, updateCustomerQrcode)
 router.put('/admin/customers/:id', requireAdmin, updateCustomerById)
 router.delete('/admin/customers/:id', requireAdmin, deleteCustomerById)
+
+// 宣传资料：攻略内容与首页轮播，仅管理员可维护，写操作均落审计日志
+router.get('/admin/promo-materials', requireAdmin, asyncHandler(adminListMaterials))
+router.post('/admin/promo-materials', requireAdmin, asyncHandler(adminCreateMaterial))
+router.get('/admin/promo-materials/:id', requireAdmin, asyncHandler(adminGetMaterial))
+router.put('/admin/promo-materials/:id', requireAdmin, asyncHandler(adminUpdateMaterial))
+router.put('/admin/promo-materials/:id/status', requireAdmin, asyncHandler(adminSetMaterialStatus))
+router.delete('/admin/promo-materials/:id', requireAdmin, asyncHandler(adminArchiveMaterial))
+router.get('/admin/promo-banners', requireAdmin, asyncHandler(adminListBanners))
+router.post('/admin/promo-banners', requireAdmin, asyncHandler(adminCreateBanner))
+router.put('/admin/promo-banners/:id', requireAdmin, asyncHandler(adminUpdateBanner))
+router.put('/admin/promo-banners/:id/status', requireAdmin, asyncHandler(adminSetBannerStatus))
+router.delete('/admin/promo-banners/:id', requireAdmin, asyncHandler(adminArchiveBanner))
 
 export default router

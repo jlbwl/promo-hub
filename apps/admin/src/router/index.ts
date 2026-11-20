@@ -85,6 +85,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '派单管理' }
       },
       {
+        path: 'promo-materials',
+        name: 'PromoMaterials',
+        component: () => import('../views/promo/PromoMaterialsView.vue'),
+        meta: { title: '宣传资料' }
+      },
+      {
         path: 'operation-logs',
         name: 'OperationLogs',
         component: () => import('../views/OperationLogView.vue'),

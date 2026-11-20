@@ -65,6 +65,10 @@
             <el-icon><Grid /></el-icon>
             <span>派单管理</span>
           </el-menu-item>
+          <el-menu-item index="/promo-materials">
+            <el-icon><Promotion /></el-icon>
+            <span>宣传资料</span>
+          </el-menu-item>
           <el-menu-item index="/settings">
             <el-icon><Setting /></el-icon>
             <span>系统设置</span>
@@ -121,7 +125,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Odometer, User, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin, Menu as MenuIcon, Close } from '@element-plus/icons-vue'
+import { Odometer, User, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin, Promotion, Menu as MenuIcon, Close } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
 import IcpFooter from '../components/IcpFooter.vue'

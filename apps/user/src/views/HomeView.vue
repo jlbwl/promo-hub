@@ -39,7 +39,7 @@
         </div>
       </div>
 
-      <!-- 运营轮播卡片：纯展示，不跳转；固定 2:1 高度占位，图片加载前不产生布局跳动 -->
+      <!-- 运营轮播卡片：后台可配置，无文案的静态图保持纯展示；固定 2:1 高度占位，图片加载前不产生布局跳动 -->
       <div class="hall-banner">
         <van-swipe
           class="banner-swipe"
@@ -50,13 +50,29 @@
         >
           <van-swipe-item
             v-for="banner in banners"
-            :key="banner.src"
+            :key="banner.key"
           >
-            <img
-              class="banner-img"
-              :src="banner.src"
-              :alt="banner.alt"
+            <div
+              class="banner-card"
+              :class="{ 'is-clickable': banner.clickable }"
+              :role="banner.clickable ? 'button' : undefined"
+              :tabindex="banner.clickable ? 0 : undefined"
+              @click="handleBannerClick(banner)"
+              @keydown.enter="handleBannerClick(banner)"
             >
+              <img
+                class="banner-img"
+                :src="banner.src"
+                :alt="banner.alt"
+              >
+              <div
+                v-if="banner.title"
+                class="banner-overlay"
+              >
+                <span class="banner-title">{{ banner.title }}</span>
+                <span class="banner-cta">点击查看 ›</span>
+              </div>
+            </div>
           </van-swipe-item>
           <template #indicator>
             <span class="banner-indicator">{{ bannerIndex + 1 }} / {{ banners.length }}</span>
@@ -105,7 +121,7 @@
 
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { get, post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -115,6 +131,7 @@ import ProductCard from '../components/ProductCard.vue'
 import CategoryList from '../components/CategoryList.vue'
 import { useUser } from '../composables/useLocalStorage'
 import { useProductCategories } from '../composables/useProductCategories'
+import { usePromoBanners, type HomeBannerItem } from '../composables/usePromoBanners'
 
 /**
  * 路由实例
@@ -148,18 +165,33 @@ const displayCategories = computed(() =>
 const searchKeyword = ref('')
 
 /**
- * 大厅轮播卡片：纯展示位，点击不跳转
+ * 大厅轮播：3 张既有静态图 + 后台配置轮播（后台图由前端叠加标题）
  */
-const banners = [
-  { file: 'banner-manager-autonomy.png', alt: '客户经理独立管理后台放单' },
-  { file: 'banner-commission-direct.png', alt: '佣金结算无中间环节，费用直达工作室钱包' },
-  { file: 'banner-verified-settlement.png', alt: '客户经理实名入驻，平台担保结算' }
-].map((item) => ({ ...item, src: `${import.meta.env.BASE_URL}banners/${item.file}` }))
+const { banners, loadBanners } = usePromoBanners()
+
+/**
+ * 轮播点击：攻略跳详情页，外链整页跳转；静态图与「不可点击」配置不响应
+ */
+const handleBannerClick = (banner: HomeBannerItem) => {
+  if (!banner.clickable) return
+  if (banner.materialId) {
+    router.push({ name: 'GuideDetail', params: { id: banner.materialId } })
+    return
+  }
+  if (banner.linkUrl) {
+    window.location.href = banner.linkUrl
+  }
+}
 
 /**
  * 当前轮播下标（用于「1 / 3」页码指示）
  */
 const bannerIndex = ref(0)
+
+onMounted(() => {
+  // 轮播接口失败会在 composable 内降级为静态图，这里不需要额外提示
+  void loadBanners()
+})
 
 /**
  * 当前激活的分类
@@ -563,6 +595,46 @@ const onRefresh = async () => {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.banner-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.banner-card.is-clickable {
+  cursor: pointer;
+}
+
+.banner-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 12px 14px;
+  // 左侧压暗保证白字可读，右侧保持底图干净
+  background: linear-gradient(100deg, rgba(32, 22, 12, 0.55) 0%, rgba(32, 22, 12, 0.2) 46%, rgba(32, 22, 12, 0) 72%);
+  color: #fff;
+  pointer-events: none;
+}
+
+.banner-title {
+  max-width: 62%;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+.banner-cta {
+  font-size: 11px;
+  line-height: 16px;
+  opacity: 0.88;
+  letter-spacing: 0.06em;
 }
 
 .banner-indicator {

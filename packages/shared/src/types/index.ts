@@ -381,6 +381,43 @@ export interface SettlementReconciliation {
   byManager: SettlementReconciliationRow[]
 }
 
+// ============ 宣传资料 ============
+/** 攻略 / 轮播的发布状态：草稿仅后台可见，归档为软删除 */
+export type PromoStatus = 'draft' | 'published' | 'archived'
+
+/** 攻略正文形态：一期只用 rich_text，images 为长图预留 */
+export type PromoContentFormat = 'rich_text' | 'images'
+
+/** 公开攻略列表项（不含正文） */
+export interface PromoMaterialSummary {
+  id: string
+  title: string
+  summary: string
+  coverImage: string
+  sort: number
+  updatedAt: string
+}
+
+/** 公开攻略详情 */
+export interface PromoMaterial extends PromoMaterialSummary {
+  content: string
+  contentFormat: PromoContentFormat
+}
+
+export type PromoBannerLinkType = 'none' | 'material' | 'url'
+
+/** 公开轮播项：materialTitle 取自关联攻略，用于叠加文案 */
+export interface PromoBanner {
+  id: string
+  title: string
+  imageUrl: string
+  linkType: PromoBannerLinkType
+  materialId: string | null
+  linkUrl: string
+  materialTitle?: string
+  sort: number
+}
+
 // ============ 订单统计 ============
 export interface OrderStats {
   total: number

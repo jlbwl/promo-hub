@@ -23,10 +23,13 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const DATA_DIR = process.env.DATA_DIR || join(__dirname, '..', '..', 'data')
 const UPLOAD_DIR = join(DATA_DIR, 'uploads')
 const COVER_DIR = join(DATA_DIR, 'uploads', 'covers')
+// 宣传资料图片单独目录，便于二期做「未被引用图片」清理
+const PROMO_DIR = join(DATA_DIR, 'uploads', 'promo')
 
 // 确保目录存在
 if (!existsSync(UPLOAD_DIR)) mkdirSync(UPLOAD_DIR, { recursive: true })
 if (!existsSync(COVER_DIR)) mkdirSync(COVER_DIR, { recursive: true })
+if (!existsSync(PROMO_DIR)) mkdirSync(PROMO_DIR, { recursive: true })
 
 /**
  * 封面图片配置
@@ -107,6 +110,82 @@ export async function processCoverImage(
 }
 
 /**
+ * 宣传资料图片配置。
+ * 与产品封面（800×400 强制裁剪）分开：攻略正文里的竖图/长图不能被裁，
+ * 轮播图则需要更高的 1200×600，否则桌面端 3:1 展示会发虚。
+ */
+export const PROMO_IMAGE_CONFIG = {
+  /** 轮播 / 攻略封面：2:1 裁切 */
+  bannerWidth: 1200,
+  bannerHeight: 600,
+  /** 正文图：只限最大宽高，保持比例、不放大 */
+  contentMaxWidth: 1200,
+  contentMaxHeight: 6000,
+  quality: 82,
+}
+
+export type PromoImageKind = 'banner' | 'content'
+
+/**
+ * 处理宣传资料图片
+ * - banner：1200×600 居中裁切（fit: cover）
+ * - content：最大宽 1200、最大高 6000，等比缩放不裁剪、不放大
+ */
+export async function processPromoImage(
+  kind: PromoImageKind,
+  inputPath: string,
+  outputFilename: string
+): Promise<{
+  path: string
+  filename: string
+  url: string
+  size: number
+  width: number
+  height: number
+}> {
+  try {
+    const outputPath = join(PROMO_DIR, outputFilename)
+    const image = sharp(inputPath)
+
+    const pipeline =
+      kind === 'banner'
+        ? image.resize(PROMO_IMAGE_CONFIG.bannerWidth, PROMO_IMAGE_CONFIG.bannerHeight, {
+            fit: 'cover',
+            position: 'center',
+          })
+        : image.resize({
+            width: PROMO_IMAGE_CONFIG.contentMaxWidth,
+            height: PROMO_IMAGE_CONFIG.contentMaxHeight,
+            fit: 'inside',
+            withoutEnlargement: true,
+          })
+
+    await pipeline.jpeg({ quality: PROMO_IMAGE_CONFIG.quality, mozjpeg: true }).toFile(outputPath)
+
+    const processedMetadata = await sharp(outputPath).metadata()
+    const fsPromises = (await import('fs/promises')).default
+    const stats = await fsPromises.stat(outputPath)
+
+    logger.info('[ImageProcessor] 宣传图片处理成功', {
+      kind,
+      processed: { width: processedMetadata.width, height: processedMetadata.height },
+    })
+
+    return {
+      path: outputPath,
+      filename: outputFilename,
+      url: `/uploads/promo/${outputFilename}`,
+      size: stats?.size || 0,
+      width: processedMetadata.width || 0,
+      height: processedMetadata.height || 0,
+    }
+  } catch (error) {
+    logger.error('[ImageProcessor] 宣传图片处理失败', { kind, error })
+    throw new Error('图片处理失败')
+  }
+}
+
+/**
  * 验证图片文件
  * @param file Multer 文件对象
  * @returns 是否有效
@@ -148,4 +227,4 @@ export function validateImageFile(file: MulterFile): {
   return { valid: true }
 }
 
-export { COVER_DIR, UPLOAD_DIR }
+export { COVER_DIR, UPLOAD_DIR, PROMO_DIR }

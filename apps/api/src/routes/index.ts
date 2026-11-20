@@ -13,6 +13,7 @@ import qrcodeRoutes from './qrcode.routes.js'
 import shareRoutes from './share.routes.js'
 import ocrRoutes from './ocr.routes.js'
 import settlementRoutes from './settlement.routes.js'
+import promoRoutes from './promo.routes.js'
 
 const router: Router = Router()
 
@@ -31,5 +32,7 @@ router.use(qrcodeRoutes)
 router.use(shareRoutes)
 router.use(ocrRoutes)
 router.use(settlementRoutes)
+// 宣传资料公开接口（无鉴权，仅返回已发布内容）
+router.use(promoRoutes)
 
 export default router

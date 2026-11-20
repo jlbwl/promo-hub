@@ -43,6 +43,9 @@ const TARGET_TYPE_LABELS: Record<string, string> = {
   category: '分类',
   qrcode: '二维码',
   admin: '管理员',
+  customer: '客户档案',
+  settlement: '线下结算',
+  promo: '宣传资料',
 }
 
 interface ExportLogRow {

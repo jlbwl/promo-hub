@@ -1,6 +1,6 @@
 import 'reflect-metadata'
 import 'dotenv/config'
-import express, { type Response } from 'express'
+import express, { type Request, type Response } from 'express'
 import cors from 'cors'
 import helmet from 'helmet'
 import { existsSync, mkdirSync } from 'fs'
@@ -26,6 +26,7 @@ import { resolve } from './container.js'
 import type { ConfigService } from './services/ConfigService.js'
 import {
   processCoverImage,
+  processPromoImage,
   validateImageFile,
   COVER_IMAGE_CONFIG,
   UPLOAD_DIR,
@@ -58,6 +59,8 @@ app.use(cors(corsOptions))
 // 客户档案批量导入是整表 JSON 提交，2000 行会超过 body-parser 默认 100kb；
 // 这里在全局解析前单独放宽该路径的上限，其余接口维持默认值
 app.use('/admin/customers/import', express.json({ limit: '5mb' }))
+// 攻略正文是图文混排 HTML，100KB 在长文时会不够；只放宽宣传资料的写接口
+app.use('/admin/promo-materials', express.json({ limit: '512kb' }))
 app.use(express.json())
 app.use(cookieParser())
 
@@ -281,6 +284,56 @@ app.post(
     }
   }
 )
+
+/**
+ * 宣传资料图片上传：与产品封面分开，避免被强制裁成 800×400。
+ * - banner：轮播/攻略封面，1200×600 居中裁切（2:1）；
+ * - content：攻略正文图，最大宽 1200，保持比例不裁剪，竖图长图不变形。
+ * 仅管理员可用；落盘 data/uploads/promo，对外走同域 /uploads/promo/*。
+ */
+function createPromoUploadHandler(kind: 'banner' | 'content') {
+  return async (req: Request, res: Response): Promise<void> => {
+    try {
+      if (!req.file) {
+        sendError(res, '请选择图片', 400, 400, { reason: 'NO_FILE' })
+        return
+      }
+
+      const validation = validateImageFile(req.file)
+      if (!validation.valid) {
+        await removeTempUpload(req.file.path)
+        sendError(res, validation.error as string, 400, 400, { reason: validation.reason })
+        return
+      }
+
+      const prefix = kind === 'banner' ? 'banner' : 'content'
+      const outputFilename = `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.jpg`
+      const result = await processPromoImage(kind, req.file.path, outputFilename)
+      await removeTempUpload(req.file.path)
+
+      logger.info('[API] 宣传图片上传成功', { kind, filename: outputFilename })
+
+      res.json({
+        code: 0,
+        message: '上传成功',
+        data: {
+          url: result.url,
+          filename: result.filename,
+          width: result.width,
+          height: result.height,
+          size: result.size,
+        },
+      })
+    } catch (error) {
+      logger.error('[API] 宣传图片上传失败', { kind, error: getErrorMessage(error) })
+      await removeTempUpload(req.file?.path)
+      sendUploadError(res, error)
+    }
+  }
+}
+
+app.post('/upload/promo-cover', requireAdmin, generalUpload.single('file'), createPromoUploadHandler('banner'))
+app.post('/upload/promo-image', requireAdmin, generalUpload.single('file'), createPromoUploadHandler('content'))
 
 // 静态文件服务
 // O4：上传图片文件名唯一且内容不变，覆盖全局 no-store，允许长期缓存（与 Nginx 30 天缓存对齐）
