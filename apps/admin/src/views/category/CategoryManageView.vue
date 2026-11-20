@@ -14,6 +14,7 @@
 
     <!-- 工具栏 -->
     <CategoryToolbar
+      v-model:dispatch-date="dispatchDate"
       :auto-open-export="autoOpenExport"
       @add="openAddDialog"
       @export-products="handleExport"
@@ -101,7 +102,8 @@ import PullRefreshHint from '../../components/PullRefreshHint.vue'
 import { useCategoryAdmin } from './composables/useCategoryAdmin'
 import { useIsMobile } from '../../composables/useIsMobile'
 import { usePullToRefresh } from '../../composables/usePullToRefresh'
-import { downloadDataUrl } from './utils'
+import { downloadDataUrl, getDispatchDateStr } from './utils'
+import type { DispatchDateOption } from './utils'
 import type { ProductCategory } from '@promo/shared/types'
 
 const {
@@ -127,6 +129,9 @@ const route = useRoute()
 const router = useRouter()
 const autoOpenExport = ref(route.query.action === 'dispatch')
 
+// 派单日期：今天 / 明天，默认明天（保持原有导出次日口径）
+const dispatchDate = ref<DispatchDateOption>('next')
+
 // 展开意图是一次性的：消费后清掉查询参数，避免刷新或返回时反复弹开
 onMounted(() => {
   if (!autoOpenExport.value) return
@@ -142,7 +147,7 @@ const openEditDialog = (row: ProductCategory) => editDialogRef.value?.open(row)
 // 打开网址转二维码弹窗
 const openQrCodeDialog = () => qrCodeDialogRef.value?.open()
 // 一键派单导出（弹窗内当前生成的二维码作为默认二维码获取失败时的回退）
-const handleExport = () => exportProducts(qrCodeDialogRef.value?.dataUrl || '')
+const handleExport = () => exportProducts(qrCodeDialogRef.value?.dataUrl || '', getDispatchDateStr(dispatchDate.value))
 
 // 图片预览层：移动端/微信内置浏览器忽略 a[download]，改为页内长按保存
 const imagePreviewVisible = ref(false)
@@ -154,7 +159,7 @@ const isWeChatBrowser = /MicroMessenger/i.test(navigator.userAgent)
 
 // 导出图片：桌面端直接下载；移动端、微信内或浏览器不支持 download 时弹预览层
 const handleExportImage = async () => {
-  const result = await exportProductsImage(qrCodeDialogRef.value?.dataUrl || '')
+  const result = await exportProductsImage(qrCodeDialogRef.value?.dataUrl || '', getDispatchDateStr(dispatchDate.value))
   if (!result) return
 
   if (isMobile.value || isWeChatBrowser || !('download' in document.createElement('a'))) {

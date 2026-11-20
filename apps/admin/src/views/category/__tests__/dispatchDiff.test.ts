@@ -2,7 +2,7 @@
  * 派单表「更新状态」对比逻辑单元测试：
  * 覆盖首次导出、涨价/降价（精确到分）、换文件（选项组增删改）、上新、下架与组合标记。
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Product, ProductCategory } from '@promo/shared/types'
 import {
   DISPATCH_HEADERS,
@@ -12,6 +12,7 @@ import {
   buildSnapshotItems,
   computeDispatchDiff,
   createDispatchWorkbook,
+  getDispatchDateStr,
 } from '../utils'
 import type { DispatchSnapshotItem } from '../utils'
 
@@ -157,13 +158,36 @@ describe('computeDispatchDiff', () => {
   })
 })
 
+describe('派单日期 - 北京时间自然日', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('北京时间 23:59 仍属于当天，默认明天为次日', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-20T15:59:00Z')) // 北京时间 2026-11-20 23:59
+    expect(getDispatchDateStr('today')).toBe('2026-11-20')
+    expect(getDispatchDateStr('next')).toBe('2026-11-21')
+    expect(getDispatchDateStr()).toBe('2026-11-21')
+  })
+
+  it('北京时间跨零点后按新自然日计算', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-20T16:00:00Z')) // 北京时间 2026-11-21 00:00
+    expect(getDispatchDateStr('today')).toBe('2026-11-21')
+    expect(getDispatchDateStr('next')).toBe('2026-11-22')
+  })
+})
+
 describe('createDispatchWorkbook - 5 列版式', () => {
   it('写入 5 列表头、两位数价格格式，并为下架行追加灰度行', async () => {
     const baseline = baselineOf([makeProduct('p1'), makeProduct('p2', { category: 'c2', price: 3 })])
     const rows = buildDispatchRows([makeProduct('p1', { price: 10.5 })], categories)
     const diff = computeDispatchDiff(rows, baseline)
-    const workbook = await createDispatchWorkbook([makeProduct('p1', { price: 10.5 })], categories, diff)
+    const workbook = await createDispatchWorkbook([makeProduct('p1', { price: 10.5 })], categories, diff, '2026-11-21')
     const worksheet = workbook.getWorksheet('派单表')!
+
+    expect(worksheet.getRow(2).getCell(1).value).toBe('金卢比网络派单表（2026-11-21）')
 
     const headerRow = worksheet.getRow(3)
     expect([1, 2, 3, 4, 5].map(col => headerRow.getCell(col).value))

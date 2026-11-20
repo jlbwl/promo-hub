@@ -11,6 +11,7 @@ import {
   createDispatchImageDataUrl,
   createDispatchWorkbook,
   downloadWorkbook,
+  getDispatchDateStr,
 } from '../utils'
 import type { DispatchSnapshotItem, QrCodeItem } from '../utils'
 import type { PaginatedResponse, Product, ProductCategory } from '@promo/shared/types'
@@ -104,14 +105,8 @@ export function useCategoryAdmin() {
     return true
   }
 
-  // 导出文件名日期：当天
-  const todayStr = () => {
-    const today = new Date()
-    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
-  }
-
-  // 一键派单导出Excel（fallbackQrDataUrl 为默认二维码获取失败时的回退图片）
-  const exportProducts = async (fallbackQrDataUrl: string) => {
+  // 一键派单导出Excel（fallbackQrDataUrl 为默认二维码获取失败时的回退图片；dateStr 为选定派单日期）
+  const exportProducts = async (fallbackQrDataUrl: string, dateStr: string = getDispatchDateStr('next')) => {
     try {
       const { products, total } = await fetchPublishedProducts()
       if (!ensureProductsComplete(products, total)) return
@@ -133,7 +128,7 @@ export function useCategoryAdmin() {
       const rows = buildDispatchRows(products, categoryList)
       const diff = computeDispatchDiff(rows, baselineItems)
 
-      const workbook = await createDispatchWorkbook(products, categoryList, diff)
+      const workbook = await createDispatchWorkbook(products, categoryList, diff, dateStr)
 
       let currentQrCodeDataUrl = fallbackQrDataUrl
       try {
@@ -147,7 +142,7 @@ export function useCategoryAdmin() {
 
       appendQrCodeToWorkbook(workbook, currentQrCodeDataUrl)
 
-      const fileName = `派单表_${todayStr()}.xlsx`
+      const fileName = `派单表_${dateStr}.xlsx`
 
       await downloadWorkbook(workbook, fileName)
 
@@ -177,7 +172,10 @@ export function useCategoryAdmin() {
   }
 
   // 导出图片：与表格导出同一批产品、同一套列与同一二维码；返回图片数据，由页面按端决定下载或预览保存
-  const exportProductsImage = async (fallbackQrDataUrl: string): Promise<{ dataUrl: string; fileName: string } | null> => {
+  const exportProductsImage = async (
+    fallbackQrDataUrl: string,
+    dateStr: string = getDispatchDateStr('next')
+  ): Promise<{ dataUrl: string; fileName: string } | null> => {
     try {
       const { products, total } = await fetchPublishedProducts()
       if (!ensureProductsComplete(products, total)) return null
@@ -194,13 +192,13 @@ export function useCategoryAdmin() {
         logger.error('获取默认二维码失败:', error)
       }
 
-      const dataUrl = await createDispatchImageDataUrl(products, categories.data?.list || [], currentQrCodeDataUrl)
+      const dataUrl = await createDispatchImageDataUrl(products, categories.data?.list || [], currentQrCodeDataUrl, dateStr)
       if (!dataUrl) {
         ElMessage.error('图片生成失败，请重试')
         return null
       }
 
-      return { dataUrl, fileName: `派单表_${todayStr()}.png` }
+      return { dataUrl, fileName: `派单表_${dateStr}.png` }
     } catch (error) {
       ElMessage.error(getErrorMessage(error, '导出失败'))
       return null

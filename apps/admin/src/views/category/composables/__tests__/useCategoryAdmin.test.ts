@@ -14,6 +14,7 @@ const {
   appendQrCodeToWorkbook,
   createDispatchImageDataUrl,
   downloadWorkbook,
+  getDispatchDateStr,
   msgSuccess,
   msgError,
   msgInfo,
@@ -28,6 +29,7 @@ const {
   appendQrCodeToWorkbook: vi.fn(),
   createDispatchImageDataUrl: vi.fn(),
   downloadWorkbook: vi.fn(),
+  getDispatchDateStr: vi.fn(() => '2026-11-21'),
   msgSuccess: vi.fn(),
   msgError: vi.fn(),
   msgInfo: vi.fn(),
@@ -50,6 +52,7 @@ vi.mock('../../utils', () => ({
   appendQrCodeToWorkbook,
   createDispatchImageDataUrl,
   downloadWorkbook,
+  getDispatchDateStr,
 }))
 
 import { useCategoryAdmin } from '../useCategoryAdmin'

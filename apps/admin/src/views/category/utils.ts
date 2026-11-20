@@ -22,12 +22,18 @@ export interface QrCodeItem {
 // 格式化时间（shared 统一北京时区实现，秒级）
 export const formatTime = (iso: string) => (iso ? formatDate(iso) : '--')
 
-// 派单表标题日期：次日（与渠道方确认的版式一致）
-export const getNextDayStr = (): string => {
-  const nextDay = new Date()
-  nextDay.setDate(nextDay.getDate() + 1)
-  return `${nextDay.getFullYear()}-${String(nextDay.getMonth() + 1).padStart(2, '0')}-${String(nextDay.getDate()).padStart(2, '0')}`
+export type DispatchDateOption = 'today' | 'next'
+
+// 派单日期统一按北京时间自然日计算（固定 UTC+8，避免浏览器/服务器时区差异）
+export const getBeijingDateStr = (offsetDays = 0): string => {
+  const beijingNow = new Date(Date.now() + 8 * 60 * 60 * 1000)
+  beijingNow.setUTCDate(beijingNow.getUTCDate() + offsetDays)
+  return `${beijingNow.getUTCFullYear()}-${String(beijingNow.getUTCMonth() + 1).padStart(2, '0')}-${String(beijingNow.getUTCDate()).padStart(2, '0')}`
 }
+
+// 派单日期：今天 / 明天（默认明天，与原有导出行为一致）
+export const getDispatchDateStr = (option: DispatchDateOption = 'next'): string =>
+  getBeijingDateStr(option === 'today' ? 0 : 1)
 
 // 导出前清洗产品描述：去除所有 HTML 标签（含 img/br/p 等），只保留纯文字
 export const stripHtmlTags = (html: string): string =>
@@ -248,7 +254,8 @@ export const buildSnapshotItems = (rows: DispatchRow[]): DispatchSnapshotItem[] 
 export const createDispatchWorkbook = async (
   products: Product[],
   categories: ProductCategory[],
-  diff?: DispatchDiff
+  diff?: DispatchDiff,
+  dateStr: string = getDispatchDateStr('next')
 ): Promise<ExcelJS.Workbook> => {
   const exceljsModule = await import('exceljs')
 
@@ -302,9 +309,8 @@ export const createDispatchWorkbook = async (
   })
   declarationRow.height = 46
 
-  const nextDayStr = getNextDayStr()
-  // 标题只保留日期，与渠道方确认的版式一致
-  const titleRow = worksheet.addRow([`金卢比网络派单表（${nextDayStr}）`])
+  // 标题日期取用户选定值（今天/明天），其余版式文字保持不变
+  const titleRow = worksheet.addRow([`金卢比网络派单表（${dateStr}）`])
   worksheet.mergeCells('A2:E2')
   titleRow.eachCell((cell) => {
     cell.font = {
@@ -662,7 +668,8 @@ const loadImage = (src: string): Promise<HTMLImageElement | null> =>
 export const createDispatchImageDataUrl = async (
   products: Product[],
   categories: ProductCategory[],
-  qrCodeDataUrl = ''
+  qrCodeDataUrl = '',
+  dateStr: string = getDispatchDateStr('next')
 ): Promise<string> => {
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d')
@@ -777,7 +784,7 @@ export const createDispatchImageDataUrl = async (
   ctx.font = TITLE_FONT
   ctx.textAlign = 'center'
   ctx.fillText(
-    `金卢比网络派单表（${getNextDayStr()}）`,
+    `金卢比网络派单表（${dateStr}）`,
     WIDTH / 2,
     PADDING + declarationHeight + TITLE_HEIGHT / 2
   )

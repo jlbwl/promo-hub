@@ -43,6 +43,20 @@
             </el-dropdown-menu>
           </template>
         </el-dropdown>
+        <div class="dispatch-date">
+          <span class="dispatch-date-label">派单日期</span>
+          <el-radio-group
+            v-model="dispatchDate"
+            size="small"
+          >
+            <el-radio-button value="today">
+              今天
+            </el-radio-button>
+            <el-radio-button value="next">
+              明天
+            </el-radio-button>
+          </el-radio-group>
+        </div>
         <el-button
           type="info"
           icon="Scan"
@@ -71,6 +85,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useIsMobile } from '../../../composables/useIsMobile'
+import type { DispatchDateOption } from '../utils'
 
 const props = withDefaults(defineProps<{
   /** 从仪表盘快捷卡片进入时置为 true：仅展开下拉，不触发任何导出 */
@@ -78,6 +93,9 @@ const props = withDefaults(defineProps<{
 }>(), {
   autoOpenExport: false,
 })
+
+// 派单日期：今天 / 明天，默认明天（保持原有「导出次日」口径）
+const dispatchDate = defineModel<DispatchDateOption>('dispatchDate', { default: 'next' })
 
 const emit = defineEmits<{
   add: []
@@ -112,6 +130,19 @@ onMounted(() => {
   }
 }
 
+.dispatch-date {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 12px;
+}
+
+.dispatch-date-label {
+  margin-right: 8px;
+  font-size: 13px;
+  color: #606266;
+  white-space: nowrap;
+}
+
 @media (max-width: 768px) {
   .search-card {
     :deep(.el-card__body) {
@@ -130,12 +161,20 @@ onMounted(() => {
       padding-left: 0;
     }
 
-    /* 三个操作按钮一行三列等宽，高度 44px */
+    /* 三个操作按钮一行三列等宽，高度 44px；日期选择单独占一行放在按钮下方 */
     :deep(.action-col) {
       display: grid;
       flex: 0 0 100%;
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 10px;
+    }
+
+    :deep(.action-col .dispatch-date) {
+      order: 2;
+      grid-column: 1 / -1;
+      width: 100%;
+      margin-left: 0;
+      min-height: 36px;
     }
 
     :deep(.action-col .el-button) {
