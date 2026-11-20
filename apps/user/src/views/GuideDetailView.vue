@@ -45,22 +45,24 @@
 
       <!--
         正文在服务端入库前已做 sanitizeRichText（白名单标签/属性），
-        前端只负责渲染，避免二次清洗导致样式与图片丢失。
+        前端只负责渲染，避免二次清洗导致样式与图片丢失；
+        渲染前把文本里的裸网址转为可点击链接（详见 useAutoLink）。
       -->
       <div
         class="guide-content"
-        v-html="guide.content"
+        v-html="renderedContent"
       />
     </article>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { get } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { logger } from '@promo/shared/utils/logger'
+import { autoLinkHtml } from '../composables/useAutoLink'
 import type { PromoMaterial } from '@promo/shared/types'
 
 /**
@@ -73,6 +75,9 @@ const router = useRouter()
 const guide = ref<PromoMaterial | null>(null)
 const loading = ref(false)
 const loadError = ref('')
+
+/** 正文渲染前做裸网址可点击处理，正文其他结构原样保留 */
+const renderedContent = computed(() => autoLinkHtml(guide.value?.content || ''))
 
 const goBack = () => {
   if (window.history.length > 1) {
@@ -181,6 +186,13 @@ onMounted(() => {
     height: auto;
     margin: 12px auto;
     border-radius: 6px;
+  }
+
+  // 正文链接（含自动识别的裸网址）：可点击可识别，长链接可换行
+  :deep(a) {
+    color: var(--brand);
+    text-decoration: underline;
+    word-break: break-all;
   }
 
   :deep(ul),

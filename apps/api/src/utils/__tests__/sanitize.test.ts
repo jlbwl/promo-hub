@@ -35,6 +35,16 @@ describe('sanitizeRichText', () => {
     expect(out).toContain('rel="noopener noreferrer nofollow"')
   })
 
+  it('should keep href/target/rel on links and never allow javascript: target', () => {
+    const out = sanitizeRichText('<a href="https://a.com/x" target="_blank" rel="noopener">链接</a>')
+    expect(out).toContain('href="https://a.com/x"')
+    expect(out).toContain('target="_blank"')
+    expect(out).toContain('rel="noopener noreferrer nofollow"')
+
+    const bad = sanitizeRichText('<a href="javascript:alert(1)" target="_blank">x</a>')
+    expect(bad).not.toContain('javascript:')
+  })
+
   it('should strip protocol-relative and unknown-scheme urls', () => {
     const out = sanitizeRichText('<img src="//evil.com/x.png"><a href="vbscript:msgbox(1)">x</a>')
     expect(out).not.toContain('//evil.com')
