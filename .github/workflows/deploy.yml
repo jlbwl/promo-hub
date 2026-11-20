@@ -408,6 +408,30 @@ jobs:
           fi
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      - name: 诊断 OSS 访问（只读）
+        timeout-minutes: 5
+        env:
+          OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          set -uo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          echo "bucket=${OSS_BUCKET} endpoint=${OSS_ENDPOINT}"
+          if ossutil ls "oss://${OSS_BUCKET}/deploy/" \
+            -e "$OSS_ENDPOINT" -i "$ALIBABA_CLOUD_ACCESS_KEY_ID" -k "$ALIBABA_CLOUD_ACCESS_KEY_SECRET" \
+            --retry-times 1 >/tmp/oss_ls.out 2>&1; then
+            echo "✅ LIST_OK：桶名/endpoint/凭据可访问；若随后 Put 仍 403，问题在桶层面（Bucket Policy 显式 Deny / 账号不同源但可列）"
+            head -5 /tmp/oss_ls.out
+          else
+            echo "❌ LIST_DENIED：列举失败，按以下顺序排查"
+            echo "   1) AK 所属账号与桶 jlbwl 的账号是否一致（跨账号时本账号 RAM 策略不生效）"
+            echo "   2) OSS_BUCKET / OSS_ENDPOINT 是否与桶实际 region 匹配"
+            echo "   3) RAM 策略 Resource 是否为 acs:oss:*:*:jlbwl（ListObjects 需要桶级资源）"
+            tail -5 /tmp/oss_ls.out
+          fi
+
       - name: Publish bundles to OSS
         id: publish
         timeout-minutes: 20
