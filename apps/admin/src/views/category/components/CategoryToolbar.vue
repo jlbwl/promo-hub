@@ -4,14 +4,9 @@
     shadow="never"
     class="search-card"
   >
-    <el-row
-      :gutter="20"
-      align="middle"
-    >
-      <el-col
-        :span="8"
-        class="action-col"
-      >
+    <div class="toolbar">
+      <!-- 操作区：新建 → 导出（含派单日期）→ 工具，按功能分组 -->
+      <div class="toolbar-actions">
         <el-button
           type="primary"
           icon="Plus"
@@ -28,7 +23,6 @@
           <el-button
             type="success"
             icon="Download"
-            style="margin-left: 12px;"
           >
             一键派单
           </el-button>
@@ -45,10 +39,7 @@
         </el-dropdown>
         <div class="dispatch-date">
           <span class="dispatch-date-label">派单日期</span>
-          <el-radio-group
-            v-model="dispatchDate"
-            size="small"
-          >
+          <el-radio-group v-model="dispatchDate">
             <el-radio-button value="today">
               今天
             </el-radio-button>
@@ -57,28 +48,28 @@
             </el-radio-button>
           </el-radio-group>
         </div>
+        <span
+          class="toolbar-divider"
+          aria-hidden="true"
+        />
         <el-button
+          class="qr-btn"
           type="info"
           icon="Scan"
-          style="margin-left: 12px;"
           @click="emit('show-qr')"
         >
           网址转二维码
         </el-button>
-      </el-col>
-      <el-col
+      </div>
+      <el-button
         v-if="!isMobile"
-        :span="20"
-        style="text-align: right;"
+        class="refresh-btn"
+        icon="Refresh"
+        @click="emit('refresh')"
       >
-        <el-button
-          icon="Refresh"
-          @click="emit('refresh')"
-        >
-          刷新
-        </el-button>
-      </el-col>
-    </el-row>
+        刷新
+      </el-button>
+    </div>
   </el-card>
 </template>
 
@@ -124,23 +115,50 @@ onMounted(() => {
 </script>
 
 <style lang="scss" scoped>
-.search-card {
-  :deep(.el-card__body) {
-    padding-bottom: 2px;
-  }
+/* 工具栏：左侧操作区、右侧刷新，两端对齐；桌面端一行排布，空间不足时整体换行 */
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 按钮与日期单选组统一 32px 高，「一键派单」与「派单日期」构成导出分组 */
+.toolbar-actions :deep(.el-button),
+.toolbar-actions :deep(.el-radio-button__inner) {
+  height: 32px;
+}
+
+/* 功能分组的细分隔线：导出分组与「网址转二维码」之间 */
+.toolbar-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--el-border-color);
 }
 
 .dispatch-date {
   display: inline-flex;
   align-items: center;
-  margin-left: 12px;
+  gap: 8px;
 }
 
 .dispatch-date-label {
-  margin-right: 8px;
   font-size: 13px;
-  color: #606266;
+  line-height: 1;
+  color: var(--el-text-color-regular);
   white-space: nowrap;
+}
+
+.refresh-btn {
+  flex: none;
 }
 
 @media (max-width: 768px) {
@@ -148,73 +166,63 @@ onMounted(() => {
     :deep(.el-card__body) {
       padding: 12px;
     }
-
-    :deep(.el-row) {
-      margin-right: 0;
-      margin-left: 0;
-    }
-
-    :deep(.el-col) {
-      width: 100%;
-      max-width: 100%;
-      padding-right: 0;
-      padding-left: 0;
-    }
-
-    /* 三个操作按钮一行三列等宽，高度 44px；日期选择单独占一行放在按钮下方 */
-    :deep(.action-col) {
-      display: grid;
-      flex: 0 0 100%;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 10px;
-    }
-
-    :deep(.action-col .dispatch-date) {
-      order: 2;
-      grid-column: 1 / -1;
-      width: 100%;
-      margin-left: 0;
-      min-height: 36px;
-    }
-
-    :deep(.action-col .el-button) {
-      width: 100%;
-      min-width: 0;
-      min-height: 44px;
-      padding: 0 4px;
-      margin: 0 !important;
-      font-size: 12px;
-    }
-
-    /* 一键派单改为下拉入口后，触发器需撑满所在列 */
-    :deep(.action-col > .el-dropdown) {
-      width: 100%;
-      min-width: 0;
-    }
-
-    /* 窄屏去掉图标，保证「网址转二维码」完整显示 */
-    :deep(.action-col .el-button .el-icon) {
-      display: none;
-    }
-
-    :deep(.action-col .el-button > span) {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
   }
 
-  /* 320 档再压缩间距与内边距，避免「网址转二维码」被省略 */
-  @media (max-width: 360px) {
-    .search-card {
-      :deep(.action-col) {
-        gap: 8px;
-      }
+  .toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
 
-      :deep(.action-col .el-button) {
-        padding: 0 2px;
-      }
-    }
+  /* 移动端两列：添加分类 / 一键派单，日期与工具各自整行，避免挤压换行 */
+  .toolbar-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .toolbar-divider {
+    display: none;
+  }
+
+  .toolbar-actions :deep(.el-button) {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 6px;
+    font-size: 13px;
+  }
+
+  .toolbar-actions > :deep(.el-dropdown) {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .qr-btn {
+    grid-column: 1 / -1;
+  }
+
+  /* 派单日期整行：标签固定，今天/明天等分撑满，触控高度 44px */
+  .dispatch-date {
+    grid-column: 1 / -1;
+    min-height: 44px;
+  }
+
+  .dispatch-date :deep(.el-radio-group) {
+    display: flex;
+    flex: 1;
+  }
+
+  .dispatch-date :deep(.el-radio-button) {
+    flex: 1;
+  }
+
+  .dispatch-date :deep(.el-radio-button__inner) {
+    width: 100%;
+    height: 44px;
+    padding: 0 4px;
+    font-size: 14px;
+    line-height: 44px;
   }
 }
 </style>
