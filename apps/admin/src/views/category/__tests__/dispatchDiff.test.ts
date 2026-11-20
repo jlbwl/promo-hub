@@ -5,9 +5,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Product, ProductCategory } from '@promo/shared/types'
 import {
-  DISPATCH_HEADERS,
   DISPATCH_SHEET_HEADERS,
   UPDATE_STATUS,
+  buildDispatchImageRows,
   buildDispatchRows,
   buildSnapshotItems,
   computeDispatchDiff,
@@ -35,9 +35,36 @@ const baselineOf = (products: Product[]): DispatchSnapshotItem[] =>
   buildSnapshotItems(buildDispatchRows(products, categories))
 
 describe('派单表更新状态 - 列定义', () => {
-  it('表格为 5 列且「更新状态」插在推广费与产品描述之间，图片仍为 4 列', () => {
+  it('表格与图片共用同一份 5 列定义，「更新状态」插在推广费与产品描述之间', () => {
     expect(DISPATCH_SHEET_HEADERS).toEqual(['产品分类', '产品名称', '推广费', '更新状态', '产品描述'])
-    expect(DISPATCH_HEADERS).toEqual(['产品分类', '产品名称', '推广费', '产品描述'])
+  })
+})
+
+describe('buildDispatchImageRows - 图片导出取数', () => {
+  it('当前行带上更新状态，下架行追加到表尾并标记为下架', () => {
+    const baseline = baselineOf([
+      makeProduct('p1', { price: 10 }),
+      makeProduct('p2', { category: 'c2' }),
+    ])
+    const rows = buildDispatchRows([makeProduct('p1', { price: 12 })], categories)
+    const diff = computeDispatchDiff(rows, baseline)
+
+    const imageRows = buildDispatchImageRows(rows, diff)
+    expect(imageRows).toHaveLength(2)
+    expect(imageRows[0]).toMatchObject({ productId: 'p1', status: UPDATE_STATUS.UP, offline: false })
+    expect(imageRows[1]).toMatchObject({
+      productId: 'p2',
+      categoryName: '三方',
+      status: UPDATE_STATUS.OFFLINE,
+      offline: true,
+    })
+  })
+
+  it('无差异时状态为空且不产生下架行', () => {
+    const rows = buildDispatchRows([makeProduct('p1')], categories)
+    expect(buildDispatchImageRows(rows, computeDispatchDiff(rows, []))).toMatchObject([
+      { productId: 'p1', status: '', offline: false },
+    ])
   })
 })
 

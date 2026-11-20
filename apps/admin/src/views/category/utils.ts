@@ -108,11 +108,8 @@ export const addTextToQrCode = async (qrCodeDataUrl: string, topText: string, ce
   })
 }
 
-// 派单表列名：图片导出沿用四列，保证图片导出不受「更新状态」列影响
-export const DISPATCH_HEADERS = ['产品分类', '产品名称', '推广费', '产品描述']
-
-// 表格导出列名：在「推广费」与「产品描述」之间插入「更新状态」
-export const DISPATCH_SHEET_HEADERS = ['产品分类', '产品名称', '推广费', '更新状态', '产品描述']
+// 派单表列名：表格导出与图片导出同源同构（含「更新状态」）
+export const DISPATCH_SHEET_HEADERS = ['产品分类', '产品名称', '推广费', '更新状态', '产品描述'] as const
 
 // 「更新状态」标记：相对上一次导出发生的变化
 export const UPDATE_STATUS = {
@@ -249,6 +246,33 @@ export const buildSnapshotItems = (rows: DispatchRow[]): DispatchSnapshotItem[] 
     description: row.description,
     options: row.options,
   }))
+
+/** 图片导出的行：在表格行基础上带上「更新状态」与是否为下架行 */
+export interface DispatchImageRow extends DispatchRow {
+  /** 「更新状态」列文案，空字符串表示无变化 */
+  status: string
+  /** 上次导出有、本次已下架的产品（表尾灰行） */
+  offline: boolean
+}
+
+/** 图片导出与表格同一口径：当前行取差异标记，下架行追加到表尾 */
+export const buildDispatchImageRows = (rows: DispatchRow[], diff?: DispatchDiff): DispatchImageRow[] => [
+  ...rows.map(row => ({
+    ...row,
+    status: diff?.statusById.get(row.productId) || '',
+    offline: false,
+  })),
+  ...(diff?.offlineRows || []).map(item => ({
+    productId: item.id,
+    categoryName: item.categoryName,
+    title: item.title,
+    price: item.price,
+    description: item.description,
+    options: item.options,
+    status: UPDATE_STATUS.OFFLINE,
+    offline: true,
+  })),
+]
 
 // 构建派单表工作簿：声明行、标题行、按分类分组的表头与数据行、列宽
 export const createDispatchWorkbook = async (
@@ -661,27 +685,36 @@ const loadImage = (src: string): Promise<HTMLImageElement | null> =>
   })
 
 /**
- * 生成派单表图片（PNG dataUrl）：内容与表格导出一致——
- * 声明、标题、表头、全部数据行（长文本自动换行、不截断）、二维码与扫码说明、导出时间；
- * 列名与数据行同表格导出（DISPATCH_HEADERS / buildDispatchRows），分类列仅在该分类首行显示（对应表格的合并单元格）
+ * 生成派单表图片（PNG dataUrl）：内容与表格导出同源同构——
+ * 声明、标题、5 列表头、全部数据行（长文本自动换行、不截断）、下架灰行、二维码与扫码说明、导出时间；
+ * 列名取自 DISPATCH_SHEET_HEADERS，列宽按列名映射取值，两者数量天然一致；分类列仅在该分类首行显示
  */
 export const createDispatchImageDataUrl = async (
   products: Product[],
   categories: ProductCategory[],
   qrCodeDataUrl = '',
-  dateStr: string = getDispatchDateStr('next')
+  dateStr: string = getDispatchDateStr('next'),
+  diff?: DispatchDiff
 ): Promise<string> => {
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d')
   if (!ctx) return ''
 
-  const rows = buildDispatchRows(products, categories)
-  const headers = DISPATCH_HEADERS
+  const rows = buildDispatchImageRows(buildDispatchRows(products, categories), diff)
 
   // 2 倍分辨率导出，保证图片在手机和高分屏上清晰（超长内容时自动降倍率，保证内容不丢）
   const WIDTH = 1200
   const PADDING = 40
-  const COL_WIDTHS = [160, 300, 140, 520]
+  // 列宽（单位 px，合计 1120 = 1200 - 两侧留白）：新增「更新状态」后压缩分类/描述列，保证 5 列都可读
+  const COLUMN_WIDTHS: Record<(typeof DISPATCH_SHEET_HEADERS)[number], number> = {
+    产品分类: 130,
+    产品名称: 260,
+    推广费: 130,
+    更新状态: 140,
+    产品描述: 460,
+  }
+  const columns = DISPATCH_SHEET_HEADERS.map(header => ({ header, width: COLUMN_WIDTHS[header] }))
+  const COL_WIDTHS = columns.map(column => column.width)
   const TABLE_WIDTH = COL_WIDTHS.reduce((sum, width) => sum + width, 0)
   const FONT_FAMILY = '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif'
   const BODY_FONT = `18px ${FONT_FAMILY}`
@@ -729,13 +762,27 @@ export const createDispatchImageDataUrl = async (
   const declarationLines = wrapText(DISPATCH_DECLARATION, TABLE_WIDTH)
   const declarationHeight = declarationLines.length * DECLARATION_LINE_HEIGHT + 16
 
-  // 数据行：所有列都完整换行显示（不再按行数省略），行高随内容增长
+  // 价格与表格「¥#,##0.00」保持一致：千分位 + 两位小数
+  const formatPrice = (price: number): string =>
+    `¥${(Number(price) || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+  // 数据行：所有列都完整换行显示（不再按行数省略），行高随内容增长；下架块单独成块，块首重新显示分类名
   ctx.font = BODY_FONT
+  let previousCategory = ''
+  let offlineBlockStarted = false
   const layout = rows.map((row) => {
+    if (row.offline && !offlineBlockStarted) {
+      offlineBlockStarted = true
+      previousCategory = ''
+    }
+    const showCategory = row.categoryName !== previousCategory
+    previousCategory = row.categoryName
+
     const texts = [
       row.categoryName,
       row.title,
-      `¥${Math.round(Number(row.price) || 0).toLocaleString('zh-CN')}`,
+      formatPrice(row.price),
+      row.status,
       row.description,
     ]
     const cellLines = texts.map((text, index) =>
@@ -745,6 +792,8 @@ export const createDispatchImageDataUrl = async (
     return {
       texts,
       cellLines,
+      showCategory,
+      offline: row.offline,
       height: Math.max(44, lineCount * LINE_HEIGHT + CELL_PADDING_Y * 2),
     }
   })
@@ -799,26 +848,29 @@ export const createDispatchImageDataUrl = async (
   ctx.font = HEADER_FONT
   ctx.textAlign = 'center'
   let headerX = tableLeft
-  headers.forEach((header, index) => {
-    ctx.fillText(header, headerX + COL_WIDTHS[index] / 2, tableTop + HEADER_HEIGHT / 2)
-    headerX += COL_WIDTHS[index]
+  columns.forEach((column) => {
+    ctx.fillText(column.header, headerX + column.width / 2, tableTop + HEADER_HEIGHT / 2)
+    headerX += column.width
   })
 
-  // 数据行：分类列仅分组首行显示；名称/描述左对齐并换行，分类/费用居中
+  // 数据行：分类列仅分组首行显示；名称/描述左对齐并换行，分类/费用/更新状态居中；
+  // 下架行整行「极浅灰底 + 灰字」，与表格导出口径一致
   let rowTop = tableTop + HEADER_HEIGHT
-  let previousCategory = ''
   ctx.font = BODY_FONT
   layout.forEach((row) => {
-    const showCategory = row.texts[0] !== previousCategory
-    previousCategory = row.texts[0]
+    if (row.offline) {
+      ctx.fillStyle = '#F7F7F7'
+      ctx.fillRect(tableLeft, rowTop, TABLE_WIDTH, row.height)
+      ctx.fillStyle = '#A6A6A6'
+    }
     let cellLeft = tableLeft
     row.cellLines.forEach((lines, index) => {
-      if (index === 0 && !showCategory) {
+      if (index === 0 && !row.showCategory) {
         cellLeft += COL_WIDTHS[index]
         return
       }
-      ctx.fillStyle = '#000000'
-      if (index === 0 || index === 2) {
+      ctx.fillStyle = row.offline ? '#A6A6A6' : '#000000'
+      if (index === 0 || index === 2 || index === 3) {
         ctx.textAlign = 'center'
         lines.forEach((line, lineIndex) => {
           const offset = (lineIndex - (lines.length - 1) / 2) * LINE_HEIGHT

@@ -171,7 +171,8 @@ export function useCategoryAdmin() {
     }
   }
 
-  // 导出图片：与表格导出同一批产品、同一套列与同一二维码；返回图片数据，由页面按端决定下载或预览保存
+  // 导出图片：与表格导出同一批产品、同一套列（含更新状态与下架行）与同一二维码；
+  // 只读取基线做对比，不写入快照（快照仅由表格导出推进），返回图片数据供页面按端下载或预览
   const exportProductsImage = async (
     fallbackQrDataUrl: string,
     dateStr: string = getDispatchDateStr('next')
@@ -181,6 +182,18 @@ export function useCategoryAdmin() {
       if (!ensureProductsComplete(products, total)) return null
 
       const categories = await get<{ list: ProductCategory[] }>('/categories')
+      const categoryList = categories.data?.list || []
+
+      // 上一次导出的快照作为对比基线；读取失败时状态列留空，不影响图片导出
+      let baselineItems: DispatchSnapshotItem[] = []
+      try {
+        const baselineRes = await get<{ items: DispatchSnapshotItem[] }>('/admin/dispatch-export/baseline')
+        baselineItems = baselineRes.data?.items || []
+      } catch (error) {
+        logger.error('读取派单导出基线失败:', error)
+      }
+
+      const diff = computeDispatchDiff(buildDispatchRows(products, categoryList), baselineItems)
 
       let currentQrCodeDataUrl = fallbackQrDataUrl
       try {
@@ -192,7 +205,13 @@ export function useCategoryAdmin() {
         logger.error('获取默认二维码失败:', error)
       }
 
-      const dataUrl = await createDispatchImageDataUrl(products, categories.data?.list || [], currentQrCodeDataUrl, dateStr)
+      const dataUrl = await createDispatchImageDataUrl(
+        products,
+        categoryList,
+        currentQrCodeDataUrl,
+        dateStr,
+        diff
+      )
       if (!dataUrl) {
         ElMessage.error('图片生成失败，请重试')
         return null

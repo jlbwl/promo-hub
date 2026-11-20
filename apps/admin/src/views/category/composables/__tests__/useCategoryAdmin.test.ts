@@ -205,12 +205,28 @@ describe('useCategoryAdmin - exportProductsImage', () => {
     const result = await exportProductsImage('fallback-qr')
 
     expect(createDispatchImageDataUrl).toHaveBeenCalledTimes(1)
-    const [products, categories, qr] = createDispatchImageDataUrl.mock.calls[0]
+    const [products, categories, qr, , diff] = createDispatchImageDataUrl.mock.calls[0]
     expect(products).toHaveLength(3)
     expect(categories).toEqual([])
     expect(qr).toBe('data:image/png;base64,default-qr')
+    expect(diff).toEqual({ statusById: expect.any(Map), offlineRows: [] })
     expect(result?.dataUrl).toBe('data:image/png;base64,img')
     expect(result?.fileName).toMatch(/^派单表_\d{4}-\d{2}-\d{2}\.png$/)
+  })
+
+  it('基线读取失败时仍导出图片，状态列为空', async () => {
+    get.mockImplementation((url: string) => {
+      if (url === '/products') return Promise.resolve(ok({ list: [makeProduct(1)], total: 1 }))
+      if (url === '/categories') return Promise.resolve(ok({ list: [] }))
+      if (url === '/admin/dispatch-export/baseline') return Promise.reject(new Error('network'))
+      return Promise.resolve(ok(null))
+    })
+
+    const { exportProductsImage } = useCategoryAdmin()
+    const result = await exportProductsImage('fallback-qr')
+
+    expect(result?.dataUrl).toBe('data:image/png;base64,img')
+    expect(computeDispatchDiff).toHaveBeenCalledWith(expect.any(Array), [])
   })
 
   it('默认二维码获取失败时回退到弹窗内二维码', async () => {
