@@ -853,39 +853,59 @@ export const createDispatchImageDataUrl = async (
     headerX += column.width
   })
 
-  // 数据行：分类列仅分组首行显示；名称/描述左对齐并换行，分类/费用/更新状态居中；
-  // 下架行整行「极浅灰底 + 灰字」，与表格导出口径一致
+  // 数据行：分类列按分类纵向合并（文字居中于该分类所有行），名称/描述左对齐并按实际换行行数垂直居中，
+  // 长描述撑高整行且完整显示；分类/费用/更新状态居中；下架行整行「极浅灰底 + 灰字」
   let rowTop = tableTop + HEADER_HEIGHT
+  const rowTops = layout.map((row) => {
+    const top = rowTop
+    rowTop += row.height
+    return top
+  })
   ctx.font = BODY_FONT
-  layout.forEach((row) => {
+  layout.forEach((row, rowIndex) => {
+    const top = rowTops[rowIndex]
     if (row.offline) {
       ctx.fillStyle = '#F7F7F7'
-      ctx.fillRect(tableLeft, rowTop, TABLE_WIDTH, row.height)
-      ctx.fillStyle = '#A6A6A6'
+      ctx.fillRect(tableLeft, top, TABLE_WIDTH, row.height)
     }
     let cellLeft = tableLeft
     row.cellLines.forEach((lines, index) => {
-      if (index === 0 && !row.showCategory) {
+      // 分类列在下方按合并块统一绘制
+      if (index === 0) {
         cellLeft += COL_WIDTHS[index]
         return
       }
       ctx.fillStyle = row.offline ? '#A6A6A6' : '#000000'
-      if (index === 0 || index === 2 || index === 3) {
+      if (index === 2 || index === 3) {
         ctx.textAlign = 'center'
         lines.forEach((line, lineIndex) => {
           const offset = (lineIndex - (lines.length - 1) / 2) * LINE_HEIGHT
-          ctx.fillText(line, cellLeft + COL_WIDTHS[index] / 2, rowTop + row.height / 2 + offset)
+          ctx.fillText(line, cellLeft + COL_WIDTHS[index] / 2, top + row.height / 2 + offset)
         })
       } else {
+        // 名称/描述：整块按行数垂直居中，行高随内容增长，不截断任何一行
         ctx.textAlign = 'left'
+        const blockTop = top + (row.height - lines.length * LINE_HEIGHT) / 2
         lines.forEach((line, lineIndex) => {
-          ctx.fillText(line, cellLeft + CELL_PADDING_X, rowTop + CELL_PADDING_Y + LINE_HEIGHT / 2 + lineIndex * LINE_HEIGHT)
+          ctx.fillText(line, cellLeft + CELL_PADDING_X, blockTop + LINE_HEIGHT / 2 + lineIndex * LINE_HEIGHT)
         })
       }
       cellLeft += COL_WIDTHS[index]
     })
-    rowTop += row.height
   })
+
+  // 分类合并单元格：同一分类（含下架块内）只绘制一次，垂直居中于该分类的所有行
+  ctx.font = BODY_FONT
+  ctx.textAlign = 'center'
+  for (let start = 0; start < layout.length;) {
+    let end = start
+    while (end + 1 < layout.length && !layout[end + 1].showCategory) end++
+    const groupTop = rowTops[start]
+    const groupBottom = rowTops[end] + layout[end].height
+    ctx.fillStyle = layout[start].offline ? '#A6A6A6' : '#000000'
+    ctx.fillText(layout[start].texts[0], tableLeft + COL_WIDTHS[0] / 2, (groupTop + groupBottom) / 2)
+    start = end + 1
+  }
 
   const tableBottom = tableTop + tableHeight
   const blockBottom = tableBottom + qrBlockHeight
@@ -917,9 +937,12 @@ export const createDispatchImageDataUrl = async (
   let lineY = tableTop + HEADER_HEIGHT
   ctx.moveTo(tableLeft, lineY + 0.5)
   ctx.lineTo(tableLeft + TABLE_WIDTH, lineY + 0.5)
-  layout.forEach((row) => {
+  layout.forEach((row, rowIndex) => {
     lineY += row.height
-    ctx.moveTo(tableLeft, lineY + 0.5)
+    // 同一分类内部不画横线，模拟纵向合并单元格；分类块之间与表格末尾照常画满整行
+    const nextRow = layout[rowIndex + 1]
+    const mergedWithNext = nextRow !== undefined && !nextRow.showCategory
+    ctx.moveTo(mergedWithNext ? tableLeft + COL_WIDTHS[0] : tableLeft, lineY + 0.5)
     ctx.lineTo(tableLeft + TABLE_WIDTH, lineY + 0.5)
   })
   // 二维码区块与表格同宽，补右边框与底边框
