@@ -41,9 +41,9 @@ export const targetModuleRoutes: Record<string, { path: string; label: string }>
   order: { path: '/commissions', label: '佣金管理' },
   user: { path: '/users', label: '团队管理' },
   manager: { path: '/managers', label: '渠道管理' },
-  category: { path: '/categories', label: '分类管理' },
+  category: { path: '/categories', label: '派单管理' },
   // 二维码的生成与保存入口在分类管理页
-  qrcode: { path: '/categories', label: '分类管理' },
+  qrcode: { path: '/categories', label: '派单管理' },
 }
 
 // 目标已删除（删除日志）或类型没有对应页面时不可跳转，避免死链

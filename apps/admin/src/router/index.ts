@@ -82,7 +82,7 @@ const routes: RouteRecordRaw[] = [
         path: 'categories',
         name: 'CategoryManage',
         component: () => import('../views/category/CategoryManageView.vue'),
-        meta: { title: '分类管理' }
+        meta: { title: '派单管理' }
       },
       {
         path: 'operation-logs',
