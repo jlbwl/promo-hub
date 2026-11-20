@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { get } from '@promo/shared/utils/request'
 import { logger } from '@promo/shared/utils/logger'
 import type { PromoBanner } from '@promo/shared/types'
@@ -6,35 +6,22 @@ import type { PromoBanner } from '@promo/shared/types'
 /**
  * 首页轮播（用户端）
  *
- * 两段拼接：既有 3 张静态图保持整图展示（自带文案），后台新增轮播只放背景图，
- * 标题由前端叠加。后台接口失败时静默降级为静态图，绝不让首页开天窗。
+ * 轮播内容完全由管理后台「首页轮播」配置，接口是唯一数据源：
+ * - 返回空列表：首页不展示轮播区（没有兜底静态图）；
+ * - 请求失败：向上抛可见的失败态，由首页提供重试，不静默降级。
  */
 export interface HomeBannerItem {
-  /** v-for key：静态图用文件名，后台图用轮播 id */
+  /** v-for key：轮播 id */
   key: string
   src: string
   alt: string
-  /** 叠加文案：仅后台轮播有值 */
+  /** 叠加文案：优先取关联攻略标题 */
   title: string
-  /** 是否可点击：仅后台轮播且配置了跳转 */
+  /** 是否可点击：配置了攻略或外链 */
   clickable: boolean
   materialId: string | null
   linkUrl: string
 }
-
-const STATIC_BANNERS: HomeBannerItem[] = [
-  { file: 'banner-manager-autonomy.png', alt: '客户经理独立管理后台放单' },
-  { file: 'banner-commission-direct.png', alt: '佣金结算无中间环节，费用直达工作室钱包' },
-  { file: 'banner-verified-settlement.png', alt: '客户经理实名入驻，平台担保结算' },
-].map((item) => ({
-  key: item.file,
-  src: `${import.meta.env.BASE_URL}banners/${item.file}`,
-  alt: item.alt,
-  title: '',
-  clickable: false,
-  materialId: null,
-  linkUrl: '',
-}))
 
 const toHomeBanner = (banner: PromoBanner): HomeBannerItem => {
   const isMaterial = banner.linkType === 'material' && Boolean(banner.materialId)
@@ -51,19 +38,20 @@ const toHomeBanner = (banner: PromoBanner): HomeBannerItem => {
 }
 
 export function usePromoBanners() {
-  const remoteBanners = ref<HomeBannerItem[]>([])
-
-  const banners = computed<HomeBannerItem[]>(() => [...STATIC_BANNERS, ...remoteBanners.value])
+  const banners = ref<HomeBannerItem[]>([])
+  const error = ref(false)
 
   const loadBanners = async (): Promise<void> => {
     try {
       const res = await get<{ list: PromoBanner[] }>('/promo-banners')
-      remoteBanners.value = (res.data.list || []).map(toHomeBanner)
-    } catch (error) {
-      // 轮播是增值位：接口异常只记日志，不影响产品列表与既有静态轮播
-      logger.warn('[首页轮播] 加载失败，回退为静态轮播', error)
+      banners.value = (res.data.list || []).map(toHomeBanner)
+      error.value = false
+    } catch (err) {
+      logger.error('[首页轮播] 加载失败', err)
+      banners.value = []
+      error.value = true
     }
   }
 
-  return { banners, loadBanners }
+  return { banners, error, loadBanners }
 }

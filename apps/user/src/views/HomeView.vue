@@ -39,8 +39,24 @@
         </div>
       </div>
 
-      <!-- 运营轮播卡片：后台可配置，无文案的静态图保持纯展示；固定 2:1 高度占位，图片加载前不产生布局跳动 -->
-      <div class="hall-banner">
+      <!-- 运营轮播：完全由后台配置。无配置不展示；加载失败给出可见的失败态与重试 -->
+      <div
+        v-if="bannerError"
+        class="banner-error"
+      >
+        <span>轮播加载失败</span>
+        <button
+          type="button"
+          class="retry-link"
+          @click="retryBanners"
+        >
+          重试
+        </button>
+      </div>
+      <div
+        v-else-if="banners.length > 0"
+        class="hall-banner"
+      >
         <van-swipe
           class="banner-swipe"
           :autoplay="4500"
@@ -121,7 +137,7 @@
 
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { get, post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -165,12 +181,12 @@ const displayCategories = computed(() =>
 const searchKeyword = ref('')
 
 /**
- * 大厅轮播：3 张既有静态图 + 后台配置轮播（后台图由前端叠加标题）
+ * 大厅轮播：数据完全来自后台「首页轮播」，空列表不展示轮播区
  */
-const { banners, loadBanners } = usePromoBanners()
+const { banners, error: bannerError, loadBanners } = usePromoBanners()
 
 /**
- * 轮播点击：攻略跳详情页，外链整页跳转；静态图与「不可点击」配置不响应
+ * 轮播点击：攻略跳详情页，外链整页跳转；不可点击配置不响应
  */
 const handleBannerClick = (banner: HomeBannerItem) => {
   if (!banner.clickable) return
@@ -184,12 +200,21 @@ const handleBannerClick = (banner: HomeBannerItem) => {
 }
 
 /**
- * 当前轮播下标（用于「1 / 3」页码指示）
+ * 当前轮播下标（用于「1 / N」页码指示）
  */
 const bannerIndex = ref(0)
 
+/** 轮播数据变化（重试/刷新）后回到第一张，避免下标越界 */
+watch(banners, () => {
+  bannerIndex.value = 0
+})
+
+/** 轮播加载失败重试 */
+const retryBanners = () => {
+  void loadBanners()
+}
+
 onMounted(() => {
-  // 轮播接口失败会在 composable 内降级为静态图，这里不需要额外提示
   void loadBanners()
 })
 
@@ -476,8 +501,8 @@ const onRefresh = async () => {
   const prevPage = page.value
   const prevFinished = finished.value
   page.value = 1
-  // 产品列表与分类同时重新请求
-  const [success] = await Promise.all([loadProducts(true), fetchCategories()])
+  // 产品列表、分类与轮播同时重新请求
+  const [success] = await Promise.all([loadProducts(true), fetchCategories(), loadBanners()])
   if (!success) {
     // 刷新失败：回退分页状态，保留当前列表，并给出可见提示
     page.value = prevPage
@@ -579,6 +604,16 @@ const onRefresh = async () => {
 
 .hall-banner {
   padding: 10px 14px 0;
+}
+
+// 轮播加载失败态：与分类失败态一致的轻量提示，不占满屏
+.banner-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px 0;
+  font-size: 12px;
+  color: var(--ink-2);
 }
 
 .banner-swipe {
