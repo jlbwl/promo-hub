@@ -63,7 +63,7 @@
           </el-menu-item>
           <el-menu-item index="/categories">
             <el-icon><Grid /></el-icon>
-            <span>分类管理</span>
+            <span>派单管理</span>
           </el-menu-item>
           <el-menu-item index="/settings">
             <el-icon><Setting /></el-icon>
