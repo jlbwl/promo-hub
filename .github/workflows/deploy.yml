@@ -640,7 +640,12 @@ jobs:
               echo "⚠️ meta 包第 $i 次下载失败，10s 后重试"
               sleep 10
             done
-            tar -tzf "$META/meta.tar.gz" >/dev/null
+            tar -xzf "$META/meta.tar.gz" -C "$META"
+            if [ ! -f "$META/scripts/deploy-from-oss.sh" ]; then
+              echo "❌ meta 包解压后缺少 scripts/deploy-from-oss.sh，包内清单："
+              tar -tzf "$META/meta.tar.gz" | head -20
+              exit 1
+            fi
 
             exec bash "$META/scripts/deploy-from-oss.sh"
 
