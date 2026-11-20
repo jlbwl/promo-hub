@@ -669,7 +669,7 @@ jobs:
             pm2 jlist | python3 -c "import json,sys; d=json.load(sys.stdin); p=[x for x in d if x['name']=='promo-api']; assert p and p[0]['pm2_env']['status']=='online', 'promo-api 不在线'; print('✅ RELEASE=%s health=ok promo-api=online restarts=%s' % ('$RELEASE', p[0]['pm2_env']['restart_time']))"
 
       # 失败清理：本次提交的产物没有形成有效发布时，删除 OSS 上的 6 个对象，避免脏包被后续误用。
-      # 成功路径由 Bucket 生命周期规则（deploy/ 7 天过期）回收，不再额外删除，保留短期回溯能力。
+      # 成功路径的产物由下方「保留最近 5 个 sha」步骤回收，不做单次删除。
       - name: 清理失败构建的 OSS 产物
         if: failure() && steps.publish.outcome == 'success'
         timeout-minutes: 10
@@ -687,3 +687,82 @@ jobs:
               -e "$OSS_ENDPOINT" -i "$ALIBABA_CLOUD_ACCESS_KEY_ID" -k "$ALIBABA_CLOUD_ACCESS_KEY_SECRET" || true
             echo "🧹 removed deploy/${module}/${GITHUB_SHA}.tar.gz"
           done
+
+      # 保留策略：只保留最近 5 个 sha 的产物。
+      # 先后依据是 meta 对象的 Last-Modified（每个 sha 发布时同一时刻写入），排序后再取前 5，
+      # 不依赖对象名字典序（sha 是随机十六进制，字典序与时间无关）。
+      # 仅在发布成功后执行；本步骤自身失败只告警，不影响发布结论。
+      - name: 保留最近 5 个 sha 的 OSS 产物
+        if: success()
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+          OSS_PREFIX: ${{ secrets.OSS_PREFIX || 'deploy' }}
+          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
+          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
+        run: |
+          set -uo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          KEEP=5
+          MODULES="admin manager user api shared meta"
+          AUTH=(-i "$ALIBABA_CLOUD_ACCESS_KEY_ID" -k "$ALIBABA_CLOUD_ACCESS_KEY_SECRET")
+
+          if ! ossutil --version >/dev/null 2>&1; then
+            echo "⚠️ ossutil 不可用，跳过保留策略"
+            exit 0
+          fi
+
+          if ! LS="$(ossutil ls "oss://${OSS_BUCKET}/${OSS_PREFIX}/meta/" -e "$OSS_ENDPOINT" "${AUTH[@]}" 2>&1)"; then
+            echo "⚠️ 列举 ${OSS_PREFIX}/meta/ 失败，跳过保留策略（不影响发布）"
+            printf '%s\n' "$LS" | tail -5
+            exit 0
+          fi
+
+          SHAS="$(printf '%s\n' "$LS" | grep -oE '[0-9a-f]{40}\.tar\.gz' | sed 's/\.tar\.gz$//' | sort -u)"
+          TOTAL="$(printf '%s\n' "$SHAS" | grep -c . || true)"
+          echo "📦 ${OSS_PREFIX}/ 下共 ${TOTAL} 个 sha"
+          if [ "$TOTAL" -le "$KEEP" ]; then
+            echo "✅ 数量未超过 ${KEEP} 个，无需清理"
+            printf '   保留：%s\n' $SHAS
+            exit 0
+          fi
+
+          TMP="$(mktemp)"
+          for sha in $SHAS; do
+            t="$(ossutil stat "oss://${OSS_BUCKET}/${OSS_PREFIX}/meta/${sha}.tar.gz" \
+              -e "$OSS_ENDPOINT" "${AUTH[@]}" 2>/dev/null \
+              | sed -n 's/^Last-Modified: //p' | head -n1 | cut -c1-19)"
+            printf '%s\t%s\n' "${t:-1970-01-01 00:00:00}" "$sha" >> "$TMP"
+          done
+          ORDERED="$(sort -r "$TMP" | cut -f2)"
+          rm -f "$TMP"
+
+          KEEP_SHAS="$(printf '%s\n' "$ORDERED" | head -n "$KEEP")"
+          if ! printf '%s\n' "$KEEP_SHAS" | grep -qx "$GITHUB_SHA"; then
+            KEEP_SHAS="$(printf '%s\n%s\n' "$GITHUB_SHA" "$KEEP_SHAS" | head -n "$KEEP")"
+            echo "ℹ️ 本轮 sha 不在最近 ${KEEP} 个之内，已强制保留"
+          fi
+          DELETE_SHAS="$(printf '%s\n' "$ORDERED" | grep -vxF "$KEEP_SHAS" || true)"
+
+          echo "🛟 保留（${KEEP} 个）："
+          printf '   %s\n' $KEEP_SHAS
+          echo "🗑  计划删除（dry-run）："
+          for sha in $DELETE_SHAS; do
+            for module in $MODULES; do
+              echo "   ${OSS_PREFIX}/${module}/${sha}.tar.gz"
+            done
+          done
+
+          for sha in $DELETE_SHAS; do
+            for module in $MODULES; do
+              key="${OSS_PREFIX}/${module}/${sha}.tar.gz"
+              if ossutil rm -f "oss://${OSS_BUCKET}/${key}" -e "$OSS_ENDPOINT" "${AUTH[@]}" >/dev/null 2>&1; then
+                echo "🧹 已删除 ${key}"
+              else
+                echo "⚠️ 删除失败（继续）${key}"
+              fi
+            done
+          done
+          echo "✅ 保留策略执行完毕"
