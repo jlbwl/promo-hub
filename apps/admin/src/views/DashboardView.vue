@@ -99,6 +99,39 @@
       </el-col>
     </el-row>
 
+    <!-- 每日派单：进入派单管理页并自动展开「一键派单」下拉 -->
+    <el-row
+      :gutter="20"
+      class="entry-row"
+    >
+      <el-col
+        :xs="24"
+        :sm="12"
+        :md="8"
+      >
+        <el-card
+          shadow="hover"
+          class="entry-card"
+          role="link"
+          tabindex="0"
+          @click="goDispatchManage"
+          @keydown.enter.prevent="goDispatchManage"
+          @keydown.space.prevent="goDispatchManage"
+        >
+          <span class="entry-icon">
+            <el-icon><Grid /></el-icon>
+          </span>
+          <span class="entry-content">
+            <span class="entry-title">每日派单</span>
+            <span class="entry-desc">导出派单表或生成派单图片</span>
+          </span>
+          <el-icon class="entry-arrow">
+            <ArrowRight />
+          </el-icon>
+        </el-card>
+      </el-col>
+    </el-row>
+
     <!-- ====== 上架产品模态框 ====== -->
     <el-dialog
       v-model="productDialogVisible"
@@ -292,7 +325,7 @@ import { logger } from '@promo/shared/utils/logger'
 import { formatTime as formatTimeBase } from '@promo/shared/utils/helpers'
 import { reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { User, UserFilled, Goods, Tickets, ArrowRight } from '@element-plus/icons-vue'
+import { User, UserFilled, Goods, Tickets, Grid, ArrowRight } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { get, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -319,6 +352,11 @@ const router = useRouter()
 // 每日收单：进入独立查看页（日期切换与导出在页面上完成）
 const goDailyOrders = () => {
   router.push('/daily-orders')
+}
+
+// 每日派单：进入派单管理页，由页面根据 action 参数自动展开「一键派单」下拉
+const goDispatchManage = () => {
+  router.push({ path: '/categories', query: { action: 'dispatch' } })
 }
 
 // 上架产品弹窗

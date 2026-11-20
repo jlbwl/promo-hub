@@ -20,6 +20,7 @@
           添加分类
         </el-button>
         <el-dropdown
+          ref="exportDropdownRef"
           trigger="click"
           popper-class="category-export-dropdown"
           @command="handleExportCommand"
@@ -68,7 +69,15 @@
 </template>
 
 <script setup lang="ts">
+import { onMounted, ref } from 'vue'
 import { useIsMobile } from '../../../composables/useIsMobile'
+
+const props = withDefaults(defineProps<{
+  /** 从仪表盘快捷卡片进入时置为 true：仅展开下拉，不触发任何导出 */
+  autoOpenExport?: boolean
+}>(), {
+  autoOpenExport: false,
+})
 
 const emit = defineEmits<{
   add: []
@@ -86,6 +95,14 @@ const handleExportCommand = (command: string) => {
   if (command === 'excel') emit('export-products')
   if (command === 'image') emit('export-image')
 }
+
+// 显式展开意图：等进入页面的那次点击事件完成冒泡后再打开，
+// 否则下拉的「点击外部关闭」会把同一次点击当成 outside click 立即收起
+const exportDropdownRef = ref<{ handleOpen: () => void } | null>(null)
+onMounted(() => {
+  if (!props.autoOpenExport) return
+  window.setTimeout(() => exportDropdownRef.value?.handleOpen(), 150)
+})
 </script>
 
 <style lang="scss" scoped>

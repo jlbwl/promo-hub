@@ -14,6 +14,7 @@
 
     <!-- 工具栏 -->
     <CategoryToolbar
+      :auto-open-export="autoOpenExport"
       @add="openAddDialog"
       @export-products="handleExport"
       @export-image="handleExportImage"
@@ -88,7 +89,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import CategoryToolbar from './components/CategoryToolbar.vue'
 import CategoryTable from './components/CategoryTable.vue'
@@ -119,6 +121,19 @@ const { offset, pulling, refreshing, hintText } = usePullToRefresh(loadData, pag
 
 const editDialogRef = ref<{ open: (row?: ProductCategory) => void } | null>(null)
 const qrCodeDialogRef = ref<{ open: () => void; dataUrl: string } | null>(null)
+
+// 仪表盘「每日派单」快捷入口：仅展开「一键派单」下拉，不触发导出
+const route = useRoute()
+const router = useRouter()
+const autoOpenExport = ref(route.query.action === 'dispatch')
+
+// 展开意图是一次性的：消费后清掉查询参数，避免刷新或返回时反复弹开
+onMounted(() => {
+  if (!autoOpenExport.value) return
+  const query = { ...route.query }
+  delete query.action
+  router.replace({ path: route.path, query })
+})
 
 // 打开添加分类弹窗
 const openAddDialog = () => editDialogRef.value?.open()
