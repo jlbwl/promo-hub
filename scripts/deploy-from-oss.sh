@@ -68,21 +68,17 @@ trap on_exit EXIT
 OSS_RAM_ROLE="${OSS_ECS_RAM_ROLE:-EcsOssReadRole}"
 OSS_AUTH=(--mode EcsRamRole --ecs-role-name "$OSS_RAM_ROLE")
 
-# 预检：先确认元数据服务能取到该角色的 STS 凭证，把「角色/凭证问题」与「对象不存在」区分开
+# 预检只用于给出可读原因：元数据能读到时做角色名判定；读不到时不阻断，
+# 由 ossutil 自己取 STS（服务器可能走代理或 IMDS 需要 token，curl 直连会失败）。
 META_CRED_BASE="http://100.100.100.200/latest/meta-data/ram/security-credentials"
-ROLE_LIST="$(curl -fsS --max-time 5 "$META_CRED_BASE" 2>/dev/null || true)"
+ROLE_LIST="$(curl --noproxy '*' -fsS --max-time 5 "$META_CRED_BASE" 2>/dev/null || true)"
 if [ -z "$ROLE_LIST" ]; then
-  die "无法从实例元数据服务（$META_CRED_BASE）获取 RAM 角色：请确认本机是 ECS 实例、已绑定实例 RAM 角色，且可访问 100.100.100.200"
-fi
-if ! printf '%s\n' "$ROLE_LIST" | grep -qx -- "$OSS_RAM_ROLE"; then
+  log "⚠️ 无法读取实例元数据（$META_CRED_BASE），跳过角色预检，改由 ossutil 直接获取 STS 凭证"
+elif ! printf '%s\n' "$ROLE_LIST" | grep -qx -- "$OSS_RAM_ROLE"; then
   die "RAM 角色 $OSS_RAM_ROLE 未绑定到本实例；当前可用角色：$(printf '%s' "$ROLE_LIST" | tr '\n' ' ')"
+else
+  log "🔐 实例已绑定 RAM 角色 $OSS_RAM_ROLE"
 fi
-CRED_JSON="$(curl -fsS --max-time 5 "$META_CRED_BASE/$OSS_RAM_ROLE" 2>/dev/null || true)"
-CRED_CODE="$(printf '%s' "$CRED_JSON" | sed -n 's/.*"Code"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-if [ "$CRED_CODE" != "Success" ]; then
-  die "角色 $OSS_RAM_ROLE 的 STS 临时凭证获取失败（Code=${CRED_CODE:-无响应}）：请检查角色是否被删除、信任策略是否为 ecs.aliyuncs.com、实例绑定是否生效"
-fi
-log "🔐 已获取实例 RAM 角色 $OSS_RAM_ROLE 的 STS 临时凭证"
 
 download() {
   local module="$1" dest="$2" attempt
@@ -95,7 +91,7 @@ download() {
       tar -tzf "$dest" >/dev/null || die "$module 包损坏"
       return 0
     fi
-    [ "$attempt" = "3" ] && die "$module 三次下载均失败"
+    [ "$attempt" = "3" ] && die "$module 三次下载均失败（检查角色 $OSS_RAM_ROLE 的 oss:GetObject 权限，以及 ${OSS_INTERNAL_ENDPOINT} 是否与桶同 region）"
     log "⚠️  $module 下载失败，10s 后重试"
     sleep 10
   done
