@@ -458,7 +458,7 @@ const productLoading = ref(false)
 const publishedProducts = ref<Product[]>([])
 
 // 上架产品移动端卡片：左滑操作（同时只展开一张）
-const ACTION_WIDTH = 76
+const ACTION_WIDTH = 70
 const openProductId = ref<string | null>(null)
 const dragState = reactive({ id: '', startX: 0, startY: 0, dx: 0, tracking: false })
 
@@ -887,7 +887,7 @@ onMounted(() => {
     transition: none;
   }
 
-  // 操作区：纵向按钮列，后续同类操作直接追加
+  // 操作区：纵向满高按钮条，后续同类操作直接追加
   .swipe-actions {
     position: absolute;
     top: 0;
@@ -895,17 +895,17 @@ onMounted(() => {
     bottom: 0;
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    gap: 8px;
     box-sizing: border-box;
-    width: 76px;
-    padding: 8px;
+    width: 70px;
     background: #fef0f0;
   }
 
   .swipe-action {
+    flex: 1;
     width: 100%;
+    height: auto !important;
     margin: 0 !important;
+    border-radius: 0 !important;
   }
 
   // 封面用固定容器 + contain：原图比例变化时留白，不裁切、不撑塌卡片
