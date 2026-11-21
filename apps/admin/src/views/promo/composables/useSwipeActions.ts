@@ -1,7 +1,10 @@
 import { reactive, ref } from 'vue'
 
-/** 左滑操作面板宽度：纵向按钮条固定宽度，需与样式中的 .swipe-actions 宽度保持一致 */
-export const SWIPE_ACTION_WIDTH = 70
+/** 单个操作按钮宽度（px），需与样式中的 .swipe-btn 宽度保持一致 */
+export const SWIPE_ACTION_ITEM_WIDTH = 72
+
+/** 操作面板总宽度：按钮数 × 单按钮宽度，横向铺满整条 */
+export const actionPanelWidth = (count: number): number => count * SWIPE_ACTION_ITEM_WIDTH
 
 /**
  * 移动端卡片左滑操作（与仪表盘页手势规则一致）
@@ -12,15 +15,22 @@ export const SWIPE_ACTION_WIDTH = 70
  */
 export function useSwipeActions() {
   const openId = ref<string | null>(null)
-  const dragState = reactive({ id: '', startX: 0, startY: 0, dx: 0, tracking: false })
+  const dragState = reactive({
+    id: '',
+    startX: 0,
+    startY: 0,
+    dx: 0,
+    tracking: false,
+    width: SWIPE_ACTION_ITEM_WIDTH,
+  })
 
-  const offsetOf = (id: string): number => {
-    const base = openId.value === id ? -SWIPE_ACTION_WIDTH : 0
+  const offsetOf = (id: string, width: number): number => {
+    const base = openId.value === id ? -width : 0
     const drag = dragState.tracking && dragState.id === id ? dragState.dx : 0
-    return Math.min(0, Math.max(-SWIPE_ACTION_WIDTH, base + drag))
+    return Math.min(0, Math.max(-width, base + drag))
   }
 
-  const onTouchStart = (id: string, event: TouchEvent) => {
+  const onTouchStart = (id: string, event: TouchEvent, width: number) => {
     if (openId.value && openId.value !== id) openId.value = null
     const touch = event.touches[0]
     dragState.id = id
@@ -28,6 +38,7 @@ export function useSwipeActions() {
     dragState.startY = touch.clientY
     dragState.dx = 0
     dragState.tracking = false
+    dragState.width = width
   }
 
   const onTouchMove = (id: string, event: TouchEvent) => {
@@ -52,13 +63,14 @@ export function useSwipeActions() {
     if (dragState.id !== id) return
     const dx = dragState.dx
     const tracked = dragState.tracking
+    const width = dragState.width
     dragState.id = ''
     dragState.tracking = false
     dragState.dx = 0
     if (!tracked) return
-    const base = openId.value === id ? -SWIPE_ACTION_WIDTH : 0
-    const finalOffset = Math.min(0, Math.max(-SWIPE_ACTION_WIDTH, base + dx))
-    openId.value = finalOffset <= -SWIPE_ACTION_WIDTH / 2 ? id : null
+    const base = openId.value === id ? -width : 0
+    const finalOffset = Math.min(0, Math.max(-width, base + dx))
+    openId.value = finalOffset <= -width / 2 ? id : null
   }
 
   /** 点击卡片正文收起；执行操作后也用它收起 */

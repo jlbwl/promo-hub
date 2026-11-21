@@ -172,8 +172,8 @@
       >
         <div
           class="swipe-content"
-          :style="{ transform: `translateX(${offsetOf(row.id)}px)` }"
-          @touchstart="onSwipeStart(row.id, $event)"
+          :style="{ transform: `translateX(${offsetOf(row.id, panelWidthOf(row))}px)` }"
+          @touchstart="onSwipeStart(row.id, $event, panelWidthOf(row))"
           @touchmove="onSwipeMove(row.id, $event)"
           @touchend="onSwipeEnd(row.id)"
           @touchcancel="onSwipeEnd(row.id)"
@@ -221,9 +221,10 @@
             </div>
           </div>
         </div>
-        <!-- 操作菜单：纵向排列，与桌面表格操作列一一对应 -->
+        <!-- 操作菜单：单行多列，与卡片等高，随左滑露出 -->
         <div
           class="swipe-actions"
+          :style="{ width: `${panelWidthOf(row)}px` }"
           @click.stop
         >
           <el-button
@@ -285,7 +286,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { formatDate } from '@promo/shared/utils/helpers'
 import BannerEditDialog from './BannerEditDialog.vue'
-import { useSwipeActions } from '../composables/useSwipeActions'
+import { actionPanelWidth, useSwipeActions } from '../composables/useSwipeActions'
 import { PULL_THRESHOLD, usePullRefresh } from '../composables/usePullRefresh'
 import {
   archiveBanner,
@@ -308,6 +309,10 @@ const {
   onTouchEnd: onSwipeEnd,
   close: closeSwipe,
 } = useSwipeActions()
+
+// 卡片操作数：已归档只剩编辑，其余为编辑 + 上下线 + 归档
+const actionCountOf = (row: AdminPromoBanner): number => (row.status === 'archived' ? 1 : 3)
+const panelWidthOf = (row: AdminPromoBanner): number => actionPanelWidth(actionCountOf(row))
 
 const statusLabel = (value: string): string =>
   ({ draft: '草稿', published: '已上线', archived: '已归档' })[value] || value
@@ -495,27 +500,27 @@ onMounted(() => {
     transition: none;
   }
 
-  /* 操作菜单：纵向满高按钮条，宽度需与 useSwipeActions 的 SWIPE_ACTION_WIDTH 一致 */
+  /* 操作菜单：单行多列铺满卡片高度，按钮宽度由 useSwipeActions 的 SWIPE_ACTION_ITEM_WIDTH 决定 */
   .swipe-actions {
     position: absolute;
     top: 0;
     right: 0;
     bottom: 0;
     display: flex;
-    flex-direction: column;
     box-sizing: border-box;
-    width: 70px;
     background: #fef0f0;
   }
 
   .swipe-btn {
     flex: 1;
-    width: 100%;
     min-width: 0;
     height: auto !important;
     margin: 0 !important;
-    padding: 0 4px;
+    padding: 0 !important;
+    border: 0 !important;
     border-radius: 0 !important;
+    font-size: 14px;
+    font-weight: 600;
   }
 
   .card-cover {
