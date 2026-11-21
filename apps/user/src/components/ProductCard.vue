@@ -21,6 +21,13 @@
           </div>
         </template>
       </van-image>
+      <!-- 预付比例飘带：仅已开启预付（比例 > 0）时渲染 -->
+      <div
+        v-if="prepayRatioText"
+        class="prepay-ribbon-clip"
+      >
+        <span class="prepay-ribbon">预付 {{ prepayRatioText }}</span>
+      </div>
       <!-- 分类标签 -->
       <div
         v-if="categoryName"
@@ -35,13 +42,7 @@
         {{ product.title }}
       </h3>
       <div class="product-bottom">
-        <div class="product-price-group">
-          <span class="product-price"><span class="cur">¥</span><b>{{ product.price }}</b></span>
-          <span
-            v-if="prepayRatioText"
-            class="prepay-badge"
-          >预付 {{ prepayRatioText }}</span>
-        </div>
+        <span class="product-price"><span class="cur">¥</span><b>{{ product.price }}</b></span>
         <!-- 产品操作按钮（访客隐藏收藏按钮） -->
         <div
           v-if="showAddButton"
@@ -192,6 +193,7 @@ const handleAddToCart = () => {
   position: absolute;
   top: 7px;
   right: 7px;
+  z-index: 2;
   padding: 2px 5px;
   border-radius: var(--r-xs);
   font-size: 8.5px;
@@ -247,27 +249,34 @@ const handleAddToCart = () => {
   }
 }
 
-.product-price-group {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  min-width: 0;
+/* 预付比例飘带：裁切容器限定在封面左上角，避免影响其他内容 */
+.prepay-ribbon-clip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: 78px;
+  height: 78px;
+  overflow: hidden;
+  pointer-events: none;
 }
 
-/* 预付提示：次级信息，弱于标题与推广费，窄屏保持单行 */
-.prepay-badge {
-  max-width: 100%;
-  padding: 0 4px;
-  border: 1px solid var(--gold-soft);
-  border-radius: var(--r-xs);
-  background: var(--surface-2);
-  color: var(--brand);
-  font-size: 9.5px;
-  font-weight: 500;
+/* 45° 斜带：中心点固定在 (22, 28)，宽度随文案自适应；两端由裁切容器自然收口，文字始终留在封面内 */
+.prepay-ribbon {
+  position: absolute;
+  top: 28px;
+  left: 22px;
+  width: max-content;
+  padding: 2px 26px;
+  transform: translate(-50%, -50%) rotate(-45deg);
+  background-color: #c2410c;
+  color: #fff8ed;
+  font-size: 8.5px;
+  font-weight: 600;
   line-height: 1.5;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
   white-space: nowrap;
+  box-shadow: 0 3px 8px rgba(154, 52, 18, 0.25);
 }
 
 .product-actions {

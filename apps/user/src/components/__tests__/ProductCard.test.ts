@@ -67,24 +67,23 @@ describe('ProductCard', () => {
     expect(mountCard({ categoryName: '美妆' }).find('.category-tag').text()).toBe('美妆')
   })
 
-  it('未配置预付比例（null/undefined）时不显示任何预付提示', () => {
-    expect(mountCard().find('.prepay-badge').exists()).toBe(false)
-    expect(mountCard({ product: { ...product, prepayRatio: null } }).find('.prepay-badge').exists()).toBe(false)
+  it('未配置预付比例（null/undefined）时不渲染飘带', () => {
+    expect(mountCard().find('.prepay-ribbon-clip').exists()).toBe(false)
+    expect(mountCard({ product: { ...product, prepayRatio: null } }).find('.prepay-ribbon-clip').exists()).toBe(false)
   })
 
-  it('预付比例为 0（明确不预付）时不显示预付提示', () => {
-    expect(mountCard({ product: { ...product, prepayRatio: 0 } }).find('.prepay-badge').exists()).toBe(false)
+  it('预付比例为 0（明确不预付）时不渲染飘带', () => {
+    expect(mountCard({ product: { ...product, prepayRatio: 0 } }).find('.prepay-ribbon-clip').exists()).toBe(false)
   })
 
-  it('开启预付比例时按经理端口径展示百分比', () => {
-    expect(
-      mountCard({ product: { ...product, prepayRatio: 30 } }).find('.prepay-badge').text()
-    ).toBe('预付 30%')
-    expect(
-      mountCard({ product: { ...product, prepayRatio: 33.33 } }).find('.prepay-badge').text()
-    ).toBe('预付 33.33%')
-    expect(
-      mountCard({ product: { ...product, prepayRatio: 100 } }).find('.prepay-badge').text()
-    ).toBe('预付 100%')
+  it('开启预付比例时在封面左上角渲染飘带并沿用经理端口径', () => {
+    const w30 = mountCard({ product: { ...product, prepayRatio: 30 } })
+    expect(w30.find('.product-image .prepay-ribbon').text()).toBe('预付 30%')
+
+    const w3333 = mountCard({ product: { ...product, prepayRatio: 33.33 } })
+    expect(w3333.find('.prepay-ribbon').text()).toBe('预付 33.33%')
+
+    const w100 = mountCard({ product: { ...product, prepayRatio: 100 } })
+    expect(w100.find('.prepay-ribbon').text()).toBe('预付 100%')
   })
 })
