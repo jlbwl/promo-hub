@@ -26,18 +26,24 @@
       class="option-table-wrapper"
     >
       <table class="option-table">
+        <colgroup>
+          <col class="col-label">
+          <col class="col-limit">
+          <col class="col-redirect">
+          <col class="col-actions">
+        </colgroup>
         <thead>
           <tr>
-            <th style="width: 160px;">
+            <th>
               选项
             </th>
-            <th style="width: 120px;">
+            <th>
               限制做单量
             </th>
-            <th style="min-width: 200px;">
+            <th>
               提交后跳转
             </th>
-            <th style="width: 100px;">
+            <th>
               操作
             </th>
           </tr>
@@ -192,6 +198,19 @@ const openBatchAdd = () => {
     width: 100%;
     border-collapse: collapse;
 
+    // 窄屏保持原列宽，宽屏在下方断点内加宽
+    .col-label {
+      width: 160px;
+    }
+
+    .col-limit {
+      width: 120px;
+    }
+
+    .col-actions {
+      width: 100px;
+    }
+
     th {
       background: #f5f7fa;
       padding: 8px 12px;
@@ -244,6 +263,27 @@ const openBatchAdd = () => {
 
     .el-input {
       flex: 1;
+    }
+  }
+}
+
+// 宽屏：选项列加宽，保证稍长的选项文本完整可见
+@media (min-width: 1200px) {
+  .option-group-config {
+    .option-table {
+      table-layout: fixed;
+
+      .col-label {
+        width: 260px;
+      }
+
+      .col-limit {
+        width: 140px;
+      }
+
+      .col-actions {
+        width: 110px;
+      }
     }
   }
 }

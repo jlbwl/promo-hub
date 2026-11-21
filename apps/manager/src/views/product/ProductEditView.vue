@@ -16,154 +16,164 @@
 
       <el-form
         ref="formRef"
+        class="product-form"
         :model="form"
         :rules="formRules"
-        :label-width="isMobile ? 'auto' : '120px'"
+        :label-width="isMobile ? 'auto' : '140px'"
         :label-position="isMobile ? 'top' : 'right'"
-        style="max-width: 700px;"
       >
-        <!-- 产品标题 -->
-        <el-form-item
-          label="产品标题"
-          prop="title"
-        >
-          <el-input
-            v-model="form.title"
-            placeholder="请输入产品标题"
-            maxlength="100"
-            show-word-limit
-          />
-        </el-form-item>
-
-        <!-- 产品描述 -->
-        <el-form-item
-          label="产品描述"
-          prop="description"
-        >
-          <RichTextEditor
-            ref="richTextRef"
-            v-model="form.description"
-            placeholder="请输入产品描述，支持图文混排"
-            :max-length="5000"
-          />
-        </el-form-item>
-
-        <!-- 产品分类 -->
-        <el-form-item
-          label="产品分类"
-          prop="category"
-        >
-          <el-select
-            v-model="form.category"
-            placeholder="请选择分类"
-            style="width: 100%;"
-            :loading="categoriesLoading"
-            :no-data-text="categoriesError ? '分类加载失败' : '暂无分类'"
+        <div class="form-grid">
+          <!-- 产品标题 -->
+          <el-form-item
+            class="grid-title"
+            label="产品标题"
+            prop="title"
           >
-            <el-option
-              v-for="category in categories"
-              :key="category.id"
-              :label="category.name"
-              :value="category.value"
+            <el-input
+              v-model="form.title"
+              placeholder="请输入产品标题"
+              maxlength="100"
+              show-word-limit
             />
-          </el-select>
-          <div
-            v-if="categoriesError"
-            class="category-load-error"
+          </el-form-item>
+
+          <!-- 产品分类 -->
+          <el-form-item
+            class="grid-category"
+            label="产品分类"
+            prop="category"
           >
-            <span>分类加载失败，请重试</span>
-            <el-button
-              link
-              type="primary"
-              size="small"
+            <el-select
+              v-model="form.category"
+              placeholder="请选择分类"
+              style="width: 100%;"
               :loading="categoriesLoading"
-              @click="fetchCategories"
+              :no-data-text="categoriesError ? '分类加载失败' : '暂无分类'"
             >
-              重新加载
-            </el-button>
-          </div>
-        </el-form-item>
-
-        <!-- 价格与库存 -->
-        <el-row :gutter="20">
-          <el-col :span="isMobile ? 24 : 12">
-            <el-form-item
-              label="推广费"
-              prop="price"
-            >
-              <el-input-number
-                v-model="form.price"
-                :min="0"
-                :precision="2"
-                :step="0.01"
-                controls-position="right"
-                style="width: 100%;"
+              <el-option
+                v-for="category in categories"
+                :key="category.id"
+                :label="category.name"
+                :value="category.value"
               />
-            </el-form-item>
-          </el-col>
-          <el-col :span="isMobile ? 24 : 12">
-            <el-form-item
-              label="库存（-1 不限量）"
-              prop="stock"
+            </el-select>
+            <div
+              v-if="categoriesError"
+              class="category-load-error"
             >
-              <el-input-number
-                v-model="form.stock"
-                :min="-1"
-                :step="1"
-                controls-position="right"
-                style="width: 100%;"
-                placeholder="-1 表示不限量，0 表示售罄"
-              />
-            </el-form-item>
-          </el-col>
-        </el-row>
-
-        <!-- 单选框组 -->
-        <el-form-item label="单选框组">
-          <OptionGroupEditor
-            :options="form.options"
-            @add="addOption"
-            @copy="copyOption"
-            @remove="deleteOption"
-            @clear="clearOptions"
-            @batch-add="pushOptionLabels"
-            @update-field="updateOptionField"
-            @qr-upload="handleQrUpload"
-          />
-        </el-form-item>
-
-        <!-- 封面：统一由系统按标题与分类生成，不提供手动上传入口 -->
-        <el-form-item label="封面">
-          <AutoCoverPreview
-            :cover="form.cover"
-            :title="form.title"
-            :category="form.category"
-            :categories="categories"
-          />
-        </el-form-item>
-
-        <!-- 用户信息收集：业务规则已改为做单一律必须填写姓名和手机号，无需配置 -->
-        <el-form-item label="用户信息">
-          <div style="width: 100%;">
-            <div style="font-size: 12px; color: #909399;">
-              用户做单前必须填写姓名和手机号（系统统一要求，无需配置）
+              <span>分类加载失败，请重试</span>
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :loading="categoriesLoading"
+                @click="fetchCategories"
+              >
+                重新加载
+              </el-button>
             </div>
-          </div>
-        </el-form-item>
+          </el-form-item>
 
-        <!-- 操作按钮 -->
-        <el-form-item class="form-actions">
-          <el-button
-            type="primary"
-            :loading="saving"
-            @click="handleSave"
+          <!-- 产品描述 -->
+          <el-form-item
+            class="grid-description"
+            label="产品描述"
+            prop="description"
           >
-            {{ saving ? '保存中...' : '保存' }}
-          </el-button>
-          <el-button @click="$router.back()">
-            取消
-          </el-button>
-        </el-form-item>
+            <RichTextEditor
+              ref="richTextRef"
+              v-model="form.description"
+              placeholder="请输入产品描述，支持图文混排"
+              :max-length="5000"
+            />
+          </el-form-item>
+
+          <!-- 价格与库存 -->
+          <el-form-item
+            class="grid-price"
+            label="推广费"
+            prop="price"
+          >
+            <el-input-number
+              v-model="form.price"
+              :min="0"
+              :precision="2"
+              :step="0.01"
+              controls-position="right"
+              style="width: 100%;"
+            />
+          </el-form-item>
+          <el-form-item
+            class="grid-stock"
+            label="库存（-1 不限量）"
+            prop="stock"
+          >
+            <el-input-number
+              v-model="form.stock"
+              :min="-1"
+              :step="1"
+              controls-position="right"
+              style="width: 100%;"
+              placeholder="-1 表示不限量，0 表示售罄"
+            />
+          </el-form-item>
+
+          <!-- 单选框组 -->
+          <el-form-item
+            class="grid-options"
+            label="单选框组"
+          >
+            <OptionGroupEditor
+              :options="form.options"
+              @add="addOption"
+              @copy="copyOption"
+              @remove="deleteOption"
+              @clear="clearOptions"
+              @batch-add="pushOptionLabels"
+              @update-field="updateOptionField"
+              @qr-upload="handleQrUpload"
+            />
+          </el-form-item>
+
+          <!-- 封面：统一由系统按标题与分类生成，不提供手动上传入口 -->
+          <el-form-item
+            class="grid-cover"
+            label="封面"
+          >
+            <AutoCoverPreview
+              :cover="form.cover"
+              :title="form.title"
+              :category="form.category"
+              :categories="categories"
+            />
+          </el-form-item>
+
+          <!-- 用户信息收集：业务规则已改为做单一律必须填写姓名和手机号，无需配置 -->
+          <el-form-item
+            class="grid-user"
+            label="用户信息"
+          >
+            <div style="width: 100%;">
+              <div style="font-size: 12px; color: #909399;">
+                用户做单前必须填写姓名和手机号（系统统一要求，无需配置）
+              </div>
+            </div>
+          </el-form-item>
+
+          <!-- 操作按钮 -->
+          <el-form-item class="form-actions grid-actions">
+            <el-button
+              type="primary"
+              :loading="saving"
+              @click="handleSave"
+            >
+              {{ saving ? '保存中...' : '保存' }}
+            </el-button>
+            <el-button @click="$router.back()">
+              取消
+            </el-button>
+          </el-form-item>
+        </div>
       </el-form>
     </el-card>
   </div>
@@ -206,6 +216,11 @@ const {
 
 <style lang="scss" scoped>
 .product-edit-page {
+  // 桌面常规宽度保持原样，宽屏在下方断点内拉宽
+  .product-form {
+    max-width: 700px;
+  }
+
   .form-tip {
     font-size: 12px;
     color: #909399;
@@ -255,6 +270,49 @@ const {
         flex: 1;
         margin-left: 0;
       }
+    }
+  }
+}
+
+// 宽屏：拉宽表单并用 12 列网格重新分配，避免单列字段被过度拉伸
+@media (min-width: 1200px) {
+  .product-edit-page {
+    .product-form {
+      max-width: 1080px;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      column-gap: 20px;
+    }
+
+    .form-grid > .el-form-item {
+      min-width: 0;
+    }
+
+    .grid-title {
+      grid-column: span 7;
+    }
+
+    .grid-category {
+      grid-column: span 5;
+    }
+
+    .grid-description,
+    .grid-options,
+    .grid-actions {
+      grid-column: 1 / -1;
+    }
+
+    .grid-price,
+    .grid-stock {
+      grid-column: span 6;
+    }
+
+    .grid-cover,
+    .grid-user {
+      grid-column: span 6;
     }
   }
 }
