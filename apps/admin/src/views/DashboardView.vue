@@ -145,7 +145,7 @@
     <el-dialog
       v-model="productDialogVisible"
       title="上架产品列表"
-      width="900px"
+      width="980px"
       class="mobile-fullscreen-dialog"
       append-to-body
       destroy-on-close
@@ -215,6 +215,17 @@
             </template>
           </el-table-column>
           <el-table-column
+            label="预付比例"
+            width="86"
+            align="center"
+          >
+            <template #default="{ row }">
+              <span :class="{ 'prepay-off': isPrepayOff(row.prepayRatio) }">
+                {{ formatPrepayRatio(row.prepayRatio) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column
             prop="stock"
             label="库存"
             width="60"
@@ -260,10 +271,18 @@
           </el-table-column>
           <el-table-column
             label="操作"
-            width="70"
+            width="120"
             align="center"
           >
             <template #default="{ row }">
+              <el-button
+                type="primary"
+                text
+                size="small"
+                @click="openPrepayDialog(row)"
+              >
+                预付
+              </el-button>
               <el-button
                 type="danger"
                 text
@@ -321,6 +340,9 @@
                 </div>
                 <div class="product-meta">
                   <span>推广费 <strong>{{ row.price }}</strong></span>
+                  <span :class="{ 'prepay-off': isPrepayOff(row.prepayRatio) }">
+                    预付 {{ formatPrepayRatio(row.prepayRatio) }}
+                  </span>
                   <span :style="{ color: stockColor(row.stock) }">
                     库存 {{ stockText(row.stock) }}
                   </span>
@@ -341,6 +363,14 @@
               class="swipe-actions"
               @click.stop
             >
+              <el-button
+                type="primary"
+                size="small"
+                class="swipe-action"
+                @click="openPrepayDialog(row)"
+              >
+                预付
+              </el-button>
               <el-button
                 type="danger"
                 size="small"
@@ -365,6 +395,64 @@
           </el-button>
         </div>
       </div>
+    </el-dialog>
+
+    <!-- ====== 设置预付比例 ====== -->
+    <el-dialog
+      v-model="prepayDialogVisible"
+      title="设置预付比例"
+      width="min(440px, 92vw)"
+      append-to-body
+    >
+      <div
+        v-if="prepayTarget"
+        class="prepay-dialog"
+      >
+        <p class="prepay-product">
+          {{ prepayTarget.title }}
+        </p>
+        <el-form label-width="88px">
+          <el-form-item label="预付设置">
+            <el-radio-group v-model="prepayForm.enabled">
+              <el-radio :label="false">
+                不开启
+              </el-radio>
+              <el-radio :label="true">
+                开启
+              </el-radio>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item
+            v-if="prepayForm.enabled"
+            label="比例（%）"
+          >
+            <el-input-number
+              v-model="prepayForm.value"
+              :min="0"
+              :max="100"
+              :precision="2"
+              :step="1"
+              controls-position="right"
+              style="width: 100%;"
+            />
+          </el-form-item>
+        </el-form>
+        <p class="prepay-tip">
+          0 表示不生成预付。保存后只影响之后下单生成的佣金快照，历史订单比例不变。
+        </p>
+      </div>
+      <template #footer>
+        <el-button @click="prepayDialogVisible = false">
+          取消
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="prepaySaving"
+          @click="submitPrepayRatio"
+        >
+          保存
+        </el-button>
+      </template>
     </el-dialog>
 
     <!-- ====== 下架整改建议模态框 ====== -->
@@ -581,6 +669,59 @@ const stockText = (stock?: number): string => {
 const stockColor = (stock?: number): string => {
   if (stock === 0) return '#f56c6c'
   return stock && stock > 0 ? '#e6a23c' : '#67c23a'
+}
+
+// 预付比例：仅管理后台可见可改，经理端不展示
+const prepayDialogVisible = ref(false)
+const prepaySaving = ref(false)
+const prepayTarget = ref<Product | null>(null)
+const prepayForm = reactive({ enabled: false, value: 30 })
+
+const formatPrepayRatio = (value?: number | null): string => {
+  if (value === null || value === undefined) return '未开启'
+  return `${Number(value).toFixed(2).replace(/\.?0+$/, '')}%`
+}
+
+const isPrepayOff = (value?: number | null): boolean =>
+  value === null || value === undefined || Number(value) <= 0
+
+const openPrepayDialog = (row: Product) => {
+  prepayTarget.value = row
+  const current = row.prepayRatio
+  prepayForm.enabled = current !== null && current !== undefined
+  prepayForm.value = current === null || current === undefined ? 30 : Number(current)
+  prepayDialogVisible.value = true
+}
+
+const submitPrepayRatio = async () => {
+  const target = prepayTarget.value
+  if (!target) return
+
+  let ratio: number | null = null
+  if (prepayForm.enabled) {
+    ratio = Number(prepayForm.value)
+    if (!Number.isFinite(ratio) || ratio < 0 || ratio > 100) {
+      ElMessage.error('预付比例需在 0-100 之间')
+      return
+    }
+    if (Math.abs(ratio * 100 - Math.round(ratio * 100)) > 1e-6) {
+      ElMessage.error('预付比例最多保留两位小数')
+      return
+    }
+  }
+
+  prepaySaving.value = true
+  try {
+    await put(`/admin/products/${target.id}/prepay-ratio`, { prepayRatio: ratio })
+    const row = publishedProducts.value.find((item: Product) => item.id === target.id)
+    if (row) row.prepayRatio = ratio
+    ElMessage.success(ratio === null ? '已关闭预付比例' : `预付比例已设为 ${ratio}%`)
+    prepayDialogVisible.value = false
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '设置预付比例失败'))
+  } finally {
+    prepaySaving.value = false
+  }
 }
 
 // 获取全局统计数据
@@ -1028,6 +1169,28 @@ onMounted(() => {
     .payment-summary {
       font-size: 13px;
     }
+  }
+}
+
+/* 预付比例：仅管理后台展示与设置 */
+.prepay-off {
+  color: #909399;
+}
+
+.prepay-dialog {
+  .prepay-product {
+    margin: 0 0 12px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #303133;
+    word-break: break-all;
+  }
+
+  .prepay-tip {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.6;
+    color: #909399;
   }
 }
 </style>

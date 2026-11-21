@@ -118,28 +118,6 @@
           </el-col>
         </el-row>
 
-        <!-- 预付佣金比例 -->
-        <el-form-item
-          label="预付比例（%）"
-          prop="prepayRatio"
-        >
-          <div style="width: 100%;">
-            <el-input-number
-              v-model="form.prepayRatio"
-              :min="0"
-              :max="100"
-              :precision="2"
-              :step="1"
-              controls-position="right"
-              style="width: 100%;"
-              placeholder="留空或 0 表示不预付"
-            />
-            <div style="margin-top: 6px; font-size: 12px; color: #909399;">
-              预付佣金 = 推广费 × 比例（四舍五入到分），剩余部分作为尾款，标记已收单时生成预付流水
-            </div>
-          </div>
-        </el-form-item>
-
         <!-- 单选框组 -->
         <el-form-item label="单选框组">
           <OptionGroupEditor

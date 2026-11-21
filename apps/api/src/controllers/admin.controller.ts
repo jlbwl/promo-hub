@@ -20,6 +20,7 @@ import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
 import { parseOperationLogFilters } from '../utils/operationLogQuery.js'
 import { validatePlainText } from '../utils/textInput.js'
+import { parsePrepayRatio } from '../utils/commissionSnapshot.js'
 
 /** 产品状态展示文案 */
 const productStatusLabel = (status?: string): string => {
@@ -309,6 +310,68 @@ export const adminOfflineProduct = async (req: Request, res: Response): Promise<
   } catch (error) {
     logger.error('[管理员下架产品] 错误:', { productId: id, error: getErrorMessage(error) })
     sendError(res, getErrorMessage(error, '下架失败'), 500)
+  }
+}
+
+/**
+ * 管理员统一设置产品预付比例（经理端不再提供该入口）。
+ * 仅影响之后下单时写入的佣金快照，历史订单快照保持不变。
+ */
+export const adminUpdateProductPrepayRatio = async (req: Request, res: Response): Promise<void> => {
+  const id = req.params.id as string
+  try {
+    const parsed = parsePrepayRatio(req.body?.prepayRatio)
+    if (!parsed.ok) {
+      return sendError(res, parsed.message, 400)
+    }
+
+    const product = await queryOne<{ id: string; title: string; prepayRatio: number | string | null }>(
+      'SELECT id, title, prepayRatio FROM products WHERE id = ?',
+      [id]
+    )
+    if (!product) {
+      return sendError(res, '产品不存在', 404)
+    }
+
+    const before = product.prepayRatio === null || product.prepayRatio === undefined
+      ? null
+      : Number(product.prepayRatio)
+    if (before === parsed.value) {
+      return sendSuccess(res, { id, prepayRatio: parsed.value }, '预付比例未变更')
+    }
+
+    await updateProduct(id, { prepayRatio: parsed.value })
+
+    try {
+      const cache = getCacheService()
+      await cache.delete(CacheKeys.PRODUCT_DETAIL(id))
+      await cache.deletePattern('product:list:*')
+    } catch (cacheError) {
+      logger.warn('[管理员设置预付比例] 缓存清理失败:', { error: getErrorMessage(cacheError) })
+    }
+
+    const ratioLabel = (value: number | null): string => (value === null ? '未开启' : `${value}%`)
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'product',
+      targetId: id,
+      targetName: product.title,
+      detail: buildAuditDetail({
+        summary: `产品「${product.title}」预付比例：${ratioLabel(before)} → ${ratioLabel(parsed.value)}`,
+        meta: {
+          产品ID: id,
+          影响范围: '仅影响之后下单的快照，历史订单不变',
+        },
+        changes: [
+          { field: 'prepayRatio', label: '预付比例', from: ratioLabel(before), to: ratioLabel(parsed.value) },
+        ],
+      }),
+    })
+
+    sendSuccess(res, { id, prepayRatio: parsed.value }, '已更新预付比例')
+  } catch (error) {
+    logger.error('[管理员设置预付比例] 错误:', { productId: id, error: getErrorMessage(error) })
+    sendError(res, getErrorMessage(error, '设置预付比例失败'), 500)
   }
 }
 

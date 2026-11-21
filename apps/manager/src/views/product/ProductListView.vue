@@ -193,18 +193,6 @@
       </el-table-column>
 
       <el-table-column
-        prop="prepayRatio"
-        label="预付比例"
-        width="100"
-        align="center"
-      >
-        <template #default="{ row }">
-          <span v-if="row.prepayRatio === null || row.prepayRatio === undefined">不预付</span>
-          <span v-else>{{ Number(row.prepayRatio).toFixed(2).replace(/\.?0+$/, '') }}%</span>
-        </template>
-      </el-table-column>
-
-      <el-table-column
         prop="status"
         label="状态"
         width="130"

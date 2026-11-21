@@ -12,6 +12,7 @@ import {
   getOperationLogs,
   getOperationLogAdmins,
   adminOfflineProduct,
+  adminUpdateProductPrepayRatio,
 } from '../controllers/admin.controller.js'
 import { exportOperationLogs } from '../controllers/operationLogExport.controller.js'
 import {
@@ -63,6 +64,8 @@ router.get('/admin/operation-logs/admins', requireAdmin, getOperationLogAdmins)
 // 导出必须与列表使用同一套筛选参数；requireAdmin 保证权限一致
 router.get('/admin/operation-logs/export', requireAdmin, exportOperationLogs)
 router.put('/admin/products/:id/offline', requireAdmin, adminOfflineProduct)
+// 预付比例统一由管理后台维护，经理端不再提供编辑入口
+router.put('/admin/products/:id/prepay-ratio', requireAdmin, adminUpdateProductPrepayRatio)
 // 一键派单导出快照：读取上次基线 / 写入本次快照
 router.get('/admin/dispatch-export/baseline', requireAdmin, getDispatchExportBaseline)
 router.post('/admin/dispatch-export/snapshots', requireAdmin, saveDispatchExportSnapshot)
