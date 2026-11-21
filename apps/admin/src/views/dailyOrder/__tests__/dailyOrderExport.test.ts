@@ -63,8 +63,56 @@ const result: DailyOrderResult = {
   total: { orderCount: 2, amount: 150, receivedCount: 1, prepayAmountCents: 3000 },
 }
 
-const readSheetText = async (): Promise<string[]> => {
-  const workbook = await buildDailyOrdersWorkbook(result)
+const multiManagerResult: DailyOrderResult = {
+  date: '2026-11-17',
+  timeField: 'createdAt',
+  timeFieldLabel: '做单时间',
+  groups: [
+    {
+      managerId: 'm_1',
+      managerName: '经理甲',
+      managerTeamName: '甲渠道',
+      orderCount: 1,
+      amount: 100,
+      receivedCount: 1,
+      prepayAmountCents: 3000,
+      teams: [
+        {
+          teamName: '团队A',
+          orderCount: 1,
+          amount: 100,
+          receivedCount: 1,
+          prepayAmountCents: 3000,
+          orders: [makeOrder({ id: 'a_1', received: true })],
+        },
+      ],
+    },
+    {
+      managerId: 'm_2',
+      managerName: '经理乙',
+      managerTeamName: '乙渠道',
+      orderCount: 1,
+      amount: 50,
+      receivedCount: 0,
+      prepayAmountCents: 1500,
+      teams: [
+        {
+          teamName: '团队A',
+          orderCount: 1,
+          amount: 50,
+          receivedCount: 0,
+          prepayAmountCents: 1500,
+          orders: [makeOrder({ id: 'b_1', productName: '产品B', managerId: 'm_2' })],
+        },
+      ],
+    },
+  ],
+  total: { orderCount: 2, amount: 150, receivedCount: 1, prepayAmountCents: 4500 },
+}
+
+const readRows = async (
+  workbook: Awaited<ReturnType<typeof buildDailyOrdersWorkbook>>
+): Promise<string[]> => {
   const worksheet = workbook.getWorksheet('每日收单')
   const rows: string[] = []
   worksheet?.eachRow((row) => {
@@ -73,6 +121,8 @@ const readSheetText = async (): Promise<string[]> => {
   })
   return rows
 }
+
+const readSheetText = async (): Promise<string[]> => readRows(await buildDailyOrdersWorkbook(result))
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -156,14 +206,78 @@ describe('每日收单导出', () => {
     expect(text).not.toContain('团队小计')
   })
 
-  it('下载文件名带查询日期；仅已收单时文件名标注筛选口径', async () => {
+  it('预付模式：先团队后渠道，同名团队跨渠道合并并汇总应发预付款', async () => {
+    const workbook = await buildDailyOrdersWorkbook(multiManagerResult, { mode: 'prepay' })
+    const rows = await readRows(workbook)
+    const text = rows.join('\n')
+
+    expect(text).toContain('每日收单 2026-11-17 · 预付模式')
+    expect(text).toContain('分组层级：团队 → 渠道经理')
+    expect(text).toContain('团队小计（2 单）')
+    expect(text).toContain('渠道小计（1 单）')
+    // 团队合计：应发预付款 30 + 15 = 45 元，写在小计行最后一列
+    const teamSubtotal = rows.find((row) => row.includes('团队小计（2 单）'))
+    const teamSubtotalCells = teamSubtotal?.split('|') || []
+    expect(teamSubtotalCells[teamSubtotalCells.length - 1]).toBe('45.00')
+
+    // 团队A 下先出现经理甲、再出现经理乙
+    expect(text.indexOf('经理甲')).toBeLessThan(text.indexOf('经理乙'))
+  })
+
+  it('导出跟随团队筛选：只保留匹配明细，表头注明筛选条件，小计仍按全部订单统计', async () => {
+    const workbook = await buildDailyOrdersWorkbook(result, {
+      mode: 'submit',
+      filters: { 'submit:m_1::团队A': 'received' },
+      filterLabel: '团队A：只看已收单',
+      exportedAt: new Date('2026-11-17T10:30:00+08:00'),
+    })
+    const rows = await readRows(workbook)
+    const text = rows.join('\n')
+
+    expect(text).toContain('筛选：团队A：只看已收单')
+    expect(text).toContain('小计按全部订单统计，不受筛选影响')
+    expect(text).toContain('张三')
+    expect(text).not.toContain('李四')
+    expect(text).toContain('团队小计（2 单）（按全部订单统计）')
+    // 小计金额仍取接口聚合值，不随行筛选变化
+    const subtotalAmounts = rows
+      .filter((row) => row.includes('小计（') || row.includes('总计（'))
+      .map((row) => row.split('|')[9])
+    expect(subtotalAmounts).toEqual(['150', '150', '150'])
+  })
+
+  it('预付模式下未收单筛选只保留对应渠道，空渠道分段不导出', async () => {
+    const workbook = await buildDailyOrdersWorkbook(multiManagerResult, {
+      mode: 'prepay',
+      filters: { 'prepay:团队A': 'unreceived' },
+      filterLabel: '团队A：只看未收单',
+    })
+    const rows = await readRows(workbook)
+    const text = rows.join('\n')
+
+    expect(text).toContain('筛选：团队A：只看未收单')
+    expect(text).not.toContain('经理甲')
+    expect(text).toContain('经理乙')
+    expect(text).toContain('团队小计（2 单）（按全部订单统计）')
+  })
+
+  it('下载文件名带查询日期与排序视角；仅已收单时补充口径', async () => {
     vi.mocked(downloadWorkbook).mockResolvedValue(undefined)
 
     await downloadDailyOrdersExcel(result)
     expect(downloadWorkbook).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(downloadWorkbook).mock.calls[0][1]).toBe('每日收单_2026-11-17.xlsx')
+    expect(vi.mocked(downloadWorkbook).mock.calls[0][1]).toBe(
+      '每日收单_2026-11-17_交单模式.xlsx'
+    )
+
+    await downloadDailyOrdersExcel(result, { mode: 'prepay' })
+    expect(vi.mocked(downloadWorkbook).mock.calls[1][1]).toBe(
+      '每日收单_2026-11-17_预付模式.xlsx'
+    )
 
     await downloadDailyOrdersExcel(result, { scope: 'received' })
-    expect(vi.mocked(downloadWorkbook).mock.calls[1][1]).toBe('每日收单_2026-11-17_仅已收单.xlsx')
+    expect(vi.mocked(downloadWorkbook).mock.calls[2][1]).toBe(
+      '每日收单_2026-11-17_交单模式_仅已收单.xlsx'
+    )
   })
 })

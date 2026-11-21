@@ -847,7 +847,7 @@ import {
   statusTagType,
   statusText,
 } from '../commission/utils'
-import { downloadDailyOrdersExcel, prepayRatioView, todayDate } from './utils'
+import { dailyOrderFilterKey, downloadDailyOrdersExcel, prepayRatioView, todayDate } from './utils'
 import type { DailyOrderExportScope } from './utils'
 import type { DailyOrderManagerGroup, DailyOrderResult, DailyOrderTeamGroup } from './types'
 
@@ -929,7 +929,7 @@ const submitSections = (source: DailyOrderManagerGroup[]): OrderSection[] =>
       receivedCount: group.receivedCount || 0,
       prepayAmountCents: group.prepayAmountCents,
       blocks: group.teams.map((team) => {
-        const filterKey = `submit:${managerKey}::${team.teamName}`
+        const filterKey = dailyOrderFilterKey('submit', group.managerId, team.teamName)
         return {
           key: filterKey,
           title: `团队：${team.teamName}`,
@@ -951,7 +951,7 @@ const prepaySections = (source: DailyOrderManagerGroup[]): OrderSection[] => {
   source.forEach((group) => {
     const managerKey = groupKey(group)
     group.teams.forEach((team) => {
-      const sectionKey = `prepay:${team.teamName}`
+      const sectionKey = dailyOrderFilterKey('prepay', group.managerId, team.teamName)
       let section = sections.get(sectionKey)
       if (!section) {
         section = {
@@ -1028,6 +1028,41 @@ const sectionEmpty = (section: OrderSection) =>
 const visibleBlocks = (section: OrderSection): OrderBlock[] => {
   if (!section.filterKey) return section.blocks
   return section.blocks.filter((block) => filteredBlockOrders(block).length)
+}
+
+// 当前视角下生效的团队筛选说明，导出时写入表头
+const activeFilterLabels = computed<string[]>(() => {
+  const labels: string[] = []
+  viewSections.value.forEach((section) => {
+    if (section.filterKey) {
+      const value = filterOf(section.filterKey)
+      if (value !== 'all') {
+        labels.push(`${section.title}：${value === 'received' ? '只看已收单' : '只看未收单'}`)
+      }
+    }
+    section.blocks.forEach((block) => {
+      if (!block.showFilter) return
+      const value = filterOf(block.filterKey)
+      if (value !== 'all') {
+        labels.push(
+          `${block.title.replace(/^团队：/, '')}：${
+            value === 'received' ? '只看已收单' : '只看未收单'
+          }`
+        )
+      }
+    })
+  })
+  return labels
+})
+
+// 只取当前视角的筛选，避免另一视角残留状态影响导出
+const currentModeFilters = (): Record<string, TeamFilter> => {
+  const prefix = mode.value === 'prepay' ? 'prepay:' : 'submit:'
+  const active: Record<string, TeamFilter> = {}
+  Object.entries(teamFilters).forEach(([key, value]) => {
+    if (key.startsWith(prefix) && value && value !== 'all') active[key] = value
+  })
+  return active
 }
 
 // 切换视角只重排前端数据，不重新请求接口
@@ -1214,7 +1249,12 @@ const handleExport = async (scope: DailyOrderExportScope) => {
 
   exporting.value = true
   try {
-    await downloadDailyOrdersExcel(data.value, { scope })
+    await downloadDailyOrdersExcel(data.value, {
+      scope,
+      mode: mode.value,
+      filters: currentModeFilters(),
+      filterLabel: activeFilterLabels.value.join('；') || undefined,
+    })
     ElMessage.success(scope === 'received' ? '已导出仅已收单数据' : '已导出全部数据')
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '导出失败'))

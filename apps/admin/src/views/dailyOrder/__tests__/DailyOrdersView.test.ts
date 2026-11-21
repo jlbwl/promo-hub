@@ -777,11 +777,41 @@ describe('每日收单页面', () => {
 
     await items[0].trigger('click')
     await flushPromises()
-    expect(downloadDailyOrdersExcel).toHaveBeenLastCalledWith(expect.anything(), { scope: 'all' })
+    expect(downloadDailyOrdersExcel).toHaveBeenLastCalledWith(expect.anything(), {
+      scope: 'all',
+      mode: 'submit',
+      filters: {},
+      filterLabel: undefined,
+    })
 
     await wrapper.findAll('.el-dropdown-item-stub')[1].trigger('click')
     await flushPromises()
-    expect(downloadDailyOrdersExcel).toHaveBeenLastCalledWith(expect.anything(), { scope: 'received' })
+    expect(downloadDailyOrdersExcel).toHaveBeenLastCalledWith(expect.anything(), {
+      scope: 'received',
+      mode: 'submit',
+      filters: {},
+      filterLabel: undefined,
+    })
+  })
+
+  it('导出传递当前排序视角、团队筛选与筛选说明', async () => {
+    state.response = multiManagerResult()
+    const wrapper = await mountView()
+
+    await wrapper.findAll('.mode-btn')[1].trigger('click')
+    await nextTick()
+    await wrapper.findAll('.manager-card')[0].findAll('.manager-header .team-filter-btn')[0].trigger('click')
+    await nextTick()
+
+    await wrapper.findAll('.el-dropdown-item-stub')[0].trigger('click')
+    await flushPromises()
+
+    expect(downloadDailyOrdersExcel).toHaveBeenLastCalledWith(expect.anything(), {
+      scope: 'all',
+      mode: 'prepay',
+      filters: { 'prepay:团队A': 'received' },
+      filterLabel: '团队A：只看已收单',
+    })
   })
 
   it('仅已收单但当日无标记数据时给出空结果提示且不导出', async () => {

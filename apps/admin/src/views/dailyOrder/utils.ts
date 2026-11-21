@@ -8,6 +8,7 @@ import { downloadWorkbook } from '../customer/utils'
 import {
   auditResultText,
   displayProductPrice,
+  formatCents,
   formatTime,
   maskPhone,
   statusText,
@@ -59,17 +60,42 @@ export const DAILY_ORDER_EXPORT_HEADERS = [
   '客户姓名',
   '手机号',
   '推广费(元)',
+  '当天预付比例',
   '状态',
   '审核结果',
   '已收单',
   '发放日期',
+  '应发预付款(元)',
 ]
 
 /** 导出范围：全部 / 仅已收单 */
 export type DailyOrderExportScope = 'all' | 'received'
 
+/** 导出排序视角：交单模式（渠道→团队）/ 预付模式（团队→渠道） */
+export type DailyOrderExportMode = 'submit' | 'prepay'
+
+/** 团队筛选：与页面「只看已收单 / 只看未收单」一致 */
+export type DailyOrderTeamFilterValue = 'all' | 'received' | 'unreceived'
+
+/**
+ * 页面与导出共用的团队筛选键：
+ * - 交单模式按「渠道经理 + 团队」隔离
+ * - 预付模式按团队聚合（同名团队跨渠道共用）
+ */
+export const dailyOrderFilterKey = (
+  mode: DailyOrderExportMode,
+  managerId: string,
+  teamName: string
+): string => (mode === 'prepay' ? `prepay:${teamName}` : `submit:${managerId || 'unassigned'}::${teamName}`)
+
 export interface DailyOrderExportOptions {
   scope?: DailyOrderExportScope
+  /** 排序视角，默认交单模式 */
+  mode?: DailyOrderExportMode
+  /** 页面当前团队筛选状态，键由 dailyOrderFilterKey 生成 */
+  filters?: Record<string, DailyOrderTeamFilterValue>
+  /** 人类可读的筛选说明，写入表头避免误读 */
+  filterLabel?: string
   /** 导出时间，默认当前时间（测试可注入固定值） */
   exportedAt?: Date
 }
@@ -141,110 +167,237 @@ export function filterDailyOrderResultByReceived(result: DailyOrderResult): Dail
   }
 }
 
+/** 导出的二级分段：交单模式下是团队，预付模式下是渠道 */
+interface ExportBlock {
+  key: string
+  managerName: string
+  teamName: string
+  orderCount: number
+  amount: number
+  prepayAmountCents: number
+  orders: Order[]
+  filterKey: string
+}
+
+/** 导出的一级分组：交单模式下是渠道经理，预付模式下是团队 */
+interface ExportSection {
+  key: string
+  label: string
+  orderCount: number
+  amount: number
+  prepayAmountCents: number
+  /** 一级分组自身的筛选键（仅预付模式） */
+  filterKey?: string
+  blocks: ExportBlock[]
+}
+
+/**
+ * 按当前排序视角重排导出的分组层级，不重新请求接口：
+ * - submit：渠道经理 → 团队
+ * - prepay：团队 → 渠道经理（同名团队跨渠道合并）
+ */
+const buildExportSections = (
+  result: DailyOrderResult,
+  mode: DailyOrderExportMode
+): ExportSection[] => {
+  if (mode === 'submit') {
+    return result.groups.map((group) => ({
+      key: `submit:${group.managerId || 'unassigned'}`,
+      label: group.managerName,
+      orderCount: group.orderCount,
+      amount: group.amount,
+      prepayAmountCents: group.prepayAmountCents,
+      blocks: group.teams.map((team) => ({
+        key: dailyOrderFilterKey('submit', group.managerId, team.teamName),
+        managerName: group.managerName,
+        teamName: team.teamName,
+        orderCount: team.orderCount,
+        amount: team.amount,
+        prepayAmountCents: team.prepayAmountCents,
+        orders: team.orders,
+        filterKey: dailyOrderFilterKey('submit', group.managerId, team.teamName),
+      })),
+    }))
+  }
+
+  const sections = new Map<string, ExportSection>()
+  result.groups.forEach((group) => {
+    group.teams.forEach((team) => {
+      const key = dailyOrderFilterKey('prepay', group.managerId, team.teamName)
+      let section = sections.get(key)
+      if (!section) {
+        section = {
+          key,
+          label: team.teamName,
+          orderCount: 0,
+          amount: 0,
+          prepayAmountCents: 0,
+          filterKey: key,
+          blocks: [],
+        }
+        sections.set(key, section)
+      }
+      section.orderCount += team.orderCount
+      section.amount = roundAmount(section.amount + team.amount)
+      section.prepayAmountCents += team.prepayAmountCents
+      section.blocks.push({
+        key: `${key}::${group.managerId || 'unassigned'}`,
+        managerName: group.managerName,
+        teamName: team.teamName,
+        orderCount: team.orderCount,
+        amount: team.amount,
+        prepayAmountCents: team.prepayAmountCents,
+        orders: team.orders,
+        filterKey: key,
+      })
+    })
+  })
+  return [...sections.values()]
+}
+
+/** 与页面一致：只影响明细行，小计字段仍取聚合值 */
+const filterExportOrders = (
+  block: ExportBlock,
+  filters: Record<string, DailyOrderTeamFilterValue>
+): Order[] => {
+  const filter = filters[block.filterKey] || 'all'
+  if (filter === 'received') return block.orders.filter((order) => order.received)
+  if (filter === 'unreceived') return block.orders.filter((order) => !order.received)
+  return block.orders
+}
+
 /**
  * 生成每日收单 Excel：
- * 明细行与订单列表字段含义一致，每个团队后附团队小计、每个渠道经理后附经理小计，
- * 末尾为当日总计，可直接存档核对。
+ * 明细行与页面当前排序视角的分组层级一致，每个二级分段后附小计、每个一级分组后附小计，
+ * 末尾为当日总计。小计中的应发预付款直接取接口聚合值，不受团队筛选影响。
  *
- * scope=received 时先按「已收单」过滤再生成，小计/总计均基于过滤后的数据计算。
+ * scope=received 时先按「已收单」过滤再生成（保持原有导出范围语义）。
+ * mode 控制层级顺序；filters 控制明细行与页面筛选一致；均为前端重排，不新增接口。
  */
 export async function buildDailyOrdersWorkbook(
   result: DailyOrderResult,
   options: DailyOrderExportOptions = {}
 ): Promise<ExcelJS.Workbook> {
   const scope = options.scope || 'all'
+  const mode = options.mode || 'submit'
+  const filters = options.filters || {}
   const exportedAt = options.exportedAt || new Date()
   const exportResult = scope === 'received' ? filterDailyOrderResultByReceived(result) : result
+  const sections = buildExportSections(exportResult, mode)
+  const hasTeamFilter = Object.values(filters).some((value) => value && value !== 'all')
+  const subtotalHint =
+    hasTeamFilter && scope === 'all' ? '（按全部订单统计）' : ''
+  const modeLabel = mode === 'prepay' ? '预付模式' : '交单模式'
+  const hierarchyLabel =
+    mode === 'prepay' ? '团队 → 渠道经理' : '渠道经理 → 团队'
 
   const exceljsModule = await import('exceljs')
   const workbook = new exceljsModule.Workbook()
   const worksheet = workbook.addWorksheet('每日收单')
 
+  const columnCount = DAILY_ORDER_EXPORT_HEADERS.length
+  const lastColumn = String.fromCharCode(64 + columnCount)
+
   // 存档说明：明确统计口径与筛选口径，避免日后核对时产生歧义
-  const titleRow = worksheet.addRow([`每日收单 ${exportResult.date}`])
-  worksheet.mergeCells('A1:M1')
+  const titleRow = worksheet.addRow([`每日收单 ${exportResult.date} · ${modeLabel}`])
+  worksheet.mergeCells(`A1:${lastColumn}1`)
   titleRow.font = { bold: true, size: 14 }
 
   const noteRow = worksheet.addRow([
-    `统计口径：${exportResult.timeFieldLabel}（${exportResult.timeField}，北京时间自然日）；已排除已删除、已合并去重记录；驳回单金额按 0 计。`,
+    `分组层级：${hierarchyLabel}；统计口径：${exportResult.timeFieldLabel}（${exportResult.timeField}，北京时间自然日）；已排除已删除、已合并去重记录；驳回单金额按 0 计。`,
   ])
-  worksheet.mergeCells('A2:M2')
+  worksheet.mergeCells(`A2:${lastColumn}2`)
   noteRow.font = { size: 10, color: { argb: 'FF909399' } }
 
   const scopeRow = worksheet.addRow([
-    `导出范围：${scope === 'received' ? '仅已收单' : '全部记录'}；导出时间：${formatDate(
+    `导出范围：${scope === 'received' ? '仅已收单' : '全部记录'}；筛选：${
+      options.filterLabel || '无'
+    }${subtotalHint ? '；小计按全部订单统计，不受筛选影响' : ''}；导出时间：${formatDate(
       exportedAt,
       'YYYY-MM-DD HH:mm'
     )}。`,
   ])
-  worksheet.mergeCells('A3:M3')
+  worksheet.mergeCells(`A3:${lastColumn}3`)
   scopeRow.font = { size: 10, color: { argb: 'FF909399' } }
 
   const headerRow = worksheet.addRow(DAILY_ORDER_EXPORT_HEADERS)
   applyHeaderStyle(headerRow)
 
-  for (const group of exportResult.groups) {
-    for (const team of group.teams) {
-      for (const order of team.orders) {
+  sections.forEach((section) => {
+    section.blocks.forEach((block) => {
+      const visibleOrders = filterExportOrders(block, filters)
+      // 预付模式与页面一致：筛选后无匹配的渠道分段不展示；交单模式保留团队小计
+      if (mode === 'prepay' && visibleOrders.length === 0) return
+
+      visibleOrders.forEach((order) => {
+        const ratio = prepayRatioView(order)
         worksheet.addRow([
           exportResult.date,
-          group.managerName,
-          team.teamName,
+          block.managerName,
+          block.teamName,
           formatTime(order.createdAt, '--'),
           order.productName || '-',
           order.optionLabel || '',
           order.userName || '-',
           maskPhone(order.userPhone),
           displayProductPrice(order),
+          ratio.hint ? `${ratio.text}（${ratio.hint}）` : ratio.text,
           statusText(order.status),
           auditResultText(order),
           order.received ? '已收单' : '',
           order.settledAt ? formatTime(order.settledAt, '--') : '--',
+          '',
         ])
-      }
+      })
 
-      const teamSubtotal = worksheet.addRow([
+      const blockLabel = mode === 'prepay' ? '渠道小计' : '团队小计'
+      const blockSubtotal = worksheet.addRow([
         '',
-        group.managerName,
-        team.teamName,
+        block.managerName,
+        block.teamName,
         '',
-        `团队小计（${team.orderCount} 单）`,
-        '',
-        '',
-        '',
-        team.amount,
+        `${blockLabel}（${block.orderCount} 单）${subtotalHint}`,
         '',
         '',
         '',
+        block.amount,
         '',
+        '',
+        '',
+        '',
+        '',
+        formatCents(block.prepayAmountCents),
       ])
-      applySubtotalStyle(teamSubtotal)
-    }
+      applySubtotalStyle(blockSubtotal)
+    })
 
-    const managerSubtotal = worksheet.addRow([
+    const sectionLabel = mode === 'prepay' ? '团队小计' : '渠道经理小计'
+    const sectionSubtotal = worksheet.addRow([
       '',
-      group.managerName,
+      mode === 'submit' ? section.label : '',
+      mode === 'prepay' ? section.label : '',
       '',
-      '',
-      `渠道经理小计（${group.orderCount} 单）`,
-      '',
-      '',
-      '',
-      group.amount,
+      `${sectionLabel}（${section.orderCount} 单）${subtotalHint}`,
       '',
       '',
       '',
+      section.amount,
       '',
+      '',
+      '',
+      '',
+      '',
+      formatCents(section.prepayAmountCents),
     ])
-    applySubtotalStyle(managerSubtotal)
-  }
+    applySubtotalStyle(sectionSubtotal)
+  })
 
   const totalRow = worksheet.addRow([
     '',
     '',
     '',
     '',
-    `当日总计（${exportResult.total.orderCount} 单）`,
+    `当日总计（${exportResult.total.orderCount} 单）${subtotalHint}`,
     '',
     '',
     '',
@@ -253,10 +406,12 @@ export async function buildDailyOrdersWorkbook(
     '',
     '',
     '',
+    '',
+    formatCents(exportResult.total.prepayAmountCents),
   ])
   applySubtotalStyle(totalRow)
 
-  const widths = [12, 16, 20, 18, 28, 12, 12, 14, 12, 10, 16, 10, 18]
+  const widths = [12, 16, 20, 18, 28, 12, 12, 14, 12, 16, 10, 16, 10, 18, 16]
   widths.forEach((width, index) => {
     worksheet.getColumn(index + 1).width = width
   })
@@ -264,12 +419,13 @@ export async function buildDailyOrdersWorkbook(
   return workbook
 }
 
-/** 生成并下载 Excel，文件名带查询日期；仅已收单时在文件名标注 */
+/** 生成并下载 Excel，文件名带查询日期、排序视角与筛选口径 */
 export async function downloadDailyOrdersExcel(
   result: DailyOrderResult,
   options: DailyOrderExportOptions = {}
 ): Promise<void> {
   const workbook = await buildDailyOrdersWorkbook(result, options)
+  const modeLabel = options.mode === 'prepay' ? '预付模式' : '交单模式'
   const suffix = options.scope === 'received' ? '_仅已收单' : ''
-  await downloadWorkbook(workbook, `每日收单_${result.date}${suffix}.xlsx`)
+  await downloadWorkbook(workbook, `每日收单_${result.date}_${modeLabel}${suffix}.xlsx`)
 }
