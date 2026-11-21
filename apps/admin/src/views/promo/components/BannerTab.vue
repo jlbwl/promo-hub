@@ -495,25 +495,28 @@ onMounted(() => {
     transition: none;
   }
 
-  /* 操作菜单：纵向按钮列，宽度需与 useSwipeActions 的 SWIPE_ACTION_WIDTH 一致 */
+  /* 操作菜单：横向按钮列，宽度需与 useSwipeActions 的 SWIPE_ACTION_WIDTH 一致 */
   .swipe-actions {
     position: absolute;
     top: 0;
     right: 0;
     bottom: 0;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
+    align-items: center;
     justify-content: center;
     gap: 6px;
     box-sizing: border-box;
-    width: 88px;
-    padding: 8px;
+    width: 180px;
+    padding: 6px;
     background: #fef0f0;
   }
 
   .swipe-btn {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     margin: 0 !important;
+    padding: 0 4px;
   }
 
   .card-cover {

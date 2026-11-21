@@ -1,7 +1,7 @@
 import { reactive, ref } from 'vue'
 
-/** 左滑操作面板宽度：需与样式中的 .swipe-actions 宽度保持一致 */
-export const SWIPE_ACTION_WIDTH = 88
+/** 左滑操作面板宽度：横向按钮列，需与样式中的 .swipe-actions 宽度保持一致 */
+export const SWIPE_ACTION_WIDTH = 180
 
 /**
  * 移动端卡片左滑操作（与仪表盘页手势规则一致）
