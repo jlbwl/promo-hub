@@ -12,7 +12,42 @@ import {
   maskPhone,
   statusText,
 } from '../commission/utils'
+import type { Order } from '@promo/shared/types'
 import type { DailyOrderResult } from './types'
+
+export interface PrepayRatioView {
+  /** 展示文案：30% / 33.33% / 未开启 */
+  text: string
+  /** 补充状态，解释该单为何未计入应发预付款；为空表示正常计入 */
+  hint: string
+  /** 是否开启预付 */
+  enabled: boolean
+}
+
+/**
+ * 当天预付比例展示：比例来自订单快照，不由前端推算。
+ * - null / 0：未开启
+ * - 未收单：比例可见，但尚未生成预付
+ * - 已收单但预付不存在：未生成（如旧批次订单）
+ * - 已收单但预付作废/冲正/抵扣：附状态提示，便于和应发合计核对
+ */
+export function prepayRatioView(order: Order): PrepayRatioView {
+  const ratio = order.commission?.prepayRatio
+  const value = Number(ratio)
+  if (ratio === null || ratio === undefined || !Number.isFinite(value) || value <= 0) {
+    return { text: '未开启', hint: '', enabled: false }
+  }
+
+  const text = `${value.toFixed(2).replace(/\.?0+$/, '')}%`
+  const prepay = order.commission?.prepay
+  if (!order.received) return { text, hint: '未收单', enabled: true }
+  if (!prepay) return { text, hint: '未生成预付', enabled: true }
+
+  if (prepay.status === 'canceled') return { text, hint: '已作废', enabled: true }
+  if (prepay.status === 'reversed') return { text, hint: '已冲正', enabled: true }
+  if (prepay.status === 'offset') return { text, hint: '已抵扣', enabled: true }
+  return { text, hint: '', enabled: true }
+}
 
 export const DAILY_ORDER_EXPORT_HEADERS = [
   '日期',

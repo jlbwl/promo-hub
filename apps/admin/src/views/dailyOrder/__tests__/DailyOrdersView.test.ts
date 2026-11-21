@@ -36,7 +36,7 @@ vi.mock('../utils', async (importOriginal) => {
 
 import { ElMessage } from 'element-plus'
 import { get, put } from '@promo/shared/utils/request'
-import { downloadDailyOrdersExcel } from '../utils'
+import { downloadDailyOrdersExcel, prepayRatioView } from '../utils'
 import DailyOrdersView from '../DailyOrdersView.vue'
 
 const makeOrder = (overrides: Partial<Order> = {}): Order =>
@@ -91,6 +91,53 @@ const makeResult = (date = '2026-11-17'): DailyOrderResult => ({
     },
   ],
   total: { orderCount: 2, amount: 150, receivedCount: 0, prepayAmountCents: 4800 },
+})
+
+const multiManagerResult = (date = '2026-11-17'): DailyOrderResult => ({
+  date,
+  timeField: 'createdAt',
+  timeFieldLabel: '做单时间',
+  groups: [
+    {
+      managerId: 'm_1',
+      managerName: '经理甲',
+      managerTeamName: '甲渠道',
+      orderCount: 1,
+      amount: 100,
+      receivedCount: 1,
+      prepayAmountCents: 3000,
+      teams: [
+        {
+          teamName: '团队A',
+          orderCount: 1,
+          amount: 100,
+          receivedCount: 1,
+          prepayAmountCents: 3000,
+          orders: [makeOrder({ id: 'a_1', received: true, receivedAt: '2026-11-17 10:00:00' })],
+        },
+      ],
+    },
+    {
+      managerId: 'm_2',
+      managerName: '经理乙',
+      managerTeamName: '乙渠道',
+      orderCount: 1,
+      amount: 50,
+      receivedCount: 0,
+      prepayAmountCents: 1500,
+      teams: [
+        {
+          teamName: '团队A',
+          orderCount: 1,
+          amount: 50,
+          receivedCount: 0,
+          prepayAmountCents: 1500,
+          orders: [makeOrder({ id: 'b_1', productName: '产品B', managerId: 'm_2' })],
+        },
+      ],
+    },
+  ],
+  total: { orderCount: 2, amount: 150, receivedCount: 1, prepayAmountCents: 4500 },
 })
 
 const emptyResult = (date = '2026-11-17'): DailyOrderResult => ({
@@ -428,7 +475,28 @@ describe('每日收单页面', () => {
       .map((column) => column.props('label'))
 
     expect(labels).toContain('已收单')
+    expect(labels).toContain('当天预付比例')
     expect(labels).toContain('操作')
+  })
+
+  it('当天预付比例使用快照值，并标注未开启与作废状态', () => {
+    expect(prepayRatioView(makeOrder({ received: true, commission: { prepayRatio: 30, prepay: { settlementId: 'cs_1', amountCents: 3000, status: 'canceled' }, tail: null, settled: false } }))).toEqual({
+      text: '30%',
+      hint: '已作废',
+      enabled: true,
+    })
+    expect(prepayRatioView(makeOrder({ received: true, commission: { prepayRatio: 33.33, prepay: { settlementId: 'cs_2', amountCents: 3333, status: 'pending' }, tail: null, settled: false } }))).toEqual({
+      text: '33.33%',
+      hint: '',
+      enabled: true,
+    })
+    expect(prepayRatioView(makeOrder({ commission: { prepayRatio: null, prepay: null, tail: null, settled: false } })).text).toBe('未开启')
+    expect(prepayRatioView(makeOrder({ commission: { prepayRatio: 0, prepay: null, tail: null, settled: false } })).text).toBe('未开启')
+    expect(prepayRatioView(makeOrder({ received: false, commission: { prepayRatio: 30, prepay: null, tail: null, settled: false } }))).toEqual({
+      text: '30%',
+      hint: '未收单',
+      enabled: true,
+    })
   })
 
   it('无数据展示空态', async () => {
@@ -455,6 +523,8 @@ describe('每日收单页面', () => {
     expect(wrapper.find('.mobile-team-header').text()).toContain('团队：团队A')
     expect(wrapper.find('.mobile-team-header').text()).toContain('小计 2 单 · 已收单 0 单 · 应发预付款 ¥48.00')
     expect(wrapper.findAll('.order-card')).toHaveLength(2)
+    expect(wrapper.find('.order-card').text()).toContain('预付比例')
+    expect(wrapper.find('.order-card').text()).toContain('未开启')
   })
 
   it('移动端左滑菜单标记已收单后即时刷新角标与计数，可再次取消', async () => {
@@ -483,6 +553,214 @@ describe('每日收单页面', () => {
     expect(wrapper.find('.summary-card').text()).toContain('0 / 2 单')
     expect(wrapper.find('.mobile-team-header').text()).toContain('已收单 0 单')
     expect(wrapper.findAll('.swipe-action')[0].text()).toBe('标记已收单')
+  })
+
+  it('桌面团队筛选互斥切换且只影响列表行，不改变小计与应发合计', async () => {
+    const result = makeResult()
+    result.groups[0].teams[0].orders[0].received = true
+    result.groups[0].teams[0].receivedCount = 1
+    result.groups[0].receivedCount = 1
+    result.total.receivedCount = 1
+    state.response = result
+
+    const wrapper = await mountView()
+    const tableData = () => wrapper.findComponent({ name: 'ElTable' }).props('data') as Order[]
+
+    expect(tableData()).toHaveLength(2)
+    const buttons = wrapper.findAll('.team-filter-btn')
+    expect(buttons.map((button) => button.text())).toEqual(['只看已收单', '只看未收单'])
+    expect(buttons[0].classes()).not.toContain('active')
+    expect(wrapper.find('.team-stat-hint').exists()).toBe(false)
+
+    await buttons[0].trigger('click')
+    await nextTick()
+
+    expect(wrapper.findAll('.team-filter-btn')[0].classes()).toContain('active')
+    expect(wrapper.findAll('.team-filter-btn')[1].classes()).not.toContain('active')
+    expect(tableData()).toHaveLength(1)
+    expect(tableData()[0].id).toBe('o_1')
+    // 汇总始终按团队全部订单计算，不随筛选变化
+    expect(wrapper.find('.team-subtotal').text()).toBe(
+      '小计 2 单 · 已收单 1 单 · 应发预付款 ¥48.00 · 按全部订单统计'
+    )
+    expect(wrapper.find('.team-stat-hint').text()).toBe('· 按全部订单统计')
+
+    // 互斥：切到未收单，已收单按钮自动取消
+    await wrapper.findAll('.team-filter-btn')[1].trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.team-filter-btn')[1].classes()).toContain('active')
+    expect(wrapper.findAll('.team-filter-btn')[0].classes()).not.toContain('active')
+    expect(tableData()).toHaveLength(1)
+    expect(tableData()[0].id).toBe('o_2')
+
+    // 再点当前选中项回到全部
+    await wrapper.findAll('.team-filter-btn')[1].trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.team-filter-btn')[1].classes()).not.toContain('active')
+    expect(tableData()).toHaveLength(2)
+    expect(wrapper.find('.team-stat-hint').exists()).toBe(false)
+    expect(wrapper.find('.team-subtotal').text()).toBe('小计 2 单 · 已收单 1 单 · 应发预付款 ¥48.00')
+  })
+
+  it('桌面团队筛选无匹配订单时展示空态而非空白表格', async () => {
+    const wrapper = await mountView()
+
+    await wrapper.findAll('.team-filter-btn')[0].trigger('click')
+    await nextTick()
+
+    expect(wrapper.find('.el-table-stub').exists()).toBe(false)
+    expect(wrapper.find('.team-empty').text()).toBe('该分组暂无已收单订单')
+
+    // 按钮仍可点击，再点一次回到全部
+    await wrapper.findAll('.team-filter-btn')[0].trigger('click')
+    await nextTick()
+    expect(wrapper.find('.team-empty').exists()).toBe(false)
+    expect(wrapper.find('.el-table-stub').exists()).toBe(true)
+  })
+
+  it('移动端团队筛选可隐藏/显示卡片，并在无匹配时给出空态', async () => {
+    state.mobile = true
+    const wrapper = await mountView()
+    await wrapper.find('.collapse-header').trigger('click')
+    await nextTick()
+
+    expect(wrapper.findAll('.order-card')).toHaveLength(2)
+    expect(wrapper.findAll('.team-filter-btn')).toHaveLength(2)
+
+    await wrapper.findAll('.team-filter-btn')[0].trigger('click')
+    await nextTick()
+
+    expect(wrapper.findAll('.order-card')).toHaveLength(0)
+    expect(wrapper.find('.team-empty').text()).toBe('该分组暂无已收单订单')
+    expect(wrapper.find('.mobile-team-header').text()).toContain('小计 2 单 · 已收单 0 单 · 应发预付款 ¥48.00')
+    expect(wrapper.find('.mobile-team-header').text()).toContain('按全部订单统计')
+
+    await wrapper.findAll('.team-filter-btn')[0].trigger('click')
+    await nextTick()
+    expect(wrapper.find('.team-empty').exists()).toBe(false)
+    expect(wrapper.findAll('.order-card')).toHaveLength(2)
+  })
+
+  it('默认交单模式按渠道→团队分组，切到预付模式后反转为团队→渠道且不重新请求', async () => {
+    state.response = multiManagerResult()
+    const wrapper = await mountView()
+    const calls = vi.mocked(get).mock.calls.length
+
+    // 交单模式：一级为渠道经理，二级为团队
+    const cards = wrapper.findAll('.manager-card')
+    expect(cards).toHaveLength(2)
+    expect(cards[0].find('.manager-name').text()).toBe('经理甲')
+    expect(cards[0].find('.team-name').text()).toBe('团队：团队A')
+    expect(wrapper.findAll('.mode-btn')[0].classes()).toContain('active')
+
+    await wrapper.findAll('.mode-btn')[1].trigger('click')
+    await nextTick()
+
+    // 预付模式：同名团队跨渠道合并，一级为团队，二级为渠道
+    expect(vi.mocked(get).mock.calls.length).toBe(calls)
+    const prepayCards = wrapper.findAll('.manager-card')
+    expect(prepayCards).toHaveLength(1)
+    expect(prepayCards[0].find('.manager-name').text()).toBe('团队A')
+    expect(prepayCards[0].findAll('.team-name').map((node) => node.text())).toEqual([
+      '渠道：经理甲',
+      '渠道：经理乙',
+    ])
+    // 团队合计按全部渠道汇总，金额口径不变
+    expect(prepayCards[0].find('.manager-subtotal').text()).toContain('2 单')
+    expect(prepayCards[0].find('.manager-subtotal').text()).toContain('已收单 1')
+    expect(prepayCards[0].find('.manager-subtotal').text()).toContain('¥45.00')
+    // 团队级筛选放在一级团队行，渠道行不再重复
+    expect(prepayCards[0].find('.manager-header .team-filter').exists()).toBe(true)
+    expect(prepayCards[0].find('.team-header .team-filter').exists()).toBe(false)
+
+    await wrapper.findAll('.mode-btn')[0].trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.manager-card')).toHaveLength(2)
+  })
+
+  it('预付模式下团队筛选跨渠道生效，小计仍按全部订单统计', async () => {
+    state.response = multiManagerResult()
+    const wrapper = await mountView()
+
+    await wrapper.findAll('.mode-btn')[1].trigger('click')
+    await nextTick()
+
+    const card = () => wrapper.findAll('.manager-card')[0]
+    expect(card().findAll('.team-block')).toHaveLength(2)
+
+    // 只看已收单：仅保留经理甲渠道，团队合计不变
+    await card().findAll('.manager-header .team-filter-btn')[0].trigger('click')
+    await nextTick()
+
+    expect(card().findAll('.team-block')).toHaveLength(1)
+    expect(card().findAll('.team-name')[0].text()).toBe('渠道：经理甲')
+    expect(card().find('.manager-subtotal').text()).toContain('2 单')
+    expect(card().find('.manager-subtotal').text()).toContain('已收单 1')
+    expect(card().find('.manager-subtotal').text()).toContain('¥45.00')
+    expect(card().find('.team-stat-hint').text()).toBe('· 按全部订单统计')
+
+    // 只看未收单：切换到经理乙渠道
+    await card().findAll('.manager-header .team-filter-btn')[1].trigger('click')
+    await nextTick()
+    expect(card().findAll('.team-name').map((node) => node.text())).toEqual(['渠道：经理乙'])
+
+    // 再点一次回到全部
+    await card().findAll('.manager-header .team-filter-btn')[1].trigger('click')
+    await nextTick()
+    expect(card().findAll('.team-block')).toHaveLength(2)
+  })
+
+  it('预付模式下团队无匹配订单时展示整组空态', async () => {
+    const result = multiManagerResult()
+    result.groups[0].teams[0].orders[0].received = false
+    result.groups[0].teams[0].receivedCount = 0
+    result.groups[0].receivedCount = 0
+    result.total.receivedCount = 0
+    state.response = result
+
+    const wrapper = await mountView()
+    await wrapper.findAll('.mode-btn')[1].trigger('click')
+    await nextTick()
+
+    await wrapper.findAll('.manager-card')[0].findAll('.manager-header .team-filter-btn')[0].trigger('click')
+    await nextTick()
+
+    expect(wrapper.find('.section-empty').text()).toBe('该分组暂无已收单订单')
+    expect(wrapper.findAll('.team-block')).toHaveLength(0)
+    expect(wrapper.find('.manager-subtotal').text()).toContain('2 单')
+    expect(wrapper.find('.manager-subtotal').text()).toContain('¥45.00')
+  })
+
+  it('移动端展示视角切换，切换后折叠分组按新层级重排且不影响日期筛选', async () => {
+    state.mobile = true
+    state.response = multiManagerResult()
+    const wrapper = await mountView()
+    const calls = vi.mocked(get).mock.calls.length
+
+    expect(wrapper.find('.mode-switch').exists()).toBe(true)
+    expect(wrapper.find('.date-trigger').exists()).toBe(true)
+    expect(wrapper.findAll('.mode-btn').map((button) => button.text())).toEqual(['交单模式', '预付模式'])
+    expect(wrapper.findAll('.collapse-header')).toHaveLength(2)
+
+    await wrapper.findAll('.mode-btn')[1].trigger('click')
+    await nextTick()
+
+    expect(vi.mocked(get).mock.calls.length).toBe(calls)
+    const headers = wrapper.findAll('.collapse-header')
+    expect(headers).toHaveLength(1)
+    expect(headers[0].find('.manager-name').text()).toBe('团队A')
+
+    await headers[0].trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.mobile-team-header .team-name').map((node) => node.text())).toEqual([
+      '渠道：经理甲',
+      '渠道：经理乙',
+    ])
+    // 移动端筛选位于团队一级分组，可正常使用
+    expect(wrapper.findAll('.mobile-team-header .team-filter')).toHaveLength(0)
+    await wrapper.findAll('.mobile-section-filter .team-filter-btn')[0].trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.mobile-team')).toHaveLength(1)
   })
 
   it('导出菜单提供「导出全部」与「仅导出已收单」，按所选口径导出', async () => {

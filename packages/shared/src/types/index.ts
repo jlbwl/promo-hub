@@ -150,6 +150,8 @@ export interface OrderCommissionSummary {
   prepay: OrderCommissionStage | null
   tail: OrderCommissionStage | null
   settled: boolean
+  /** 下单时固化的预付比例快照（%），null/0 表示未开启预付 */
+  prepayRatio: number | null
 }
 
 /** 合并底账中的单条角色：master = 最终保留、参与审核的主记录；merged = 被去重的重复提交 */

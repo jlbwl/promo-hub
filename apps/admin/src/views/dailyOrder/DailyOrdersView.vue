@@ -183,6 +183,38 @@
       @retry="fetchData"
     />
     <template v-else>
+      <!-- 排序视角：仅切换前端分组层级，不重新请求、不改变金额口径 -->
+      <div class="mode-switch">
+        <span class="mode-switch-label">排序视角</span>
+        <div
+          class="mode-segmented"
+          role="group"
+          aria-label="排序视角"
+        >
+          <button
+            type="button"
+            class="mode-btn"
+            :class="{ active: mode === 'submit' }"
+            :aria-pressed="mode === 'submit'"
+            @click="setMode('submit')"
+          >
+            交单模式
+          </button>
+          <button
+            type="button"
+            class="mode-btn"
+            :class="{ active: mode === 'prepay' }"
+            :aria-pressed="mode === 'prepay'"
+            @click="setMode('prepay')"
+          >
+            预付模式
+          </button>
+        </div>
+        <span class="mode-tip">
+          {{ mode === 'submit' ? '按渠道分组，再按团队汇总交单记录' : '按团队分组，再按渠道核算应发预付款' }}
+        </span>
+      </div>
+
       <!-- 当日汇总 -->
       <div
         v-loading="loading"
@@ -219,41 +251,107 @@
         v-else-if="hasData"
         class="manager-groups"
       >
-        <!-- 桌面：渠道经理分组卡片 + 组内团队表格 -->
+        <!-- 桌面：一级分组卡片 + 组内二级分段表格（交单/预付模式共用同一套渲染） -->
         <template v-if="!isMobile">
           <section
-            v-for="group in groups"
-            :key="groupKey(group)"
+            v-for="section in viewSections"
+            :key="section.key"
             class="manager-card"
           >
             <header class="manager-header">
               <div class="manager-title">
-                <span class="manager-name">{{ group.managerName }}</span>
+                <span class="manager-name">{{ section.title }}</span>
                 <span
-                  v-if="group.managerTeamName && group.managerTeamName !== group.managerName"
+                  v-if="section.subtitle"
                   class="manager-team"
-                >{{ group.managerTeamName }}</span>
+                >{{ section.subtitle }}</span>
+              </div>
+              <div
+                v-if="section.filterKey"
+                class="team-filter"
+                role="group"
+                :aria-label="`${section.title} 收单状态筛选`"
+              >
+                <button
+                  type="button"
+                  class="team-filter-btn"
+                  :class="{ active: filterOf(section.filterKey) === 'received' }"
+                  @click="toggleFilter(section.filterKey, 'received')"
+                >
+                  只看已收单
+                </button>
+                <button
+                  type="button"
+                  class="team-filter-btn"
+                  :class="{ active: filterOf(section.filterKey) === 'unreceived' }"
+                  @click="toggleFilter(section.filterKey, 'unreceived')"
+                >
+                  只看未收单
+                </button>
               </div>
               <div class="manager-subtotal">
-                <span>{{ group.orderCount }} 单</span>
-                <span class="received-count">已收单 {{ group.receivedCount || 0 }}</span>
-                <span class="amount">应发预付款 ¥{{ formatCents(group.prepayAmountCents) }}</span>
+                <span>{{ section.orderCount }} 单</span>
+                <span class="received-count">已收单 {{ section.receivedCount || 0 }}</span>
+                <span class="amount">应发预付款 ¥{{ formatCents(section.prepayAmountCents) }}</span>
+                <span
+                  v-if="filterOf(section.filterKey) !== 'all'"
+                  class="team-stat-hint"
+                >· 按全部订单统计</span>
               </div>
             </header>
 
             <div
-              v-for="team in group.teams"
-              :key="team.teamName"
+              v-if="section.filterKey && sectionEmpty(section)"
+              class="team-empty section-empty"
+            >
+              {{ filterEmptyText(section.filterKey) }}
+            </div>
+
+            <div
+              v-for="block in visibleBlocks(section)"
+              :key="block.key"
               class="team-block"
             >
               <div class="team-header">
-                <span class="team-name">团队：{{ team.teamName }}</span>
+                <span class="team-name">{{ block.title }}</span>
+                <span
+                  v-if="block.subtitle"
+                  class="team-subtitle"
+                >{{ block.subtitle }}</span>
+                <div
+                  v-if="block.showFilter"
+                  class="team-filter"
+                  role="group"
+                  :aria-label="`${block.title} 收单状态筛选`"
+                >
+                  <button
+                    type="button"
+                    class="team-filter-btn"
+                    :class="{ active: filterOf(block.filterKey) === 'received' }"
+                    @click="toggleFilter(block.filterKey, 'received')"
+                  >
+                    只看已收单
+                  </button>
+                  <button
+                    type="button"
+                    class="team-filter-btn"
+                    :class="{ active: filterOf(block.filterKey) === 'unreceived' }"
+                    @click="toggleFilter(block.filterKey, 'unreceived')"
+                  >
+                    只看未收单
+                  </button>
+                </div>
                 <span class="team-subtotal">
-                  小计 {{ team.orderCount }} 单 · 已收单 {{ team.receivedCount || 0 }} 单 · 应发预付款 ¥{{ formatCents(team.prepayAmountCents) }}
+                  小计 {{ block.orderCount }} 单 · 已收单 {{ block.receivedCount || 0 }} 单 · 应发预付款 ¥{{ formatCents(block.prepayAmountCents) }}
+                  <span
+                    v-if="filterOf(block.filterKey) !== 'all'"
+                    class="team-stat-hint"
+                  >· 按全部订单统计</span>
                 </span>
               </div>
               <el-table
-                :data="team.orders"
+                v-if="filteredBlockOrders(block).length"
+                :data="filteredBlockOrders(block)"
                 size="small"
                 border
                 class="order-table"
@@ -338,6 +436,26 @@
                   </template>
                 </el-table-column>
                 <el-table-column
+                  label="当天预付比例"
+                  width="120"
+                  align="center"
+                >
+                  <template #default="{ row }">
+                    <div class="prepay-ratio-cell">
+                      <span :class="{ 'is-off': !prepayRatioView(row).enabled }">
+                        {{ prepayRatioView(row).text }}
+                      </span>
+                      <el-tag
+                        v-if="prepayRatioView(row).hint"
+                        size="small"
+                        type="info"
+                      >
+                        {{ prepayRatioView(row).hint }}
+                      </el-tag>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column
                   label="佣金阶段"
                   width="210"
                   align="center"
@@ -389,7 +507,7 @@
                       type="primary"
                       class="received-action"
                       :loading="togglingId === row.id"
-                      @click="handleToggleReceived(row, team, group)"
+                      @click="handleToggleReceived(row, block.team, block.group)"
                     >
                       {{ row.received ? '取消标记' : '标记已收单' }}
                     </el-button>
@@ -432,56 +550,147 @@
                   </template>
                 </el-table-column>
               </el-table>
+              <div
+                v-else
+                class="team-empty"
+              >
+                {{ blockEmptyText(block) }}
+              </div>
             </div>
           </section>
         </template>
 
-        <!-- 移动端：渠道经理可折叠分组，组内按团队分段使用卡片，不出现宽表格 -->
+        <!-- 移动端：一级分组可折叠，组内二级分段使用卡片，不出现宽表格 -->
         <template v-else>
           <section
-            v-for="group in groups"
-            :key="groupKey(group)"
+            v-for="section in viewSections"
+            :key="section.key"
             class="manager-collapse"
           >
+            <!-- 预付模式：团队级筛选放在折叠头之外（折叠头本身是按钮，不能嵌套按钮） -->
+            <div
+              v-if="section.filterKey"
+              class="mobile-section-filter"
+            >
+              <div
+                class="team-filter"
+                role="group"
+                :aria-label="`${section.title} 收单状态筛选`"
+              >
+                <button
+                  type="button"
+                  class="team-filter-btn"
+                  :class="{ active: filterOf(section.filterKey) === 'received' }"
+                  @click="toggleFilter(section.filterKey, 'received')"
+                >
+                  只看已收单
+                </button>
+                <button
+                  type="button"
+                  class="team-filter-btn"
+                  :class="{ active: filterOf(section.filterKey) === 'unreceived' }"
+                  @click="toggleFilter(section.filterKey, 'unreceived')"
+                >
+                  只看未收单
+                </button>
+              </div>
+              <span
+                v-if="filterOf(section.filterKey) !== 'all'"
+                class="team-stat-hint"
+              >· 按全部订单统计</span>
+            </div>
+
             <button
               type="button"
               class="collapse-header"
-              :aria-expanded="expandedManagerId === group.managerId"
-              @click="toggleManager(group.managerId)"
+              :aria-expanded="expandedSectionKey === section.key"
+              @click="toggleSection(section.key)"
             >
               <span class="collapse-main">
-                <span class="manager-name">{{ group.managerName }}</span>
+                <span class="manager-name">{{ section.title }}</span>
+                <span
+                  v-if="section.subtitle"
+                  class="collapse-sub"
+                >{{ section.subtitle }}</span>
                 <span class="collapse-meta">
-                  {{ group.orderCount }} 单 · 已收单 {{ group.receivedCount || 0 }} 单 · 应发预付款 ¥{{ formatCents(group.prepayAmountCents) }}
+                  {{ section.orderCount }} 单 · 已收单 {{ section.receivedCount || 0 }} 单 · 应发预付款 ¥{{ formatCents(section.prepayAmountCents) }}
                 </span>
               </span>
               <el-icon
                 class="collapse-arrow"
-                :class="{ expanded: expandedManagerId === group.managerId }"
+                :class="{ expanded: expandedSectionKey === section.key }"
               >
                 <ArrowDown />
               </el-icon>
             </button>
 
             <div
-              v-if="expandedManagerId === group.managerId"
+              v-if="expandedSectionKey === section.key"
               class="collapse-body"
             >
+              <!-- 预付模式下团队筛选后整组无匹配：只给一个空态，避免多个空分段 -->
               <div
-                v-for="team in group.teams"
-                :key="team.teamName"
+                v-if="section.filterKey && sectionEmpty(section)"
+                class="team-empty section-empty"
+              >
+                {{ filterEmptyText(section.filterKey) }}
+              </div>
+
+              <div
+                v-for="block in visibleBlocks(section)"
+                :key="block.key"
                 class="mobile-team"
               >
                 <div class="mobile-team-header">
-                  <span class="team-name">团队：{{ team.teamName }}</span>
+                  <div class="mobile-team-title">
+                    <span class="team-name">{{ block.title }}</span>
+                    <span
+                      v-if="block.subtitle"
+                      class="team-subtitle"
+                    >{{ block.subtitle }}</span>
+                    <div
+                      v-if="block.showFilter"
+                      class="team-filter"
+                      role="group"
+                      :aria-label="`${block.title} 收单状态筛选`"
+                    >
+                      <button
+                        type="button"
+                        class="team-filter-btn"
+                        :class="{ active: filterOf(block.filterKey) === 'received' }"
+                        @click="toggleFilter(block.filterKey, 'received')"
+                      >
+                        只看已收单
+                      </button>
+                      <button
+                        type="button"
+                        class="team-filter-btn"
+                        :class="{ active: filterOf(block.filterKey) === 'unreceived' }"
+                        @click="toggleFilter(block.filterKey, 'unreceived')"
+                      >
+                        只看未收单
+                      </button>
+                    </div>
+                  </div>
                   <span class="team-subtotal">
-                    小计 {{ team.orderCount }} 单 · 已收单 {{ team.receivedCount || 0 }} 单 · 应发预付款 ¥{{ formatCents(team.prepayAmountCents) }}
+                    小计 {{ block.orderCount }} 单 · 已收单 {{ block.receivedCount || 0 }} 单 · 应发预付款 ¥{{ formatCents(block.prepayAmountCents) }}
+                    <span
+                      v-if="filterOf(block.filterKey) !== 'all'"
+                      class="team-stat-hint"
+                    >· 按全部订单统计</span>
                   </span>
                 </div>
 
+                <!-- 筛选后无匹配订单：给出空态提示，避免出现空白区域 -->
+                <div
+                  v-if="!filteredBlockOrders(block).length"
+                  class="team-empty"
+                >
+                  {{ blockEmptyText(block) }}
+                </div>
                 <!-- 移动端左滑标记：每条订单卡片一行，状态与桌面端一致 -->
                 <SwipeActionCell
-                  v-for="order in team.orders"
+                  v-for="order in filteredBlockOrders(block)"
                   :key="order.id"
                   class="order-swipe"
                   :data-swipe-order="order.id"
@@ -529,6 +738,22 @@
                     <div class="card-row">
                       <span class="card-label">推广费</span>
                       <span class="card-value price">¥{{ displayProductPrice(order) }}</span>
+                    </div>
+                    <div class="card-row">
+                      <span class="card-label">预付比例</span>
+                      <span class="card-value">
+                        <span :class="{ 'prepay-ratio-off': !prepayRatioView(order).enabled }">
+                          {{ prepayRatioView(order).text }}
+                        </span>
+                        <el-tag
+                          v-if="prepayRatioView(order).hint"
+                          size="small"
+                          type="info"
+                          style="margin-left: 6px;"
+                        >
+                          {{ prepayRatioView(order).hint }}
+                        </el-tag>
+                      </span>
                     </div>
                     <div class="card-row">
                       <span class="card-label">佣金阶段</span>
@@ -586,7 +811,7 @@
                       :tabindex="open ? 0 : -1"
                       :data-order-id="order.id"
                       :disabled="togglingId === order.id"
-                      @click="handleToggleReceived(order, team, group)"
+                      @click="handleToggleReceived(order, block.team, block.group)"
                     >
                       {{ order.received ? '取消标记' : '标记已收单' }}
                     </button>
@@ -602,7 +827,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ArrowDown, Calendar, Download, InfoFilled } from '@element-plus/icons-vue'
 import { get, put } from '@promo/shared/utils/request'
@@ -622,7 +847,7 @@ import {
   statusTagType,
   statusText,
 } from '../commission/utils'
-import { downloadDailyOrdersExcel, todayDate } from './utils'
+import { downloadDailyOrdersExcel, prepayRatioView, todayDate } from './utils'
 import type { DailyOrderExportScope } from './utils'
 import type { DailyOrderManagerGroup, DailyOrderResult, DailyOrderTeamGroup } from './types'
 
@@ -633,8 +858,8 @@ const loading = ref(false)
 const exporting = ref(false)
 const loadError = ref(false)
 const data = ref<DailyOrderResult | null>(null)
-// 移动端同一时刻只展开一个渠道经理分组
-const expandedManagerId = ref<string | null>(null)
+// 移动端同一时刻只展开一个一级分组
+const expandedSectionKey = ref<string | null>(null)
 // 移动端同一时刻只展开一条订单卡片的左滑菜单
 const openOrderId = ref<string | null>(null)
 // 正在提交标记的订单，防止重复点击
@@ -651,14 +876,182 @@ const receivedTotal = computed(() => data.value?.total.receivedCount || 0)
 
 const groupKey = (group: DailyOrderManagerGroup) => group.managerId || 'unassigned'
 
+/**
+ * 排序视角：
+ * - submit（交单模式）：渠道经理 → 团队，适合按渠道汇总交单记录
+ * - prepay（预付模式）：团队 → 渠道经理，适合核算各团队应发预付款
+ * 两种模式共用同一份接口数据，仅在前端重排，不新增请求。
+ */
+type DailyOrderMode = 'submit' | 'prepay'
+const mode = ref<DailyOrderMode>('submit')
+
+/** 二级分段：交单模式下是一个团队，预付模式下是一个渠道 */
+interface OrderBlock {
+  key: string
+  title: string
+  subtitle?: string
+  orderCount: number
+  receivedCount: number
+  prepayAmountCents: number
+  orders: Order[]
+  /** 行筛选所属团队键 */
+  filterKey: string
+  /** 是否在本行渲染「只看已收单/未收单」 */
+  showFilter: boolean
+  team: DailyOrderTeamGroup
+  group: DailyOrderManagerGroup
+}
+
+/** 一级分组：交单模式下是渠道经理，预付模式下是团队 */
+interface OrderSection {
+  key: string
+  title: string
+  subtitle?: string
+  orderCount: number
+  receivedCount: number
+  prepayAmountCents: number
+  /** 一级分组自身的团队筛选键（仅预付模式） */
+  filterKey?: string
+  blocks: OrderBlock[]
+}
+
+const submitSections = (source: DailyOrderManagerGroup[]): OrderSection[] =>
+  source.map((group) => {
+    const managerKey = groupKey(group)
+    return {
+      key: `submit:${managerKey}`,
+      title: group.managerName,
+      subtitle:
+        group.managerTeamName && group.managerTeamName !== group.managerName
+          ? group.managerTeamName
+          : undefined,
+      orderCount: group.orderCount,
+      receivedCount: group.receivedCount || 0,
+      prepayAmountCents: group.prepayAmountCents,
+      blocks: group.teams.map((team) => {
+        const filterKey = `submit:${managerKey}::${team.teamName}`
+        return {
+          key: filterKey,
+          title: `团队：${team.teamName}`,
+          orderCount: team.orderCount,
+          receivedCount: team.receivedCount || 0,
+          prepayAmountCents: team.prepayAmountCents,
+          orders: team.orders,
+          filterKey,
+          showFilter: true,
+          team,
+          group,
+        }
+      }),
+    }
+  })
+
+const prepaySections = (source: DailyOrderManagerGroup[]): OrderSection[] => {
+  const sections = new Map<string, OrderSection>()
+  source.forEach((group) => {
+    const managerKey = groupKey(group)
+    group.teams.forEach((team) => {
+      const sectionKey = `prepay:${team.teamName}`
+      let section = sections.get(sectionKey)
+      if (!section) {
+        section = {
+          key: sectionKey,
+          title: team.teamName,
+          orderCount: 0,
+          receivedCount: 0,
+          prepayAmountCents: 0,
+          // 筛选按团队维度生效，覆盖该团队下所有渠道
+          filterKey: sectionKey,
+          blocks: [],
+        }
+        sections.set(sectionKey, section)
+      }
+      section.orderCount += team.orderCount
+      section.receivedCount += team.receivedCount || 0
+      section.prepayAmountCents += team.prepayAmountCents
+      section.blocks.push({
+        key: `${sectionKey}::${managerKey}`,
+        title: `渠道：${group.managerName}`,
+        subtitle:
+          group.managerTeamName && group.managerTeamName !== group.managerName
+            ? group.managerTeamName
+            : undefined,
+        orderCount: team.orderCount,
+        receivedCount: team.receivedCount || 0,
+        prepayAmountCents: team.prepayAmountCents,
+        orders: team.orders,
+        filterKey: sectionKey,
+        showFilter: false,
+        team,
+        group,
+      })
+    })
+  })
+  return [...sections.values()]
+}
+
+const viewSections = computed<OrderSection[]>(() =>
+  mode.value === 'prepay' ? prepaySections(groups.value) : submitSections(groups.value)
+)
+
+/**
+ * 团队内收单状态筛选：仅影响列表行显示，不参与任何金额/单数汇总。
+ * 键带模式前缀，交单模式按「经理 + 团队」隔离，预付模式按团队聚合。
+ */
+type TeamFilter = 'all' | 'received' | 'unreceived'
+const teamFilters = reactive<Record<string, TeamFilter>>({})
+
+const filterOf = (key?: string | null): TeamFilter => (key && teamFilters[key]) || 'all'
+
+// 互斥切换：再次点击当前已选中的按钮即回到「全部」
+const toggleFilter = (key: string | null | undefined, value: Exclude<TeamFilter, 'all'>) => {
+  if (!key) return
+  teamFilters[key] = teamFilters[key] === value ? 'all' : value
+}
+
+const filteredBlockOrders = (block: OrderBlock): Order[] => {
+  const filter = filterOf(block.filterKey)
+  if (filter === 'received') return block.orders.filter((order) => order.received)
+  if (filter === 'unreceived') return block.orders.filter((order) => !order.received)
+  return block.orders
+}
+
+const filterEmptyText = (key?: string | null) =>
+  filterOf(key) === 'unreceived' ? '该分组暂无未收单订单' : '该分组暂无已收单订单'
+
+const blockEmptyText = (block: OrderBlock) => filterEmptyText(block.filterKey)
+
+// 预付模式下筛选作用于整个团队：整组无匹配时只展示一个空态
+const sectionEmpty = (section: OrderSection) =>
+  !section.blocks.some((block) => filteredBlockOrders(block).length)
+
+const visibleBlocks = (section: OrderSection): OrderBlock[] => {
+  if (!section.filterKey) return section.blocks
+  return section.blocks.filter((block) => filteredBlockOrders(block).length)
+}
+
+// 切换视角只重排前端数据，不重新请求接口
+const setMode = (next: DailyOrderMode) => {
+  if (mode.value === next) return
+  mode.value = next
+  openOrderId.value = null
+  expandedSectionKey.value = null
+}
+
+const resetTeamFilters = () => {
+  Object.keys(teamFilters).forEach((key) => delete teamFilters[key])
+}
+
 const fetchData = async () => {
   loading.value = true
   loadError.value = false
   try {
     const res = await get<DailyOrderResult>('/admin/daily-orders', { date: date.value })
     data.value = res.data || null
+    // 切换日期后重置团队筛选，避免沿用上一天的筛选状态
+    resetTeamFilters()
     // 桌面默认展开第一个分组；移动端保持折叠，避免首屏过长
-    expandedManagerId.value = isMobile.value ? null : (data.value?.groups[0]?.managerId ?? null)
+    expandedSectionKey.value = isMobile.value ? null : (viewSections.value[0]?.key ?? null)
   } catch (error) {
     data.value = null
     loadError.value = true
@@ -689,8 +1082,8 @@ const handleMobileDateSelect = (day?: string) => {
   handleDateChange(day)
 }
 
-const toggleManager = (managerId: string) => {
-  expandedManagerId.value = expandedManagerId.value === managerId ? null : managerId
+const toggleSection = (key: string) => {
+  expandedSectionKey.value = expandedSectionKey.value === key ? null : key
 }
 
 const handleSwipeOpen = (orderId: string, open: boolean) => {
@@ -787,6 +1180,7 @@ const handleComplete = async (order: Order) => {
           status: result.tail.status,
         },
         settled: !!result.settled,
+        prepayRatio: order.commission?.prepayRatio ?? null,
       }
     } else if (order.commission) {
       order.commission.settled = !!result?.settled
@@ -1064,6 +1458,59 @@ onBeforeUnmount(() => {
   }
 }
 
+/* 排序视角切换：小尺寸分段控件，移动端不占满整行 */
+.mode-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+
+.mode-switch-label {
+  font-size: 13px;
+  color: #909399;
+}
+
+.mode-segmented {
+  display: inline-flex;
+  flex-shrink: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  background: #fff;
+  border: 1px solid #dcdfe6;
+  border-radius: 8px;
+}
+
+.mode-btn {
+  padding: 4px 14px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  color: #606266;
+  cursor: pointer;
+  background: #fff;
+  border: 0;
+
+  & + & {
+    border-left: 1px solid #dcdfe6;
+  }
+
+  &:hover {
+    color: #409eff;
+  }
+
+  &.active {
+    color: #fff;
+    background: #409eff;
+  }
+}
+
+.mode-tip {
+  font-size: 12px;
+  color: #909399;
+}
+
 .summary-card {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -1118,9 +1565,10 @@ onBeforeUnmount(() => {
 
 .manager-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 12px 16px;
   background: #f5f7fa;
 }
@@ -1175,8 +1623,9 @@ onBeforeUnmount(() => {
 
 .team-header {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
   margin-bottom: 8px;
   font-size: 13px;
 }
@@ -1187,10 +1636,73 @@ onBeforeUnmount(() => {
   color: #606266;
 }
 
+.team-subtitle {
+  font-size: 12px;
+  color: #909399;
+}
+
+/* 团队内收单状态筛选：小尺寸分段控件，整体不折行 */
+.team-filter {
+  display: inline-flex;
+  flex-shrink: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  border: 1px solid #dcdfe6;
+  border-radius: 6px;
+}
+
+.team-filter-btn {
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  color: #606266;
+  cursor: pointer;
+  background: #fff;
+  border: 0;
+
+  & + & {
+    border-left: 1px solid #dcdfe6;
+  }
+
+  &:hover {
+    color: #409eff;
+  }
+
+  &.active {
+    color: #fff;
+    background: #409eff;
+  }
+}
+
+.team-stat-hint {
+  color: #e6a23c;
+  white-space: nowrap;
+}
+
 .team-subtotal {
   flex-shrink: 0;
   color: #909399;
   white-space: nowrap;
+}
+
+.team-header > .team-subtotal {
+  margin-left: auto;
+}
+
+/* 筛选后无匹配订单的空态 */
+.team-empty {
+  padding: 18px 12px;
+  font-size: 13px;
+  color: #909399;
+  text-align: center;
+  background: #fafafa;
+  border: 1px dashed #ebeef5;
+  border-radius: 8px;
+}
+
+.team-empty.section-empty {
+  margin: 12px 16px 16px;
 }
 
 .manager-collapse {
@@ -1222,6 +1734,12 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+.collapse-sub {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: #909399;
+}
+
 .collapse-meta {
   overflow-wrap: anywhere;
   font-size: 12px;
@@ -1236,6 +1754,14 @@ onBeforeUnmount(() => {
   &.expanded {
     transform: rotate(180deg);
   }
+}
+
+.mobile-section-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 15px 0;
 }
 
 .collapse-body {
@@ -1253,9 +1779,16 @@ onBeforeUnmount(() => {
 .mobile-team-header {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   margin-bottom: 8px;
   font-size: 13px;
+}
+
+.mobile-team-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
 }
 
 .order-swipe {
@@ -1341,6 +1874,22 @@ onBeforeUnmount(() => {
   margin-top: 8px;
 }
 
+/* 桌面表格：当天预付比例，正常与未开启/异常状态用颜色区分 */
+.prepay-ratio-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+  font-size: 12px;
+  color: #303133;
+  white-space: nowrap;
+}
+
+.prepay-ratio-cell .is-off,
+.prepay-ratio-off {
+  color: #909399;
+}
+
 /* 桌面表格：佣金阶段两行紧凑展示 */
 .commission-cell {
   display: flex;
@@ -1374,6 +1923,23 @@ onBeforeUnmount(() => {
     /* 与筛选区保持 12px 间距 */
     margin-top: 12px;
     padding: 12px;
+  }
+
+  /* 移动端：视角切换保持小尺寸，只占一行左侧，不铺满整行 */
+  .mode-switch {
+    gap: 6px 8px;
+    margin-top: 8px;
+    padding: 0 12px;
+  }
+
+  .mode-btn {
+    padding: 4px 10px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  .mode-tip {
+    flex-basis: 100%;
   }
 
   .summary-value {

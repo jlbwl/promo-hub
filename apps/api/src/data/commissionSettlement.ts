@@ -776,9 +776,24 @@ export async function readCommissionSummariesByOrderIds(
   const summaries = new Map<string, OrderCommissionSummary>()
   if (ids.length === 0) return summaries
 
-  for (const id of ids) summaries.set(id, { prepay: null, tail: null, settled: false })
+  for (const id of ids) summaries.set(id, { prepay: null, tail: null, settled: false, prepayRatio: null })
 
   const placeholders = ids.map(() => '?').join(',')
+
+  // 预付比例取订单下单时固化的快照，不使用产品当前配置
+  const snapshots = (await query(
+    `SELECT orderId, prepayRatio FROM commission_snapshots WHERE orderId IN (${placeholders})`,
+    ids
+  )) as Array<{ orderId: string; prepayRatio: number | string | null }>
+  for (const snapshot of snapshots) {
+    const summary = summaries.get(snapshot.orderId)
+    if (!summary) continue
+    summary.prepayRatio =
+      snapshot.prepayRatio === null || snapshot.prepayRatio === undefined
+        ? null
+        : Number(snapshot.prepayRatio)
+  }
+
   const settlements = (await query(
     `SELECT * FROM commission_settlements
      WHERE orderId IN (${placeholders}) AND settleStage IN ('prepay', 'tail') AND reversalOfId = ''
@@ -798,7 +813,12 @@ export async function readCommissionSummariesByOrderIds(
   }
 
   for (const row of settlements) {
-    const summary = summaries.get(row.orderId) || { prepay: null, tail: null, settled: false }
+    const summary = summaries.get(row.orderId) || {
+      prepay: null,
+      tail: null,
+      settled: false,
+      prepayRatio: null,
+    }
     const stage: OrderCommissionStage = {
       settlementId: row.id,
       amountCents: Number(row.amountCents) || 0,
