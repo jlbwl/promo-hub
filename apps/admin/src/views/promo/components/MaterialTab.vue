@@ -549,8 +549,10 @@ onMounted(() => {
     margin-top: 10px;
   }
 
-  /* 卡片正文：左滑时整体平移，露出右侧操作菜单 */
+  /* 卡片正文：压住右侧操作菜单，左滑时才露出；transform 会生成层叠上下文，需显式提层 */
   .swipe-content {
+    position: relative;
+    z-index: 1;
     background: #fff;
     transition: transform 0.22s ease;
     touch-action: pan-y;
