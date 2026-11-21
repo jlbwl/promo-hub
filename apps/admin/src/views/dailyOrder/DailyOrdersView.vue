@@ -73,7 +73,7 @@
               </button>
             </template>
             <p class="caliber-note mobile-caliber-note">
-              统计口径：按<strong>做单时间（createdAt，北京时间自然日）</strong>统计；已排除已删除、已合并去重记录；驳回单金额按 0 计。
+              统计口径：按<strong>做单时间（createdAt，北京时间自然日）</strong>统计；已排除已删除、已合并去重记录；驳回单金额按 0 计；顶部与分组中的金额为「应发预付款」，仅统计已收单且预付未作废、未冲正、未抵扣的流水。
             </p>
           </el-popover>
         </div>
@@ -130,7 +130,7 @@
           </el-dropdown>
         </div>
         <p class="caliber-note">
-          统计口径：按<strong>做单时间（createdAt，北京时间自然日）</strong>统计；已排除已删除、已合并去重记录；驳回单金额按 0 计。
+          统计口径：按<strong>做单时间（createdAt，北京时间自然日）</strong>统计；已排除已删除、已合并去重记录；驳回单金额按 0 计；顶部与分组中的金额为「应发预付款」，仅统计已收单且预付未作废、未冲正、未抵扣的流水。
         </p>
       </template>
     </div>
@@ -197,8 +197,8 @@
           <span class="summary-value">{{ data?.total.orderCount || 0 }} 单</span>
         </div>
         <div class="summary-item">
-          <span class="summary-label">总推广费</span>
-          <span class="summary-value amount">¥{{ formatAmount(data?.total.amount || 0) }}</span>
+          <span class="summary-label">总预付款</span>
+          <span class="summary-value amount">¥{{ formatCents(data?.total.prepayAmountCents || 0) }}</span>
         </div>
         <div class="summary-item">
           <span class="summary-label">已收单</span>
@@ -237,7 +237,7 @@
               <div class="manager-subtotal">
                 <span>{{ group.orderCount }} 单</span>
                 <span class="received-count">已收单 {{ group.receivedCount || 0 }}</span>
-                <span class="amount">¥{{ formatAmount(group.amount) }}</span>
+                <span class="amount">应发预付款 ¥{{ formatCents(group.prepayAmountCents) }}</span>
               </div>
             </header>
 
@@ -249,7 +249,7 @@
               <div class="team-header">
                 <span class="team-name">团队：{{ team.teamName }}</span>
                 <span class="team-subtotal">
-                  小计 {{ team.orderCount }} 单 · 已收单 {{ team.receivedCount || 0 }} 单 · ¥{{ formatAmount(team.amount) }}
+                  小计 {{ team.orderCount }} 单 · 已收单 {{ team.receivedCount || 0 }} 单 · 应发预付款 ¥{{ formatCents(team.prepayAmountCents) }}
                 </span>
               </div>
               <el-table
@@ -452,7 +452,7 @@
               <span class="collapse-main">
                 <span class="manager-name">{{ group.managerName }}</span>
                 <span class="collapse-meta">
-                  {{ group.orderCount }} 单 · 已收单 {{ group.receivedCount || 0 }} 单 · ¥{{ formatAmount(group.amount) }}
+                  {{ group.orderCount }} 单 · 已收单 {{ group.receivedCount || 0 }} 单 · 应发预付款 ¥{{ formatCents(group.prepayAmountCents) }}
                 </span>
               </span>
               <el-icon
@@ -475,7 +475,7 @@
                 <div class="mobile-team-header">
                   <span class="team-name">团队：{{ team.teamName }}</span>
                   <span class="team-subtotal">
-                    小计 {{ team.orderCount }} 单 · 已收单 {{ team.receivedCount || 0 }} 单 · ¥{{ formatAmount(team.amount) }}
+                    小计 {{ team.orderCount }} 单 · 已收单 {{ team.receivedCount || 0 }} 单 · 应发预付款 ¥{{ formatCents(team.prepayAmountCents) }}
                   </span>
                 </div>
 
@@ -622,7 +622,7 @@ import {
   statusTagType,
   statusText,
 } from '../commission/utils'
-import { downloadDailyOrdersExcel, formatAmount, todayDate } from './utils'
+import { downloadDailyOrdersExcel, todayDate } from './utils'
 import type { DailyOrderExportScope } from './utils'
 import type { DailyOrderManagerGroup, DailyOrderResult, DailyOrderTeamGroup } from './types'
 

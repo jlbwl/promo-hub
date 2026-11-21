@@ -149,7 +149,12 @@ describe('dailyOrder.controller', () => {
     expect(second.amount).toBe(80)
     expect(second.teams.map((team) => team.teamName)).toEqual(['团队B', '未归属团队'])
 
-    expect(payload.data.total).toEqual({ orderCount: 4, amount: 180, receivedCount: 0 })
+    expect(payload.data.total).toEqual({
+      orderCount: 4,
+      amount: 180,
+      receivedCount: 0,
+      prepayAmountCents: 0,
+    })
   })
 
   it('读取时下发已收单状态，并在团队/经理/总计维度给出已收单数量', async () => {
@@ -166,10 +171,57 @@ describe('dailyOrder.controller', () => {
     const payload = jsonPayload(res).data
     expect(payload.groups[0].receivedCount).toBe(2)
     expect(payload.groups[0].teams[0].receivedCount).toBe(2)
-    expect(payload.total).toEqual({ orderCount: 3, amount: 300, receivedCount: 2 })
+    expect(payload.total).toEqual({
+      orderCount: 3,
+      amount: 300,
+      receivedCount: 2,
+      prepayAmountCents: 0,
+    })
     expect(payload.groups[0].teams[0].orders.map((order) => order.received)).toEqual([true, false, true])
     // 金额口径不受标记影响
     expect(payload.groups[0].amount).toBe(300)
+  })
+
+  it('应发预付款只统计已收单且预付仍有效的订单', async () => {
+    vi.mocked(readManagers).mockResolvedValue([manager('m_1', '经理甲')])
+    vi.mocked(readOrdersByCreatedDate).mockResolvedValue([
+      makeOrder({ id: 'o_pending', received: true }),
+      makeOrder({ id: 'o_canceled', received: true }),
+      makeOrder({ id: 'o_paid', received: true }),
+      makeOrder({ id: 'o_reversed', received: true }),
+      makeOrder({ id: 'o_not_received', received: false }),
+    ])
+    vi.mocked(commissionSettlementService.getOrderSummaries).mockResolvedValue(new Map([
+      ['o_pending', { prepay: { settlementId: 'cs_1', amountCents: 3000, status: 'pending' } }],
+      ['o_canceled', { prepay: { settlementId: 'cs_2', amountCents: 2000, status: 'canceled' } }],
+      ['o_paid', { prepay: { settlementId: 'cs_3', amountCents: 1000, status: 'paid' } }],
+      ['o_reversed', { prepay: { settlementId: 'cs_4', amountCents: 5000, status: 'reversed' } }],
+      ['o_not_received', { prepay: { settlementId: 'cs_5', amountCents: 7000, status: 'pending' } }],
+    ]) as never)
+
+    const res = makeRes()
+    await getDailyOrders(makeReq({ date: '2026-11-17' }), res)
+
+    const payload = jsonPayload(res).data
+    // 只计入 pending 3000 + paid 1000；作废、冲正、未收单一律不计
+    expect(payload.groups[0].prepayAmountCents).toBe(4000)
+    expect(payload.groups[0].teams[0].prepayAmountCents).toBe(4000)
+    expect(payload.total.prepayAmountCents).toBe(4000)
+    // 单数口径不变
+    expect(payload.total.orderCount).toBe(5)
+    expect(payload.total.receivedCount).toBe(4)
+  })
+
+  it('佣金摘要读取失败时返回 500，不把应发预付款降级为 0', async () => {
+    vi.mocked(readOrdersByCreatedDate).mockResolvedValue([makeOrder({ received: true })])
+    vi.mocked(commissionSettlementService.getOrderSummaries).mockRejectedValue(
+      new Error('db unavailable')
+    )
+
+    const res = makeRes()
+    await getDailyOrders(makeReq({ date: '2026-11-17' }), res)
+
+    expect(res.status).toHaveBeenCalledWith(500)
   })
 
   it('标记已收单：走结算服务并返回预付信息', async () => {

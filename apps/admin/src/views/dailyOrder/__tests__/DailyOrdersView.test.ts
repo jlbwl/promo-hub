@@ -66,12 +66,14 @@ const makeResult = (date = '2026-11-17'): DailyOrderResult => ({
       orderCount: 2,
       amount: 150,
       receivedCount: 0,
+      prepayAmountCents: 4800,
       teams: [
         {
           teamName: '团队A',
           orderCount: 2,
           amount: 150,
           receivedCount: 0,
+          prepayAmountCents: 4800,
           orders: [
             makeOrder(),
             makeOrder({
@@ -88,7 +90,7 @@ const makeResult = (date = '2026-11-17'): DailyOrderResult => ({
       ],
     },
   ],
-  total: { orderCount: 2, amount: 150, receivedCount: 0 },
+  total: { orderCount: 2, amount: 150, receivedCount: 0, prepayAmountCents: 4800 },
 })
 
 const emptyResult = (date = '2026-11-17'): DailyOrderResult => ({
@@ -96,7 +98,7 @@ const emptyResult = (date = '2026-11-17'): DailyOrderResult => ({
   timeField: 'createdAt',
   timeFieldLabel: '做单时间',
   groups: [],
-  total: { orderCount: 0, amount: 0, receivedCount: 0 },
+  total: { orderCount: 0, amount: 0, receivedCount: 0, prepayAmountCents: 0 },
 })
 
 const ElDatePickerStub = defineComponent({
@@ -408,12 +410,14 @@ describe('每日收单页面', () => {
     const wrapper = await mountView()
 
     expect(wrapper.find('.summary-card').text()).toContain('2 单')
-    expect(wrapper.find('.summary-card').text()).toContain('¥150.00')
+    expect(wrapper.find('.summary-card').text()).toContain('总预付款')
+    expect(wrapper.find('.summary-card').text()).toContain('¥48.00')
     expect(wrapper.find('.summary-card').text()).toContain('0 / 2 单')
     expect(wrapper.find('.manager-subtotal').text()).toContain('2 单')
     expect(wrapper.find('.manager-subtotal').text()).toContain('已收单 0')
-    expect(wrapper.find('.manager-subtotal').text()).toContain('¥150.00')
-    expect(wrapper.find('.team-subtotal').text()).toBe('小计 2 单 · 已收单 0 单 · ¥150.00')
+    expect(wrapper.find('.manager-subtotal').text()).toContain('应发预付款')
+    expect(wrapper.find('.manager-subtotal').text()).toContain('¥48.00')
+    expect(wrapper.find('.team-subtotal').text()).toBe('小计 2 单 · 已收单 0 单 · 应发预付款 ¥48.00')
     expect(wrapper.find('.el-table-stub').exists()).toBe(true)
   })
 
@@ -432,6 +436,8 @@ describe('每日收单页面', () => {
     const wrapper = await mountView()
 
     expect(wrapper.find('.el-empty-stub').text()).toBe('当日暂无做单数据')
+    expect(wrapper.find('.summary-card').text()).toContain('总预付款')
+    expect(wrapper.find('.summary-card').text()).toContain('¥0.00')
     expect(wrapper.find('.export-btn').attributes('disabled')).toBeDefined()
   })
 
@@ -447,7 +453,7 @@ describe('每日收单页面', () => {
     await nextTick()
 
     expect(wrapper.find('.mobile-team-header').text()).toContain('团队：团队A')
-    expect(wrapper.find('.mobile-team-header').text()).toContain('小计 2 单 · 已收单 0 单 · ¥150.00')
+    expect(wrapper.find('.mobile-team-header').text()).toContain('小计 2 单 · 已收单 0 单 · 应发预付款 ¥48.00')
     expect(wrapper.findAll('.order-card')).toHaveLength(2)
   })
 

@@ -78,20 +78,17 @@ export const getDailyOrders = async (req: Request, res: Response): Promise<void>
       logger.warn('[每日收单] 读取渠道经理失败，使用 ID 兜底:', { error: getErrorMessage(error) })
     }
 
-    // 佣金阶段摘要仅用于展示；读取失败不影响收单数据本身
+    // 佣金阶段摘要用于展示与「应发预付款」汇总，必须与结算流水一致；
+    // 读取失败直接报错，避免把当天应发金额静默显示为 0
     let ordersWithCommission: OrderRow[] = orders
     if (orders.length > 0) {
-      try {
-        const summaries = await commissionSettlementService.getOrderSummaries(
-          orders.map((order) => order.id)
-        )
-        ordersWithCommission = orders.map((order) => {
-          const commission = summaries.get(order.id)
-          return commission ? { ...order, commission } : order
-        })
-      } catch (error) {
-        logger.warn('[每日收单] 读取佣金阶段失败，跳过展示:', { error: getErrorMessage(error) })
-      }
+      const summaries = await commissionSettlementService.getOrderSummaries(
+        orders.map((order) => order.id)
+      )
+      ordersWithCommission = orders.map((order) => {
+        const commission = summaries.get(order.id)
+        return commission ? { ...order, commission } : order
+      })
     }
 
     sendSuccess(res, buildDailyOrderGroups(date, ordersWithCommission, managers), '获取成功')

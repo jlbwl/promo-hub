@@ -88,6 +88,8 @@ export function filterDailyOrderResultByReceived(result: DailyOrderResult): Dail
         orderCount: teams.reduce((sum, team) => sum + team.orderCount, 0),
         amount: roundAmount(teams.reduce((sum, team) => sum + team.amount, 0)),
         receivedCount: teams.reduce((sum, team) => sum + team.receivedCount, 0),
+        // 预付金额由后端按「已收单且预付有效」聚合，这里只做分组求和，不重新按行累计
+        prepayAmountCents: teams.reduce((sum, team) => sum + team.prepayAmountCents, 0),
       }
     })
     .filter((group) => group.orderCount > 0)
@@ -99,6 +101,7 @@ export function filterDailyOrderResultByReceived(result: DailyOrderResult): Dail
       orderCount: groups.reduce((sum, group) => sum + group.orderCount, 0),
       amount: roundAmount(groups.reduce((sum, group) => sum + group.amount, 0)),
       receivedCount: groups.reduce((sum, group) => sum + group.receivedCount, 0),
+      prepayAmountCents: groups.reduce((sum, group) => sum + group.prepayAmountCents, 0),
     },
   }
 }

@@ -36,12 +36,14 @@ const result: DailyOrderResult = {
       orderCount: 2,
       amount: 150,
       receivedCount: 1,
+      prepayAmountCents: 3000,
       teams: [
         {
           teamName: '团队A',
           orderCount: 2,
           amount: 150,
           receivedCount: 1,
+          prepayAmountCents: 3000,
           orders: [
             makeOrder({ received: true, receivedByName: '管理员甲' }),
             makeOrder({
@@ -58,7 +60,7 @@ const result: DailyOrderResult = {
       ],
     },
   ],
-  total: { orderCount: 2, amount: 150, receivedCount: 1 },
+  total: { orderCount: 2, amount: 150, receivedCount: 1, prepayAmountCents: 3000 },
 }
 
 const readSheetText = async (): Promise<string[]> => {
