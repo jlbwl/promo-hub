@@ -194,11 +194,11 @@
               @click="openOffset(row)"
             >人工抵扣</el-button>
             <el-button
-              v-if="row.status === 'paid'"
+              v-if="row.status === 'paid' || (row.settleStage === 'tail' && row.status === 'pending')"
               link
               type="danger"
               @click="openReverse(row)"
-            >退款冲正</el-button>
+            >{{ row.status === 'pending' ? '退款作废' : '退款冲正' }}</el-button>
             <el-button
               v-if="row.settleStage === 'prepay' && row.status === 'pending'"
               link
@@ -281,15 +281,23 @@
       </template>
     </el-dialog>
 
-    <!-- 退款冲正 -->
-    <el-dialog v-model="reverseVisible" title="人工退款冲正" width="520px">
+    <!-- 人工退款：已打款整额冲正，待打款尾款直接作废 -->
+    <el-dialog
+      v-model="reverseVisible"
+      :title="isPendingTailRefund ? '人工退款并作废尾款' : '人工退款冲正'"
+      width="520px"
+    >
       <el-descriptions v-if="currentRow" :column="1" border size="small">
         <el-descriptions-item label="订单号">{{ currentRow.orderId }}</el-descriptions-item>
         <el-descriptions-item label="佣金流水">{{ currentRow.settlementId }}</el-descriptions-item>
-        <el-descriptions-item label="整额冲正">{{ formatAmount(currentRow.amountCents) }}</el-descriptions-item>
+        <el-descriptions-item :label="isPendingTailRefund ? '作废尾款' : '整额冲正'">
+          {{ formatAmount(currentRow.amountCents) }}
+        </el-descriptions-item>
       </el-descriptions>
       <el-alert
-        title="退款金额填写实际退给客户的金额；佣金按上述流水金额整额冲正，订单状态不回滚。"
+        :title="isPendingTailRefund
+          ? '退款金额填写实际退给客户的金额；待打款尾款将整笔作废，不生成冲正流水，订单状态不回滚。'
+          : '退款金额填写实际退给客户的金额；佣金按上述流水金额整额冲正，订单状态不回滚。'"
         type="warning"
         :closable="false"
         class="action-tip"
@@ -318,7 +326,9 @@
       </el-form>
       <template #footer>
         <el-button @click="reverseVisible = false">取消</el-button>
-        <el-button type="danger" :loading="reversing" @click="submitReverse">确认退款冲正</el-button>
+        <el-button type="danger" :loading="reversing" @click="submitReverse">
+          {{ isPendingTailRefund ? '确认退款并作废' : '确认退款冲正' }}
+        </el-button>
       </template>
     </el-dialog>
 
@@ -441,7 +451,9 @@
               placement="top"
             >
               <div class="operation-head">
-                <el-tag size="small" effect="plain">{{ actionLabel(operation.action) }}</el-tag>
+                <el-tag size="small" effect="plain">
+                  {{ actionLabel(operation.action, detail.settleStage) }}
+                </el-tag>
                 <span class="sub">
                   {{ operation.operatorName || '-' }}
                   <template v-if="operation.operatorRole">（{{ operation.operatorRole }}）</template>
@@ -471,7 +483,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type {
   CommissionSettlementDetail,
@@ -533,6 +545,9 @@ const fileInputRef = ref<HTMLInputElement | null>(null)
 const reverseVisible = ref(false)
 const reversing = ref(false)
 const reverseForm = reactive({ refundNo: '', amount: '', refundedAt: '', remark: '' })
+const isPendingTailRefund = computed(
+  () => currentRow.value?.settleStage === 'tail' && currentRow.value?.status === 'pending'
+)
 const offsetVisible = ref(false)
 const offsetting = ref(false)
 const offsetForm = reactive({ offsetOrderId: '', remark: '' })
@@ -560,7 +575,8 @@ function statusMeta(status: string): { label: string; type: 'warning' | 'success
   return STATUS_MAP[status] || { label: status || '-', type: 'info' }
 }
 
-function actionLabel(action: string): string {
+function actionLabel(action: string, stage?: string): string {
+  if (action === 'cancel' && stage === 'tail') return '退款作废尾款'
   return ACTION_MAP[action] || action
 }
 
@@ -718,17 +734,19 @@ async function submitReverse(): Promise<void> {
 
   reversing.value = true
   try {
-    await reverseSettlement(currentRow.value.settlementId, {
+    const result = await reverseSettlement(currentRow.value.settlementId, {
       refundNo,
       amountCents,
       refundedAt: reverseForm.refundedAt,
       remark: reverseForm.remark.trim() || undefined,
     })
-    ElMessage.success('退款已登记，佣金已冲正')
+    ElMessage.success(
+      result.status === 'canceled' ? '退款已登记，待打款尾款已作废' : '退款已登记，佣金已冲正'
+    )
     reverseVisible.value = false
     await fetchData()
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '退款冲正失败'))
+    ElMessage.error(getErrorMessage(error, '人工退款失败'))
   } finally {
     reversing.value = false
   }

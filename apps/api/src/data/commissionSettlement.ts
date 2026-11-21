@@ -1640,8 +1640,8 @@ export type ReverseSettlementTxResult =
       ok: true
       settlementId: string
       orderId: string
-      status: 'reversed'
-      reversalSettlementId: string
+      status: 'reversed' | 'canceled'
+      reversalSettlementId: string | null
       refundId: string
       refundNo: string
     }
@@ -1723,9 +1723,8 @@ async function insertReversalSettlementTx(
 }
 
 /**
- * 人工登记退款并冲正一笔已打款佣金。
- * 退款金额是实际退给客户的金额；佣金冲正始终按原流水整额处理。
- * 订单状态与 commissions.paid 不回滚，净额统计由 M6 报表负责。
+ * 人工登记退款：已打款佣金按原流水整额冲正，待打款尾款直接作废。
+ * 退款金额是实际退给客户的金额；订单状态与 commissions.paid 不回滚。
  */
 export async function reverseSettlementTx(
   input: ReverseSettlementTxInput
@@ -1740,7 +1739,8 @@ export async function reverseSettlementTx(
       if (status === 'reversed') {
         return { ok: false, reason: 'ALREADY_REVERSED' } as const
       }
-      if (status !== 'paid') {
+      const isPendingTail = status === 'pending' && settlement.settleStage === 'tail'
+      if (status !== 'paid' && !isPendingTail) {
         return { ok: false, reason: 'SETTLEMENT_NOT_PAID' } as const
       }
 
@@ -1759,6 +1759,26 @@ export async function reverseSettlementTx(
           input.adminId,
         ]
       )
+
+      if (isPendingTail) {
+        await insertOperationTx(conn, {
+          settlementId: settlement.id,
+          orderId: settlement.orderId,
+          action: 'cancel',
+          amountCents: Number(settlement.amountCents) || 0,
+          operator: input,
+          remark: input.remark || `退款作废尾款：${input.refundNo}`,
+        })
+        return {
+          ok: true,
+          settlementId: settlement.id,
+          orderId: settlement.orderId,
+          status: 'canceled',
+          reversalSettlementId: null,
+          refundId,
+          refundNo: input.refundNo,
+        } as const
+      }
 
       const reversalSettlementId = await insertReversalSettlementTx(conn, {
         settlement,

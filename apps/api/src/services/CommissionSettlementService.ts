@@ -300,7 +300,7 @@ export class CommissionSettlementService {
         case 'ALREADY_PAID':
           return throwConflict('该笔佣金已标记打款，请勿重复操作')
         case 'SETTLEMENT_CANCELED':
-          return throwConflict('该笔预付已作废，请先恢复后再打款')
+          return throwConflict('该笔佣金已作废，不能打款')
         case 'SETTLEMENT_REVERSED':
           return throwConflict('该笔佣金已退款冲正，不能再次打款')
         case 'SETTLEMENT_OFFSET':
@@ -357,7 +357,7 @@ export class CommissionSettlementService {
     return mapStageActionResult(result)
   }
 
-  /** 人工登记退款并整额冲正一笔已打款佣金 */
+  /** 人工登记退款：已打款佣金整额冲正，待打款尾款直接作废 */
   async reverseSettlement(
     settlementId: string,
     payload: { refundNo: string; amountCents: number; refundedAt: string; remark?: string },
@@ -390,11 +390,11 @@ export class CommissionSettlementService {
         case 'SETTLEMENT_NOT_FOUND':
           return throwNotFound('结算单不存在')
         case 'ORDER_NOT_PAYABLE':
-          return throwNotFound('订单不存在或不可冲正')
+          return throwNotFound('订单不存在或不可处理退款')
         case 'NOT_PAYABLE_STAGE':
-          return throwBadRequest('该流水不支持退款冲正')
+          return throwBadRequest('该流水不支持人工退款')
         case 'SETTLEMENT_NOT_PAID':
-          return throwConflict('仅已打款且未冲正的佣金可以退款冲正')
+          return throwConflict('仅已打款佣金或待打款尾款可以人工退款')
         case 'ALREADY_REVERSED':
           return throwConflict('该笔佣金已退款冲正，请勿重复操作')
         case 'REFUND_NO_EXISTS':

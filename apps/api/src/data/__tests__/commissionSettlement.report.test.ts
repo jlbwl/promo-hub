@@ -96,6 +96,25 @@ describe('readCommissionSettlementReport 净额报表', () => {
     expect(result.summary.netPaidAmountCents).toBe(-300)
   })
 
+  it('待打款尾款退款作废只计已作废和退款，不产生负净支付', async () => {
+    dbMocks.query
+      .mockResolvedValueOnce([
+        row({ settleStage: 'tail', amountCents: 7000, cancelCount: '1' }),
+      ])
+      .mockResolvedValueOnce([{ refundCount: '1', refundAmountCents: '5000' }])
+
+    const result = await readCommissionSettlementReport({})
+
+    expect(result.summary).toMatchObject({
+      paidAmountCents: 0,
+      pendingAmountCents: 0,
+      canceledAmountCents: 7000,
+      reversedAmountCents: 0,
+      netPaidAmountCents: 0,
+    })
+    expect(result.refunds).toEqual({ count: 1, amountCents: 5000 })
+  })
+
   it('关键词与日期条件同时作用于流水和退款统计', async () => {
     dbMocks.query
       .mockResolvedValueOnce([])

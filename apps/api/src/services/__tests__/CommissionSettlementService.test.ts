@@ -259,6 +259,43 @@ describe('CommissionSettlementService.reverseSettlement / offsetSettlement', () 
     expect(result).toMatchObject({ status: 'reversed', refundId: 'orf_1' })
   })
 
+  it('待打款尾款退款作废结果透传', async () => {
+    dataMocks.reverseSettlementTx.mockResolvedValue({
+      ok: true,
+      settlementId: 'cs_tail',
+      orderId: 'o1',
+      status: 'canceled',
+      reversalSettlementId: null,
+      refundId: 'orf_tail',
+      refundNo: 'rf_tail',
+    })
+
+    const result = await commissionSettlementService.reverseSettlement(
+      'cs_tail',
+      { refundNo: 'rf_tail', amountCents: 8800, refundedAt: '2026-11-21 12:00:00' },
+      actor
+    )
+
+    expect(result).toMatchObject({
+      settlementId: 'cs_tail',
+      status: 'canceled',
+      reversalSettlementId: null,
+      refundId: 'orf_tail',
+    })
+  })
+
+  it('不可退款状态提示包含待打款尾款边界', async () => {
+    dataMocks.reverseSettlementTx.mockResolvedValue({ ok: false, reason: 'SETTLEMENT_NOT_PAID' })
+
+    await expect(
+      commissionSettlementService.reverseSettlement(
+        'cs_1',
+        { refundNo: 'rf_1', amountCents: 100, refundedAt: '2026-11-21 12:00:00' },
+        actor
+      )
+    ).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('待打款尾款') })
+  })
+
   it('非法退款金额不会进入数据层', async () => {
     await expect(
       commissionSettlementService.reverseSettlement(

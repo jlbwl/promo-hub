@@ -236,6 +236,39 @@ describe('commissionSettlement.controller', () => {
     expect(jsonPayload(res)).toMatchObject({ data: { status: 'reversed', refundNo: 'rf_1' } })
   })
 
+  it('待打款尾款退款作废成功并写入对应操作日志', async () => {
+    vi.mocked(commissionSettlementService.reverseSettlement).mockResolvedValue({
+      settlementId: 'cs_tail',
+      orderId: 'o1',
+      status: 'canceled',
+      reversalSettlementId: null,
+      refundId: 'orf_tail',
+      refundNo: 'rf_tail',
+    })
+    const res = makeRes()
+
+    await reverseCommissionSettlement(
+      makeReq({
+        params: { id: 'cs_tail' },
+        body: {
+          refundNo: 'rf_tail',
+          amountCents: 8800,
+          refundedAt: '2026-11-21 12:00:00',
+        },
+      }),
+      res
+    )
+
+    expect(logAdminOperation).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ detail: expect.stringContaining('退款作废待打款尾款') })
+    )
+    expect(jsonPayload(res)).toMatchObject({
+      message: '退款已登记，待打款尾款已作废',
+      data: { status: 'canceled', reversalSettlementId: null, refundNo: 'rf_tail' },
+    })
+  })
+
   it('人工抵扣成功并写入操作日志', async () => {
     vi.mocked(commissionSettlementService.offsetSettlement).mockResolvedValue({
       settlementId: 'cs_1',

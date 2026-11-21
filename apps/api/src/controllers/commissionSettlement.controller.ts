@@ -243,12 +243,18 @@ export const reverseCommissionSettlement = async (
       targetType: 'order',
       targetId: result.orderId,
       targetName: `结算单 ${settlementId}`,
-      detail: `佣金核销：退款冲正，退款单号 ${result.refundNo}`,
+      detail: result.status === 'canceled'
+        ? `佣金核销：退款作废待打款尾款，退款单号 ${result.refundNo}`
+        : `佣金核销：退款冲正，退款单号 ${result.refundNo}`,
       reason: optionalString(body.remark),
     })
-    sendSuccess(res, result, '退款已登记，佣金已冲正')
+    sendSuccess(
+      res,
+      result,
+      result.status === 'canceled' ? '退款已登记，待打款尾款已作废' : '退款已登记，佣金已冲正'
+    )
   } catch (error) {
-    sendServerError(res, error, '退款冲正失败')
+    sendServerError(res, error, '人工退款失败')
   }
 }
 

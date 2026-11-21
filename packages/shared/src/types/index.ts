@@ -309,12 +309,12 @@ export interface CommissionSettlementDetail {
   refunds: OrderRefundView[]
 }
 
-/** 退款冲正结果 */
+/** 人工退款处理结果：已打款整额冲正，待打款尾款直接作废 */
 export interface ReverseSettlementResult {
   settlementId: string
   orderId: string
-  status: 'reversed'
-  reversalSettlementId: string
+  status: 'reversed' | 'canceled'
+  reversalSettlementId: string | null
   refundId: string
   refundNo: string
 }

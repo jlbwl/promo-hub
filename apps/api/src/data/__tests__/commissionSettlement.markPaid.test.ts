@@ -63,6 +63,14 @@ const prepayRow = {
   createdAt: '2026-11-21 10:00:00',
 }
 
+const tailRow = {
+  ...prepayRow,
+  id: 'cs_tail',
+  settleStage: 'tail',
+  amountCents: 13930,
+  idempotencyKey: 'tail:o1',
+}
+
 const writeResult = { affectedRows: 1 }
 
 describe('listCommissionSettlements 核销列表', () => {
@@ -215,6 +223,24 @@ describe('markSettlementPaidTx 标记已打款', () => {
 
     expect(result).toEqual({ ok: false, reason: 'SETTLEMENT_CANCELED' })
   })
+
+  it('退款作废的尾款不允许打款', async () => {
+    setupConn([
+      [[{ orderId: 'o1' }]],
+      [[{ id: 'o1' }]],
+      [[tailRow]],
+      [[{ action: 'cancel' }]],
+    ])
+
+    const result = await markSettlementPaidTx({
+      settlementId: 'cs_tail',
+      voucherId: '',
+      remark: '',
+      ...operator,
+    })
+
+    expect(result).toEqual({ ok: false, reason: 'SETTLEMENT_CANCELED' })
+  })
 })
 
 describe('cancelPrepaySettlementTx / restorePrepaySettlementTx', () => {
@@ -359,6 +385,97 @@ describe('reverseSettlementTx 人工退款冲正', () => {
       String(call[0]).includes('INSERT INTO commission_settlement_operations')
     )
     expect(operationInsert?.[1]).toEqual(expect.arrayContaining(['reverse', -5970]))
+  })
+
+  it('待打款尾款登记退款并写 cancel，不生成负数冲正流水', async () => {
+    const conn = setupConn([
+      [[{ orderId: 'o1' }]],
+      [[{ id: 'o1' }]],
+      [[tailRow]],
+      [[]],
+      [writeResult],
+      [writeResult],
+    ])
+
+    const result = await reverseSettlementTx({
+      settlementId: 'cs_tail',
+      refundNo: 'rf_tail_pending',
+      amountCents: 8800,
+      refundedAt: '2026-11-21 15:00:00',
+      remark: '',
+      ...operator,
+    })
+
+    expect(result).toMatchObject({
+      ok: true,
+      settlementId: 'cs_tail',
+      orderId: 'o1',
+      status: 'canceled',
+      reversalSettlementId: null,
+      refundNo: 'rf_tail_pending',
+    })
+    const refundInsert = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('INSERT INTO order_refunds')
+    )
+    expect(refundInsert?.[1]).toEqual(
+      expect.arrayContaining([result.ok ? result.refundId : '', 'o1', 'rf_tail_pending', 8800])
+    )
+    expect(
+      conn.query.mock.calls.some((call) =>
+        String(call[0]).includes('INSERT INTO commission_settlements')
+      )
+    ).toBe(false)
+    const operationInsert = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('INSERT INTO commission_settlement_operations')
+    )
+    expect(operationInsert?.[1]).toEqual(
+      expect.arrayContaining(['cancel', 13930, '退款作废尾款：rf_tail_pending'])
+    )
+  })
+
+  it('已作废尾款不能重复登记退款', async () => {
+    setupConn([
+      [[{ orderId: 'o1' }]],
+      [[{ id: 'o1' }]],
+      [[tailRow]],
+      [[{ action: 'cancel' }]],
+    ])
+
+    const result = await reverseSettlementTx({
+      settlementId: 'cs_tail',
+      refundNo: 'rf_tail_again',
+      amountCents: 100,
+      refundedAt: '2026-11-21 15:00:00',
+      remark: '',
+      ...operator,
+    })
+
+    expect(result).toEqual({ ok: false, reason: 'SETTLEMENT_NOT_PAID' })
+  })
+
+  it('待打款尾款重复退款单号映射为业务冲突', async () => {
+    const conn = setupConn([
+      [[{ orderId: 'o1' }]],
+      [[{ id: 'o1' }]],
+      [[tailRow]],
+      [[]],
+    ])
+    conn.query.mockRejectedValueOnce({
+      code: 'ER_DUP_ENTRY',
+      errno: 1062,
+      message: 'Duplicate entry for key uniq_order_refunds_no',
+    })
+
+    const result = await reverseSettlementTx({
+      settlementId: 'cs_tail',
+      refundNo: 'rf_tail_duplicate',
+      amountCents: 100,
+      refundedAt: '2026-11-21 15:00:00',
+      remark: '',
+      ...operator,
+    })
+
+    expect(result).toEqual({ ok: false, reason: 'REFUND_NO_EXISTS' })
   })
 
   it('重复冲正直接拦截', async () => {
