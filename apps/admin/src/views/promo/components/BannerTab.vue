@@ -1,5 +1,11 @@
 <template>
-  <div class="banner-tab">
+  <div
+    class="banner-tab"
+    @touchstart="onTouchStart"
+    @touchmove="onTouchMove"
+    @touchend="onTouchEnd"
+    @touchcancel="onTouchEnd"
+  >
     <div class="toolbar">
       <el-button
         type="primary"
@@ -8,12 +14,23 @@
         新建轮播
       </el-button>
       <el-button
+        class="desktop-only"
         :loading="loading"
         @click="loadList"
       >
         刷新
       </el-button>
       <span class="tip">首页轮播按排序升序展示；指向攻略的轮播，文案自动取攻略标题</span>
+    </div>
+
+    <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
+    <div
+      class="pull-refresh"
+      :style="{ height: `${distance}px` }"
+    >
+      <span v-if="refreshing || distance > 0">
+        {{ refreshing ? '正在刷新…' : distance >= PULL_THRESHOLD ? '松开刷新' : '下拉刷新' }}
+      </span>
     </div>
 
     <el-table
@@ -142,7 +159,7 @@
       </template>
     </el-table>
 
-    <!-- 移动端：横向滑动卡片，覆盖预览、备注、跳转、排序、状态与操作 -->
+    <!-- 移动端：一列多行卡片，左滑露出操作菜单 -->
     <div
       v-loading="loading"
       class="mobile-list"
@@ -151,84 +168,99 @@
         v-for="row in list"
         :key="row.id"
         class="promo-card banner-card"
+        :class="{ 'is-dragging': dragState.tracking && dragState.id === row.id }"
       >
         <div
-          class="card-cover"
-          :style="{ backgroundImage: `url(${row.imageUrl})` }"
-        />
-        <div class="card-body">
-          <div class="card-title">
-            {{ row.title || '未填写备注' }}
-          </div>
-          <div class="card-jump">
-            <template v-if="row.linkType === 'material'">
-              <span>跳转攻略：{{ row.materialTitle || '（攻略已删除）' }}</span>
+          class="swipe-content"
+          :style="{ transform: `translateX(${offsetOf(row.id)}px)` }"
+          @touchstart="onSwipeStart(row.id, $event)"
+          @touchmove="onSwipeMove(row.id, $event)"
+          @touchend="onSwipeEnd(row.id)"
+          @touchcancel="onSwipeEnd(row.id)"
+          @click="closeSwipe"
+        >
+          <div
+            class="card-cover"
+            :style="{ backgroundImage: `url(${row.imageUrl})` }"
+          />
+          <div class="card-body">
+            <div class="card-title">
+              {{ row.title || '未填写备注' }}
+            </div>
+            <div class="card-jump">
+              <template v-if="row.linkType === 'material'">
+                <span>跳转攻略：{{ row.materialTitle || '（攻略已删除）' }}</span>
+                <el-tag
+                  v-if="row.materialStatus && row.materialStatus !== 'published'"
+                  type="info"
+                  size="small"
+                >
+                  攻略未发布，轮播不展示
+                </el-tag>
+              </template>
+              <span
+                v-else-if="row.linkType === 'url'"
+                class="link"
+              >外链：{{ row.linkUrl }}</span>
+              <span
+                v-else
+                class="muted"
+              >不可点击</span>
+            </div>
+            <div class="card-meta">
               <el-tag
-                v-if="row.materialStatus && row.materialStatus !== 'published'"
-                type="info"
+                :type="row.status === 'published' ? 'success' : row.status === 'draft' ? 'warning' : 'info'"
                 size="small"
               >
-                攻略未发布，轮播不展示
+                {{ statusLabel(row.status) }}
               </el-tag>
-            </template>
-            <span
-              v-else-if="row.linkType === 'url'"
-              class="link"
-            >外链：{{ row.linkUrl }}</span>
-            <span
-              v-else
-              class="muted"
-            >不可点击</span>
+              <span>排序 {{ row.sort }}</span>
+            </div>
+            <div class="card-time">
+              更新 {{ formatTime(row.updatedAt) }}
+            </div>
           </div>
-          <div class="card-meta">
-            <el-tag
-              :type="row.status === 'published' ? 'success' : row.status === 'draft' ? 'warning' : 'info'"
-              size="small"
-            >
-              {{ statusLabel(row.status) }}
-            </el-tag>
-            <span>排序 {{ row.sort }}</span>
-          </div>
-          <div class="card-time">
-            更新 {{ formatTime(row.updatedAt) }}
-          </div>
-          <div class="card-actions">
-            <el-button
-              link
-              type="primary"
-              @click="openEdit(row)"
-            >
-              编辑
-            </el-button>
-            <el-button
-              v-if="row.status === 'published'"
-              link
-              type="warning"
-              @click="handleToggleStatus(row, 'draft')"
-            >
-              下线
-            </el-button>
-            <el-button
-              v-else-if="row.status === 'draft'"
-              link
-              type="success"
-              @click="handleToggleStatus(row, 'published')"
-            >
-              上线
-            </el-button>
-            <el-button
-              v-if="row.status !== 'archived'"
-              link
-              type="danger"
-              @click="handleArchive(row)"
-            >
-              归档
-            </el-button>
-            <span
-              v-else
-              class="muted"
-            >已归档</span>
-          </div>
+        </div>
+        <!-- 操作菜单：纵向排列，与桌面表格操作列一一对应 -->
+        <div
+          class="swipe-actions"
+          @click.stop
+        >
+          <el-button
+            type="primary"
+            size="small"
+            class="swipe-btn"
+            @click="editFromSwipe(row)"
+          >
+            编辑
+          </el-button>
+          <el-button
+            v-if="row.status === 'published'"
+            type="warning"
+            size="small"
+            class="swipe-btn"
+            @click="toggleFromSwipe(row, 'draft')"
+          >
+            下线
+          </el-button>
+          <el-button
+            v-else-if="row.status === 'draft'"
+            type="success"
+            size="small"
+            class="swipe-btn"
+            @click="toggleFromSwipe(row, 'published')"
+          >
+            上线
+          </el-button>
+          <el-button
+            v-if="row.status !== 'archived'"
+            type="danger"
+            size="small"
+            class="swipe-btn"
+            @click="archiveFromSwipe(row)"
+          >
+            归档
+          </el-button>
         </div>
       </article>
       <div
@@ -253,6 +285,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { formatDate } from '@promo/shared/utils/helpers'
 import BannerEditDialog from './BannerEditDialog.vue'
+import { useSwipeActions } from '../composables/useSwipeActions'
+import { PULL_THRESHOLD, usePullRefresh } from '../composables/usePullRefresh'
 import {
   archiveBanner,
   fetchBanners,
@@ -264,6 +298,16 @@ const loading = ref(false)
 const list = ref<AdminPromoBanner[]>([])
 const dialogVisible = ref(false)
 const editing = ref<AdminPromoBanner | null>(null)
+
+// 移动端卡片左滑与下拉刷新
+const {
+  dragState,
+  offsetOf,
+  onTouchStart: onSwipeStart,
+  onTouchMove: onSwipeMove,
+  onTouchEnd: onSwipeEnd,
+  close: closeSwipe,
+} = useSwipeActions()
 
 const statusLabel = (value: string): string =>
   ({ draft: '草稿', published: '已上线', archived: '已归档' })[value] || value
@@ -278,8 +322,12 @@ const loadList = async () => {
     ElMessage.error(getErrorMessage(error, '加载轮播失败'))
   } finally {
     loading.value = false
+    closeSwipe()
   }
 }
+
+// 下拉刷新沿用同一套列表加载逻辑
+const { distance, refreshing, onTouchStart, onTouchMove, onTouchEnd } = usePullRefresh(loadList)
 
 const openCreate = () => {
   editing.value = null
@@ -318,6 +366,22 @@ const handleArchive = async (row: AdminPromoBanner) => {
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '归档失败'))
   }
+}
+
+// 左滑菜单操作：执行前先收起，避免弹窗后卡片仍保持展开
+const editFromSwipe = (row: AdminPromoBanner) => {
+  closeSwipe()
+  openEdit(row)
+}
+
+const toggleFromSwipe = async (row: AdminPromoBanner, target: 'draft' | 'published') => {
+  closeSwipe()
+  await handleToggleStatus(row, target)
+}
+
+const archiveFromSwipe = async (row: AdminPromoBanner) => {
+  closeSwipe()
+  await handleArchive(row)
 }
 
 onMounted(() => {
@@ -369,8 +433,13 @@ onMounted(() => {
   font-size: 13px;
 }
 
-/* 移动端卡片列表：默认隐藏，768px 以下启用横向吸附滑动 */
+/* 移动端卡片列表：默认隐藏，768px 以下启用纵向卡片 */
 .mobile-list {
+  display: none;
+}
+
+/* 移动端下拉刷新指示器：桌面端隐藏 */
+.pull-refresh {
   display: none;
 }
 
@@ -384,28 +453,65 @@ onMounted(() => {
   }
 
   .mobile-list {
+    display: block;
+    padding: 0 0 12px;
+  }
+
+  .pull-refresh {
     display: flex;
-    gap: 12px;
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-    overscroll-behavior-x: contain;
-    -webkit-overflow-scrolling: touch;
-    padding: 4px 2px 12px;
-    scrollbar-width: none;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    transition: height 0.2s ease;
   }
 
-  .mobile-list::-webkit-scrollbar {
-    display: none;
-  }
-
+  /* 纵向卡片：一列多行、宽度占满 */
   .promo-card {
-    flex: 0 0 82%;
-    scroll-snap-align: start;
+    position: relative;
+    overflow: hidden;
     background: #fff;
     border: 1px solid var(--el-border-color-lighter);
     border-radius: 8px;
-    overflow: hidden;
     box-shadow: 0 1px 4px rgb(0 0 0 / 4%);
+  }
+
+  .promo-card + .promo-card {
+    margin-top: 10px;
+  }
+
+  /* 卡片正文：左滑时整体平移，露出右侧操作菜单 */
+  .swipe-content {
+    background: #fff;
+    transition: transform 0.22s ease;
+    touch-action: pan-y;
+    will-change: transform;
+  }
+
+  .promo-card.is-dragging .swipe-content {
+    transition: none;
+  }
+
+  /* 操作菜单：纵向按钮列，宽度需与 useSwipeActions 的 SWIPE_ACTION_WIDTH 一致 */
+  .swipe-actions {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+    box-sizing: border-box;
+    width: 88px;
+    padding: 8px;
+    background: #fef0f0;
+  }
+
+  .swipe-btn {
+    width: 100%;
+    margin: 0 !important;
   }
 
   .card-cover {
@@ -452,17 +558,6 @@ onMounted(() => {
     margin-top: 6px;
     color: var(--el-text-color-placeholder);
     font-size: 12px;
-  }
-
-  .card-actions {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 4px;
-    margin-top: 6px;
-    border-top: 1px solid var(--el-border-color-lighter);
-    padding-top: 6px;
-    margin-bottom: 4px;
   }
 }
 </style>

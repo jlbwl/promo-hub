@@ -285,47 +285,66 @@
             v-for="(row, index) in publishedProducts"
             :key="row.id"
             class="product-card"
+            :class="{
+              'is-open': openProductId === row.id,
+              'is-dragging': dragState.tracking && dragState.id === row.id,
+            }"
           >
-            <div class="product-cover">
-              <el-image
-                v-if="row.coverImage"
-                :src="row.coverImage"
-                fit="contain"
-                :preview-src-list="[row.coverImage]"
-                preview-teleported
-                class="product-cover-img"
-              />
-              <span
-                v-else
-                class="muted"
-              >无图</span>
+            <!-- 左滑露出操作区；纵向滚动交给页面，横向手势才接管 -->
+            <div
+              class="swipe-content"
+              :style="{ transform: `translateX(${cardOffset(row.id)}px)` }"
+              @touchstart="onTouchStart(row.id, $event)"
+              @touchmove="onTouchMove(row.id, $event)"
+              @touchend="onTouchEnd(row.id)"
+              @touchcancel="onTouchEnd(row.id)"
+              @click="closeOpenCard"
+            >
+              <div class="product-cover">
+                <el-image
+                  v-if="row.coverImage"
+                  :src="row.coverImage"
+                  fit="contain"
+                  :preview-src-list="[row.coverImage]"
+                  preview-teleported
+                  class="product-cover-img"
+                />
+                <span
+                  v-else
+                  class="muted"
+                >无图</span>
+              </div>
+              <div class="product-main">
+                <div class="product-title">
+                  <span class="product-index">{{ index + 1 }}</span>
+                  {{ row.title }}
+                </div>
+                <div class="product-meta">
+                  <span>推广费 <strong>{{ row.price }}</strong></span>
+                  <span :style="{ color: stockColor(row.stock) }">
+                    库存 {{ stockText(row.stock) }}
+                  </span>
+                  <el-tag size="small">
+                    {{ getCategoryName(row.category) }}
+                  </el-tag>
+                </div>
+                <div class="product-sub">
+                  所属经理：{{ getManagerName(row.managerId) }}
+                </div>
+                <div class="product-sub">
+                  上架时间：{{ formatTime(row.publishedAt || row.createdAt) }}
+                </div>
+              </div>
             </div>
-            <div class="product-main">
-              <div class="product-title">
-                <span class="product-index">{{ index + 1 }}</span>
-                {{ row.title }}
-              </div>
-              <div class="product-meta">
-                <span>推广费 <strong>{{ row.price }}</strong></span>
-                <span :style="{ color: stockColor(row.stock) }">
-                  库存 {{ stockText(row.stock) }}
-                </span>
-                <el-tag size="small">
-                  {{ getCategoryName(row.category) }}
-                </el-tag>
-              </div>
-              <div class="product-sub">
-                所属经理：{{ getManagerName(row.managerId) }}
-              </div>
-              <div class="product-sub">
-                上架时间：{{ formatTime(row.publishedAt || row.createdAt) }}
-              </div>
-            </div>
-            <div class="product-actions">
+            <!-- 操作区：纵向按钮列，后续同类操作直接追加 -->
+            <div
+              class="swipe-actions"
+              @click.stop
+            >
               <el-button
                 type="danger"
-                text
                 size="small"
+                class="swipe-action"
                 @click="handleOffline(row)"
               >
                 下架
@@ -438,6 +457,66 @@ const productDialogVisible = ref(false)
 const productLoading = ref(false)
 const publishedProducts = ref<Product[]>([])
 
+// 上架产品移动端卡片：左滑操作（同时只展开一张）
+const ACTION_WIDTH = 76
+const openProductId = ref<string | null>(null)
+const dragState = reactive({ id: '', startX: 0, startY: 0, dx: 0, tracking: false })
+
+/** 卡片位移：已展开为 -ACTION_WIDTH，拖动时叠加实时位移并夹在有效区间 */
+const cardOffset = (id: string): number => {
+  const base = openProductId.value === id ? -ACTION_WIDTH : 0
+  const drag = dragState.tracking && dragState.id === id ? dragState.dx : 0
+  return Math.min(0, Math.max(-ACTION_WIDTH, base + drag))
+}
+
+const onTouchStart = (id: string, event: TouchEvent) => {
+  // 互斥：开始操作另一张时先收起已展开的卡片
+  if (openProductId.value && openProductId.value !== id) openProductId.value = null
+  const touch = event.touches[0]
+  dragState.id = id
+  dragState.startX = touch.clientX
+  dragState.startY = touch.clientY
+  dragState.dx = 0
+  dragState.tracking = false
+}
+
+const onTouchMove = (id: string, event: TouchEvent) => {
+  if (dragState.id !== id) return
+  const touch = event.touches[0]
+  const dx = touch.clientX - dragState.startX
+  const dy = touch.clientY - dragState.startY
+  if (!dragState.tracking) {
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return
+    // 纵向意图优先：交还页面滚动，不劫持
+    if (Math.abs(dy) >= Math.abs(dx)) {
+      dragState.id = ''
+      return
+    }
+    dragState.tracking = true
+  }
+  dragState.dx = dx
+  if (event.cancelable) event.preventDefault()
+}
+
+const onTouchEnd = (id: string) => {
+  if (dragState.id !== id) return
+  const dx = dragState.dx
+  const tracked = dragState.tracking
+  dragState.id = ''
+  dragState.tracking = false
+  dragState.dx = 0
+  if (!tracked) return
+  const base = openProductId.value === id ? -ACTION_WIDTH : 0
+  const finalOffset = Math.min(0, Math.max(-ACTION_WIDTH, base + dx))
+  // 超过一半宽度展开，否则收起
+  openProductId.value = finalOffset <= -ACTION_WIDTH / 2 ? id : null
+}
+
+/** 点击卡片正文收起当前展开项 */
+const closeOpenCard = () => {
+  if (openProductId.value) openProductId.value = null
+}
+
 // 下架结果弹窗
 const offlineResultVisible = ref(false)
 const offlineProduct = ref<Product | null>(null)
@@ -527,6 +606,7 @@ const openProductDialog = async () => {
     return
   }
   productDialogVisible.value = true
+  openProductId.value = null
   productLoading.value = true
   try {
     // 同时获取产品列表和经理列表
@@ -567,6 +647,7 @@ const handleOffline = async (row: Product) => {
     ElMessage.success('已下架')
     // 刷新列表和统计
     publishedProducts.value = publishedProducts.value.filter((p: Product) => p.id !== row.id)
+    openProductId.value = null
     stats.publishedProductCount = Math.max(0, stats.publishedProductCount - 1)
     // 显示整改建议
     offlineProduct.value = { ...row, offlineReason: reason }
@@ -777,16 +858,52 @@ onMounted(() => {
   }
 
   .product-card {
-    display: flex;
-    gap: 10px;
-    padding: 10px;
+    position: relative;
+    overflow: hidden;
+    background: #fff;
     border: 1px solid var(--el-border-color-lighter);
     border-radius: 8px;
-    background: #fff;
 
     & + .product-card {
       margin-top: 10px;
     }
+  }
+
+  // 卡片正文：默认贴左，左滑时整体平移露出右侧操作区
+  .swipe-content {
+    display: flex;
+    gap: 10px;
+    padding: 10px;
+    background: #fff;
+    transition: transform 0.22s ease;
+    touch-action: pan-y;
+    will-change: transform;
+  }
+
+  // 拖动中关闭过渡，跟手
+  .product-card.is-dragging .swipe-content {
+    transition: none;
+  }
+
+  // 操作区：纵向按钮列，后续同类操作直接追加
+  .swipe-actions {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 76px;
+    padding: 8px;
+    background: #fef0f0;
+  }
+
+  .swipe-action {
+    width: 100%;
+    margin: 0 !important;
   }
 
   // 封面用固定容器 + contain：原图比例变化时留白，不裁切、不撑塌卡片
@@ -847,11 +964,6 @@ onMounted(() => {
     white-space: nowrap;
   }
 
-  .product-actions {
-    flex: 0 0 auto;
-    align-self: flex-start;
-  }
-
   .dashboard {
     .stat-row {
       :deep(.el-col) {
@@ -873,6 +985,24 @@ onMounted(() => {
 
         :deep(.el-statistic__content) {
           font-size: 22px;
+        }
+
+        // 角标不再绝对定位，改为随流排在数值右侧，任何宽度都不遮挡数值
+        &.clickable :deep(.el-card__body) {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+
+        &.clickable :deep(.el-statistic) {
+          flex: 1;
+          min-width: 0;
+        }
+
+        .card-badge {
+          position: static;
+          flex: 0 0 auto;
+          white-space: nowrap;
         }
       }
     }
