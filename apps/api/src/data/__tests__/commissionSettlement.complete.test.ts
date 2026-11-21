@@ -226,27 +226,69 @@ describe('markOrderCompletedTx 确认完成与尾款', () => {
     expect(hasSql(conn, 'UPDATE commissions')).toBe(true)
   })
 
-  it('预付尚未生成时拒绝完成，且不写完成时间', async () => {
-    const conn = setupConn([[[orderRow]], [[snapshotRow]], [[]]])
+  it('预付尚未生成时自动补建预付并生成尾款', async () => {
+    const conn = setupConn([
+      [[orderRow]],
+      [[snapshotRow]],
+      [[]],
+      [writeResult],
+      [[prepayRow]],
+      [writeResult],
+      [[completedAtRow]],
+      [[]],
+      [writeResult],
+      [[tailRow]],
+      [[
+        { id: prepayRow.id, settleStage: 'prepay' },
+        { id: tailRow.id, settleStage: 'tail' },
+      ]],
+      [[]],
+    ])
 
     const result = await markOrderCompletedTx(input)
 
-    expect(result).toEqual({ ok: false, reason: 'PREPAY_NOT_GENERATED' })
-    expect(hasSql(conn, 'UPDATE orders SET completedAt')).toBe(false)
+    expect(result).toMatchObject({
+      ok: true,
+      tail: { settlementId: tailRow.id, amountCents: 13930, status: 'pending' },
+    })
+    const prepayInsert = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('INSERT INTO commission_settlements') &&
+      (call[1] as unknown[]).includes('prepay:o1')
+    )
+    expect(prepayInsert).toBeTruthy()
+    expect(prepayInsert?.[1]).toContain(5970)
   })
 
-  it('预付已取消时拒绝完成', async () => {
+  it('预付已取消时恢复预付并生成尾款', async () => {
     const conn = setupConn([
       [[orderRow]],
       [[snapshotRow]],
       [[prepayRow]],
       [[{ settlementId: prepayRow.id, action: 'cancel' }]],
+      [writeResult],
+      [writeResult],
+      [[completedAtRow]],
+      [[]],
+      [writeResult],
+      [[tailRow]],
+      [[
+        { id: prepayRow.id, settleStage: 'prepay' },
+        { id: tailRow.id, settleStage: 'tail' },
+      ]],
+      [[]],
     ])
 
     const result = await markOrderCompletedTx(input)
 
-    expect(result).toEqual({ ok: false, reason: 'PREPAY_NOT_GENERATED' })
-    expect(hasSql(conn, 'UPDATE orders SET completedAt')).toBe(false)
+    expect(result).toMatchObject({
+      ok: true,
+      tail: { settlementId: tailRow.id, amountCents: 13930, status: 'pending' },
+    })
+    const restoreCall = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('INSERT INTO commission_settlement_operations') &&
+      (call[1] as unknown[]).includes('restore')
+    )
+    expect(restoreCall).toBeTruthy()
   })
 
   it('驳回订单拒绝完成', async () => {

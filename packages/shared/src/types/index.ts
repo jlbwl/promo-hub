@@ -338,6 +338,36 @@ export interface CommissionSettlementListResult {
   totalPages?: number
 }
 
+// ============ 预付款应退款任务（审核驳回触发） ============
+export interface PrepayRefundTask {
+  id: string
+  orderId: string
+  settlementId: string
+  amountCents: number
+  status: 'pending' | 'refunded'
+  reason: string
+  source: string
+  refundId: string
+  refundNo: string
+  handledBy: string
+  handledAt: string
+  createdBy: string
+  createdAt: string
+  /** 联表带出的收款人/产品信息（登记退款接口返回时可能为空） */
+  payeeName?: string
+  payeePhone?: string
+  payeeAccount?: string
+  productName?: string
+}
+
+export interface PrepayRefundTaskListResult {
+  list: PrepayRefundTask[]
+  total: number
+  page: number
+  pageSize: number
+  totalPages?: number
+}
+
 // ============ 佣金结算净额报表（M6，管理端） ============
 /** 报表筛选：与核销列表共用阶段/关键词/日期，状态由报表自行拆分为各口径金额 */
 export interface CommissionSettlementReportFilters {

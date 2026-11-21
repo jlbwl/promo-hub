@@ -24,7 +24,6 @@ vi.mock('../../data/index.js', () => ({
 vi.mock('../../services/index.js', () => ({
   commissionSettlementService: {
     markOrderReceived: vi.fn(),
-    completeOrder: vi.fn(),
     getOrderSummaries: vi.fn(),
   },
 }))
@@ -42,7 +41,6 @@ import {
 import { commissionSettlementService } from '../../services/index.js'
 import { getOrdersPaginated } from '../../data-memory.js'
 import {
-  completeDailyOrder,
   getDailyOrders,
   updateDailyOrderReceived,
 } from '../dailyOrder.controller.js'
@@ -397,87 +395,6 @@ describe('dailyOrder.controller', () => {
       tail: null,
       settled: false,
     })
-  })
-
-  it('确认完成：走结算服务并返回尾款信息', async () => {
-    vi.mocked(readMarkableOrder).mockResolvedValue({ id: 'o_1', productName: '产品A' })
-    vi.mocked(readAdminById).mockResolvedValue({ id: 'a_1', name: '管理员甲' } as never)
-    vi.mocked(commissionSettlementService.completeOrder).mockResolvedValue({
-      orderId: 'o_1',
-      completedAt: '2026-11-17 10:00:00',
-      tail: {
-        settlementId: 'cs_tail',
-        amountCents: 7000,
-        status: 'pending',
-        idempotencyKey: 'tail:o_1',
-        createdAt: '2026-11-17 10:00:00',
-      },
-      settled: false,
-    })
-
-    const res = makeRes()
-    await completeDailyOrder(
-      makeReq({}, {
-        params: { orderId: 'o_1' },
-        user: { id: 'a_1', role: 'admin', phone: '13600000000' },
-      }),
-      res
-    )
-
-    expect(commissionSettlementService.completeOrder).toHaveBeenCalledWith('o_1', {
-      id: 'a_1',
-      name: '管理员甲',
-      role: 'admin',
-      ip: '127.0.0.1',
-      userAgent: 'vitest',
-    })
-    const payload = vi.mocked(res.json).mock.calls[0][0] as {
-      data: Record<string, unknown>
-    }
-    expect(payload.data).toMatchObject({
-      orderId: 'o_1',
-      completedAt: '2026-11-17 10:00:00',
-      tail: { settlementId: 'cs_tail', amountCents: 7000, status: 'pending' },
-      settled: false,
-    })
-  })
-
-  it('确认完成：预付未生成时透传 409', async () => {
-    vi.mocked(readMarkableOrder).mockResolvedValue({ id: 'o_1', productName: '产品A' })
-    vi.mocked(commissionSettlementService.completeOrder).mockRejectedValue(
-      new AppError(
-        '请先在每日收单中标记已收单生成预付，再确认完成',
-        ErrorCode.CONFLICT,
-        HttpStatus.CONFLICT
-      )
-    )
-
-    const res = makeRes()
-    await completeDailyOrder(
-      makeReq({}, {
-        params: { orderId: 'o_1' },
-        user: { id: 'a_1', role: 'admin' },
-      }),
-      res
-    )
-
-    expect(res.status).toHaveBeenCalledWith(409)
-    expect(jsonPayload(res).message).toContain('标记已收单')
-  })
-
-  it('确认完成：订单不存在返回 404，缺少订单号返回 400', async () => {
-    vi.mocked(readMarkableOrder).mockResolvedValue(null)
-    const missingRes = makeRes()
-    await completeDailyOrder(
-      makeReq({}, { params: { orderId: 'o_missing' }, user: { id: 'a_1', role: 'admin' } }),
-      missingRes
-    )
-    expect(missingRes.status).toHaveBeenCalledWith(404)
-    expect(commissionSettlementService.completeOrder).not.toHaveBeenCalled()
-
-    const badRes = makeRes()
-    await completeDailyOrder(makeReq({}, { params: { orderId: '' } }), badRes)
-    expect(badRes.status).toHaveBeenCalledWith(400)
   })
 
   it('数据库查询失败时降级到内存并按日取完', async () => {

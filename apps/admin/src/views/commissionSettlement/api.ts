@@ -10,6 +10,8 @@ import type {
   CommissionSettlementReport,
   CommissionSettlementVoucherView,
   OffsetSettlementResult,
+  PrepayRefundTask,
+  PrepayRefundTaskListResult,
   ReverseSettlementResult,
 } from '@promo/shared/types'
 
@@ -125,6 +127,28 @@ export async function uploadSettlementVoucher(
 
 export async function downloadCommissionVoucher(voucherId: string): Promise<Blob> {
   return getBlob(`/admin/commissions/vouchers/${encodeURIComponent(voucherId)}/download`)
+}
+
+/** 审核驳回生成的预付款应退款任务 */
+export async function fetchPrepayRefunds(params: {
+  status?: string
+  keyword?: string
+  page: number
+  pageSize: number
+}): Promise<PrepayRefundTaskListResult> {
+  const res = await get<PrepayRefundTaskListResult>('/admin/commissions/prepay-refunds', params)
+  return res.data
+}
+
+export async function registerPrepayRefund(
+  taskId: string,
+  payload: { refundNo: string; refundedAt: string; remark?: string }
+): Promise<PrepayRefundTask> {
+  const res = await post<PrepayRefundTask>(
+    `/admin/commissions/prepay-refunds/${encodeURIComponent(taskId)}/refund`,
+    payload
+  )
+  return res.data
 }
 
 export function saveBlob(blob: Blob, fileName: string): void {

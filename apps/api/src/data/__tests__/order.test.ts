@@ -201,6 +201,25 @@ describe('data/order.ts', () => {
       expect(values[5]).toBe(0) // amount 缺省
       expect(values[6]).toBe('pending') // status 缺省
     })
+
+    it('结算副作用与审核在同一事务内执行', async () => {
+      const conn = setupTransaction([{ affectedRows: 1 }])
+      const effect = vi.fn().mockResolvedValue(undefined)
+
+      const result = await applyOrderReview(
+        'o_1',
+        {},
+        'pending',
+        'approved',
+        undefined,
+        undefined,
+        effect
+      )
+
+      expect(result).toBe(true)
+      expect(effect).toHaveBeenCalledTimes(1)
+      expect(effect).toHaveBeenCalledWith(conn)
+    })
   })
 
   describe('软删除/恢复/物理删除', () => {

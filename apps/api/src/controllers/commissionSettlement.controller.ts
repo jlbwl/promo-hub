@@ -332,6 +332,57 @@ export const uploadCommissionVoucher = async (req: Request, res: Response): Prom
   }
 }
 
+/** GET /admin/commissions/prepay-refunds：审核驳回生成的预付款应退款任务 */
+export const listPrepayRefunds = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const status = optionalString(req.query.status)
+    const result = await commissionSettlementService.listPrepayRefunds({
+      status: status === 'pending' || status === 'refunded' ? status : undefined,
+      keyword: optionalString(req.query.keyword),
+      page: parsePage(req.query.page),
+      pageSize: parsePageSize(req.query.pageSize, 20),
+    })
+    sendPagination(res, result.list, result.total, result.page, result.pageSize)
+  } catch (error) {
+    sendServerError(res, error, '查询预付款退款列表失败')
+  }
+}
+
+/** POST /admin/commissions/prepay-refunds/:id/refund：登记退款并核销任务 */
+export const registerPrepayRefund = async (req: Request, res: Response): Promise<void> => {
+  const taskId = pathParam(req.params.id)
+  if (!taskId) {
+    sendError(res, '退款任务号不能为空', 400)
+    return
+  }
+
+  try {
+    const body = req.body as { refundNo?: unknown; refundedAt?: unknown; remark?: unknown }
+    const task = await commissionSettlementService.registerPrepayRefund(
+      taskId,
+      {
+        refundNo: optionalString(body.refundNo) || '',
+        refundedAt: optionalString(body.refundedAt) || '',
+        remark: optionalString(body.remark) || '',
+      },
+      await currentActor(req)
+    )
+
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'order',
+      targetId: task.orderId,
+      targetName: `预付款退款 ${task.id}`,
+      detail: `预付款退款核销：${(task.amountCents / 100).toFixed(2)} 元，退款单号 ${task.refundNo}`,
+      reason: task.reason,
+    })
+
+    sendSuccess(res, task, '退款已登记')
+  } catch (error) {
+    sendServerError(res, error, '登记退款失败')
+  }
+}
+
 /** GET /admin/commissions/vouchers/:id/download */
 export const downloadCommissionVoucher = async (req: Request, res: Response): Promise<void> => {
   try {

@@ -560,7 +560,20 @@ export const reviewOrder = async (req: Request, res: Response): Promise<void> =>
       reason,
       // M1：前端人工确认重单后带 force=true 重发
       force: req.body?.force === true,
-      ...(req.user ? { operator: { id: req.user.id, role: req.user.role } } : {}),
+      ...(req.user
+        ? {
+            operator: {
+              id: req.user.id,
+              role: req.user.role,
+              name: req.user.nickname || req.user.phone || '',
+              ip: req.ip || '',
+              userAgent:
+                typeof req.get === 'function'
+                  ? req.get('user-agent') || ''
+                  : String(req.headers?.['user-agent'] || ''),
+            },
+          }
+        : {}),
     })
 
     // M3：资金相关动作必须留审计轨迹（谁、何时、对哪一单、批/驳原因）

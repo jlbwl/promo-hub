@@ -618,7 +618,7 @@ describe('order.controller', () => {
         action: 'approve',
         reason: undefined,
         force: false,
-        operator: { id: 'm_1', role: 'manager' },
+        operator: { id: 'm_1', role: 'manager', name: '', ip: '', userAgent: '' },
       })
     })
 

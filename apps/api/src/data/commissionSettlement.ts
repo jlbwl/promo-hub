@@ -131,6 +131,70 @@ export type MarkOrderCompletedResult =
       reason: 'ORDER_NOT_COMPLETABLE' | 'ORDER_REJECTED' | 'ORDER_ALREADY_SETTLED' | 'PREPAY_NOT_GENERATED'
     }
 
+/** 审核驳回触发的预付款应退款任务 */
+export interface PrepayRefundTaskRow {
+  id: string
+  orderId: string
+  settlementId: string
+  amountCents: number | string
+  status: string
+  reason: string
+  source: string
+  refundId: string
+  refundNo: string
+  handledBy: string
+  handledAt: string | Date | null
+  createdBy: string
+  createdAt: string | Date | null
+}
+
+export interface PrepayRefundTaskListItem extends PrepayRefundTaskRow {
+  payeeName: string
+  payeePhone: string
+  payeeAccount: string
+  productName: string
+}
+
+export interface PrepayRefundTaskFilters {
+  status?: string
+  keyword?: string
+  page: number
+  pageSize: number
+}
+
+export interface PrepayRefundTaskListResult {
+  list: PrepayRefundTaskListItem[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface RejectOrderSettlementInput extends SettlementOperatorFields {
+  orderId: string
+  reason: string
+}
+
+export type RejectOrderSettlementResult =
+  | {
+      ok: true
+      refundTask: PrepayRefundTaskRow | null
+      canceledTail: boolean
+      canceledPrepay: boolean
+      refundAmountCents: number
+    }
+  | { ok: false; reason: 'ORDER_NOT_FOUND' | 'ORDER_IN_LEGACY_BATCH' }
+
+export interface RegisterPrepayRefundInput extends SettlementOperatorFields {
+  taskId: string
+  refundNo: string
+  refundedAt: string
+  remark: string
+}
+
+export type RegisterPrepayRefundResult =
+  | { ok: true; task: PrepayRefundTaskRow; refundId: string }
+  | { ok: false; reason: 'TASK_NOT_FOUND' | 'ALREADY_REFUNDED' | 'REFUND_NO_EXISTS' }
+
 interface MarkableOrderTxRow {
   id: string
   payoutBatchId: string | null
@@ -614,18 +678,96 @@ export async function syncOrderSettledTx(conn: TxConn, orderId: string): Promise
 }
 
 /**
+ * 确保预付流水存在（审核通过时使用）。
+ *
+ * - 快照缺失或预付金额为 0：不生成，返回 null；
+ * - 已存在且被作废：写 restore 动作恢复为待打款；
+ * - 已存在其他状态：直接复用；
+ * - 不存在：按快照金额插入预付，幂等键 prepay:{orderId} 兜底。
+ */
+async function ensurePrepaySettlementTx(
+  conn: TxConn,
+  order: {
+    id: string
+    userName?: string | null
+    userPhone?: string | null
+    fundAccount?: string | null
+    productName?: string | null
+    optionLabel?: string | null
+  },
+  snapshot: { id: string; prepayAmountCents?: unknown } | null,
+  input: MarkOrderCompletedInput,
+  remark: string
+): Promise<CommissionSettlementRow | null> {
+  const prepayAmountCents = Number(snapshot?.prepayAmountCents) || 0
+  if (!snapshot || prepayAmountCents <= 0) return null
+
+  const existing = await readPrepayTx(conn, input.orderId)
+  if (existing) {
+    const actions = await readActionsTx(conn, existing.id)
+    if (derivePrepayState(actions) === 'canceled') {
+      await insertOperationTx(conn, {
+        settlementId: existing.id,
+        orderId: input.orderId,
+        action: 'restore',
+        amountCents: Number(existing.amountCents) || 0,
+        operator: input,
+        remark,
+      })
+    }
+    return existing
+  }
+
+  const settlementId = `cs_${randomUUID().replace(/-/g, '')}`
+  const idempotencyKey = `prepay:${input.orderId}`
+  const productNameSnapshot = [order.productName, order.optionLabel]
+    .filter((value): value is string => !!value)
+    .join(' / ')
+    .slice(0, 500)
+  try {
+    await conn.query(
+      `INSERT INTO commission_settlements
+        (id, orderId, commissionId, snapshotId, settleStage, amountCents, direction,
+         reversalOfId, offsetOrderId, payeeNameSnapshot, payeePhoneSnapshot,
+         payeeAccountSnapshot, productNameSnapshot, idempotencyKey, createdBy, createdAt)
+       VALUES (?, ?, '', ?, 'prepay', ?, 1, '', '', ?, ?, ?, ?, ?, ?, NOW())`,
+      [
+        settlementId,
+        input.orderId,
+        snapshot.id,
+        prepayAmountCents,
+        order.userName || '',
+        order.userPhone || '',
+        order.fundAccount || '',
+        productNameSnapshot,
+        idempotencyKey,
+        input.adminId,
+      ]
+    )
+  } catch (error) {
+    if (
+      !isDuplicateKeyError(error, 'uniq_cs_idempotency') &&
+      !isDuplicateKeyError(error, 'uniq_cs_order_stage_rev')
+    ) {
+      throw error
+    }
+  }
+  return readPrepayTx(conn, input.orderId)
+}
+
+/**
  * 管理员确认订单完成（单事务）：
  * 1. 写入 orders.completedAt，作为尾款触发基准；
  * 2. 按快照生成一条 tail 结算流水（幂等键 tail:{orderId}）；
  * 3. 若预付/尾款都已打款（如 100% 预付），立即把订单置为 settled。
  *
- * 关键守卫：快照存在预付金额时，必须先有未被取消的 prepay 流水，
- * 否则尾款只覆盖剩余部分，预付会永久缺失。
+ * 关键守卫：快照存在预付金额时，预付流水必须存在且未被作废；
+ * 审核通过触发的场景会先自动补建/恢复预付，避免尾款只覆盖剩余部分。
  */
-export async function markOrderCompletedTx(
+export async function completeOrderTx(
+  conn: TxConn,
   input: MarkOrderCompletedInput
 ): Promise<MarkOrderCompletedResult> {
-  return withTransaction(async (conn) => {
     const [orderRows] = await conn.query(
       `SELECT id, payoutBatchId, status, completedAt, userName, userPhone, fundAccount, productName, optionLabel
        FROM orders
@@ -665,14 +807,14 @@ export async function markOrderCompletedTx(
     // 先完成所有可能失败的校验，再写 completedAt，避免守卫失败时误提交
     let skipReason: TailSkipReason | null =
       order.payoutBatchId ? 'ORDER_IN_LEGACY_BATCH' : null
-    let snapshot: { id: string; tailAmountCents?: unknown } | null = null
+    let snapshot: { id: string; prepayAmountCents?: unknown; tailAmountCents?: unknown } | null = null
 
     if (!skipReason) {
       const [snapshotRows] = await conn.query(
         'SELECT id, prepayAmountCents, tailAmountCents FROM commission_snapshots WHERE orderId = ? LIMIT 1',
         [input.orderId]
       )
-      snapshot = (snapshotRows as Array<{ id: string; tailAmountCents?: unknown }>)[0] || null
+      snapshot = (snapshotRows as Array<{ id: string; prepayAmountCents?: unknown; tailAmountCents?: unknown }>)[0] || null
       if (!snapshot) {
         skipReason = 'SNAPSHOT_MISSING'
       } else {
@@ -680,12 +822,15 @@ export async function markOrderCompletedTx(
           (snapshotRows as Array<{ prepayAmountCents?: unknown }>)[0]?.prepayAmountCents
         ) || 0
         if (prepayAmountCents > 0) {
-          const prepay = await readPrepayTx(conn, input.orderId)
+          // 审核通过时允许自动补建/恢复预付，避免经理端审核被收单标记阻塞
+          const prepay = await ensurePrepaySettlementTx(
+            conn,
+            order,
+            snapshot,
+            input,
+            '订单审核通过，补生成预付结算'
+          )
           if (!prepay) return { ok: false, reason: 'PREPAY_NOT_GENERATED' } as const
-          const prepayActions = await readActionsTx(conn, prepay.id)
-          if (derivePrepayState(prepayActions) === 'canceled') {
-            return { ok: false, reason: 'PREPAY_NOT_GENERATED' } as const
-          }
         }
       }
     }
@@ -762,6 +907,221 @@ export async function markOrderCompletedTx(
       tail: tail ? toTailView(tail, deriveStageState(actions)) : null,
       settled,
     } as const
+}
+
+/** 兼容旧调用：独立事务执行确认完成 */
+export async function markOrderCompletedTx(
+  input: MarkOrderCompletedInput
+): Promise<MarkOrderCompletedResult> {
+  return withTransaction((conn) => completeOrderTx(conn, input))
+}
+
+/**
+ * 审核驳回触发的结算处理（单事务，挂载在审核事务内）：
+ * - 待打款尾款直接作废；已打款尾款金额并入应退款；
+ * - 待打款预付直接作废（未出款无需退）；已打款预付金额计入应退款；
+ * - 已冲正/已抵扣/已作废的流水不再重复处理；
+ * - 旧批次订单保持原流程，不生成尾款/退款任务。
+ *
+ * 幂等：同一订单只保留一条应退款任务（orderId 唯一），重复调用直接回读。
+ */
+export async function rejectOrderSettlementTx(
+  conn: TxConn,
+  input: RejectOrderSettlementInput
+): Promise<RejectOrderSettlementResult> {
+  const [orderRows] = await conn.query(
+    `SELECT id, payoutBatchId FROM orders
+     WHERE id = ? AND deleted = 0 AND status <> 'merged'
+     LIMIT 1 FOR UPDATE`,
+    [input.orderId]
+  )
+  const order = (orderRows as Array<{ id: string; payoutBatchId?: string | null }>)[0]
+  if (!order) return { ok: false, reason: 'ORDER_NOT_FOUND' }
+  if (order.payoutBatchId) return { ok: false, reason: 'ORDER_IN_LEGACY_BATCH' }
+
+  const remark = `订单审核驳回：${input.reason || '未填写原因'}`
+  let canceledTail = false
+  let paidTailCents = 0
+  const tail = await readStageSettlementTx(conn, input.orderId, 'tail')
+  if (tail) {
+    const actions = await readActionsTx(conn, tail.id)
+    const state = deriveStageState(actions)
+    if (state === 'pending') {
+      await insertOperationTx(conn, {
+        settlementId: tail.id,
+        orderId: input.orderId,
+        action: 'cancel',
+        amountCents: Number(tail.amountCents) || 0,
+        operator: input,
+        remark,
+      })
+      canceledTail = true
+    } else if (state === 'paid') {
+      paidTailCents = Number(tail.amountCents) || 0
+    }
+  }
+
+  let canceledPrepay = false
+  let paidPrepayCents = 0
+  const prepay = await readPrepayTx(conn, input.orderId)
+  if (prepay) {
+    const actions = await readActionsTx(conn, prepay.id)
+    const state = derivePrepayState(actions)
+    if (state === 'pending') {
+      await insertOperationTx(conn, {
+        settlementId: prepay.id,
+        orderId: input.orderId,
+        action: 'cancel',
+        amountCents: Number(prepay.amountCents) || 0,
+        operator: input,
+        remark,
+      })
+      canceledPrepay = true
+    } else if (state === 'paid') {
+      paidPrepayCents = Number(prepay.amountCents) || 0
+    }
+  }
+
+  const refundAmountCents = paidPrepayCents + paidTailCents
+  if (refundAmountCents <= 0) {
+    return { ok: true, refundTask: null, canceledTail, canceledPrepay, refundAmountCents: 0 }
+  }
+
+  const existing = await readPrepayRefundTaskByOrderIdTx(conn, input.orderId)
+  if (existing) {
+    return { ok: true, refundTask: existing, canceledTail, canceledPrepay, refundAmountCents }
+  }
+
+  const reason = paidTailCents > 0
+    ? `${input.reason || '审核驳回'}（含已打款尾款 ${(paidTailCents / 100).toFixed(2)} 元）`
+    : input.reason || '审核驳回'
+  const taskId = `prt_${randomUUID().replace(/-/g, '')}`
+  try {
+    await conn.query(
+      `INSERT INTO prepay_refund_tasks
+        (id, orderId, settlementId, amountCents, status, reason, source, refundId, refundNo,
+         handledBy, handledAt, createdBy, createdAt)
+       VALUES (?, ?, ?, ?, 'pending', ?, 'review_reject', '', '', '', NULL, ?, NOW())`,
+      [taskId, input.orderId, prepay?.id || '', refundAmountCents, reason.slice(0, 500), input.adminId]
+    )
+  } catch (error) {
+    if (!isDuplicateKeyError(error, 'uniq_prt_order')) throw error
+  }
+
+  const task = await readPrepayRefundTaskByOrderIdTx(conn, input.orderId)
+  return {
+    ok: true,
+    refundTask: task,
+    canceledTail,
+    canceledPrepay,
+    refundAmountCents,
+  }
+}
+
+async function readPrepayRefundTaskByOrderIdTx(
+  conn: TxConn,
+  orderId: string
+): Promise<PrepayRefundTaskRow | null> {
+  const [rows] = await conn.query(
+    'SELECT * FROM prepay_refund_tasks WHERE orderId = ? LIMIT 1 FOR UPDATE',
+    [orderId]
+  )
+  return ((rows as PrepayRefundTaskRow[])[0] as PrepayRefundTaskRow | undefined) || null
+}
+
+/** 管理端预付款退款任务列表（联表带出收款人与产品快照） */
+export async function readPrepayRefundTasks(
+  filters: PrepayRefundTaskFilters
+): Promise<PrepayRefundTaskListResult> {
+  const where: string[] = ['1 = 1']
+  const params: unknown[] = []
+  if (filters.status) {
+    where.push('t.status = ?')
+    params.push(filters.status)
+  }
+  if (filters.keyword) {
+    where.push(
+      '(t.orderId LIKE ? OR o.userName LIKE ? OR o.userPhone LIKE ? OR o.productName LIKE ?)'
+    )
+    const like = `%${filters.keyword}%`
+    params.push(like, like, like, like)
+  }
+  const whereSql = where.join(' AND ')
+  const totalRows = (await query(
+    `SELECT COUNT(*) AS total FROM prepay_refund_tasks t
+     LEFT JOIN orders o ON o.id = t.orderId
+     WHERE ${whereSql}`,
+    params
+  )) as Array<{ total: number | string }>
+  const total = Number(totalRows[0]?.total) || 0
+
+  const offset = (filters.page - 1) * filters.pageSize
+  const list = (await query(
+    `SELECT t.*, o.userName AS payeeName, o.userPhone AS payeePhone,
+            o.fundAccount AS payeeAccount, o.productName
+     FROM prepay_refund_tasks t
+     LEFT JOIN orders o ON o.id = t.orderId
+     WHERE ${whereSql}
+     ORDER BY t.createdAt DESC, t.id DESC
+     LIMIT ? OFFSET ?`,
+    [...params, filters.pageSize, offset]
+  )) as PrepayRefundTaskListItem[]
+
+  return {
+    list,
+    total,
+    page: filters.page,
+    pageSize: filters.pageSize,
+  }
+}
+
+/**
+ * 核销预付款应退款：登记退款事实（order_refunds）并把任务置为已退款。
+ * 同一事务内完成，退款单号重复或任务已核销时返回明确原因。
+ */
+export async function registerPrepayRefundTx(
+  input: RegisterPrepayRefundInput
+): Promise<RegisterPrepayRefundResult> {
+  return withTransaction(async (conn) => {
+    const [rows] = await conn.query(
+      'SELECT * FROM prepay_refund_tasks WHERE id = ? LIMIT 1 FOR UPDATE',
+      [input.taskId]
+    )
+    const task = (rows as PrepayRefundTaskRow[])[0]
+    if (!task) return { ok: false, reason: 'TASK_NOT_FOUND' }
+    if (task.status === 'refunded') return { ok: false, reason: 'ALREADY_REFUNDED' }
+
+    const refundId = `orf_${randomUUID().replace(/-/g, '')}`
+    try {
+      await conn.query(
+        `INSERT INTO order_refunds
+          (id, orderId, refundNo, amountCents, refundedAt, source, remark, createdBy, createdAt)
+         VALUES (?, ?, ?, ?, ?, 'review_reject', ?, ?, NOW())`,
+        [
+          refundId,
+          task.orderId,
+          input.refundNo,
+          Number(task.amountCents) || 0,
+          input.refundedAt,
+          input.remark,
+          input.adminId,
+        ]
+      )
+    } catch (error) {
+      if (isDuplicateKeyError(error, 'uniq_order_refunds_no')) {
+        return { ok: false, reason: 'REFUND_NO_EXISTS' }
+      }
+      throw error
+    }
+
+    await conn.query(
+      `UPDATE prepay_refund_tasks
+       SET status = 'refunded', refundId = ?, refundNo = ?, handledBy = ?, handledAt = NOW()
+       WHERE id = ? AND status = 'pending'`,
+      [refundId, input.refundNo, input.adminName, input.taskId]
+    )
+
+    return { ok: true, task: { ...task, status: 'refunded', refundId, refundNo: input.refundNo }, refundId }
   })
 }
 

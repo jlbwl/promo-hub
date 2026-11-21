@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const dataMocks = vi.hoisted(() => ({
-  markOrderCompletedTx: vi.fn(),
   markOrderReceivedTx: vi.fn(),
   markSettlementPaidTx: vi.fn(),
   reverseSettlementTx: vi.fn(),
@@ -9,6 +8,8 @@ const dataMocks = vi.hoisted(() => ({
   cancelPrepaySettlementTx: vi.fn(),
   restorePrepaySettlementTx: vi.fn(),
   listCommissionSettlements: vi.fn(),
+  readPrepayRefundTasks: vi.fn(),
+  registerPrepayRefundTx: vi.fn(),
   readCommissionSettlementDetailData: vi.fn(),
   readCommissionSettlementReport: vi.fn(),
   insertCommissionVoucher: vi.fn(),
@@ -40,79 +41,120 @@ const actor = {
   userAgent: 'vitest',
 }
 
-describe('CommissionSettlementService.completeOrder', () => {
+describe('CommissionSettlementService 预付款应退款', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
-  it('成功时返回尾款与结算状态', async () => {
-    dataMocks.markOrderCompletedTx.mockResolvedValue({
+  it('列表返回退款任务并透传分页', async () => {
+    dataMocks.readPrepayRefundTasks.mockResolvedValue({
+      list: [
+        {
+          id: 'prt_1',
+          orderId: 'o1',
+          settlementId: 'cs_1',
+          amountCents: 5970,
+          status: 'pending',
+          reason: '推广无效',
+          source: 'review_reject',
+          refundId: '',
+          refundNo: '',
+          handledBy: '',
+          handledAt: null,
+          createdBy: 'm1',
+          createdAt: '2026-11-21 10:00:00',
+          payeeName: '张三',
+          payeePhone: '13400000000',
+          payeeAccount: '6222000011112222',
+          productName: '产品A',
+        },
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 20,
+    })
+
+    const result = await commissionSettlementService.listPrepayRefunds({
+      status: 'pending',
+      page: 1,
+      pageSize: 20,
+    })
+
+    expect(dataMocks.readPrepayRefundTasks).toHaveBeenCalledWith({
+      status: 'pending',
+      page: 1,
+      pageSize: 20,
+    })
+    expect(result.list[0]).toMatchObject({
+      id: 'prt_1',
+      amountCents: 5970,
+      status: 'pending',
+      payeeName: '张三',
+    })
+  })
+
+  it('登记退款成功返回已核销任务', async () => {
+    dataMocks.registerPrepayRefundTx.mockResolvedValue({
       ok: true,
-      completedAt: '2026-11-21 11:00:00',
-      tail: {
-        settlementId: 'cs_tail',
-        amountCents: 13930,
-        status: 'pending',
-        idempotencyKey: 'tail:o1',
-        createdAt: '2026-11-21 11:00:00',
+      refundId: 'orf_1',
+      task: {
+        id: 'prt_1',
+        orderId: 'o1',
+        settlementId: 'cs_1',
+        amountCents: 5970,
+        status: 'refunded',
+        reason: '推广无效',
+        source: 'review_reject',
+        refundId: 'orf_1',
+        refundNo: 'R20261121001',
+        handledBy: '管理员甲',
+        handledAt: '2026-11-21 12:00:00',
+        createdBy: 'm1',
+        createdAt: '2026-11-21 10:00:00',
       },
-      settled: false,
     })
 
-    const result = await commissionSettlementService.completeOrder('o1', actor)
+    const result = await commissionSettlementService.registerPrepayRefund(
+      'prt_1',
+      { refundNo: 'R20261121001', refundedAt: '2026-11-21', remark: '' },
+      actor
+    )
 
-    expect(dataMocks.markOrderCompletedTx).toHaveBeenCalledWith({
-      orderId: 'o1',
-      adminId: 'a1',
-      adminName: '管理员甲',
-      operatorRole: 'admin',
-      ip: '127.0.0.1',
-      userAgent: 'vitest',
-    })
-    expect(result).toMatchObject({
-      orderId: 'o1',
-      completedAt: '2026-11-21 11:00:00',
-      tail: { settlementId: 'cs_tail', amountCents: 13930 },
-      settled: false,
-    })
+    expect(dataMocks.registerPrepayRefundTx).toHaveBeenCalledWith(
+      expect.objectContaining({
+        taskId: 'prt_1',
+        refundNo: 'R20261121001',
+        refundedAt: '2026-11-21',
+        adminId: 'a1',
+      })
+    )
+    expect(result).toMatchObject({ status: 'refunded', refundNo: 'R20261121001' })
   })
 
-  it('订单不存在映射为 404', async () => {
-    dataMocks.markOrderCompletedTx.mockResolvedValue({
+  it('重复核销与退款单号重复映射为 409', async () => {
+    dataMocks.registerPrepayRefundTx.mockResolvedValueOnce({
       ok: false,
-      reason: 'ORDER_NOT_COMPLETABLE',
+      reason: 'ALREADY_REFUNDED',
     })
+    await expect(
+      commissionSettlementService.registerPrepayRefund(
+        'prt_1',
+        { refundNo: 'R1', refundedAt: '2026-11-21', remark: '' },
+        actor
+      )
+    ).rejects.toMatchObject({ statusCode: 409 })
 
-    await expect(commissionSettlementService.completeOrder('o1', actor)).rejects.toMatchObject({
-      statusCode: 404,
-    })
-  })
-
-  it('驳回订单映射为 400', async () => {
-    dataMocks.markOrderCompletedTx.mockResolvedValue({ ok: false, reason: 'ORDER_REJECTED' })
-
-    await expect(commissionSettlementService.completeOrder('o1', actor)).rejects.toMatchObject({
-      statusCode: 400,
-    })
-  })
-
-  it('已结算/预付未生成映射为 409', async () => {
-    dataMocks.markOrderCompletedTx.mockResolvedValueOnce({
+    dataMocks.registerPrepayRefundTx.mockResolvedValueOnce({
       ok: false,
-      reason: 'ORDER_ALREADY_SETTLED',
+      reason: 'REFUND_NO_EXISTS',
     })
-    await expect(commissionSettlementService.completeOrder('o1', actor)).rejects.toMatchObject({
-      statusCode: 409,
-    })
-
-    dataMocks.markOrderCompletedTx.mockResolvedValueOnce({
-      ok: false,
-      reason: 'PREPAY_NOT_GENERATED',
-    })
-    await expect(commissionSettlementService.completeOrder('o1', actor)).rejects.toMatchObject({
-      statusCode: 409,
-      message: expect.stringContaining('标记已收单'),
-    })
+    await expect(
+      commissionSettlementService.registerPrepayRefund(
+        'prt_1',
+        { refundNo: 'R1', refundedAt: '2026-11-21', remark: '' },
+        actor
+      )
+    ).rejects.toMatchObject({ statusCode: 409 })
   })
 })
 

@@ -228,6 +228,123 @@
       </div>
     </el-card>
 
+    <!-- 预付款应退款：审核驳回自动生成，登记退款后核销 -->
+    <el-card shadow="never" class="refund-card">
+      <template #header>
+        <div class="refund-header">
+          <span>预付款应退款</span>
+          <span class="sub">审核驳回时自动生成；登记退款单号后完成核销</span>
+        </div>
+      </template>
+      <div class="refund-filters">
+        <el-select v-model="refundFilters.status" placeholder="全部状态" clearable style="width: 140px">
+          <el-option label="待退款" value="pending" />
+          <el-option label="已退款" value="refunded" />
+        </el-select>
+        <el-input
+          v-model="refundFilters.keyword"
+          placeholder="订单号 / 收款人 / 手机号 / 产品"
+          clearable
+          style="width: 260px"
+          @keyup.enter="handleRefundSearch"
+        />
+        <el-button type="primary" @click="handleRefundSearch">查询</el-button>
+      </div>
+
+      <el-table v-loading="refundLoading" :data="refunds" stripe row-key="id">
+        <el-table-column prop="orderId" label="订单号" min-width="150" show-overflow-tooltip />
+        <el-table-column label="收款人" min-width="170">
+          <template #default="{ row }">
+            <div>{{ row.payeeName || '-' }}</div>
+            <div class="sub">
+              {{ [row.payeePhone, row.payeeAccount].filter(Boolean).join(' / ') || '-' }}
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="productName" label="产品" min-width="150" show-overflow-tooltip />
+        <el-table-column label="应退金额" width="110" align="right">
+          <template #default="{ row }">{{ formatAmount(row.amountCents) }}</template>
+        </el-table-column>
+        <el-table-column prop="reason" label="驳回原因" min-width="180" show-overflow-tooltip />
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.status === 'refunded' ? 'success' : 'warning'" effect="light">
+              {{ row.status === 'refunded' ? '已退款' : '待退款' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="createdAt" label="生成时间" width="160" />
+        <el-table-column label="退款信息" width="180">
+          <template #default="{ row }">
+            <template v-if="row.refundNo">
+              <div>{{ row.refundNo }}</div>
+              <div class="sub">{{ row.handledAt }} {{ row.handledBy || '' }}</div>
+            </template>
+            <span v-else class="sub">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="110" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              v-if="row.status === 'pending'"
+              link
+              type="primary"
+              @click="openRefund(row)"
+            >登记退款</el-button>
+            <span v-else class="sub">已核销</span>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div class="pagination-row">
+        <el-pagination
+          v-model:current-page="refundPagination.page"
+          v-model:page-size="refundPagination.pageSize"
+          :page-sizes="[20, 50, 100]"
+          :total="refundPagination.total"
+          layout="total, sizes, prev, pager, next"
+          @current-change="fetchRefunds"
+          @size-change="handleRefundSizeChange"
+        />
+      </div>
+    </el-card>
+
+    <!-- 登记预付款退款 -->
+    <el-dialog v-model="refundVisible" title="登记预付款退款" width="480px">
+      <el-descriptions v-if="currentRefund" :column="1" border size="small">
+        <el-descriptions-item label="订单号">{{ currentRefund.orderId }}</el-descriptions-item>
+        <el-descriptions-item label="收款人">
+          {{ currentRefund.payeeName || '-' }}
+          {{ currentRefund.payeePhone || '' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="应退金额">
+          {{ formatAmount(currentRefund.amountCents) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="驳回原因">{{ currentRefund.reason || '-' }}</el-descriptions-item>
+      </el-descriptions>
+      <el-form label-width="90px" class="refund-form">
+        <el-form-item label="退款单号" required>
+          <el-input v-model="refundForm.refundNo" placeholder="外部退款流水号" />
+        </el-form-item>
+        <el-form-item label="退款时间" required>
+          <el-date-picker
+            v-model="refundForm.refundedAt"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="选择日期"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="refundForm.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="refundVisible = false">取消</el-button>
+        <el-button type="primary" :loading="refunding" @click="submitRefund">确认登记</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 标记已打款 -->
     <el-dialog v-model="payVisible" title="标记已打款" width="480px">
       <el-descriptions v-if="currentRow" :column="1" border size="small">
@@ -490,16 +607,19 @@ import type {
   CommissionSettlementListItem,
   CommissionSettlementReport,
   CommissionSettlementVoucherView,
+  PrepayRefundTask,
 } from '@promo/shared/types'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import {
   cancelPrepay,
   downloadCommissionVoucher,
+  fetchPrepayRefunds,
   fetchSettlementDetail,
   fetchSettlementReport,
   fetchSettlements,
   markSettlementPaid,
   offsetSettlement,
+  registerPrepayRefund,
   reverseSettlement,
   restorePrepay,
   saveBlob,
@@ -555,6 +675,16 @@ const offsetForm = reactive({ offsetOrderId: '', remark: '' })
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<CommissionSettlementDetail | null>(null)
+
+// 预付款应退款（审核驳回自动生成）
+const refunds = ref<PrepayRefundTask[]>([])
+const refundLoading = ref(false)
+const refundFilters = reactive({ status: '', keyword: '' })
+const refundPagination = reactive({ page: 1, pageSize: 20, total: 0 })
+const refundVisible = ref(false)
+const refunding = ref(false)
+const currentRefund = ref<PrepayRefundTask | null>(null)
+const refundForm = reactive({ refundNo: '', refundedAt: '', remark: '' })
 
 const formatAmount = (cents: number): string => `¥${((Number(cents) || 0) / 100).toFixed(2)}`
 
@@ -646,6 +776,69 @@ function handleReset(): void {
 function handleSizeChange(): void {
   pagination.page = 1
   fetchData()
+}
+
+async function fetchRefunds(): Promise<void> {
+  refundLoading.value = true
+  try {
+    const result = await fetchPrepayRefunds({
+      status: refundFilters.status || undefined,
+      keyword: refundFilters.keyword.trim() || undefined,
+      page: refundPagination.page,
+      pageSize: refundPagination.pageSize,
+    })
+    refunds.value = result.list || []
+    refundPagination.total = result.total || 0
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '获取预付款退款列表失败'))
+  } finally {
+    refundLoading.value = false
+  }
+}
+
+function handleRefundSearch(): void {
+  refundPagination.page = 1
+  fetchRefunds()
+}
+
+function handleRefundSizeChange(): void {
+  refundPagination.page = 1
+  fetchRefunds()
+}
+
+function openRefund(row: PrepayRefundTask): void {
+  currentRefund.value = row
+  refundForm.refundNo = ''
+  refundForm.refundedAt = ''
+  refundForm.remark = ''
+  refundVisible.value = true
+}
+
+async function submitRefund(): Promise<void> {
+  if (!currentRefund.value || refunding.value) return
+  if (!refundForm.refundNo.trim()) {
+    ElMessage.warning('请填写退款单号')
+    return
+  }
+  if (!refundForm.refundedAt) {
+    ElMessage.warning('请选择退款时间')
+    return
+  }
+  refunding.value = true
+  try {
+    await registerPrepayRefund(currentRefund.value.id, {
+      refundNo: refundForm.refundNo.trim(),
+      refundedAt: refundForm.refundedAt,
+      remark: refundForm.remark.trim() || undefined,
+    })
+    ElMessage.success('退款已登记')
+    refundVisible.value = false
+    await fetchRefunds()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '登记退款失败'))
+  } finally {
+    refunding.value = false
+  }
 }
 
 function openPay(row: CommissionSettlementListItem): void {
@@ -847,7 +1040,10 @@ async function handleDownload(voucher: CommissionSettlementVoucherView): Promise
   }
 }
 
-onMounted(fetchData)
+onMounted(() => {
+  fetchData()
+  fetchRefunds()
+})
 </script>
 
 <style lang="scss" scoped>
@@ -895,6 +1091,23 @@ onMounted(fetchData)
 }
 
 .pay-form {
+  margin-top: 16px;
+}
+
+.refund-header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.refund-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.refund-form {
   margin-top: 16px;
 }
 

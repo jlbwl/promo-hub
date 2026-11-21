@@ -67,7 +67,8 @@ describe('OrderService 库存回补', () => {
       'pending',
       'rejected',
       undefined,
-      'p1'
+      'p1',
+      expect.any(Function)
     )
   })
 
@@ -82,7 +83,8 @@ describe('OrderService 库存回补', () => {
       'pending',
       'rejected',
       undefined,
-      undefined
+      undefined,
+      expect.any(Function)
     )
   })
 
@@ -97,7 +99,8 @@ describe('OrderService 库存回补', () => {
       'pending',
       'rejected',
       undefined,
-      'p1'
+      'p1',
+      expect.any(Function)
     )
   })
 
@@ -112,7 +115,8 @@ describe('OrderService 库存回补', () => {
       'pending',
       'rejected',
       undefined,
-      undefined
+      undefined,
+      expect.any(Function)
     )
   })
 })

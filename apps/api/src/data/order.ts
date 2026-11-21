@@ -304,7 +304,8 @@ export async function applyOrderReview(
     amount?: number
     status?: string
   },
-  stockRestoreProductId?: string
+  stockRestoreProductId?: string,
+  settlementEffect?: (conn: TxConn) => Promise<void>
 ): Promise<boolean> {
   return withTransaction(async (conn) => {
     // 审核/驳回后不再处于待审核，释放去重键，允许后续同四要素的新单重新成为主记录
@@ -342,6 +343,11 @@ export async function applyOrderReview(
         'UPDATE products SET stock = COALESCE(stock, 0) + 1, updatedAt = NOW() WHERE id = ?',
         [stockRestoreProductId]
       )
+    }
+
+    // 审核结果驱动的结算动作与审核本身同事务：失败则审核整体回滚
+    if (settlementEffect) {
+      await settlementEffect(conn)
     }
     return true
   })

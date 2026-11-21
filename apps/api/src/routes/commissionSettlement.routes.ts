@@ -23,6 +23,8 @@ import {
   offsetCommissionSettlement,
   uploadCommissionVoucher,
   downloadCommissionVoucher,
+  listPrepayRefunds,
+  registerPrepayRefund,
 } from '../controllers/commissionSettlement.controller.js'
 
 const router: Router = Router()
@@ -68,6 +70,9 @@ function commissionVoucherUpload(req: Request, res: Response, next: NextFunction
 router.get('/admin/commissions/settlements', requireAdmin, listCommissionSettlements)
 // 报表路由必须先于 :id，避免 report 被当成结算单号
 router.get('/admin/commissions/settlements/report', requireAdmin, getCommissionSettlementReport)
+// 审核驳回生成的预付款应退款：列表 + 核销（路径独立，不受 settlements/:id 影响）
+router.get('/admin/commissions/prepay-refunds', requireAdmin, listPrepayRefunds)
+router.post('/admin/commissions/prepay-refunds/:id/refund', requireAdmin, registerPrepayRefund)
 router.get('/admin/commissions/settlements/:id', requireAdmin, getCommissionSettlementDetail)
 router.post(
   '/admin/commissions/settlements/:id/mark-paid',

@@ -31,6 +31,8 @@ import {
   applyOrderMerge,
   readMergedOrders,
   insertCommissionSnapshotTx,
+  completeOrderTx,
+  rejectOrderSettlementTx,
   type OrderUserOption,
 } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
@@ -109,6 +111,10 @@ export interface OrderCreateData {
 export interface OrderOperator {
   id: string
   role: 'admin' | 'manager' | 'user' | 'employee'
+  /** 审计用展示名与请求上下文，可选（缺省时留空） */
+  name?: string
+  ip?: string
+  userAgent?: string
 }
 
 /** 合并底账查询者身份：按角色收紧数据边界，越权统一按不存在处理 */
@@ -729,17 +735,44 @@ export class OrderServiceImpl implements OrderService {
     }
 
     let updated = false
+    const settlementOperator = {
+      adminId: operator?.id || 'system',
+      adminName: operator?.name || '',
+      operatorRole: operator?.role || 'system',
+      ip: operator?.ip || '',
+      userAgent: operator?.userAgent || '',
+    }
     if (action === 'approve') {
-      // 事务：更新订单 + 创建待发放佣金记录，原子提交
-      updated = await applyOrderReview(orderId, { reviewedAt: nowMySQL }, transition.from, transition.to, {
-        id: `c_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 8)}`,
-        orderId: order.id,
-        userId: order.userId,
-        managerId: order.managerId,
-        productName: order.productName,
-        amount: order.productPrice,
-        status: CommissionStatus.PENDING,
-      })
+      // 事务：更新订单 + 创建待发放佣金记录 + 生成尾款（缺预付时自动补建），原子提交
+      updated = await applyOrderReview(
+        orderId,
+        { reviewedAt: nowMySQL },
+        transition.from,
+        transition.to,
+        {
+          id: `c_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 8)}`,
+          orderId: order.id,
+          userId: order.userId,
+          managerId: order.managerId,
+          productName: order.productName,
+          amount: order.productPrice,
+          status: CommissionStatus.PENDING,
+        },
+        undefined,
+        async (conn) => {
+          const result = await completeOrderTx(conn, { orderId, ...settlementOperator })
+          if (result.ok) return
+          const error = new Error(
+            result.reason === 'ORDER_ALREADY_SETTLED'
+              ? '订单已结算，无法重复生成尾款'
+              : result.reason === 'PREPAY_NOT_GENERATED'
+                ? '预付款流水生成失败，审核未生效，请稍后重试'
+                : '订单状态已变化，审核未生效，请刷新后重试'
+          ) as Error & { code?: number }
+          error.code = 409
+          throw error
+        }
+      )
     } else if (action === 'reject') {
       // P1-1：按「下单时是否真实扣减过库存」回补，不再用当前库存推断。
       // 历史订单没有 stockDeducted（NULL），按产品是否限量兼容判定；
@@ -752,14 +785,21 @@ export class OrderServiceImpl implements OrderService {
           : deductedFlag === 0 || deductedFlag === false
             ? false
             : !!product && !isUnlimitedStock(product.stock)
-      // 事务：更新订单 + 库存回补，原子提交
+      // 事务：更新订单 + 库存回补 + 驳回结算处理（作废尾款/生成预付款应退款），原子提交
       updated = await applyOrderReview(
         orderId,
         { reviewedAt: nowMySQL, rejectReason: reason || '推广无效' },
         transition.from,
         transition.to,
         undefined,
-        shouldRestoreStock && product ? product.id : undefined
+        shouldRestoreStock && product ? product.id : undefined,
+        async (conn) => {
+          await rejectOrderSettlementTx(conn, {
+            orderId,
+            reason: reason || '推广无效',
+            ...settlementOperator,
+          })
+        }
       )
     } else {
       throwBadRequest('无效的审核操作')

@@ -6,16 +6,19 @@ import type {
   CommissionSettlementReportFilters,
   CommissionSettlementVoucherView,
   OffsetSettlementResult,
+  PrepayRefundTask,
+  PrepayRefundTaskListResult,
   ReverseSettlementResult,
 } from '@promo/shared'
 import {
   cancelPrepaySettlementTx,
   insertCommissionVoucher,
   listCommissionSettlements,
-  markOrderCompletedTx,
   markOrderReceivedTx,
   markSettlementPaidTx,
   offsetSettlementTx,
+  readPrepayRefundTasks,
+  registerPrepayRefundTx,
   reverseSettlementTx,
   readCommissionOperationsBySettlementIds,
   readCommissionSettlementDetailData,
@@ -31,15 +34,14 @@ import {
   type CommissionSettlementListFilters,
   type CommissionSettlementRow,
   type CommissionVoucherRow,
-  type MarkOrderCompletedResult,
   type MarkOrderReceivedResult,
   type MarkSettlementPaidResult,
   type OffsetSettlementTxResult,
+  type PrepayRefundTaskFilters,
+  type PrepayRefundTaskRow,
   type ReverseSettlementTxResult,
   type PrepayView,
   type SettlementStageActionResult,
-  type TailSkipReason,
-  type TailView,
 } from '../data/index.js'
 import { formatMySQLDateTime } from '../data/utils.js'
 
@@ -63,14 +65,6 @@ export interface MarkReceivedResponse {
   receivedByName: string
   prepay: PrepayView | null
   prepaySkipReason?: string
-}
-
-export interface CompleteOrderResponse {
-  orderId: string
-  completedAt: string
-  tail: TailView | null
-  tailSkipReason?: TailSkipReason
-  settled: boolean
 }
 
 export interface CommissionSettlementView {
@@ -116,6 +110,35 @@ function deriveStatus(row: CommissionSettlementRow, actions: string[]): string {
   return derivePrepayState(actions)
 }
 
+function toPrepayRefundTaskView(
+  row: PrepayRefundTaskRow & {
+    payeeName?: string
+    payeePhone?: string
+    payeeAccount?: string
+    productName?: string
+  }
+): PrepayRefundTask {
+  return {
+    id: row.id,
+    orderId: row.orderId,
+    settlementId: row.settlementId || '',
+    amountCents: Number(row.amountCents) || 0,
+    status: row.status === 'refunded' ? 'refunded' : 'pending',
+    reason: row.reason || '',
+    source: row.source || '',
+    refundId: row.refundId || '',
+    refundNo: row.refundNo || '',
+    handledBy: row.handledBy || '',
+    handledAt: toDateTime(row.handledAt),
+    createdBy: row.createdBy || '',
+    createdAt: toDateTime(row.createdAt),
+    payeeName: row.payeeName || '',
+    payeePhone: row.payeePhone || '',
+    payeeAccount: row.payeeAccount || '',
+    productName: row.productName || '',
+  }
+}
+
 export class CommissionSettlementService {
   /**
    * 标记/取消已收单，并按快照生成或作废预付流水。
@@ -154,12 +177,34 @@ export class CommissionSettlementService {
   }
 
   /**
-   * 管理员确认订单完成：写 completedAt 并生成尾款流水。
-   * 预付未生成、驳回单、已结算单会被拒绝。
+   * 管理端预付款退款任务列表：审核驳回时自动生成，待退款任务在此核销。
    */
-  async completeOrder(orderId: string, actor: CommissionActor): Promise<CompleteOrderResponse> {
-    const result: MarkOrderCompletedResult = await markOrderCompletedTx({
-      orderId,
+  async listPrepayRefunds(filters: PrepayRefundTaskFilters): Promise<PrepayRefundTaskListResult> {
+    const result = await readPrepayRefundTasks(filters)
+    return {
+      ...result,
+      list: result.list.map((row) => toPrepayRefundTaskView(row)),
+    }
+  }
+
+  /**
+   * 登记预付款退款：写退款事实并把任务置为已退款。
+   * 重复登记、退款单号重复都会返回明确错误。
+   */
+  async registerPrepayRefund(
+    taskId: string,
+    input: { refundNo: string; refundedAt: string; remark: string },
+    actor: CommissionActor
+  ): Promise<PrepayRefundTask> {
+    if (!taskId) throwBadRequest('退款任务号不能为空')
+    if (!input.refundNo) throwBadRequest('请填写退款单号')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.refundedAt)) throwBadRequest('退款时间格式应为 YYYY-MM-DD')
+
+    const result = await registerPrepayRefundTx({
+      taskId,
+      refundNo: input.refundNo,
+      refundedAt: input.refundedAt,
+      remark: input.remark,
       adminId: actor.id,
       adminName: actor.name,
       operatorRole: actor.role,
@@ -169,26 +214,16 @@ export class CommissionSettlementService {
 
     if (!result.ok) {
       switch (result.reason) {
-        case 'ORDER_NOT_COMPLETABLE':
-          return throwNotFound('订单不存在或不可确认完成')
-        case 'ORDER_REJECTED':
-          return throwBadRequest('驳回订单不可确认完成')
-        case 'ORDER_ALREADY_SETTLED':
-          return throwConflict('订单已结算，无需确认完成')
-        case 'PREPAY_NOT_GENERATED':
-          return throwConflict('请先在每日收单中标记已收单生成预付，再确认完成')
-        default:
-          return throwConflict('订单状态已变化，请刷新后重试')
+        case 'TASK_NOT_FOUND':
+          return throwNotFound('退款任务不存在')
+        case 'ALREADY_REFUNDED':
+          return throwConflict('该退款任务已核销，请勿重复登记')
+        case 'REFUND_NO_EXISTS':
+          return throwConflict('退款单号已存在，请核对后重试')
       }
     }
 
-    return {
-      orderId,
-      completedAt: result.completedAt,
-      tail: result.tail,
-      ...(result.skipReason ? { tailSkipReason: result.skipReason } : {}),
-      settled: result.settled,
-    }
+    return toPrepayRefundTaskView(result.task)
   }
 
   /** 批量读取订单佣金阶段摘要，供列表展示 */

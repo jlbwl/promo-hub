@@ -26,6 +26,8 @@ vi.mock('../../data/index.js', () => ({
   incrementOrderMergedCount: vi.fn(),
   applyOrderMerge: vi.fn().mockResolvedValue(undefined),
   insertCommissionSnapshotTx: vi.fn().mockResolvedValue(undefined),
+  completeOrderTx: vi.fn().mockResolvedValue({ ok: true, completedAt: '2026-11-21 10:00:00', tail: null, settled: false }),
+  rejectOrderSettlementTx: vi.fn().mockResolvedValue({ ok: true, refundTask: null, canceledTail: false, canceledPrepay: false, refundAmountCents: 0 }),
   readMergedOrders: vi.fn().mockResolvedValue([])
 }))
 
@@ -49,6 +51,8 @@ import {
   purgeOrder,
   applyOrderReview,
   applyOrderSettlement,
+  completeOrderTx,
+  rejectOrderSettlementTx,
   updateOrderIfStatus,
   findPendingOrderByDedupeKey,
   incrementOrderMergedCount,
@@ -318,7 +322,15 @@ describe('OrderService', () => {
 
       const result = await orderService.reviewOrder('o1', { action: 'approve', operator: admin })
 
-      expect(applyOrderReview).toHaveBeenCalledWith('o1', expect.any(Object), 'pending', 'approved', expect.any(Object))
+      expect(applyOrderReview).toHaveBeenCalledWith(
+        'o1',
+        expect.any(Object),
+        'pending',
+        'approved',
+        expect.any(Object),
+        undefined,
+        expect.any(Function)
+      )
       expect(result.status).toBe('approved')
     })
 
@@ -328,8 +340,52 @@ describe('OrderService', () => {
 
       const result = await orderService.reviewOrder('o1', { action: 'reject', reason: '无效推广', operator: admin })
 
-      expect(applyOrderReview).toHaveBeenCalledWith('o1', expect.any(Object), 'pending', 'rejected', undefined, undefined)
+      expect(applyOrderReview).toHaveBeenCalledWith(
+        'o1',
+        expect.any(Object),
+        'pending',
+        'rejected',
+        undefined,
+        undefined,
+        expect.any(Function)
+      )
       expect(result.status).toBe('rejected')
+    })
+
+    it('审核通过时在同一事务内触发生成尾款', async () => {
+      vi.mocked(readOrder).mockResolvedValue({ id: 'o1', managerId: 'm1', status: 'pending' } as never)
+      vi.mocked(applyOrderReview).mockImplementation(
+        async (_id, _fields, _from, _to, _commission, _stock, effect) => {
+          const conn = { query: vi.fn() }
+          await effect?.(conn as never)
+          return true
+        }
+      )
+
+      await orderService.reviewOrder('o1', { action: 'approve', operator: admin })
+
+      expect(completeOrderTx).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ orderId: 'o1', adminId: 'a1', operatorRole: 'admin' })
+      )
+    })
+
+    it('审核驳回时在同一事务内生成预付款应退款', async () => {
+      vi.mocked(readOrder).mockResolvedValue({ id: 'o1', managerId: 'm1', status: 'pending' } as never)
+      vi.mocked(applyOrderReview).mockImplementation(
+        async (_id, _fields, _from, _to, _commission, _stock, effect) => {
+          const conn = { query: vi.fn() }
+          await effect?.(conn as never)
+          return true
+        }
+      )
+
+      await orderService.reviewOrder('o1', { action: 'reject', reason: '无效推广', operator: admin })
+
+      expect(rejectOrderSettlementTx).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ orderId: 'o1', reason: '无效推广', adminId: 'a1' })
+      )
     })
 
     it('已审核订单再次审核被拒绝（400）', async () => {
