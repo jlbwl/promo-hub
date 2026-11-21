@@ -75,7 +75,7 @@ const renderPreview = async () => {
   }
 
   try {
-    const blob = await renderCoverBlob(buildCoverTemplate(category), title)
+    const blob = await renderCoverBlob(buildCoverTemplate(category))
     if (token !== renderSeq) return
     releaseObjectUrl()
     objectUrl = URL.createObjectURL(blob)

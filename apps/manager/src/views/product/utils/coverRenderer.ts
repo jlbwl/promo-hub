@@ -6,15 +6,7 @@ import { buildCoverTemplate } from './coverTemplate'
 /** 与后端 /upload/cover 的封面规格保持一致 */
 const COVER_WIDTH = 800
 const COVER_HEIGHT = 400
-const FONT_FAMILY = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif'
-const TITLE_FONT_SIZES = [52, 44, 38, 32]
-const MAX_TITLE_LINES = 3
-/** 文本区：左侧留白，右侧给装饰图形留出空间，保证文字不进入价格/角标可视区 */
-const TEXT_LEFT = 52
-const TEXT_MAX_WIDTH = 420
-const TEXT_COLOR = '#2A2118'
-const GOLD_COLOR = '#A5733A'
-/** 浅色封面装饰线与点：用深暖灰保证在浅底上可见，又不抢标题 */
+/** 浅色封面装饰线与点：用深暖灰保证在浅底上可见 */
 const ORNAMENT_STROKE = 'rgba(74, 58, 40, 0.18)'
 const ORNAMENT_FILL = 'rgba(74, 58, 40, 0.14)'
 
@@ -25,50 +17,8 @@ export interface CoverUploadResult {
   size: number
 }
 
-const wrapTitle = (
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number,
-  maxLines: number
-): string[] => {
-  const chars = Array.from(text)
-  const lines: string[] = []
-  let current = ''
-  let index = 0
-
-  while (index < chars.length) {
-    const next = current + chars[index]
-    if (ctx.measureText(next).width > maxWidth) {
-      if (!current) {
-        // 单字超过文本区（极端窄场景）：仍单独成行，避免死循环
-        current = chars[index]
-        index += 1
-      }
-      lines.push(current)
-      current = ''
-      if (lines.length === maxLines) {
-        let rest = chars.slice(index).join('')
-        const last = lines[maxLines - 1]
-        while (rest && ctx.measureText(`${last}${rest}…`).width > maxWidth) {
-          rest = rest.slice(0, -1)
-        }
-        lines[maxLines - 1] = `${last}${rest}…`
-        return lines
-      }
-    } else {
-      current = next
-      index += 1
-    }
-  }
-
-  if (current) {
-    lines.push(current)
-  }
-  return lines
-}
-
 const drawOrnaments = (ctx: CanvasRenderingContext2D, template: CoverTemplate) => {
-  // 只作用于右侧装饰区，避免干扰左侧标题
+  // 只作用于右侧装饰区
   ctx.save()
   ctx.beginPath()
   ctx.rect(430, 0, COVER_WIDTH - 430, COVER_HEIGHT)
@@ -126,41 +76,7 @@ const drawOrnaments = (ctx: CanvasRenderingContext2D, template: CoverTemplate) =
   ctx.restore()
 }
 
-const drawTitle = (ctx: CanvasRenderingContext2D, title: string) => {
-  const text = (title || '未命名产品').replace(/\s+/g, ' ').trim()
-  let fontSize = TITLE_FONT_SIZES[0]
-  let lines: string[] = []
-
-  for (const size of TITLE_FONT_SIZES) {
-    fontSize = size
-    ctx.font = `700 ${size}px ${FONT_FAMILY}`
-    lines = wrapTitle(ctx, text, TEXT_MAX_WIDTH, MAX_TITLE_LINES)
-    if (lines.length < MAX_TITLE_LINES || ctx.measureText(text).width <= TEXT_MAX_WIDTH) {
-      break
-    }
-  }
-
-  ctx.font = `700 ${fontSize}px ${FONT_FAMILY}`
-  const lineHeight = fontSize * 1.24
-  const startY = Math.max(96, (COVER_HEIGHT - lines.length * lineHeight) / 2)
-
-  // 标题上方金色短线
-  ctx.fillStyle = GOLD_COLOR
-  ctx.fillRect(TEXT_LEFT, startY - 26, 36, 3)
-
-  ctx.textAlign = 'left'
-  ctx.textBaseline = 'top'
-  ctx.fillStyle = TEXT_COLOR
-  // 浅色底上不再需要深色投影，避免标题发糊
-  ctx.shadowColor = 'transparent'
-  ctx.shadowBlur = 0
-  ctx.shadowOffsetY = 0
-  lines.forEach((line, index) => {
-    ctx.fillText(line, TEXT_LEFT, startY + index * lineHeight)
-  })
-}
-
-export const renderCoverBlob = (template: CoverTemplate, title: string): Promise<Blob> =>
+export const renderCoverBlob = (template: CoverTemplate): Promise<Blob> =>
   new Promise((resolve, reject) => {
     const canvas = document.createElement('canvas')
     canvas.width = COVER_WIDTH
@@ -179,7 +95,6 @@ export const renderCoverBlob = (template: CoverTemplate, title: string): Promise
     ctx.fillRect(0, 0, COVER_WIDTH, COVER_HEIGHT)
 
     drawOrnaments(ctx, template)
-    drawTitle(ctx, title)
 
     canvas.toBlob((blob) => {
       if (blob) {
@@ -194,10 +109,9 @@ export const renderCoverBlob = (template: CoverTemplate, title: string): Promise
  * 按分类模板生成本地 PNG，并复用现有封面上传接口保存
  */
 export const generateAutoCover = async (
-  title: string,
   category: ProductCategory
 ): Promise<CoverUploadResult> => {
-  const blob = await renderCoverBlob(buildCoverTemplate(category), title)
+  const blob = await renderCoverBlob(buildCoverTemplate(category))
   const fileName = `cover-${Date.now()}.png`
   const formData = new FormData()
   formData.append('cover', new File([blob], fileName, { type: 'image/png' }))

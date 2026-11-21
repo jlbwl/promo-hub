@@ -221,7 +221,7 @@ export function useProductEdit() {
     if (!category) return
 
     try {
-      const result = await generateAutoCover((form.title || '').trim(), category)
+      const result = await generateAutoCover(category)
       form.cover = markAutoCover(result.url, signature)
     } catch (error) {
       logger.warn('[封面] 自动生成失败:', error)
