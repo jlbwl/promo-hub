@@ -25,13 +25,18 @@ vi.mock('../../data/index.js', () => ({
   findPendingOrderByDedupeKey: vi.fn().mockResolvedValue(null),
   incrementOrderMergedCount: vi.fn(),
   applyOrderMerge: vi.fn().mockResolvedValue(undefined),
+  insertCommissionSnapshotTx: vi.fn().mockResolvedValue(undefined),
   readMergedOrders: vi.fn().mockResolvedValue([])
 }))
 
-// Mock 数据库连接（订单创建的库存扣减 SQL）
-vi.mock('../../db.js', () => ({
-  query: vi.fn().mockResolvedValue([{ affectedRows: 1 }])
-}))
+// Mock 数据库连接（订单创建的库存扣减 SQL + 订单/快照事务）
+vi.mock('../../db.js', () => {
+  const query = vi.fn().mockResolvedValue([{ affectedRows: 1 }])
+  return {
+    query,
+    withTransaction: vi.fn(async (fn: (conn: { query: typeof query }) => Promise<unknown>) => fn({ query })),
+  }
+})
 
 import {
   readProducts,
@@ -138,7 +143,8 @@ describe('OrderService', () => {
         userPhone: ' 13400005565 '
       })
       expect(insertOrder).toHaveBeenCalledWith(
-        expect.objectContaining({ userName: '张三', userPhone: '13400005565', userId: 'u1' })
+        expect.objectContaining({ userName: '张三', userPhone: '13400005565', userId: 'u1' }),
+        expect.anything()
       )
     })
   })

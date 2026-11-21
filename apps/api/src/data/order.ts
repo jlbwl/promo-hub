@@ -6,6 +6,8 @@ import { query, queryOne, withTransaction } from '../db.js'
 import { likeContains } from '../utils/like.js'
 import type { OrderRow } from '../data-memory.js'
 
+type TxConn = Parameters<Parameters<typeof withTransaction>[0]>[0]
+
 export async function readOrders(): Promise<OrderRow[]> {
   // 被合并去重的重复单不参与列表/统计/销量等任何读取路径
   return (await query("SELECT * FROM orders WHERE deleted = 0 AND status <> 'merged' ORDER BY createdAt DESC")) as OrderRow[]
@@ -164,11 +166,14 @@ export async function writeOrders(orders: OrderRow[]): Promise<void> {
   }
 }
 
-export async function insertOrder(o: OrderRow): Promise<void> {
-  await query(
-    `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, optionLabel, redirectUrl, userName, userPhone, teamName, status, dedupeKey, mergedIntoId, mergedAt, mergedCount, stockDeducted, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-    [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.status || 'pending', o.dedupeKey || null, o.mergedIntoId || null, o.mergedAt || null, o.mergedCount || 0, o.stockDeducted ?? 0]
-  )
+export async function insertOrder(o: OrderRow, conn?: TxConn): Promise<void> {
+  const sql = `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, optionLabel, redirectUrl, userName, userPhone, teamName, status, dedupeKey, mergedIntoId, mergedAt, mergedCount, stockDeducted, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`
+  const params = [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.status || 'pending', o.dedupeKey || null, o.mergedIntoId || null, o.mergedAt || null, o.mergedCount || 0, o.stockDeducted ?? 0]
+  if (conn) {
+    await conn.query(sql, params)
+    return
+  }
+  await query(sql, params)
 }
 
 /**
@@ -353,8 +358,12 @@ export async function applyOrderSettlement(
   paidAt?: string
 ): Promise<boolean> {
   return withTransaction(async (conn) => {
+    // 已进入预付/尾款分期流程的订单只能由 syncOrderSettledTx 置为 settled，
+    // 避免旧批次到账确认绕过「预付 + 尾款都打完」的判定。
     const [result] = await conn.query(
-      'UPDATE orders SET status = ?, settledAt = ? WHERE id = ? AND status = ?',
+      `UPDATE orders SET status = ?, settledAt = ?
+       WHERE id = ? AND status = ?
+         AND NOT EXISTS (SELECT 1 FROM commission_settlements cs WHERE cs.orderId = orders.id)`,
       ['settled', settledAt, orderId, 'pending_payment']
     )
     if ((result as { affectedRows?: number }).affectedRows === 0) return false

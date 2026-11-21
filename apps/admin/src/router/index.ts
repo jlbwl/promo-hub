@@ -73,6 +73,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '结算批次详情' }
       },
       {
+        path: 'commission-settlements',
+        name: 'CommissionSettlement',
+        component: () => import('../views/commissionSettlement/CommissionSettlementView.vue'),
+        meta: { title: '佣金核销' }
+      },
+      {
         path: 'settings',
         name: 'Settings',
         component: () => import('../views/SettingsView.vue'),

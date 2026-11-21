@@ -11,14 +11,22 @@ import { isSaleOrderStatus } from '../utils/orderSales.js'
 
 // products 表原始行结构：价格/库存列可能返回字符串，requireName/requirePhone 以 0/1 存储，
 // images/options 为 JSON 序列化字符串（读取后经 deserialize 还原）
-type ProductRow = Omit<Product, 'price' | 'originalPrice' | 'stock' | 'images' | 'options' | 'requireName' | 'requirePhone'> & {
+type ProductRow = Omit<Product, 'price' | 'originalPrice' | 'prepayRatio' | 'stock' | 'images' | 'options' | 'requireName' | 'requirePhone'> & {
   price?: number | string | null
   originalPrice?: number | string | null
+  prepayRatio?: number | string | null
   stock?: number | string | null
   images?: string | null
   options?: string | null
   requireName?: number | boolean | null
   requirePhone?: number | boolean | null
+}
+
+/** DECIMAL 列在 mysql2 下返回字符串；空值统一为 null，0 原样保留 */
+function dbPrepayRatio(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null
+  const ratio = Number(value)
+  return Number.isFinite(ratio) ? ratio : null
 }
 
 export async function readProducts(): Promise<Product[]> {
@@ -27,6 +35,7 @@ export async function readProducts(): Promise<Product[]> {
     ...row,
     price: Number(row.price) || 0,
     originalPrice: Number(row.originalPrice) || 0,
+    prepayRatio: dbPrepayRatio(row.prepayRatio),
     stock: stockFromRow(row.stock),
     requireName: Boolean(Number(row.requireName)),
     requirePhone: Boolean(Number(row.requirePhone)),
@@ -42,6 +51,7 @@ export async function readProduct(id: string): Promise<Product | null> {
     ...row,
     price: Number(row.price) || 0,
     originalPrice: Number(row.originalPrice) || 0,
+    prepayRatio: dbPrepayRatio(row.prepayRatio),
     stock: stockFromRow(row.stock),
     requireName: Boolean(Number(row.requireName)),
     requirePhone: Boolean(Number(row.requirePhone)),
@@ -59,13 +69,13 @@ export async function writeProducts(products: Product[]): Promise<void> {
     if (existing) {
       let updateColumns = [
         'title=?', 'description=?', 'coverImage=?', 'images=?', 'price=?',
-        'originalPrice=?', 'category=?', 'status=?', 'managerId=?', 'stock=?',
+        'originalPrice=?', 'prepayRatio=?', 'category=?', 'status=?', 'managerId=?', 'stock=?',
         'options=?', 'publishedBy=?', 'publishedAt=?', 'offlineReason=?',
         'offlineAt=?', 'requireName=?', 'requirePhone=?', 'updatedAt=NOW()'
       ]
       let updateValues: (string | number | null)[] = [
         p.title || '', p.description || '', p.coverImage || '', serialize(p.images),
-        p.price || 0, p.originalPrice || 0, p.category || '', p.status || 'draft',
+        p.price || 0, p.originalPrice || 0, dbPrepayRatio(p.prepayRatio), p.category || '', p.status || 'draft',
         p.managerId || '', p.stock ?? -1, serialize(p.options), p.publishedBy || '',
         formatDateTime(p.publishedAt), p.offlineReason || '', formatDateTime(p.offlineAt),
         p.requireName ? 1 : 0, p.requirePhone ? 1 : 0, p.id
@@ -87,12 +97,12 @@ export async function writeProducts(products: Product[]): Promise<void> {
     } else {
       let insertColumns = [
         'id', 'title', 'description', 'coverImage', 'images', 'price', 'originalPrice',
-        'category', 'status', 'managerId', 'stock', 'options', 'publishedBy',
+        'prepayRatio', 'category', 'status', 'managerId', 'stock', 'options', 'publishedBy',
         'publishedAt', 'offlineReason', 'offlineAt', 'requireName', 'requirePhone', 'createdAt'
       ]
       let insertValues: (string | number | null)[] = [
         p.id, p.title || '', p.description || '', p.coverImage || '', serialize(p.images),
-        p.price || 0, p.originalPrice || 0, p.category || '', p.status || 'draft',
+        p.price || 0, p.originalPrice || 0, dbPrepayRatio(p.prepayRatio), p.category || '', p.status || 'draft',
         p.managerId || '', p.stock ?? -1, serialize(p.options), p.publishedBy || '',
         formatDateTime(p.publishedAt), p.offlineReason || '', formatDateTime(p.offlineAt),
         p.requireName ? 1 : 0, p.requirePhone ? 1 : 0
@@ -123,7 +133,7 @@ export async function insertProduct(p: Product): Promise<void> {
   const hasCategoryId = await columnExists('products', 'categoryId')
   const hasCategoryNameSnapshot = await columnExists('products', 'categoryNameSnapshot')
 
-  const columns: string[] = ['id', 'title', 'description', 'coverImage', 'images', 'price', 'originalPrice', 'category']
+  const columns: string[] = ['id', 'title', 'description', 'coverImage', 'images', 'price', 'originalPrice', 'prepayRatio', 'category']
   const values: (string | number | null)[] = [
     p.id,
     p.title || '',
@@ -132,6 +142,7 @@ export async function insertProduct(p: Product): Promise<void> {
     serialize(p.images),
     p.price || 0,
     p.originalPrice || 0,
+    dbPrepayRatio(p.prepayRatio),
     p.category || ''
   ]
 
@@ -175,7 +186,7 @@ export async function insertProduct(p: Product): Promise<void> {
  * 防止调用方意外传入任意 key 拼接进 SQL（mass assignment / SQL 注入纵深防御）。
  */
 const PRODUCT_MUTABLE_FIELDS = new Set([
-  'title', 'description', 'coverImage', 'images', 'price', 'originalPrice',
+  'title', 'description', 'coverImage', 'images', 'price', 'originalPrice', 'prepayRatio',
   'category', 'categoryId', 'categoryNameSnapshot', 'status', 'managerId',
   'stock', 'options', 'publishedBy', 'publishedAt', 'offlineReason', 'offlineAt',
   'requireName', 'requirePhone',
@@ -197,6 +208,9 @@ export async function updateProduct(id: string, fields: object): Promise<void> {
       values.push(serialize(val))
     } else if (key === 'publishedAt' || key === 'offlineAt') {
       values.push(formatDateTime(val as string | null | undefined))
+    } else if (key === 'prepayRatio') {
+      // DECIMAL 列不能写空串；null 表示不预付，0 必须保留
+      values.push(dbPrepayRatio(val))
     } else if (typeof val === 'boolean' || key === 'requireName' || key === 'requirePhone') {
       values.push(val ? 1 : 0)
     } else {
@@ -318,6 +332,7 @@ export async function getProductsPaginated(params: {
         ...product,
         price: Number(product.price) || 0,
         originalPrice: Number(product.originalPrice) || 0,
+        prepayRatio: dbPrepayRatio(product.prepayRatio),
         stock: stockFromRow(product.stock),
         requireName: Boolean(Number(product.requireName)),
         requirePhone: Boolean(Number(product.requirePhone)),

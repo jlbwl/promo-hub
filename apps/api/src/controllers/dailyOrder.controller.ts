@@ -11,9 +11,8 @@ import {
   readManagers,
   readMarkableOrder,
   readOrdersByCreatedDate,
-  deleteOrderReceipt,
-  upsertOrderReceipt,
 } from '../data/index.js'
+import { commissionSettlementService } from '../services/index.js'
 import { getOrdersPaginated } from '../data-memory.js'
 import type { OrderRow } from '../data-memory.js'
 import { sendError, sendServerError, sendSuccess } from '../utils/response.js'
@@ -79,7 +78,23 @@ export const getDailyOrders = async (req: Request, res: Response): Promise<void>
       logger.warn('[每日收单] 读取渠道经理失败，使用 ID 兜底:', { error: getErrorMessage(error) })
     }
 
-    sendSuccess(res, buildDailyOrderGroups(date, orders, managers), '获取成功')
+    // 佣金阶段摘要仅用于展示；读取失败不影响收单数据本身
+    let ordersWithCommission: OrderRow[] = orders
+    if (orders.length > 0) {
+      try {
+        const summaries = await commissionSettlementService.getOrderSummaries(
+          orders.map((order) => order.id)
+        )
+        ordersWithCommission = orders.map((order) => {
+          const commission = summaries.get(order.id)
+          return commission ? { ...order, commission } : order
+        })
+      } catch (error) {
+        logger.warn('[每日收单] 读取佣金阶段失败，跳过展示:', { error: getErrorMessage(error) })
+      }
+    }
+
+    sendSuccess(res, buildDailyOrderGroups(date, ordersWithCommission, managers), '获取成功')
   } catch (error) {
     sendServerError(res, error, '获取每日收单数据失败')
   }
@@ -110,47 +125,101 @@ export const updateDailyOrderReceived = async (req: Request, res: Response): Pro
       return
     }
 
-    if (received) {
-      const admin = req.user?.id ? await readAdminById(req.user.id) : null
-      const adminName = admin?.name || req.user?.nickname || req.user?.phone || req.user?.id || ''
-      const receipt = await upsertOrderReceipt(orderId, req.user?.id || '', adminName)
+    const admin = req.user?.id ? await readAdminById(req.user.id) : null
+    const adminName = admin?.name || req.user?.nickname || req.user?.phone || req.user?.id || ''
 
-      await logAdminOperation(req, {
-        operationType: 'update',
-        targetType: 'order',
-        targetId: orderId,
-        targetName: order.productName || orderId,
-        detail: `标记已收单（订单 ${orderId}）`,
-      })
+    // 收单标记与预付流水在同一事务内完成；已打款时取消会被服务层拒绝（409）
+    const result = await commissionSettlementService.markOrderReceived(orderId, received, {
+      id: req.user?.id || '',
+      name: adminName,
+      role: req.user?.role || '',
+      ip: req.ip || '',
+      userAgent: String(req.headers['user-agent'] || '').slice(0, 500),
+    })
 
-      sendSuccess(
-        res,
-        {
-          orderId,
-          received: true,
-          receivedAt: receipt.markedAt,
-          receivedByName: receipt.markedByName,
-        },
-        '已标记为已收单'
-      )
-      return
-    }
-
-    await deleteOrderReceipt(orderId)
     await logAdminOperation(req, {
       operationType: 'update',
       targetType: 'order',
       targetId: orderId,
       targetName: order.productName || orderId,
-      detail: `取消已收单标记（订单 ${orderId}）`,
+      detail: received ? `标记已收单（订单 ${orderId}）` : `取消已收单标记（订单 ${orderId}）`,
     })
 
     sendSuccess(
       res,
-      { orderId, received: false, receivedAt: null, receivedByName: '' },
-      '已取消已收单标记'
+      {
+        orderId: result.orderId,
+        received: result.received,
+        receivedAt: result.receivedAt,
+        receivedByName: result.receivedByName,
+        prepay: result.prepay,
+        prepaySkipReason: result.prepaySkipReason,
+      },
+      received ? '已标记为已收单' : '已取消已收单标记'
     )
+    return
   } catch (error) {
     sendServerError(res, error, '更新已收单标记失败')
+  }
+}
+
+/**
+ * PUT /admin/daily-orders/:orderId/complete
+ * 管理员确认订单完成：写 completedAt 并生成尾款结算流水（幂等）。
+ */
+export const completeDailyOrder = async (req: Request, res: Response): Promise<void> => {
+  const orderId = typeof req.params.orderId === 'string' ? req.params.orderId.trim() : ''
+
+  if (!orderId) {
+    sendError(res, '订单号不能为空', 400)
+    return
+  }
+
+  try {
+    // 只允许操作当日收单页展示的有效订单（未删除、未合并）
+    const order = await readMarkableOrder(orderId)
+    if (!order) {
+      sendError(res, '订单不存在或不可确认完成', 404)
+      return
+    }
+
+    const admin = req.user?.id ? await readAdminById(req.user.id) : null
+    const adminName = admin?.name || req.user?.nickname || req.user?.phone || req.user?.id || ''
+
+    const result = await commissionSettlementService.completeOrder(orderId, {
+      id: req.user?.id || '',
+      name: adminName,
+      role: req.user?.role || '',
+      ip: req.ip || '',
+      userAgent: String(req.headers['user-agent'] || '').slice(0, 500),
+    })
+
+    const tailDetail = result.tail
+      ? `尾款 ${(result.tail.amountCents / 100).toFixed(2)} 元`
+      : result.tailSkipReason
+        ? `未生成尾款（${result.tailSkipReason}）`
+        : '无尾款'
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'order',
+      targetId: orderId,
+      targetName: order.productName || orderId,
+      detail: `确认订单完成（订单 ${orderId}，${tailDetail}）`,
+    })
+
+    sendSuccess(
+      res,
+      {
+        orderId: result.orderId,
+        completedAt: result.completedAt,
+        tail: result.tail,
+        tailSkipReason: result.tailSkipReason,
+        settled: result.settled,
+      },
+      '已确认订单完成'
+    )
+    return
+  } catch (error) {
+    sendServerError(res, error, '确认订单完成失败')
   }
 }

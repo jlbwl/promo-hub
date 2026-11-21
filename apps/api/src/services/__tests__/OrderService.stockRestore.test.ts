@@ -22,11 +22,16 @@ vi.mock('../../data/index.js', () => ({
   incrementOrderMergedCount: vi.fn(),
   applyOrderMerge: vi.fn(),
   updateOrder: vi.fn(),
+  insertCommissionSnapshotTx: vi.fn().mockResolvedValue(undefined),
 }))
 
-vi.mock('../../db.js', () => ({
-  query: vi.fn(),
-}))
+vi.mock('../../db.js', () => {
+  const query = vi.fn()
+  return {
+    query,
+    withTransaction: vi.fn(async (fn: (conn: { query: typeof query }) => Promise<unknown>) => fn({ query })),
+  }
+})
 
 import { readOrder, readProduct, applyOrderReview } from '../../data/index.js'
 

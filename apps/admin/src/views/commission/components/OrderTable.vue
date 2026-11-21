@@ -125,6 +125,47 @@
       </template>
     </el-table-column>
     <el-table-column
+      label="佣金阶段"
+      width="210"
+      align="center"
+    >
+      <template #default="{ row }">
+        <div
+          v-if="row.commission && (row.commission.prepay || row.commission.tail)"
+          class="commission-cell"
+        >
+          <span
+            v-if="row.commission.prepay"
+            class="commission-line"
+          >
+            预付 ¥{{ formatCents(row.commission.prepay.amountCents) }}
+            <el-tag
+              size="small"
+              :type="commissionStageTagType(row.commission.prepay.status)"
+            >
+              {{ commissionStageText(row.commission.prepay.status) }}
+            </el-tag>
+          </span>
+          <span
+            v-if="row.commission.tail"
+            class="commission-line"
+          >
+            尾款 ¥{{ formatCents(row.commission.tail.amountCents) }}
+            <el-tag
+              size="small"
+              :type="commissionStageTagType(row.commission.tail.status)"
+            >
+              {{ commissionStageText(row.commission.tail.status) }}
+            </el-tag>
+          </span>
+        </div>
+        <span
+          v-else
+          class="commission-empty"
+        >--</span>
+      </template>
+    </el-table-column>
+    <el-table-column
       label="做单时间"
       width="170"
       align="center"
@@ -140,6 +181,15 @@
     >
       <template #default="{ row }">
         <span :style="row.status === 'rejected' ? 'color: #f56c6c;' : ''">{{ auditResultText(row) }}</span>
+      </template>
+    </el-table-column>
+    <el-table-column
+      label="完成时间"
+      width="170"
+      align="center"
+    >
+      <template #default="{ row }">
+        <span>{{ row.completedAt ? formatTime(row.completedAt) : '--' }}</span>
       </template>
     </el-table-column>
     <el-table-column
@@ -196,7 +246,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
-import { maskPhone, formatTime, statusTagType, statusText, getManagerTeamName, displayProductPrice, auditResultText } from '../utils'
+import {
+  maskPhone,
+  formatTime,
+  statusTagType,
+  statusText,
+  getManagerTeamName,
+  displayProductPrice,
+  auditResultText,
+  commissionStageTagType,
+  commissionStageText,
+  formatCents,
+} from '../utils'
 import { useIsMobile } from '../../../composables/useIsMobile'
 import type { Manager, Order } from '@promo/shared/types'
 
@@ -242,6 +303,28 @@ const teamNameOf = (managerId: string) => getManagerTeamName(props.managers, man
       color: #909399;
     }
   }
+}
+
+/* 佣金阶段：两行紧凑展示 */
+.commission-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+}
+
+.commission-line {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 12px;
+  color: #606266;
+  white-space: nowrap;
+}
+
+.commission-empty {
+  font-size: 12px;
+  color: #c0c4cc;
 }
 
 // 「已合并去重」标签可点击：保留 el-tag 视觉，按钮只做点击热区

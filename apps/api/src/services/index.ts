@@ -10,5 +10,13 @@ export { CacheService, CacheKeys, CacheTTL, getCacheService, initCacheService, c
 export { ConfigService, type AppConfig } from './ConfigService.js'
 export { DatabaseService } from './DatabaseService.js'
 export { SettlementService, settlementService } from './SettlementService.js'
+export {
+  CommissionSettlementService,
+  commissionSettlementService,
+  type CommissionActor,
+  type CommissionSettlementView,
+  type MarkReceivedResponse,
+  type OrderCommissionState,
+} from './CommissionSettlementService.js'
 
 // 注意：DI 相关工具（resolve, initContainer）请从 ./container.js 导入

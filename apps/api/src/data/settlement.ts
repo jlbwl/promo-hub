@@ -11,7 +11,7 @@ import { likeContains } from '../utils/like.js'
  * - 事务内失败通过 TxAbort 抛出以触发回滚，再在事务外转成可判定的结果。
  */
 
-type TxConn = Parameters<Parameters<typeof withTransaction>[0]>[0]
+export type TxConn = Parameters<Parameters<typeof withTransaction>[0]>[0]
 
 export interface SettlementBatchRow {
   id: string
@@ -114,6 +114,8 @@ export interface SettlementOrderRow {
   payoutBatchId: string | null
   reviewedAt: string | null
   createdAt: string
+  /** 是否已有预付/尾款结算流水（EXISTS 子查询返回 0/1） */
+  hasCommissionSettlement?: number | string | null
 }
 
 export interface SettlementCommissionRow {
@@ -136,7 +138,7 @@ function isDuplicateKeyError(error: unknown, indexName?: string): boolean {
   return String(err?.message || '').includes(indexName)
 }
 
-class TxAbort extends Error {
+export class TxAbort extends Error {
   constructor(
     public readonly reason: string,
     public readonly orderId?: string
@@ -261,7 +263,8 @@ export async function readOrdersForSettlement(ids: string[]): Promise<Settlement
   const placeholders = ids.map(() => '?').join(', ')
   return (await query(
     `SELECT id, userId, managerId, productName, optionLabel, productPrice, userName, userPhone,
-            teamName, fundAccount, status, payoutBatchId, reviewedAt, createdAt
+            teamName, fundAccount, status, payoutBatchId, reviewedAt, createdAt,
+            EXISTS (SELECT 1 FROM commission_settlements cs WHERE cs.orderId = orders.id) AS hasCommissionSettlement
      FROM orders WHERE id IN (${placeholders}) AND deleted = 0`,
     ids
   )) as SettlementOrderRow[]
@@ -294,6 +297,8 @@ export async function readSettlementCandidates(
     "o.status IN ('approved', 'pending_payment')",
     "(o.payoutBatchId IS NULL OR o.payoutBatchId = '')",
     "o.fundAccount IS NOT NULL AND o.fundAccount <> ''",
+    // 已进入预付/尾款结算流程的订单不得再加入旧批次，避免重复结算
+    'NOT EXISTS (SELECT 1 FROM commission_settlements cs WHERE cs.orderId = o.id)',
   ]
   const values: unknown[] = []
   if (params.managerId) {
@@ -496,6 +501,7 @@ export type CreateBatchTxResult =
         | 'BATCH_NO_CONFLICT'
         | 'ORDER_STATE_CONFLICT'
         | 'ORDER_ALREADY_IN_BATCH'
+        | 'ORDER_HAS_STAGED_SETTLEMENT'
       orderId?: string
     }
 
@@ -542,6 +548,16 @@ export async function createSettlementBatchTx(input: CreateBatchInput): Promise<
       }
 
       for (const item of input.items) {
+        // 与预付/尾款结算互斥：统一锁序，先锁订单行，再查既有结算流水
+        await conn.query('SELECT id FROM orders WHERE id = ? FOR UPDATE', [item.orderId])
+        const [stagedRows] = await conn.query(
+          'SELECT id FROM commission_settlements WHERE orderId = ? LIMIT 1',
+          [item.orderId]
+        )
+        if ((stagedRows as unknown[]).length > 0) {
+          throw new TxAbort('ORDER_HAS_STAGED_SETTLEMENT', item.orderId)
+        }
+
         const affected = await execUpdate(
           conn,
           `UPDATE orders
@@ -600,7 +616,8 @@ export async function createSettlementBatchTx(input: CreateBatchInput): Promise<
           | 'IDEMPOTENCY_CONFLICT'
           | 'BATCH_NO_CONFLICT'
           | 'ORDER_STATE_CONFLICT'
-          | 'ORDER_ALREADY_IN_BATCH',
+          | 'ORDER_ALREADY_IN_BATCH'
+          | 'ORDER_HAS_STAGED_SETTLEMENT',
         orderId: error.orderId,
       }
     }

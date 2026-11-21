@@ -338,8 +338,49 @@
                   </template>
                 </el-table-column>
                 <el-table-column
+                  label="佣金阶段"
+                  width="210"
+                  align="center"
+                >
+                  <template #default="{ row }">
+                    <div
+                      v-if="row.commission && (row.commission.prepay || row.commission.tail)"
+                      class="commission-cell"
+                    >
+                      <span
+                        v-if="row.commission.prepay"
+                        class="commission-line"
+                      >
+                        预付 ¥{{ formatCents(row.commission.prepay.amountCents) }}
+                        <el-tag
+                          size="small"
+                          :type="commissionStageTagType(row.commission.prepay.status)"
+                        >
+                          {{ commissionStageText(row.commission.prepay.status) }}
+                        </el-tag>
+                      </span>
+                      <span
+                        v-if="row.commission.tail"
+                        class="commission-line"
+                      >
+                        尾款 ¥{{ formatCents(row.commission.tail.amountCents) }}
+                        <el-tag
+                          size="small"
+                          :type="commissionStageTagType(row.commission.tail.status)"
+                        >
+                          {{ commissionStageText(row.commission.tail.status) }}
+                        </el-tag>
+                      </span>
+                    </div>
+                    <span
+                      v-else
+                      class="commission-empty"
+                    >--</span>
+                  </template>
+                </el-table-column>
+                <el-table-column
                   label="操作"
-                  width="120"
+                  width="190"
                   align="center"
                 >
                   <template #default="{ row }">
@@ -352,6 +393,15 @@
                     >
                       {{ row.received ? '取消标记' : '标记已收单' }}
                     </el-button>
+                    <el-button
+                      link
+                      type="success"
+                      :loading="completingId === row.id"
+                      :disabled="!canComplete(row)"
+                      @click="handleComplete(row)"
+                    >
+                      {{ row.completedAt ? '已完成' : '确认完成' }}
+                    </el-button>
                   </template>
                 </el-table-column>
                 <el-table-column
@@ -361,6 +411,15 @@
                 >
                   <template #default="{ row }">
                     {{ formatTime(row.createdAt) }}
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  label="完成时间"
+                  width="160"
+                  align="center"
+                >
+                  <template #default="{ row }">
+                    {{ row.completedAt ? formatTime(row.completedAt) : '--' }}
                   </template>
                 </el-table-column>
                 <el-table-column
@@ -471,12 +530,52 @@
                       <span class="card-label">推广费</span>
                       <span class="card-value price">¥{{ displayProductPrice(order) }}</span>
                     </div>
+                    <div class="card-row">
+                      <span class="card-label">佣金阶段</span>
+                      <span class="card-value commission-value">
+                        <template v-if="order.commission && (order.commission.prepay || order.commission.tail)">
+                          <span
+                            v-if="order.commission.prepay"
+                            class="commission-chip"
+                          >
+                            预付 ¥{{ formatCents(order.commission.prepay.amountCents) }} ·
+                            {{ commissionStageText(order.commission.prepay.status) }}
+                          </span>
+                          <span
+                            v-if="order.commission.tail"
+                            class="commission-chip"
+                          >
+                            尾款 ¥{{ formatCents(order.commission.tail.amountCents) }} ·
+                            {{ commissionStageText(order.commission.tail.status) }}
+                          </span>
+                        </template>
+                        <template v-else>--</template>
+                      </span>
+                    </div>
+                    <div class="card-row">
+                      <span class="card-label">完成时间</span>
+                      <span class="card-value">
+                        {{ order.completedAt ? formatTime(order.completedAt) : '--' }}
+                      </span>
+                    </div>
                     <div
                       v-if="order.received && order.receivedByName"
                       class="card-row"
                     >
                       <span class="card-label">标记人</span>
                       <span class="card-value">{{ order.receivedByName }}</span>
+                    </div>
+                    <div class="card-actions">
+                      <el-button
+                        link
+                        type="success"
+                        size="small"
+                        :loading="completingId === order.id"
+                        :disabled="!canComplete(order)"
+                        @click="handleComplete(order)"
+                      >
+                        {{ order.completedAt ? '已完成' : '确认完成' }}
+                      </el-button>
                     </div>
                   </article>
                   <template #actions="{ open }">
@@ -514,7 +613,10 @@ import SwipeActionCell from '../../components/SwipeActionCell.vue'
 import { useIsMobile } from '../../composables/useIsMobile'
 import {
   auditResultText,
+  commissionStageTagType,
+  commissionStageText,
   displayProductPrice,
+  formatCents,
   formatTime,
   maskPhone,
   statusTagType,
@@ -537,6 +639,8 @@ const expandedManagerId = ref<string | null>(null)
 const openOrderId = ref<string | null>(null)
 // 正在提交标记的订单，防止重复点击
 const togglingId = ref<string | null>(null)
+// 正在提交「确认完成」的订单
+const completingId = ref<string | null>(null)
 // 移动端底部日期抽屉
 const dateDrawerVisible = ref(false)
 const calendarDate = ref(new Date(`${date.value}T00:00:00`))
@@ -640,6 +744,66 @@ const handleToggleReceived = async (
     ElMessage.error(getErrorMessage(error, '操作失败，请重试'))
   } finally {
     togglingId.value = null
+    openOrderId.value = null
+  }
+}
+
+interface CompleteOrderApiResult {
+  orderId: string
+  completedAt: string
+  tail?: {
+    settlementId: string
+    amountCents: number
+    status: 'pending' | 'paid' | 'canceled'
+    idempotencyKey: string
+    createdAt: string
+  } | null
+  tailSkipReason?: string
+  settled?: boolean
+}
+
+// 已完成、已驳回、已结算的订单不再允许确认完成
+const canComplete = (order: Order): boolean => {
+  return !order.completedAt && order.status !== 'rejected' && order.status !== 'settled'
+}
+
+/**
+ * 确认订单完成：服务端写 completedAt 并生成尾款流水；
+ * 若预付与尾款都已打款，订单会同步置为 settled。
+ */
+const handleComplete = async (order: Order) => {
+  if (!canComplete(order) || completingId.value) return
+  completingId.value = order.id
+  try {
+    const res = await put<CompleteOrderApiResult>(`/admin/daily-orders/${order.id}/complete`)
+    const result = res.data
+    order.completedAt = result?.completedAt || order.completedAt
+    if (result?.tail) {
+      order.commission = {
+        prepay: order.commission?.prepay ?? null,
+        tail: {
+          settlementId: result.tail.settlementId,
+          amountCents: result.tail.amountCents,
+          status: result.tail.status,
+        },
+        settled: !!result.settled,
+      }
+    } else if (order.commission) {
+      order.commission.settled = !!result?.settled
+    }
+    if (result?.settled) {
+      order.status = 'settled'
+    }
+
+    ElMessage.success(
+      result?.tail
+        ? `已确认完成，尾款 ¥${formatCents(result.tail.amountCents)}`
+        : '已确认订单完成'
+    )
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '确认完成失败，请重试'))
+  } finally {
+    completingId.value = null
     openOrderId.value = null
   }
 }
@@ -1156,6 +1320,47 @@ onBeforeUnmount(() => {
     font-weight: 600;
     color: #f56c6c;
   }
+
+  &.commission-value {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    align-items: flex-end;
+  }
+}
+
+.commission-chip {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #606266;
+}
+
+.card-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+/* 桌面表格：佣金阶段两行紧凑展示 */
+.commission-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+}
+
+.commission-line {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 12px;
+  color: #606266;
+  white-space: nowrap;
+}
+
+.commission-empty {
+  font-size: 12px;
+  color: #c0c4cc;
 }
 
 @media (max-width: 768px) {

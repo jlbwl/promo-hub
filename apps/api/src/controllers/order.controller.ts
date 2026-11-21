@@ -3,7 +3,7 @@ import { Request, Response } from 'express'
 import { AppError, getErrorMessage } from '@promo/shared'
 import { sendSuccess, sendError, sendPagination, sendServerError } from '../utils/response.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
-import { orderService } from '../services/index.js'
+import { commissionSettlementService, orderService } from '../services/index.js'
 import type { OrderViewer } from '../services/OrderService.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
@@ -295,6 +295,21 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       } catch (receiptError) {
         // 标记读取失败不影响订单列表本身；此时按未标记展示
         logger.warn('[获取订单] 读取已收单标记失败:', { error: getErrorMessage(receiptError) })
+      }
+    }
+
+    // 佣金阶段摘要仅管理端订单列表使用，避免影响经理端/用户端响应体
+    if (currentUser.role === 'admin' && result.list.length > 0) {
+      try {
+        const summaries = await commissionSettlementService.getOrderSummaries(
+          result.list.map((order) => order.id)
+        )
+        result.list = result.list.map((order) => {
+          const commission = summaries.get(order.id)
+          return commission ? { ...order, commission } : order
+        })
+      } catch (commissionError) {
+        logger.warn('[获取订单] 读取佣金阶段失败:', { error: getErrorMessage(commissionError) })
       }
     }
 

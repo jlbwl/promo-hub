@@ -26,6 +26,8 @@ export interface Product {
   images?: string[]
   price: number
   originalPrice?: number
+  /** 预付比例 0-100；null/undefined 表示未配置（不预付），0 表示明确不预付 */
+  prepayRatio?: number | null
   category: string
   categoryId?: string
   categoryNameSnapshot?: string
@@ -126,7 +128,28 @@ export interface Order {
   receivedAt?: string
   /** 标记人（管理员名称，便于追溯） */
   receivedByName?: string
+  /** 确认完成时间：管理员手动确认订单已完成，作为尾款结算触发基准 */
+  completedAt?: string
+  /** 佣金阶段摘要（仅管理端返回，用于展示预付/尾款进度） */
+  commission?: OrderCommissionSummary
   createdAt: string
+}
+
+/** 佣金单阶段状态：待打款 / 已打款 / 已取消 / 已冲正 / 已抵扣（由核销动作流水推导） */
+export type OrderCommissionStageStatus = 'pending' | 'paid' | 'canceled' | 'reversed' | 'offset'
+
+/** 佣金单个阶段（预付或尾款）摘要 */
+export interface OrderCommissionStage {
+  settlementId: string
+  amountCents: number
+  status: OrderCommissionStageStatus
+}
+
+/** 订单佣金阶段摘要：settled 表示所有已存在阶段均已打款 */
+export interface OrderCommissionSummary {
+  prepay: OrderCommissionStage | null
+  tail: OrderCommissionStage | null
+  settled: boolean
 }
 
 /** 合并底账中的单条角色：master = 最终保留、参与审核的主记录；merged = 被去重的重复提交 */
@@ -165,6 +188,188 @@ export interface MergedOrderDetailResult {
   /** 原始提交总条数 = mergedCount + 1（含主记录） */
   totalCount: number
   list: MergedOrderDetail[]
+}
+
+// ============ 佣金分阶段核销（管理端） ============
+/** 结算阶段：预付 / 尾款（冲正流水不在核销页展示） */
+export type CommissionSettleStage = 'prepay' | 'tail'
+
+/** 核销列表行：金额统一为整数分 */
+export interface CommissionSettlementListItem {
+  settlementId: string
+  orderId: string
+  settleStage: CommissionSettleStage
+  amountCents: number
+  status: OrderCommissionStageStatus
+  productNameSnapshot: string
+  payeeNameSnapshot: string
+  payeePhoneSnapshot: string
+  payeeAccountSnapshot: string
+  orderStatus: string
+  orderCompletedAt: string
+  createdAt: string
+  /** 标记已打款的时间与操作人（未打款时为空） */
+  paidAt: string
+  paidByName: string
+  voucherCount: number
+}
+
+/** 核销动作轨迹（标记已打款/取消/恢复/冲正/抵扣） */
+export interface CommissionSettlementOperationView {
+  id: string
+  action: string
+  amountCents: number
+  voucherId: string
+  operatorId: string
+  operatorName: string
+  operatorRole: string
+  ip: string
+  remark: string
+  createdAt: string
+}
+
+export interface CommissionSettlementVoucherView {
+  id: string
+  fileName: string
+  mime: string
+  size: number
+  uploadedBy: string
+  uploadedAt: string
+  /** 鉴权下载地址，前端需用 blob 请求 */
+  fileUrl: string
+}
+
+/** 冲正/抵扣负数流水（挂在被冲正流水详情下） */
+export interface CommissionReversalView {
+  settlementId: string
+  /** 负数，单位分 */
+  amountCents: number
+  direction: number
+  reversalOfId: string
+  /** 人工抵扣时指向欠款订单 */
+  offsetOrderId: string
+  idempotencyKey: string
+  createdBy: string
+  createdAt: string
+}
+
+/** 人工登记的退款事实 */
+export interface OrderRefundView {
+  id: string
+  orderId: string
+  refundNo: string
+  amountCents: number
+  refundedAt: string
+  source: string
+  remark: string
+  createdBy: string
+  createdAt: string
+}
+
+/** 核销详情：结算单 + 订单 + 快照 + 动作轨迹 + 凭证 + 冲正行 + 退款记录 */
+export interface CommissionSettlementDetail {
+  settlementId: string
+  orderId: string
+  settleStage: CommissionSettleStage
+  amountCents: number
+  status: OrderCommissionStageStatus
+  productNameSnapshot: string
+  payeeNameSnapshot: string
+  payeePhoneSnapshot: string
+  payeeAccountSnapshot: string
+  idempotencyKey: string
+  createdBy: string
+  createdAt: string
+  paidAt: string
+  paidByName: string
+  order: {
+    id: string
+    status: string
+    completedAt: string
+    createdAt: string
+    userName: string
+    userPhone: string
+    fundAccount: string
+    productName: string
+    optionLabel: string
+    managerId: string
+    teamName: string
+  } | null
+  snapshot: {
+    productPriceCents: number
+    prepayRatio: number | null
+    prepayAmountCents: number
+    tailAmountCents: number
+  } | null
+  operations: CommissionSettlementOperationView[]
+  vouchers: CommissionSettlementVoucherView[]
+  /** 该流水产生的冲正/抵扣负数行 */
+  reversals: CommissionReversalView[]
+  /** 该订单的全部退款登记 */
+  refunds: OrderRefundView[]
+}
+
+/** 退款冲正结果 */
+export interface ReverseSettlementResult {
+  settlementId: string
+  orderId: string
+  status: 'reversed'
+  reversalSettlementId: string
+  refundId: string
+  refundNo: string
+}
+
+/** 人工抵扣结果 */
+export interface OffsetSettlementResult {
+  settlementId: string
+  orderId: string
+  status: 'offset'
+  reversalSettlementId: string
+  offsetOrderId: string
+}
+
+export interface CommissionSettlementListResult {
+  list: CommissionSettlementListItem[]
+  total: number
+  page: number
+  pageSize: number
+  totalPages?: number
+}
+
+// ============ 佣金结算净额报表（M6，管理端） ============
+/** 报表筛选：与核销列表共用阶段/关键词/日期，状态由报表自行拆分为各口径金额 */
+export interface CommissionSettlementReportFilters {
+  stage?: string
+  keyword?: string
+  startDate?: string
+  endDate?: string
+}
+
+/** 报表分组：all=合计，prepay/tail=阶段明细；金额统一为整数分 */
+export interface CommissionSettlementReportBucket {
+  stage: 'all' | CommissionSettleStage
+  settlementCount: number
+  /** 应结金额：该分组全部正数流水的金额合计 */
+  totalAmountCents: number
+  paidAmountCents: number
+  pendingAmountCents: number
+  canceledAmountCents: number
+  reversedAmountCents: number
+  offsetAmountCents: number
+  /** 净支付 = 已打款 - 已冲正 - 已抵扣 */
+  netPaidAmountCents: number
+}
+
+/** 退款登记合计（客户实际退款，独立于佣金冲正金额） */
+export interface CommissionSettlementRefundSummary {
+  count: number
+  amountCents: number
+}
+
+export interface CommissionSettlementReport {
+  summary: CommissionSettlementReportBucket
+  byStage: CommissionSettlementReportBucket[]
+  refunds: CommissionSettlementRefundSummary
 }
 
 // ============ 购物车相关 ============

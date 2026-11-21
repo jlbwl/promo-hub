@@ -18,7 +18,11 @@ import {
   getDispatchExportBaseline,
   saveDispatchExportSnapshot,
 } from '../controllers/dispatchSnapshot.controller.js'
-import { getDailyOrders, updateDailyOrderReceived } from '../controllers/dailyOrder.controller.js'
+import {
+  getDailyOrders,
+  updateDailyOrderReceived,
+  completeDailyOrder,
+} from '../controllers/dailyOrder.controller.js'
 import {
   getCustomers,
   getCustomerByTeam,
@@ -66,6 +70,8 @@ router.post('/admin/dispatch-export/snapshots', requireAdmin, saveDispatchExport
 router.get('/admin/daily-orders', requireAdmin, getDailyOrders)
 // 每日收单「已收单」逐条标记/取消（独立表持久化，记录标记人与时间）
 router.put('/admin/daily-orders/:orderId/received', requireAdmin, updateDailyOrderReceived)
+// 每日收单「确认完成」：写 completedAt 并生成尾款流水（幂等）
+router.put('/admin/daily-orders/:orderId/complete', requireAdmin, completeDailyOrder)
 
 // 客户档案：全局共享，仅管理端维护
 router.get('/admin/customers', requireAdmin, getCustomers)

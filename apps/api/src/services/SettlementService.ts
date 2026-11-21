@@ -287,6 +287,15 @@ export class SettlementService {
     if (alreadyInBatch.length > 0) {
       conflict('ORDER_ALREADY_IN_BATCH', '存在已加入其他批次的订单', { orderIds: alreadyInBatch })
     }
+    // 已进入预付/尾款结算流程的订单不能再用旧批次重复结算
+    const stagedSettlement = orders
+      .filter((order) => Number(order.hasCommissionSettlement) > 0)
+      .map((order) => order.id)
+    if (stagedSettlement.length > 0) {
+      conflict('ORDER_HAS_STAGED_SETTLEMENT', '订单已进入预付/尾款结算流程，不能加入旧批次', {
+        orderIds: stagedSettlement,
+      })
+    }
     const missingFundAccount = orders
       .filter((order) => !String(order.fundAccount || '').trim())
       .map((order) => order.id)
@@ -364,6 +373,11 @@ export class SettlementService {
       }
       if (txResult.reason === 'ORDER_ALREADY_IN_BATCH') {
         conflict('ORDER_ALREADY_IN_BATCH', '订单已被其他批次占用', {
+          ...(txResult.orderId ? { orderIds: [txResult.orderId] } : {}),
+        })
+      }
+      if (txResult.reason === 'ORDER_HAS_STAGED_SETTLEMENT') {
+        conflict('ORDER_HAS_STAGED_SETTLEMENT', '订单已进入预付/尾款结算流程，不能加入旧批次', {
           ...(txResult.orderId ? { orderIds: [txResult.orderId] } : {}),
         })
       }

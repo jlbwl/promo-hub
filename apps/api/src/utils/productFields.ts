@@ -1,4 +1,5 @@
 import { normalizeStockInput } from './stock.js'
+import { parsePrepayRatio } from './commissionSnapshot.js'
 
 /**
  * 商品写接口的入参校验与归一化（控制器与服务层共用）。
@@ -54,6 +55,12 @@ export function validateProductFields(body: Record<string, unknown>): string | n
     return '商品状态不合法'
   }
 
+  // 预付比例：0-100、最多两位小数；空值表示未配置（不预付）
+  if (Object.prototype.hasOwnProperty.call(body, 'prepayRatio')) {
+    const parsed = parsePrepayRatio(body.prepayRatio)
+    if (!parsed.ok) return parsed.message
+  }
+
   return null
 }
 
@@ -72,6 +79,12 @@ export function normalizeProductFields(body: Record<string, unknown>): Record<st
   if (Object.prototype.hasOwnProperty.call(body, 'stock')) {
     const stock = normalizeStockInput(body.stock)
     if (stock !== null) normalized.stock = stock
+  }
+
+  // 仅在调用方显式传了字段时归一化，避免未传字段被写成 null（0 必须保留）
+  if (Object.prototype.hasOwnProperty.call(body, 'prepayRatio')) {
+    const parsed = parsePrepayRatio(body.prepayRatio)
+    if (parsed.ok) normalized.prepayRatio = parsed.value
   }
 
   return normalized

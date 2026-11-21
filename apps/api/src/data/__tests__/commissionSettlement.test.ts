@@ -1,0 +1,257 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const dbMocks = vi.hoisted(() => ({
+  query: vi.fn(),
+  queryOne: vi.fn(),
+  withTransaction: vi.fn(),
+}))
+
+vi.mock('../../db.js', () => dbMocks)
+
+import {
+  derivePrepayState,
+  insertCommissionSnapshotTx,
+  markOrderReceivedTx,
+} from '../commissionSettlement.js'
+
+interface FakeConn {
+  query: ReturnType<typeof vi.fn>
+}
+
+function setupConn(responses: unknown[]): FakeConn {
+  const conn: FakeConn = { query: vi.fn() }
+  for (const response of responses) {
+    conn.query.mockResolvedValueOnce(response)
+  }
+  dbMocks.withTransaction.mockImplementation(
+    async (fn: (connection: FakeConn) => Promise<unknown>) => fn(conn)
+  )
+  return conn
+}
+
+const input = {
+  orderId: 'o1',
+  received: true,
+  adminId: 'a1',
+  adminName: '管理员甲',
+  operatorRole: 'admin',
+  ip: '127.0.0.1',
+  userAgent: 'vitest',
+}
+
+const orderRow = {
+  id: 'o1',
+  payoutBatchId: null,
+  userName: '张三',
+  userPhone: '13400000000',
+  fundAccount: '6222000011112222',
+  productName: '产品A',
+  optionLabel: '规格1',
+}
+
+const prepayRow = {
+  id: 'cs_1',
+  orderId: 'o1',
+  commissionId: '',
+  snapshotId: 'snap_1',
+  settleStage: 'prepay',
+  amountCents: 5970,
+  direction: 1,
+  reversalOfId: '',
+  offsetOrderId: '',
+  payeeNameSnapshot: '张三',
+  payeePhoneSnapshot: '13400000000',
+  payeeAccountSnapshot: '6222000011112222',
+  productNameSnapshot: '产品A / 规格1',
+  idempotencyKey: 'prepay:o1',
+  createdBy: 'a1',
+  createdAt: '2026-11-21 10:00:00',
+}
+
+const receiptRow = [{ markedByName: '管理员甲', markedAt: '2026-11-21 10:00:00' }]
+
+const insertResult = { affectedRows: 1 }
+
+function sqls(conn: FakeConn): string[] {
+  return conn.query.mock.calls.map((call) => String(call[0]))
+}
+
+describe('derivePrepayState 预付状态推导', () => {
+  it('已打款优先于取消', () => {
+    expect(derivePrepayState(['mark_paid', 'cancel'])).toBe('paid')
+  })
+
+  it('无动作视为待打款', () => {
+    expect(derivePrepayState([])).toBe('pending')
+  })
+
+  it('cancel 多于 restore 视为已取消', () => {
+    expect(derivePrepayState(['cancel'])).toBe('canceled')
+    expect(derivePrepayState(['cancel', 'restore'])).toBe('pending')
+    expect(derivePrepayState(['cancel', 'restore', 'cancel'])).toBe('canceled')
+  })
+})
+
+describe('insertCommissionSnapshotTx 快照写入', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('calcFactors 以 JSON 字符串写入，金额保持整数分', async () => {
+    const conn = setupConn([insertResult])
+    await insertCommissionSnapshotTx(conn, {
+      id: 'snap_1',
+      orderId: 'o1',
+      productId: 'p1',
+      productNameSnapshot: '产品A',
+      productPriceCents: 19900,
+      prepayRatio: 30,
+      prepayAmountCents: 5970,
+      tailAmountCents: 13930,
+      calcFactors: { schemaVersion: 1 },
+    })
+
+    const params = conn.query.mock.calls[0][1] as unknown[]
+    expect(String(conn.query.mock.calls[0][0])).toContain('INSERT INTO commission_snapshots')
+    expect(params[4]).toBe(19900)
+    expect(params[5]).toBe(30)
+    expect(params[8]).toBe(JSON.stringify({ schemaVersion: 1 }))
+  })
+})
+
+describe('markOrderReceivedTx 收单与预付', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('无快照（历史订单）时只写收单标记，不生成预付', async () => {
+    setupConn([[[orderRow]], [[]], [insertResult], [receiptRow], [[]]])
+
+    const result = await markOrderReceivedTx(input)
+
+    expect(result).toMatchObject({
+      ok: true,
+      received: true,
+      skipReason: 'SNAPSHOT_MISSING',
+      prepay: null,
+    })
+  })
+
+  it('比例为 0 或预付金额为 0 时不生成预付', async () => {
+    setupConn([
+      [[orderRow]],
+      [[]],
+      [insertResult],
+      [receiptRow],
+      [[{ prepayRatio: '0.00', prepayAmountCents: 0 }]],
+    ])
+
+    const result = await markOrderReceivedTx(input)
+
+    expect(result).toMatchObject({ ok: true, skipReason: 'PREPAY_DISABLED', prepay: null })
+  })
+
+  it('订单已在旧结算批次时跳过预付', async () => {
+    setupConn([[[{ ...orderRow, payoutBatchId: 'b1' }]], [[]], [insertResult], [receiptRow]])
+
+    const result = await markOrderReceivedTx(input)
+
+    expect(result).toMatchObject({ ok: true, skipReason: 'ORDER_IN_LEGACY_BATCH', prepay: null })
+  })
+
+  it('比例有效时生成一条 prepay 流水，幂等键固定', async () => {
+    const snapshot = {
+      id: 'snap_1',
+      prepayRatio: '30.00',
+      prepayAmountCents: 5970,
+    }
+    const conn = setupConn([
+      [[orderRow]],
+      [[]],
+      [insertResult],
+      [receiptRow],
+      [[snapshot]],
+      [[snapshot]],
+      [insertResult],
+    ])
+
+    const result = await markOrderReceivedTx(input)
+
+    expect(result).toMatchObject({
+      ok: true,
+      received: true,
+      prepay: { settlementId: expect.any(String), amountCents: 5970, status: 'pending' },
+    })
+    const insertCall = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('INSERT INTO commission_settlements')
+    )
+    expect(insertCall).toBeTruthy()
+    const params = insertCall?.[1] as unknown[]
+    expect(params).toContain('prepay:o1')
+    expect(params).toContain(5970)
+  })
+
+  it('重复标记同一订单不会产生第二条预付', async () => {
+    const conn = setupConn([
+      [[orderRow]],
+      [[prepayRow]],
+      [insertResult],
+      [receiptRow],
+      [[]],
+    ])
+
+    const result = await markOrderReceivedTx(input)
+
+    expect(result).toMatchObject({ ok: true, prepay: { status: 'pending', amountCents: 5970 } })
+    expect(sqls(conn).some((sql) => sql.includes('INSERT INTO commission_settlements'))).toBe(false)
+  })
+
+  it('取消未打款的预付写入 cancel 动作并删除收单标记', async () => {
+    const conn = setupConn([[[orderRow]], [[prepayRow]], [[]], [insertResult], [insertResult]])
+
+    const result = await markOrderReceivedTx({ ...input, received: false })
+
+    expect(result).toMatchObject({ ok: true, received: false, prepay: { status: 'canceled' } })
+    const opCall = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('INSERT INTO commission_settlement_operations')
+    )
+    expect(opCall?.[1]).toContain('cancel')
+    expect(sqls(conn).some((sql) => sql.includes('DELETE FROM daily_order_receipts'))).toBe(true)
+  })
+
+  it('已打款的预付不允许取消收单', async () => {
+    setupConn([[[orderRow]], [[prepayRow]], [[{ action: 'mark_paid' }]]])
+
+    const result = await markOrderReceivedTx({ ...input, received: false })
+
+    expect(result).toEqual({ ok: false, reason: 'PREPAY_ALREADY_PAID' })
+  })
+
+  it('取消后再次标记写入 restore，状态回到待打款', async () => {
+    const conn = setupConn([
+      [[orderRow]],
+      [[prepayRow]],
+      [insertResult],
+      [receiptRow],
+      [[{ action: 'cancel' }]],
+      [insertResult],
+    ])
+
+    const result = await markOrderReceivedTx(input)
+
+    expect(result).toMatchObject({ ok: true, prepay: { status: 'pending' } })
+    const opCall = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('INSERT INTO commission_settlement_operations')
+    )
+    expect(opCall?.[1]).toContain('restore')
+  })
+
+  it('订单不存在或不可标记时返回失败', async () => {
+    setupConn([[[]]])
+
+    await expect(markOrderReceivedTx(input)).resolves.toEqual({
+      ok: false,
+      reason: 'ORDER_NOT_MARKABLE',
+    })
+  })
+})

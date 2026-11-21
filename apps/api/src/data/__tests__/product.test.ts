@@ -88,6 +88,21 @@ describe('data/product.ts', () => {
       expect(lastParams()[1]).toBeNull()
     })
 
+    it('prepayRatio 为空写 NULL，0 原样保留（DECIMAL 不能写空串）', async () => {
+      setupColumnExists()
+      await updateProduct('p_1', { prepayRatio: null })
+
+      expect(lastSql()).toContain('prepayRatio = ?')
+      expect(lastParams()).toEqual([null, 'p_1'])
+
+      vi.clearAllMocks()
+      mockQuery.mockResolvedValue({ affectedRows: 1 })
+      setupColumnExists()
+      await updateProduct('p_1', { prepayRatio: 0 })
+
+      expect(lastParams()).toEqual([0, 'p_1'])
+    })
+
     it('布尔字段与 requireName/requirePhone 转换为 1/0', async () => {
       setupColumnExists()
       await updateProduct('p_1', { requireName: true, requirePhone: false })
@@ -219,6 +234,7 @@ describe('data/product.ts', () => {
       title: '产品',
       price: '99.9',
       originalPrice: null,
+      prepayRatio: '30.00',
       stock: '5',
       requireName: 1,
       requirePhone: 0,
@@ -237,6 +253,7 @@ describe('data/product.ts', () => {
       expect(p.price).toBe(99.9)
       expect(p.stock).toBe(5)
       expect(p.originalPrice).toBe(0)
+      expect(p.prepayRatio).toBe(30)
       expect(p.requireName).toBe(true)
       expect(p.requirePhone).toBe(false)
       expect(p.images).toEqual(['https://a.png'])

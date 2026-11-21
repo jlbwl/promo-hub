@@ -21,11 +21,16 @@ vi.mock('../../data/index.js', () => ({
   findPendingOrderByDedupeKey: vi.fn().mockResolvedValue(null),
   incrementOrderMergedCount: vi.fn(),
   applyOrderMerge: vi.fn().mockResolvedValue(undefined),
+  insertCommissionSnapshotTx: vi.fn().mockResolvedValue(undefined),
 }))
 
-vi.mock('../../db.js', () => ({
-  query: vi.fn().mockResolvedValue([{ affectedRows: 1 }]),
-}))
+vi.mock('../../db.js', () => {
+  const query = vi.fn().mockResolvedValue([{ affectedRows: 1 }])
+  return {
+    query,
+    withTransaction: vi.fn(async (fn: (conn: { query: typeof query }) => Promise<unknown>) => fn({ query })),
+  }
+})
 
 import { readProducts, insertOrder } from '../../data/index.js'
 import { query } from '../../db.js'
@@ -97,7 +102,8 @@ describe('OrderService 价格一致性校验', () => {
     await orderService.createOrder({ ...baseOrder, expectedPrice: 199 })
 
     expect(insertOrder).toHaveBeenCalledWith(
-      expect.objectContaining({ productPrice: 199, productName: '测试产品' })
+      expect.objectContaining({ productPrice: 199, productName: '测试产品' }),
+      expect.anything()
     )
   })
 
@@ -107,7 +113,8 @@ describe('OrderService 价格一致性校验', () => {
     await orderService.createOrder({ ...baseOrder, expectedPrice: 9.9 })
 
     expect(insertOrder).toHaveBeenCalledWith(
-      expect.objectContaining({ productPrice: 9.9 })
+      expect.objectContaining({ productPrice: 9.9 }),
+      expect.anything()
     )
   })
 
@@ -115,7 +122,8 @@ describe('OrderService 价格一致性校验', () => {
     await orderService.createOrder(baseOrder)
 
     expect(insertOrder).toHaveBeenCalledWith(
-      expect.objectContaining({ productPrice: 199 })
+      expect.objectContaining({ productPrice: 199 }),
+      expect.anything()
     )
   })
 
@@ -137,7 +145,8 @@ describe('OrderService 价格一致性校验', () => {
 
     expect(query).not.toHaveBeenCalled()
     expect(insertOrder).toHaveBeenCalledWith(
-      expect.objectContaining({ productPrice: 199, stockDeducted: 0 })
+      expect.objectContaining({ productPrice: 199, stockDeducted: 0 }),
+      expect.anything()
     )
   })
 
@@ -148,7 +157,8 @@ describe('OrderService 价格一致性校验', () => {
 
     expect(query).not.toHaveBeenCalled()
     expect(insertOrder).toHaveBeenCalledWith(
-      expect.objectContaining({ stockDeducted: 0 })
+      expect.objectContaining({ stockDeducted: 0 }),
+      expect.anything()
     )
   })
 
@@ -160,7 +170,8 @@ describe('OrderService 价格一致性校验', () => {
 
     expect(result.remainingStock).toBe(0)
     expect(insertOrder).toHaveBeenCalledWith(
-      expect.objectContaining({ stockDeducted: 1 })
+      expect.objectContaining({ stockDeducted: 1 }),
+      expect.anything()
     )
   })
 

@@ -175,6 +175,37 @@ describe('SettlementService', () => {
     expect(dataMocks.createSettlementBatchTx).not.toHaveBeenCalled()
   })
 
+  it('已进入预付/尾款结算流程的订单不允许加入旧批次', async () => {
+    dataMocks.readOrdersForSettlement.mockResolvedValue([
+      { ...approvedOrder, hasCommissionSettlement: 1 },
+    ])
+
+    await expect(
+      service.createBatch({ orderIds: ['o1'], remark: '', idempotencyKey: 'k1' }, manager)
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      details: { reason: 'ORDER_HAS_STAGED_SETTLEMENT' },
+    })
+    expect(dataMocks.createSettlementBatchTx).not.toHaveBeenCalled()
+  })
+
+  it('事务内复查发现已生成预付流水时报 409', async () => {
+    mockEligibleOrders()
+    dataMocks.readSettlementBatchByIdempotencyKey.mockResolvedValue(null)
+    dataMocks.createSettlementBatchTx.mockResolvedValue({
+      ok: false,
+      reason: 'ORDER_HAS_STAGED_SETTLEMENT',
+      orderId: 'o1',
+    })
+
+    await expect(
+      service.createBatch({ orderIds: ['o1'], remark: '', idempotencyKey: 'k1' }, manager)
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      details: { reason: 'ORDER_HAS_STAGED_SETTLEMENT', orderIds: ['o1'] },
+    })
+  })
+
   it('幂等键重复提交且请求一致时返回原批次，不重复创建', async () => {
     const hash = computeCreateRequestHash(['o1'], '')
     dataMocks.readSettlementBatchByIdempotencyKey.mockResolvedValue({

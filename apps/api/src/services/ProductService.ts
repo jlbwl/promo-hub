@@ -48,6 +48,8 @@ export interface ProductCreateData {
   title: string
   description?: string
   price?: number
+  /** 预付佣金比例 0-100；空值表示不预付 */
+  prepayRatio?: number | null
   category?: string
   categoryId?: string
   categoryNameSnapshot?: string
@@ -66,6 +68,8 @@ export interface ProductUpdateData {
   description?: string
   price?: number
   originalPrice?: number
+  /** 预付佣金比例 0-100；null 表示不预付 */
+  prepayRatio?: number | null
   category?: string
   categoryId?: string
   categoryNameSnapshot?: string

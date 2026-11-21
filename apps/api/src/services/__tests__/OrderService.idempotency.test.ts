@@ -23,11 +23,16 @@ vi.mock('../../data/index.js', () => ({
   findPendingOrderByDedupeKey: vi.fn().mockResolvedValue(null),
   incrementOrderMergedCount: vi.fn(),
   applyOrderMerge: vi.fn().mockResolvedValue(undefined),
+  insertCommissionSnapshotTx: vi.fn().mockResolvedValue(undefined),
 }))
 
-vi.mock('../../db.js', () => ({
-  query: vi.fn().mockResolvedValue({ affectedRows: 1 }),
-}))
+vi.mock('../../db.js', () => {
+  const query = vi.fn().mockResolvedValue({ affectedRows: 1 })
+  return {
+    query,
+    withTransaction: vi.fn(async (fn: (conn: { query: typeof query }) => Promise<unknown>) => fn({ query })),
+  }
+})
 
 import { readProducts, insertOrder } from '../../data/index.js'
 import { query } from '../../db.js'

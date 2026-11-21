@@ -30,13 +30,15 @@ import {
   incrementOrderMergedCount,
   applyOrderMerge,
   readMergedOrders,
+  insertCommissionSnapshotTx,
   type OrderUserOption,
 } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
 import { buildOrderDedupeKey } from '../utils/orderDedupe.js'
+import { buildCommissionSnapshot } from '../utils/commissionSnapshot.js'
 import { isUnlimitedStock, UNLIMITED_STOCK } from '../utils/stock.js'
 import { validatePlainText } from '../utils/textInput.js'
-import { query } from '../db.js'
+import { query, withTransaction } from '../db.js'
 import { DatabaseService } from './DatabaseService.js'
 import { AppError, ErrorCode, HttpStatus, throwNotFound, throwBadRequest, throwForbidden, CommissionStatus } from '@promo/shared'
 import type { MergedOrderDetail, MergedOrderDetailResult } from '@promo/shared'
@@ -521,7 +523,18 @@ export class OrderServiceImpl implements OrderService {
       // stockDeducted 决定驳回时是否回补，不能再靠「当前库存 > 0」推断
       const order: OrderRow = { ...buildOrderBase(), status: 'pending', dedupeKey, stockDeducted: stockDeducted ? 1 : 0 }
       try {
-        await insertOrder(order)
+        // 订单与佣金快照同事务：快照是后续预付/尾款结算的唯一依据，不能出现无快照订单
+        const snapshot = buildCommissionSnapshot({
+          orderId: order.id,
+          productId: product.id,
+          productName: product.title,
+          priceCents: Math.round((Number(product.price) || 0) * 100),
+          prepayRatio: product.prepayRatio ?? null,
+        })
+        await withTransaction(async (conn) => {
+          await insertOrder(order, conn)
+          await insertCommissionSnapshotTx(conn, snapshot)
+        })
       } catch (error) {
         // H11：写订单失败时回补已扣减的库存，避免库存凭空丢失
         if (stockDeducted) {

@@ -52,6 +52,8 @@ export function useProductEdit() {
     description: '',
     category: '',
     price: 0,
+    // 预付佣金比例（%）：undefined/0 表示不预付
+    prepayRatio: undefined as number | undefined,
     // -1 = 不限量；0 = 售罄；正整数 = 剩余数量
     stock: -1,
     cover: '',
@@ -85,6 +87,27 @@ export function useProductEdit() {
     ],
     price: [
       { required: true, message: '请输入推广费', trigger: 'blur' }
+    ],
+    prepayRatio: [
+      {
+        validator: (_rule, value, callback) => {
+          if (value === undefined || value === null || value === '') {
+            callback()
+            return
+          }
+          const ratio = Number(value)
+          if (!Number.isFinite(ratio) || ratio < 0 || ratio > 100) {
+            callback(new Error('预付比例需在 0-100 之间'))
+            return
+          }
+          if (Math.abs(ratio * 100 - Math.round(ratio * 100)) > 1e-6) {
+            callback(new Error('预付比例最多保留两位小数'))
+            return
+          }
+          callback()
+        },
+        trigger: 'blur'
+      }
     ]
   }
 
@@ -229,6 +252,7 @@ export function useProductEdit() {
         description: optimizedDescription,
         category: form.category,
         price: form.price,
+        prepayRatio: form.prepayRatio ?? null,
         stock: form.stock ?? -1,
         coverImage: form.cover,
         options: form.options.filter(o => o.label.trim()).map(({ label, limit, redirectUrl }) => ({
@@ -309,6 +333,9 @@ export function useProductEdit() {
           description: p.description || '',
           category: p.category || '',
           price: p.price || 0,
+          prepayRatio: p.prepayRatio === null || p.prepayRatio === undefined
+            ? undefined
+            : Number(p.prepayRatio),
           stock: p.stock ?? -1,
           cover: p.coverImage || '',
           options: p.options || [],

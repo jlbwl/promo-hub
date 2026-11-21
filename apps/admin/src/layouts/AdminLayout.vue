@@ -61,6 +61,10 @@
             <el-icon><Coin /></el-icon>
             <span>线下结算</span>
           </el-menu-item>
+          <el-menu-item index="/commission-settlements">
+            <el-icon><List /></el-icon>
+            <span>佣金核销</span>
+          </el-menu-item>
           <el-menu-item index="/categories">
             <el-icon><Grid /></el-icon>
             <span>派单管理</span>
@@ -125,7 +129,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Odometer, User, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin, Promotion, Menu as MenuIcon, Close } from '@element-plus/icons-vue'
+import { Odometer, User, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin, Promotion, Menu as MenuIcon, Close, List } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
 import IcpFooter from '../components/IcpFooter.vue'

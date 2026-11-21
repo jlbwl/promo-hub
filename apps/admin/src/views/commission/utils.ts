@@ -1,7 +1,7 @@
 /**
  * 佣金管理页共享纯函数：脱敏、时间格式化、状态映射
  */
-import type { Manager, Order } from '@promo/shared/types'
+import type { Manager, Order, OrderCommissionStageStatus } from '@promo/shared/types'
 import { orderStatusTagType, orderStatusText } from '@promo/shared/utils/helpers'
 
 // 订单状态对应的标签类型
@@ -42,4 +42,28 @@ export const auditResultText = (order: Order): string => {
   if (order.status === 'rejected') return order.rejectReason || '--'
   if (order.status === 'pending') return '--'
   return '合格'
+}
+
+/** 佣金金额展示：后端以分为单位，前端转元并保留两位小数 */
+export const formatCents = (cents?: number | null): string => {
+  return ((Number(cents) || 0) / 100).toFixed(2)
+}
+
+/** 佣金阶段状态文案 */
+export const commissionStageText = (status?: OrderCommissionStageStatus | null): string => {
+  if (status === 'paid') return '已打款'
+  if (status === 'canceled') return '已取消'
+  if (status === 'reversed') return '已冲正'
+  if (status === 'offset') return '已抵扣'
+  return '待打款'
+}
+
+/** 佣金阶段状态标签色 */
+export const commissionStageTagType = (
+  status?: OrderCommissionStageStatus | null
+): 'success' | 'info' | 'warning' | 'danger' => {
+  if (status === 'paid') return 'success'
+  if (status === 'reversed') return 'danger'
+  if (status === 'canceled' || status === 'offset') return 'info'
+  return 'warning'
 }

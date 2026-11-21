@@ -29,4 +29,22 @@ describe('productFields 校验与归一化', () => {
     expect(validateProductFields({ status: 'admin_offline' })).toBeNull()
     expect(validateProductFields({ status: 'hacked' })).toBe('商品状态不合法')
   })
+
+  it('预付比例：0-100、最多两位小数，空值表示不预付且 0 保留', () => {
+    expect(validateProductFields({ prepayRatio: 0 })).toBeNull()
+    expect(validateProductFields({ prepayRatio: 30 })).toBeNull()
+    expect(validateProductFields({ prepayRatio: 33.33 })).toBeNull()
+    expect(validateProductFields({ prepayRatio: '' })).toBeNull()
+    expect(validateProductFields({ prepayRatio: null })).toBeNull()
+    expect(validateProductFields({ prepayRatio: -1 })).toBe('预付比例需在 0-100 之间')
+    expect(validateProductFields({ prepayRatio: 100.01 })).toBe('预付比例需在 0-100 之间')
+    expect(validateProductFields({ prepayRatio: 33.333 })).toBe('预付比例最多保留两位小数')
+
+    expect(normalizeProductFields({ prepayRatio: '' }).prepayRatio).toBeNull()
+    expect(normalizeProductFields({ prepayRatio: null }).prepayRatio).toBeNull()
+    expect(normalizeProductFields({ prepayRatio: 0 }).prepayRatio).toBe(0)
+    expect(normalizeProductFields({ prepayRatio: '30' }).prepayRatio).toBe(30)
+    // 未传字段时不注入 null
+    expect(Object.prototype.hasOwnProperty.call(normalizeProductFields({ title: 'x' }), 'prepayRatio')).toBe(false)
+  })
 })
