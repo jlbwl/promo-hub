@@ -35,7 +35,13 @@
         {{ product.title }}
       </h3>
       <div class="product-bottom">
-        <span class="product-price"><span class="cur">¥</span><b>{{ product.price }}</b></span>
+        <div class="product-price-group">
+          <span class="product-price"><span class="cur">¥</span><b>{{ product.price }}</b></span>
+          <span
+            v-if="prepayRatioText"
+            class="prepay-badge"
+          >预付 {{ prepayRatioText }}</span>
+        </div>
         <!-- 产品操作按钮（访客隐藏收藏按钮） -->
         <div
           v-if="showAddButton"
@@ -100,6 +106,19 @@ const route = useRoute()
 const showAddButton = computed(() => {
   void route.path
   return props.showActions && (!!localStorage.getItem('user_token') || !!localStorage.getItem('employee_token'))
+})
+
+/**
+ * 预付比例提示：仅在产品确实开启预付（比例 > 0）时返回文本。
+ * null / undefined / 0 均表示未开启，返回空字符串，模板不渲染任何占位。
+ * 展示格式与经理端一致：最多两位小数，并去掉末尾多余的 0。
+ */
+const prepayRatioText = computed(() => {
+  const ratio = props.product.prepayRatio
+  if (ratio === null || ratio === undefined) return ''
+  const value = Number(ratio)
+  if (!Number.isFinite(value) || value <= 0) return ''
+  return `${value.toFixed(2).replace(/\.?0+$/, '')}%`
 })
 
 /**
@@ -226,6 +245,29 @@ const handleAddToCart = () => {
     font-weight: 750;
     letter-spacing: -0.02em;
   }
+}
+
+.product-price-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+}
+
+/* 预付提示：次级信息，弱于标题与推广费，窄屏保持单行 */
+.prepay-badge {
+  max-width: 100%;
+  padding: 0 4px;
+  border: 1px solid var(--gold-soft);
+  border-radius: var(--r-xs);
+  background: var(--surface-2);
+  color: var(--brand);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
 .product-actions {

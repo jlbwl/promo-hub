@@ -66,4 +66,25 @@ describe('ProductCard', () => {
   it('categoryName 存在时渲染分类标签', () => {
     expect(mountCard({ categoryName: '美妆' }).find('.category-tag').text()).toBe('美妆')
   })
+
+  it('未配置预付比例（null/undefined）时不显示任何预付提示', () => {
+    expect(mountCard().find('.prepay-badge').exists()).toBe(false)
+    expect(mountCard({ product: { ...product, prepayRatio: null } }).find('.prepay-badge').exists()).toBe(false)
+  })
+
+  it('预付比例为 0（明确不预付）时不显示预付提示', () => {
+    expect(mountCard({ product: { ...product, prepayRatio: 0 } }).find('.prepay-badge').exists()).toBe(false)
+  })
+
+  it('开启预付比例时按经理端口径展示百分比', () => {
+    expect(
+      mountCard({ product: { ...product, prepayRatio: 30 } }).find('.prepay-badge').text()
+    ).toBe('预付 30%')
+    expect(
+      mountCard({ product: { ...product, prepayRatio: 33.33 } }).find('.prepay-badge').text()
+    ).toBe('预付 33.33%')
+    expect(
+      mountCard({ product: { ...product, prepayRatio: 100 } }).find('.prepay-badge').text()
+    ).toBe('预付 100%')
+  })
 })
