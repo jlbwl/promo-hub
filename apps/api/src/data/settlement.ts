@@ -20,6 +20,8 @@ export interface SettlementBatchRow {
   managerId: string
   managerNameSnapshot: string
   status: string
+  /** manager_only：经理 → 平台交款；legacy_team_payout：历史批次（经理端只读） */
+  settleMode: string
   totalPayableCents: number | string
   itemCount: number | string
   paidItemCount: number | string
@@ -38,6 +40,10 @@ export interface SettlementBatchRow {
   createdAt: string
   updatedAt: string
   completedAt: string | null
+  /** 平台接收确认时间：非空后经理端不可撤销 */
+  receivedAt: string | null
+  /** 接收确认人（管理员 ID） */
+  receivedBy: string
   canceledAt: string | null
   canceledBy: string
   cancelReason: string
@@ -130,6 +136,8 @@ export interface SettlementCandidateRow extends SettlementOrderRow {
   commissionId: string | null
   commissionAmount: number | string | null
   commissionStatus: string | null
+  /** 经理端应付金额（分）：驳回单为 0，其余为推广费全额 */
+  payableAmountCents: number | string
 }
 
 function isDuplicateKeyError(error: unknown, indexName?: string): boolean {
@@ -292,14 +300,12 @@ export interface SettlementCandidateParams {
 export async function readSettlementCandidates(
   params: SettlementCandidateParams
 ): Promise<{ list: SettlementCandidateRow[]; total: number }> {
-  // 「已通过」与「待发放」都允许入批：待发放只代表经理已标记待付款，尚未进入任何批次
+  // 经理审核过的订单全部可入批：已通过 / 待发放 / 已结算 / 已驳回；
+  // 经理结算独立于团队结算，不再检查收款账号或 commission_settlements 流水
   const where: string[] = [
     'o.deleted = 0',
-    "o.status IN ('approved', 'pending_payment')",
+    "o.status IN ('approved', 'pending_payment', 'settled', 'rejected')",
     "(o.payoutBatchId IS NULL OR o.payoutBatchId = '')",
-    "o.fundAccount IS NOT NULL AND o.fundAccount <> ''",
-    // 已进入预付/尾款结算流程的订单不得再加入旧批次，避免重复结算
-    'NOT EXISTS (SELECT 1 FROM commission_settlements cs WHERE cs.orderId = o.id)',
   ]
   const values: unknown[] = []
   if (params.managerId) {
@@ -326,6 +332,8 @@ export async function readSettlementCandidates(
     `SELECT o.id, o.userId, o.managerId, o.productName, o.optionLabel, o.productPrice,
             o.userName, o.userPhone, o.teamName, o.fundAccount, o.status, o.payoutBatchId,
             o.reviewedAt, o.createdAt,
+            CASE WHEN o.status = 'rejected' THEN 0
+                 ELSE ROUND(COALESCE(o.productPrice, 0) * 100) END AS payableAmountCents,
             c.id AS commissionId, c.amount AS commissionAmount, c.status AS commissionStatus
      FROM orders o
      LEFT JOIN commissions c ON c.orderId = o.id
@@ -667,6 +675,7 @@ export interface CreateBatchInput {
   id: string
   managerId: string
   managerNameSnapshot: string
+  settleMode: 'manager_only' | 'legacy_team_payout'
   totalPayableCents: number
   itemCount: number
   idempotencyKey: string
@@ -697,32 +706,37 @@ export type CreateBatchTxResult =
         | 'BATCH_NO_CONFLICT'
         | 'ORDER_STATE_CONFLICT'
         | 'ORDER_ALREADY_IN_BATCH'
-        | 'ORDER_HAS_STAGED_SETTLEMENT'
       orderId?: string
     }
 
 /**
  * 创建批次（事务）：
  * 1. 批次号按当天序列生成（唯一索引兜底）
- * 2. 订单 approved → pending_payment 条件更新，并写入 payoutBatchId
+ * 2. 订单只写 payoutBatchId（不改订单状态，便于已结算/驳回订单入批）
  * 3. 写明细快照；唯一索引 (orderId, active) 兜底并发重复入批
+ * 4. 总额为 0 时批次直接进入终态 no_payment，不留在待付款
  */
 export async function createSettlementBatchTx(input: CreateBatchInput): Promise<CreateBatchTxResult> {
   const now = formatMySQLDateTime(new Date()) || ''
+  // 全 0 批次（全部为驳回单）没有交款动作，创建即终态
+  const batchStatus = input.totalPayableCents > 0 ? 'pending_funding' : 'no_payment'
+  const completedAt = input.totalPayableCents > 0 ? null : now
   try {
     const batchNo = await withTransaction(async (conn) => {
       const no = await nextBatchNo(conn)
       try {
         await conn.query(
           `INSERT INTO settlement_batches
-            (id, batchNo, managerId, managerNameSnapshot, status, totalPayableCents, itemCount,
-             idempotencyKey, requestHash, createdBy, remark, createdAt, updatedAt)
-           VALUES (?, ?, ?, ?, 'pending_funding', ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (id, batchNo, managerId, managerNameSnapshot, status, settleMode, totalPayableCents, itemCount,
+             idempotencyKey, requestHash, createdBy, remark, createdAt, updatedAt, completedAt)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             input.id,
             no,
             input.managerId,
             input.managerNameSnapshot,
+            batchStatus,
+            input.settleMode,
             input.totalPayableCents,
             input.itemCount,
             input.idempotencyKey,
@@ -731,6 +745,7 @@ export async function createSettlementBatchTx(input: CreateBatchInput): Promise<
             input.remark,
             now,
             now,
+            completedAt,
           ]
         )
       } catch (error) {
@@ -744,36 +759,30 @@ export async function createSettlementBatchTx(input: CreateBatchInput): Promise<
       }
 
       for (const item of input.items) {
-        // 与预付/尾款结算互斥：统一锁序，先锁订单行，再查既有结算流水
+        // 锁定订单行，保证并发下同一订单只会进入一个批次
         await conn.query('SELECT id FROM orders WHERE id = ? FOR UPDATE', [item.orderId])
-        const [stagedRows] = await conn.query(
-          'SELECT id FROM commission_settlements WHERE orderId = ? LIMIT 1',
-          [item.orderId]
-        )
-        if ((stagedRows as unknown[]).length > 0) {
-          throw new TxAbort('ORDER_HAS_STAGED_SETTLEMENT', item.orderId)
-        }
 
         const affected = await execUpdate(
           conn,
           `UPDATE orders
-           SET status = 'pending_payment', addedToPaymentAt = COALESCE(addedToPaymentAt, ?),
-               payoutBatchId = ?, updatedAt = NOW()
-           WHERE id = ? AND status IN ('approved', 'pending_payment')
+           SET payoutBatchId = ?, updatedAt = NOW()
+           WHERE id = ? AND status IN ('approved', 'pending_payment', 'settled', 'rejected')
              AND (payoutBatchId IS NULL OR payoutBatchId = '')`,
-          [now, input.id, item.orderId]
+          [input.id, item.orderId]
         )
         if (affected === 0) {
           throw new TxAbort('ORDER_STATE_CONFLICT', item.orderId)
         }
 
+        // 应付 > 0 计入本批应付；0 元明细（驳回单）标记无需付款，均为终态
+        const itemStatus = item.payableAmountCents > 0 ? 'included' : 'zero_due'
         try {
           await conn.query(
             `INSERT INTO settlement_items
               (id, batchId, orderId, commissionId, userId, payeeNameSnapshot, payeePhoneSnapshot,
                payeeAccountSnapshot, productNameSnapshot, grossAmountCents, feeCents,
                payableAmountCents, paidAmountCents, status, active, createdAt, updatedAt)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'pending', 1, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?)`,
             [
               item.id,
               input.id,
@@ -787,6 +796,7 @@ export async function createSettlementBatchTx(input: CreateBatchInput): Promise<
               item.grossAmountCents,
               item.feeCents,
               item.payableAmountCents,
+              itemStatus,
               now,
               now,
             ]
@@ -812,8 +822,7 @@ export async function createSettlementBatchTx(input: CreateBatchInput): Promise<
           | 'IDEMPOTENCY_CONFLICT'
           | 'BATCH_NO_CONFLICT'
           | 'ORDER_STATE_CONFLICT'
-          | 'ORDER_ALREADY_IN_BATCH'
-          | 'ORDER_HAS_STAGED_SETTLEMENT',
+          | 'ORDER_ALREADY_IN_BATCH',
         orderId: error.orderId,
       }
     }
@@ -856,6 +865,7 @@ export type ReviewFundingResult = 'ok' | 'STATUS_CONFLICT'
 
 /**
  * 平台复核收款：approve → funded；reject → 退回 pending_funding。
+ * 经理结算（manager_only）没有后续打款步骤，复核通过直接进入 completed。
  * 同步更新批次级凭证复核状态。
  */
 export async function reviewSettlementFunding(
@@ -867,18 +877,25 @@ export async function reviewSettlementFunding(
   const now = formatMySQLDateTime(new Date()) || ''
   try {
     await withTransaction(async (conn) => {
-      const nextStatus = action === 'approve' ? 'funded' : 'pending_funding'
+      const batch = await readBatchForUpdate(conn, batchId)
+      if (!batch || batch.status !== 'funded_pending_review') throw new TxAbort('STATUS_CONFLICT')
+
+      const approvedStatus = batch.settleMode === 'manager_only' ? 'completed' : 'funded'
+      const nextStatus = action === 'approve' ? approvedStatus : 'pending_funding'
+      const completedAt = action === 'approve' && approvedStatus === 'completed' ? now : null
+
       const affected = await execUpdate(
         conn,
         `UPDATE settlement_batches
          SET status = ?, fundingConfirmedBy = ?, fundingConfirmedAt = ?,
-             fundingReviewRemark = ?, updatedAt = NOW()
+             fundingReviewRemark = ?, completedAt = ?, updatedAt = NOW()
          WHERE id = ? AND status = 'funded_pending_review'`,
         [
           nextStatus,
           action === 'approve' ? operatorId : null,
           action === 'approve' ? now : null,
           remark,
+          completedAt,
           batchId,
         ]
       )
@@ -894,6 +911,127 @@ export async function reviewSettlementFunding(
     return 'ok'
   } catch (error) {
     if (error instanceof TxAbort) return error.reason as ReviewFundingResult
+    throw error
+  }
+}
+
+export type ConfirmBatchReceiptResult = 'ok' | 'ALREADY' | 'NOT_FOUND' | 'CANCELED'
+
+/**
+ * 平台「接收确认」：写独立字段 receivedAt / receivedBy，不动资金状态。
+ * 已确认直接返回 ALREADY，保证重复确认幂等不报错。
+ */
+export async function confirmSettlementBatchReceipt(
+  batchId: string,
+  operatorId: string
+): Promise<ConfirmBatchReceiptResult> {
+  const now = formatMySQLDateTime(new Date()) || ''
+  const batch = await readSettlementBatch(batchId)
+  if (!batch) return 'NOT_FOUND'
+  if (batch.receivedAt) return 'ALREADY'
+  if (batch.status === 'canceled') return 'CANCELED'
+
+  const result = (await query(
+    `UPDATE settlement_batches
+     SET receivedAt = ?, receivedBy = ?, updatedAt = NOW()
+     WHERE id = ? AND status <> 'canceled' AND receivedAt IS NULL`,
+    [now, operatorId, batchId]
+  )) as { affectedRows?: number }
+  if (Number(result?.affectedRows || 0) > 0) return 'ok'
+
+  // 并发下可能已被其他管理员确认，或批次刚被撤销
+  const latest = await readSettlementBatch(batchId)
+  if (!latest) return 'NOT_FOUND'
+  if (latest.receivedAt) return 'ALREADY'
+  return 'CANCELED'
+}
+
+export type CancelBatchResult =
+  | 'ok'
+  | 'NOT_FOUND'
+  | 'STATUS_CONFLICT'
+  | 'RECEIVED'
+  | 'FUNDING_REGISTERED'
+  | 'HAS_PAID_ITEMS'
+  | 'HAS_CONFIRMED_ITEMS'
+  | 'HAS_TEAM_SETTLEMENT'
+
+export interface CancelBatchInput {
+  operatorId: string
+  reason: string
+}
+
+/**
+ * 经理撤销批次（事务）。
+ *
+ * 释放口径：
+ * 1. 仅把 payoutBatchId = 本批次的订单置 NULL；
+ * 2. 明细不删除，status=canceled、active=NULL，释放 (orderId, active) 唯一槽位；
+ * 3. 任一订单已有 commission_settlements（团队结算预付/尾款）直接拒绝，
+ *    避免撤销后团队结算失去批次入口；
+ * 4. 已登记付款、已接收确认、非 pending_funding 一律拒绝。
+ */
+export async function cancelSettlementBatch(
+  batchId: string,
+  input: CancelBatchInput
+): Promise<CancelBatchResult> {
+  const now = formatMySQLDateTime(new Date()) || ''
+  try {
+    await withTransaction(async (conn) => {
+      const batch = await readBatchForUpdate(conn, batchId)
+      if (!batch) throw new TxAbort('NOT_FOUND')
+      if (batch.receivedAt) throw new TxAbort('RECEIVED')
+      if (batch.status !== 'pending_funding') throw new TxAbort('STATUS_CONFLICT')
+      if (
+        batch.fundingRegisteredAt ||
+        (batch.fundingAmountCents !== null && batch.fundingAmountCents !== undefined)
+      ) {
+        throw new TxAbort('FUNDING_REGISTERED')
+      }
+
+      const [itemRows] = await conn.query(
+        'SELECT status, paidAmountCents FROM settlement_items WHERE batchId = ? FOR UPDATE',
+        [batchId]
+      )
+      const items = itemRows as Array<{ status: string; paidAmountCents: number | string }>
+      if (items.some((item) => item.status === 'confirmed')) {
+        throw new TxAbort('HAS_CONFIRMED_ITEMS')
+      }
+      if (items.some((item) => item.status === 'paid' || Number(item.paidAmountCents) > 0)) {
+        throw new TxAbort('HAS_PAID_ITEMS')
+      }
+
+      const [refRows] = await conn.query(
+        `SELECT i.orderId FROM settlement_items i
+         JOIN commission_settlements cs ON cs.orderId = i.orderId
+         WHERE i.batchId = ? LIMIT 1`,
+        [batchId]
+      )
+      if ((refRows as unknown[]).length > 0) throw new TxAbort('HAS_TEAM_SETTLEMENT')
+
+      await conn.query(
+        'UPDATE orders SET payoutBatchId = NULL, updatedAt = NOW() WHERE payoutBatchId = ?',
+        [batchId]
+      )
+      await conn.query(
+        `UPDATE settlement_items
+         SET status = 'canceled', active = NULL, cancelReason = ?, updatedAt = NOW()
+         WHERE batchId = ?`,
+        [input.reason, batchId]
+      )
+
+      const affected = await execUpdate(
+        conn,
+        `UPDATE settlement_batches
+         SET status = 'canceled', canceledAt = ?, canceledBy = ?, cancelReason = ?, updatedAt = NOW()
+         WHERE id = ? AND status = 'pending_funding' AND receivedAt IS NULL`,
+        [now, input.operatorId, input.reason, batchId]
+      )
+      if (affected === 0) throw new TxAbort('STATUS_CONFLICT')
+    })
+    return 'ok'
+  } catch (error) {
+    if (error instanceof TxAbort) return error.reason as CancelBatchResult
     throw error
   }
 }
@@ -1085,100 +1223,6 @@ export async function confirmSettlementItem(
         ok: false,
         reason: error.reason as 'NOT_FOUND' | 'STATUS_CONFLICT' | 'ORDER_STATE_CONFLICT',
         ...(item ? { item } : {}),
-      }
-    }
-    throw error
-  }
-}
-
-export type CancelBatchResult =
-  | { ok: true; releasedOrders: number }
-  | {
-      ok: false
-      reason:
-        | 'NOT_FOUND'
-        | 'STATUS_CONFLICT'
-        | 'HAS_CONFIRMED_ITEMS'
-        | 'HAS_PAID_ITEMS'
-        | 'HAS_PARTIAL_PAYMENTS'
-    }
-
-/**
- * 取消批次（事务）：
- * - 有已确认到账 / 已打款未确认的明细时拒绝，避免钱已动而账被释放
- * - 未终态明细置 canceled、active=NULL
- * - 订单 pending_payment → approved 并清空 payoutBatchId（仅此场景允许该回退）
- */
-export async function cancelSettlementBatch(
-  batchId: string,
-  operatorId: string,
-  reason: string
-): Promise<CancelBatchResult> {
-  const now = formatMySQLDateTime(new Date()) || ''
-  try {
-    const released = await withTransaction(async (conn) => {
-      const batch = await readBatchForUpdate(conn, batchId)
-      if (!batch) throw new TxAbort('NOT_FOUND')
-      if (['completed', 'canceled'].includes(batch.status)) throw new TxAbort('STATUS_CONFLICT')
-
-      // 取消前核对「实际发生的打款」，不能只看 status：
-      // 部分打款后明细仍是 pending，但 paidAmountCents > 0，若按未支付释放订单会造成重复付款。
-      const [countRows] = await conn.query(
-        `SELECT
-           (SELECT COUNT(*) FROM settlement_items WHERE batchId = ? AND status = 'confirmed') AS confirmedCount,
-           (SELECT COUNT(*) FROM settlement_items WHERE batchId = ? AND status = 'paid') AS paidCount,
-           (SELECT COUNT(*) FROM settlement_items
-             WHERE batchId = ? AND status IN ('pending','failed')
-               AND COALESCE(paidAmountCents, 0) > 0) AS partialPaidCount,
-           (SELECT COALESCE(SUM(paidAmountCents), 0) FROM settlement_items WHERE batchId = ?) AS paidCents,
-           (SELECT COUNT(*) FROM settlement_vouchers
-             WHERE batchId = ? AND scope = 'item_payout' AND reviewStatus = 'approved') AS approvedVoucherCount`,
-        [batchId, batchId, batchId, batchId, batchId]
-      )
-      const counts = (countRows as Array<Record<string, unknown>>)[0] || {}
-      if (Number(counts.confirmedCount) > 0) throw new TxAbort('HAS_CONFIRMED_ITEMS')
-      if (Number(counts.paidCount) > 0) throw new TxAbort('HAS_PAID_ITEMS')
-      if (Number(counts.partialPaidCount) > 0 || Number(counts.paidCents) > 0) {
-        throw new TxAbort('HAS_PARTIAL_PAYMENTS')
-      }
-      if (Number(counts.approvedVoucherCount) > 0) throw new TxAbort('HAS_PARTIAL_PAYMENTS')
-
-      await execUpdate(
-        conn,
-        `UPDATE settlement_items
-         SET status = 'canceled', active = NULL, cancelReason = ?, updatedAt = NOW()
-         WHERE batchId = ? AND status IN ('pending','failed') AND active = 1`,
-        [reason, batchId]
-      )
-
-      const releasedOrders = await execUpdate(
-        conn,
-        `UPDATE orders
-         SET status = 'approved', payoutBatchId = NULL, addedToPaymentAt = NULL, updatedAt = NOW()
-         WHERE payoutBatchId = ? AND status = 'pending_payment'`,
-        [batchId]
-      )
-
-      await conn.query(
-        `UPDATE settlement_batches
-         SET status = 'canceled', canceledBy = ?, cancelReason = ?, canceledAt = ?, updatedAt = NOW()
-         WHERE id = ?`,
-        [operatorId, reason, now, batchId]
-      )
-      await refreshBatchCounters(conn, batchId)
-      return releasedOrders
-    })
-    return { ok: true, releasedOrders: released }
-  } catch (error) {
-    if (error instanceof TxAbort) {
-      return {
-        ok: false,
-        reason: error.reason as
-          | 'NOT_FOUND'
-          | 'STATUS_CONFLICT'
-          | 'HAS_CONFIRMED_ITEMS'
-          | 'HAS_PAID_ITEMS'
-          | 'HAS_PARTIAL_PAYMENTS',
       }
     }
     throw error

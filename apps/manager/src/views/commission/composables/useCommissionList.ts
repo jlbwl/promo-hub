@@ -4,6 +4,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { get, put } from '@promo/shared/utils/request'
 import { getManagerId, toOrderListStatusParam } from '../utils'
+import { fetchCandidates } from '../../settlement/api'
 import type { Order, OrderStats, PaginatedResponse } from '@promo/shared/types'
 
 /**
@@ -62,6 +63,13 @@ export function useCommissionList() {
       }
     } catch (error) {
       logger.error('获取统计数据失败:', error)
+    }
+    // 「待发放」角标与点击后的列表同源：直接取结算候选接口 total
+    try {
+      const candidates = await fetchCandidates({ page: 1, pageSize: 1 })
+      stats.pendingPayment = Number(candidates.total) || 0
+    } catch (error) {
+      logger.error('获取待结算候选统计失败:', error)
     }
   }
 

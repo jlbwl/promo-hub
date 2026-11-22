@@ -3,7 +3,7 @@
  *
  * 权限：
  * - 经理只能操作自己团队的批次/明细（服务层二次校验，防越权 ID 访问）
- * - 管理员可跨团队查看与操作，并独占复核收款、确认到账、取消批次、对账汇总
+ * - 管理员可跨团队查看与操作，并独占复核收款、确认到账、对账汇总
  * - 凭证上传走私有目录，下载必须鉴权，不暴露静态 URL
  */
 import { randomUUID } from 'node:crypto'
@@ -23,9 +23,10 @@ import {
   getSettlementBatch,
   registerSettlementFunding,
   reviewSettlementFunding,
+  confirmSettlementReceipt,
+  cancelSettlementBatch,
   paySettlementItem,
   confirmSettlementItem,
-  cancelSettlementBatch,
   exportSettlementBatch,
   exportSettlementItems,
   listSettlementItems,
@@ -109,11 +110,15 @@ router.post(
 )
 router.put('/settlement/batches/:id/funding', requireManager, registerSettlementFunding)
 router.put('/settlement/batches/:id/funding/confirm', requireAdmin, reviewSettlementFunding)
-router.post('/settlement/batches/:id/cancel', requireAdmin, cancelSettlementBatch)
+
+// 接收确认闸门：平台确认后经理端不可撤销；重复确认幂等
+router.post('/settlement/batches/:id/receive', requireAdmin, confirmSettlementReceipt)
+// 撤销：服务层校验本经理创建 + 未接收确认 + 未登记付款 + 无团队结算引用
+router.post('/settlement/batches/:id/cancel', requireManager, cancelSettlementBatch)
 
 router.get('/settlement/items', requireManager, listSettlementItems)
 router.get('/settlement/items/export', requireManager, exportSettlementItems)
-router.put('/settlement/items/:id/pay', requireManager, paySettlementItem)
+router.put('/settlement/items/:id/pay', requireAdmin, paySettlementItem)
 router.put('/settlement/items/:id/confirm', requireAdmin, confirmSettlementItem)
 
 router.get('/settlement/reconciliation', requireAdmin, getSettlementReconciliation)

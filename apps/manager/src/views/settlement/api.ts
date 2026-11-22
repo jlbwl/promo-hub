@@ -106,6 +106,17 @@ export async function registerFunding(
   return res.data
 }
 
+/** 撤销批次：仅本经理创建、平台未接收确认且未登记付款的批次 */
+export async function cancelBatch(
+  batchId: string,
+  reason: string
+): Promise<SettlementBatchDetail> {
+  const res = await post<SettlementBatchDetail>(`/settlement/batches/${batchId}/cancel`, {
+    reason,
+  })
+  return res.data
+}
+
 /** 登记「平台→推广者」打款（支持部分打款，累计不超过应付） */
 export async function payItem(
   itemId: string,

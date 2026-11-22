@@ -56,7 +56,16 @@
             导出对账单
           </el-button>
           <el-button
-            v-if="canRegisterFunding(batch.status)"
+            v-if="batch.canCancel"
+            type="danger"
+            plain
+            :loading="cancelling"
+            @click="handleCancel"
+          >
+            撤销批次
+          </el-button>
+          <el-button
+            v-if="canManageFunding"
             type="primary"
             @click="fundingVisible = true"
           >
@@ -66,11 +75,25 @@
       </div>
 
       <el-alert
-        v-if="batch.status === 'funded_pending_review'"
+        v-if="batch.receivedAt"
         type="info"
         :closable="false"
         show-icon
-        title="已登记付款，等待平台复核确认收款；确认后方可向推广者登记打款。"
+        :title="`平台已于 ${batch.receivedAt} 确认接收，批次不可撤销。`"
+      />
+      <el-alert
+        v-else-if="isLegacyBatch"
+        type="info"
+        :closable="false"
+        show-icon
+        title="历史团队结算批次，经理端仅支持查看；如需继续处理请联系平台。"
+      />
+      <el-alert
+        v-else-if="batch.status === 'funded_pending_review'"
+        type="info"
+        :closable="false"
+        show-icon
+        title="已登记付款，等待平台复核确认收款。"
       />
       <el-alert
         v-else-if="batch.status === 'pending_funding' && batch.fundingReviewRemark"
@@ -80,11 +103,18 @@
         :title="`上次复核被驳回：${batch.fundingReviewRemark}`"
       />
       <el-alert
+        v-else-if="batch.status === 'no_payment'"
+        type="info"
+        :closable="false"
+        show-icon
+        title="本批次全部为 0 元明细，无需向平台付款。"
+      />
+      <el-alert
         v-else-if="batch.status === 'canceled'"
         type="info"
         :closable="false"
         show-icon
-        :title="`批次已取消，订单已释放回「已通过」${batch.cancelReason ? `；原因：${batch.cancelReason}` : ''}`"
+        :title="`批次已取消${isManagerOnly ? '，订单已释放' : '，订单已释放回「已通过」'}${batch.cancelReason ? `；原因：${batch.cancelReason}` : ''}`"
       />
 
       <!-- 汇总 -->
@@ -98,11 +128,17 @@
             <span class="summary-label">明细数</span>
             <strong class="summary-value">{{ batch.itemCount }}</strong>
           </div>
-          <div class="summary-item">
+          <div
+            v-if="!isManagerOnly"
+            class="summary-item"
+          >
             <span class="summary-label">已打款</span>
             <strong class="summary-value">{{ batch.paidItemCount }}</strong>
           </div>
-          <div class="summary-item">
+          <div
+            v-if="!isManagerOnly"
+            class="summary-item"
+          >
             <span class="summary-label">已到账</span>
             <strong class="summary-value">{{ batch.confirmedItemCount }}</strong>
           </div>
@@ -142,7 +178,7 @@
         </div>
         <VoucherList :vouchers="vouchers" />
         <div
-          v-if="canUploadVoucher(batch.status)"
+          v-if="canManageFunding && canUploadVoucher(batch.status)"
           class="voucher-upload"
         >
           <VoucherField
@@ -159,7 +195,7 @@
         <div class="section-head">
           <h4>明细（{{ items.length }} 笔）</h4>
           <span class="section-tip">
-            支持部分打款，累计不超过应付金额
+            {{ isManagerOnly ? '明细仅用于对账，驳回单按 0 元计入' : '历史批次明细，仅支持查看' }}
           </span>
         </div>
 
@@ -182,13 +218,10 @@
                   {{ item.payeeNameSnapshot || '-' }} · {{ maskPhoneText(item.payeePhoneSnapshot) }}
                 </p>
                 <p class="item-sub">
-                  收款账号：{{ item.payeeAccountSnapshot || '-' }}
-                </p>
-                <p class="item-sub">
                   订单：{{ item.orderId }}
                 </p>
                 <p
-                  v-if="item.paidAt || item.confirmedAt"
+                  v-if="!isManagerOnly && (item.paidAt || item.confirmedAt)"
                   class="item-sub"
                 >
                   {{ item.confirmedAt ? `到账：${item.confirmedAt}` : `打款：${item.paidAt}` }}
@@ -206,26 +239,10 @@
               </div>
             </div>
             <p
-              v-if="item.paidAmountCents > 0 && item.status !== 'confirmed'"
+              v-if="!isManagerOnly && item.paidAmountCents > 0 && item.status !== 'confirmed'"
               class="item-progress"
             >
               已付 {{ formatCentsWithSymbol(item.paidAmountCents) }} · 剩余 {{ formatCentsWithSymbol(remainingCents(item)) }}
-            </p>
-            <BottomActionBar
-              v-if="canPay(item)"
-            >
-              <el-button
-                type="primary"
-                @click="openPayDialog(item)"
-              >
-                登记打款
-              </el-button>
-            </BottomActionBar>
-            <p
-              v-else-if="item.status === 'pending' && !canRegisterPayout(batch.status)"
-              class="item-hint"
-            >
-              待平台确认收款后可登记打款
             </p>
           </article>
         </div>
@@ -259,12 +276,6 @@
             </template>
           </el-table-column>
           <el-table-column
-            prop="payeeAccountSnapshot"
-            label="收款账号"
-            min-width="150"
-            show-overflow-tooltip
-          />
-          <el-table-column
             label="应付"
             width="110"
             align="right"
@@ -274,6 +285,7 @@
             </template>
           </el-table-column>
           <el-table-column
+            v-if="!isManagerOnly"
             label="已付"
             width="110"
             align="right"
@@ -297,50 +309,13 @@
             </template>
           </el-table-column>
           <el-table-column
+            v-if="!isManagerOnly"
             label="打款时间"
             width="170"
             align="center"
           >
             <template #default="{ row }">
               {{ row.paidAt || '—' }}
-            </template>
-          </el-table-column>
-          <el-table-column
-            label="操作"
-            width="150"
-            align="center"
-            fixed="right"
-          >
-            <template #default="{ row }">
-              <el-button
-                v-if="canPay(row)"
-                text
-                type="primary"
-                size="small"
-                @click="openPayDialog(row)"
-              >
-                登记打款
-              </el-button>
-              <el-tooltip
-                v-else-if="row.status === 'pending' && !canRegisterPayout(batch.status)"
-                content="待平台确认收款后可登记打款"
-                placement="top"
-              >
-                <!-- disabled 按钮不派发 mouseenter，用 span 承载 tooltip 触发 -->
-                <span class="payout-tooltip-trigger">
-                  <el-button
-                    text
-                    size="small"
-                    disabled
-                  >
-                    登记打款
-                  </el-button>
-                </span>
-              </el-tooltip>
-              <span
-                v-else
-                class="table-empty"
-              >—</span>
             </template>
           </el-table-column>
         </el-table>
@@ -358,7 +333,16 @@
           导出对账单
         </el-button>
         <el-button
-          v-if="canRegisterFunding(batch.status)"
+          v-if="batch.canCancel"
+          type="danger"
+          plain
+          :loading="cancelling"
+          @click="handleCancel"
+        >
+          撤销批次
+        </el-button>
+        <el-button
+          v-if="canManageFunding"
           type="primary"
           @click="fundingVisible = true"
         >
@@ -373,19 +357,13 @@
       :batch="batch"
       @success="fetchDetail"
     />
-    <PayItemDialog
-      v-model="payVisible"
-      :item="payingItem"
-      :batch-id="batchId"
-      @success="fetchDetail"
-    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import { formatCents, formatCentsWithSymbol } from '@promo/shared/utils/helpers'
 import type {
@@ -393,17 +371,14 @@ import type {
   SettlementBatchDetail,
   SettlementItem,
 } from '@promo/shared/types'
-import BottomActionBar from '@/components/BottomActionBar.vue'
 import VoucherField from './components/VoucherField.vue'
 import VoucherList from './components/VoucherList.vue'
 import FundingDialog from './components/FundingDialog.vue'
-import PayItemDialog from './components/PayItemDialog.vue'
-import { exportBatchCsv, fetchBatchDetail, saveBlob } from './api'
+import { cancelBatch, exportBatchCsv, fetchBatchDetail, saveBlob } from './api'
 import {
   batchStatusTag,
   batchStatusText,
   canRegisterFunding,
-  canRegisterPayout,
   canUploadVoucher,
   itemStatusTag,
   itemStatusText,
@@ -422,15 +397,20 @@ const detail = ref<SettlementBatchDetail | null>(null)
 const loading = ref(false)
 const loadError = ref('')
 const exporting = ref(false)
+const cancelling = ref(false)
 const uploadedVoucherId = ref('')
 const fundingVisible = ref(false)
-const payVisible = ref(false)
-const payingItem = ref<SettlementItem | null>(null)
 
 const batch = computed<SettlementBatch>(() => detail.value?.batch as SettlementBatch)
 const items = computed<SettlementItem[]>(() => detail.value?.items || [])
 const vouchers = computed(() => detail.value?.vouchers || [])
 const showMobileBar = computed(() => isMobile.value && !!detail.value)
+// 新批次只做经理 → 平台交款；历史批次经理端只读
+const isManagerOnly = computed(() => batch.value?.settleMode === 'manager_only')
+const isLegacyBatch = computed(() => batch.value?.settleMode === 'legacy_team_payout')
+const canManageFunding = computed(
+  () => isManagerOnly.value && canRegisterFunding(batch.value?.status || '')
+)
 
 const fetchDetail = async () => {
   loading.value = true
@@ -446,17 +426,6 @@ const fetchDetail = async () => {
 
 const goBack = () => {
   router.push('/settlements')
-}
-
-/** 明细是否还能登记打款（部分打款：有剩余即可继续） */
-const canPay = (item: SettlementItem): boolean =>
-  ['pending', 'failed'].includes(item.status) &&
-  canRegisterPayout(batch.value?.status || '') &&
-  remainingCents(item) > 0
-
-const openPayDialog = (item: SettlementItem) => {
-  payingItem.value = item
-  payVisible.value = true
 }
 
 const handleVoucherUploaded = (voucherId: string) => {
@@ -475,6 +444,34 @@ const handleExport = async () => {
     showSettlementError(error, '导出对账单失败')
   } finally {
     exporting.value = false
+  }
+}
+
+/** 撤销批次：必须填写原因；平台确认接收或已登记付款后由后端拒绝 */
+const handleCancel = async () => {
+  if (cancelling.value) return
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '撤销后本批次占用的订单会释放，可重新加入其他批次；已有团队结算（预付/尾款）引用的订单不允许撤销。',
+      '撤销批次',
+      {
+        type: 'warning',
+        confirmButtonText: '确认撤销',
+        cancelButtonText: '再想想',
+        inputPlaceholder: '请填写撤销原因',
+        inputValidator: (input: string) =>
+          input && input.trim().length >= 2 ? true : '请填写至少 2 个字的撤销原因',
+      }
+    )
+    cancelling.value = true
+    await cancelBatch(batchId, String(value || '').trim())
+    ElMessage.success('批次已撤销，订单已释放')
+    await fetchDetail()
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    showSettlementError(error, '撤销批次失败')
+  } finally {
+    cancelling.value = false
   }
 }
 

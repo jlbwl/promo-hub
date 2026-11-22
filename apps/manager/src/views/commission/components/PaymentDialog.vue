@@ -37,7 +37,7 @@
       </div>
 
       <p class="payment-tip">
-        仅展示已通过 / 待发放、已填写收款账号且未加入批次的订单；生成批次后需到「结算管理」登记付款并上传凭证。
+        经理审核通过的订单均可入批，驳回单按 0 元计入；生成批次后到「结算管理」向平台登记付款并上传凭证。
       </p>
 
       <!-- 移动端：卡片化列表 -->
@@ -53,10 +53,10 @@
           <div class="moc-head">
             <span class="moc-index">{{ index + 1 }}</span>
             <span class="moc-name">{{ row.productName }}</span>
-            <span class="moc-price">{{ formatAmount(row.productPrice) }}</span>
+            <span class="moc-price">{{ formatAmount(Number(row.payableAmountCents) / 100) }}</span>
           </div>
           <div
-            v-if="row.optionLabel || row.fundAccount"
+            v-if="row.optionLabel"
             class="moc-tags"
           >
             <el-tag
@@ -65,14 +65,6 @@
               type="info"
             >
               {{ row.optionLabel }}
-            </el-tag>
-            <el-tag
-              v-if="row.fundAccount"
-              size="small"
-              type="primary"
-              plain
-            >
-              {{ row.fundAccount }}
             </el-tag>
           </div>
           <div class="moc-meta">
@@ -135,19 +127,13 @@
           </template>
         </el-table-column>
         <el-table-column
-          prop="fundAccount"
-          label="收款账号"
-          min-width="140"
-          show-overflow-tooltip
-        />
-        <el-table-column
-          prop="productPrice"
+          prop="payableAmountCents"
           label="推广费"
-          width="80"
+          width="90"
           align="right"
         >
           <template #default="{ row }">
-            <span style="font-weight: 600; color: #409eff;">{{ formatAmount(row.productPrice) }}</span>
+            <span style="font-weight: 600; color: #409eff;">{{ formatAmount(Number(row.payableAmountCents) / 100) }}</span>
           </template>
         </el-table-column>
         <el-table-column
@@ -268,7 +254,7 @@ const newIdempotencyKey = (): string => {
 const formatAmount = (value: number): string => (Number(value) || 0).toFixed(2)
 
 const totalAmount = computed(() =>
-  candidates.value.reduce((sum, item) => sum + (Number(item.productPrice) || 0), 0).toFixed(2)
+  candidates.value.reduce((sum, item) => sum + (Number(item.payableAmountCents) || 0) / 100, 0).toFixed(2)
 )
 
 // 分页拉取全部可入批订单，最多加载一个批次的容量
@@ -318,7 +304,7 @@ const handleCreateBatch = async () => {
 
   try {
     await ElMessageBox.confirm(
-      `确认将 ${candidates.value.length} 笔订单（合计 ¥${totalAmount.value}）生成结算批次？生成后需登记付款并上传凭证。`,
+      `确认将 ${candidates.value.length} 笔订单（合计 ¥${totalAmount.value}）生成结算批次？生成后到「结算管理」向平台登记付款并上传凭证。`,
       '生成结算批次',
       { confirmButtonText: '确认生成', cancelButtonText: '取消', type: 'warning' }
     )

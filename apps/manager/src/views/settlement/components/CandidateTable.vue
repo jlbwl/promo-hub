@@ -50,25 +50,29 @@
           >
             {{ row.optionLabel }}
           </el-tag>
+          <el-tag
+            size="small"
+            :type="statusTag(row.status)"
+            effect="plain"
+          >
+            {{ statusLabel(row.status) }}
+          </el-tag>
         </h4>
         <p class="card-sub">
           {{ row.userName || '-' }} · {{ maskPhoneText(row.userPhone) }}
-        </p>
-        <p class="card-account">
-          收款账号：{{ row.fundAccount || '-' }}
         </p>
         <p class="card-time">
           审核：{{ row.reviewedAt || '-' }}
         </p>
       </div>
-      <span class="card-price">{{ formatCentsWithSymbol(Math.round((Number(row.productPrice) || 0) * 100)) }}</span>
+      <span class="card-price">{{ formatCentsWithSymbol(row.payableAmountCents || 0) }}</span>
     </article>
 
     <p
       v-if="!loading && !loadError && data.length === 0"
       class="card-empty"
     >
-      暂无可入批订单（需「已通过」、已填收款账号且未加入批次）
+      暂无可结算订单（经理审核通过的订单会自动进入，驳回单按 0 元计入）
     </p>
 
     <div
@@ -95,7 +99,7 @@
       v-loading="loading"
       :data="data"
       row-key="id"
-      empty-text="暂无可入批订单（需「已通过」、已填收款账号且未加入批次）"
+      empty-text="暂无可结算订单（经理审核通过的订单会自动进入，驳回单按 0 元计入）"
       border
       stripe
       style="width: 100%;"
@@ -139,18 +143,26 @@
         </template>
       </el-table-column>
       <el-table-column
-        prop="fundAccount"
-        label="收款账号"
-        min-width="150"
-        show-overflow-tooltip
-      />
+        label="审核状态"
+        width="100"
+        align="center"
+      >
+        <template #default="{ row }">
+          <el-tag
+            size="small"
+            :type="statusTag(row.status)"
+          >
+            {{ statusLabel(row.status) }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column
         label="推广费"
         width="110"
         align="right"
       >
         <template #default="{ row }">
-          <span class="amount">{{ formatCents(Math.round((Number(row.productPrice) || 0) * 100)) }}</span>
+          <span class="amount">{{ formatCents(row.payableAmountCents || 0) }}</span>
         </template>
       </el-table-column>
       <el-table-column
@@ -211,6 +223,24 @@ const emit = defineEmits<{
 
 const { isMobile } = useIsMobile()
 const tableRef = ref<{ clearSelection: () => void } | null>(null)
+
+const statusLabel = (status: string): string =>
+  ({
+    approved: '已通过',
+    pending_payment: '待发放',
+    settled: '已结算',
+    rejected: '已驳回',
+  })[status] || status
+
+const statusTag = (status: string): 'primary' | 'success' | 'info' | 'warning' | 'danger' =>
+  status === 'rejected'
+    ? 'danger'
+    : status === 'settled'
+      ? 'success'
+      : status === 'pending_payment'
+        ? 'warning'
+        : 'primary'
+
 const firstLoading = computed(() => props.loading && props.data.length === 0)
 
 const allChecked = computed(

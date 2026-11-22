@@ -495,7 +495,7 @@ export interface RefreshTokenResult {
 }
 
 // ============ 线下结算记账闭环（一期） ============
-/** 批次状态：pending_funding → funded_pending_review → funded → paying/completed，另有 partial / canceled */
+/** 批次状态：pending_funding → funded_pending_review → funded → paying/completed，另有 partial / canceled / no_payment */
 export type SettlementBatchStatus =
   | 'pending_funding'
   | 'funded_pending_review'
@@ -504,9 +504,20 @@ export type SettlementBatchStatus =
   | 'partial'
   | 'completed'
   | 'canceled'
+  | 'no_payment'
 
-/** 明细状态 */
-export type SettlementItemStatus = 'pending' | 'paid' | 'confirmed' | 'failed' | 'canceled'
+/** 明细状态：included / zero_due 为经理结算（manager_only）的终态 */
+export type SettlementItemStatus =
+  | 'pending'
+  | 'paid'
+  | 'confirmed'
+  | 'failed'
+  | 'canceled'
+  | 'included'
+  | 'zero_due'
+
+/** 批次资金模式：经理 → 平台交款 / 历史团队结算批次（经理端只读） */
+export type SettlementSettleMode = 'manager_only' | 'legacy_team_payout'
 
 /** 凭证用途：经理→平台 付款凭证 / 平台→推广者 打款凭证 */
 export type SettlementVoucherScope = 'batch_funding' | 'item_payout'
@@ -518,6 +529,7 @@ export interface SettlementBatch {
   managerId: string
   managerNameSnapshot: string
   status: SettlementBatchStatus
+  settleMode: SettlementSettleMode
   totalPayableCents: number
   itemCount: number
   paidItemCount: number
@@ -529,6 +541,14 @@ export interface SettlementBatch {
   fundingConfirmedAt: string | null
   fundingReviewRemark: string
   cancelReason: string
+  /** 平台接收确认时间；非空后经理端不可撤销 */
+  receivedAt: string | null
+  /** 接收确认人（管理员 ID） */
+  receivedBy: string
+  /** 详情接口按当前操作人返回的撤销入口开关（后端仍会二次校验） */
+  canCancel?: boolean
+  /** 详情接口按当前操作人返回的接收确认入口开关 */
+  canReceive?: boolean
   createdAt: string
   completedAt: string | null
 }
@@ -572,7 +592,7 @@ export interface SettlementVoucher {
   fileUrl: string
 }
 
-/** 可入批订单（已通过、未入批、已填写收款账号） */
+/** 可入批订单（经理审核通过/驳回，未入批；驳回单 0 元） */
 export interface SettlementCandidate {
   id: string
   userId: string
@@ -580,6 +600,8 @@ export interface SettlementCandidate {
   productName: string
   optionLabel?: string
   productPrice: number
+  /** 经理端应付金额（分）：驳回单为 0，其余为推广费全额 */
+  payableAmountCents: number
   userName: string
   userPhone: string
   teamName: string

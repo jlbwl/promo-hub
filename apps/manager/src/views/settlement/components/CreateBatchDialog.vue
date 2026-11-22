@@ -12,7 +12,7 @@
       <p>已选订单：<strong>{{ orderIds.length }}</strong> 笔</p>
       <p>应付总额：<strong class="create-amount">{{ formatCentsWithSymbol(totalCents) }}</strong></p>
       <p class="create-hint">
-        金额由订单推广费快照生成，生成后不可修改；同一订单只能存在于一个活动批次。
+        金额由订单推广费快照生成：合格单按全额，驳回单按 0 元；生成后不可修改，同一订单只能存在于一个活动批次。生成后仅需经理向平台交款，全 0 批次直接标记「无需付款」。
       </p>
     </div>
 

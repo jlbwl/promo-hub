@@ -66,14 +66,6 @@
               >
                 {{ row.optionLabel }}
               </el-tag>
-              <el-tag
-                v-if="row.fundAccount"
-                size="small"
-                type="primary"
-                effect="plain"
-              >
-                {{ row.fundAccount }}
-              </el-tag>
               <!-- 已合并去重：可点击查看被合并的原始记录（只读） -->
               <button
                 v-if="isMergedOrder(row)"
@@ -201,15 +193,6 @@
             style="margin-left: 6px;"
           >
             {{ row.optionLabel }}
-          </el-tag>
-          <el-tag
-            v-if="row.fundAccount"
-            size="small"
-            type="primary"
-            plain
-            style="margin-left: 6px;"
-          >
-            {{ row.fundAccount }}
           </el-tag>
           <!-- 已合并去重：可点击查看被合并的原始记录（只读） -->
           <button

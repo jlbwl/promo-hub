@@ -57,20 +57,6 @@ export function canRegisterFunding(status: string): boolean {
   return status === 'pending_funding'
 }
 
-/** 批次是否可取消：已取消/已完成不可取消；已有打款未确认或已确认到账的明细也不可取消 */
-export function cancelBlockedReason(batch: {
-  status: string
-  paidItemCount: number
-  confirmedItemCount: number
-}): string {
-  if (['canceled', 'completed'].includes(batch.status)) return '批次已结束，不能取消'
-  if ((Number(batch.confirmedItemCount) || 0) > 0) return '批次内已有确认到账的明细，不能取消'
-  if ((Number(batch.paidItemCount) || 0) > (Number(batch.confirmedItemCount) || 0)) {
-    return '批次内已有打款未确认的明细，不能取消'
-  }
-  return ''
-}
-
 /**
  * 移动端筛选抽屉的起止日期 → 查询区间。
  *

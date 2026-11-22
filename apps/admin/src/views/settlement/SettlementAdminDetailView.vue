@@ -47,6 +47,14 @@
             导出对账单
           </el-button>
           <el-button
+            v-if="batch.canReceive"
+            type="warning"
+            :loading="receiving"
+            @click="handleReceive"
+          >
+            接收确认
+          </el-button>
+          <el-button
             v-if="canRegisterFunding(batch.status)"
             @click="fundingVisible = true"
           >
@@ -67,21 +75,6 @@
               复核通过
             </el-button>
           </template>
-          <el-tooltip
-            :disabled="!cancelBlocked"
-            :content="cancelBlocked || '取消批次将释放全部订单'"
-            placement="top"
-          >
-            <span>
-              <el-button
-                type="danger"
-                :disabled="!!cancelBlocked"
-                @click="handleCancel"
-              >
-                取消批次
-              </el-button>
-            </span>
-          </el-tooltip>
         </div>
       </div>
 
@@ -123,7 +116,10 @@
             <span class="summary-label">明细数</span>
             <strong class="summary-value">{{ batch.itemCount }}</strong>
           </div>
-          <div class="summary-item">
+          <div
+            v-if="!isManagerOnly"
+            class="summary-item"
+          >
             <span class="summary-label">已打款 / 已到账</span>
             <strong class="summary-value">{{ batch.paidItemCount }} / {{ batch.confirmedItemCount }}</strong>
           </div>
@@ -144,6 +140,12 @@
           </p>
           <p>
             <span>复核备注</span><strong>{{ batch.fundingReviewRemark || '—' }}</strong>
+          </p>
+          <p>
+            <span>接收确认</span>
+            <strong>
+              {{ batch.receivedAt ? `${batch.receivedAt}${batch.receivedBy ? ` · ${batch.receivedBy}` : ''}` : '未确认（经理可撤销）' }}
+            </strong>
           </p>
           <p>
             <span>完成时间</span><strong>{{ batch.completedAt || '—' }}</strong>
@@ -174,7 +176,9 @@
       <section class="detail-card">
         <div class="section-head">
           <h4>明细（{{ items.length }} 笔）</h4>
-          <span class="section-tip">打款 → 到账确认；支持部分打款</span>
+          <span class="section-tip">
+            {{ isManagerOnly ? '经理 → 平台交款；驳回单按 0 元计入' : '打款 → 到账确认；支持部分打款' }}
+          </span>
         </div>
 
         <el-table
@@ -248,6 +252,7 @@
             </template>
           </el-table-column>
           <el-table-column
+            v-if="!isManagerOnly"
             label="操作"
             width="170"
             align="center"
@@ -312,8 +317,8 @@ import VoucherList from './components/VoucherList.vue'
 import FundingDialog from './components/FundingDialog.vue'
 import PayItemDialog from './components/PayItemDialog.vue'
 import {
-  cancelBatch,
   confirmItem,
+  confirmReceipt,
   exportBatchCsv,
   fetchBatchDetail,
   reviewFunding,
@@ -325,7 +330,6 @@ import {
   canRegisterFunding,
   canRegisterPayout,
   canUploadVoucher,
-  cancelBlockedReason,
   itemStatusTag,
   itemStatusText,
   maskPhoneText,
@@ -341,6 +345,7 @@ const detail = ref<SettlementBatchDetail | null>(null)
 const loading = ref(false)
 const loadError = ref('')
 const exporting = ref(false)
+const receiving = ref(false)
 const uploadedVoucherId = ref('')
 const fundingVisible = ref(false)
 const payVisible = ref(false)
@@ -349,7 +354,7 @@ const payingItem = ref<SettlementItem | null>(null)
 const batch = computed<SettlementBatch>(() => detail.value?.batch as SettlementBatch)
 const items = computed<SettlementItem[]>(() => detail.value?.items || [])
 const vouchers = computed(() => detail.value?.vouchers || [])
-const cancelBlocked = computed(() => (detail.value ? cancelBlockedReason(batch.value) : ''))
+const isManagerOnly = computed(() => batch.value?.settleMode === 'manager_only')
 
 const fetchDetail = async () => {
   loading.value = true
@@ -368,6 +373,7 @@ const goBack = () => {
 }
 
 const canPay = (item: SettlementItem): boolean =>
+  !isManagerOnly.value &&
   ['pending', 'failed'].includes(item.status) &&
   canRegisterPayout(batch.value?.status || '') &&
   remainingCents(item) > 0
@@ -395,12 +401,35 @@ const handleExport = async () => {
   }
 }
 
+/** 接收确认：记录确认人与时间；确认后经理端不可撤销 */
+const handleReceive = async () => {
+  if (receiving.value) return
+  try {
+    await ElMessageBox.confirm(
+      '确认接收后，该批次将锁定撤销入口，创建批次的经理不能再撤销。确认接收？',
+      '接收确认',
+      { type: 'warning', confirmButtonText: '确认接收', cancelButtonText: '取消' }
+    )
+    receiving.value = true
+    const result = await confirmReceipt(batchId)
+    ElMessage.success(result.alreadyReceived ? '批次已确认接收（幂等重放）' : '接收确认成功')
+    await fetchDetail()
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    showSettlementError(error, '确认接收失败')
+  } finally {
+    receiving.value = false
+  }
+}
+
 /** 复核收款：二次确认；驳回需填写原因 */
 const handleReview = async (action: 'approve' | 'reject') => {
   try {
     if (action === 'approve') {
       await ElMessageBox.confirm(
-        `确认已收到 ${batch.value.managerNameSnapshot || '该经理'} 的款项 ${formatCentsWithSymbol(batch.value.totalPayableCents)}？确认后批次进入「已收款」，可登记打款。`,
+        isManagerOnly.value
+          ? `确认已收到 ${batch.value.managerNameSnapshot || '该经理'} 的款项 ${formatCentsWithSymbol(batch.value.totalPayableCents)}？确认后批次完成。`
+          : `确认已收到 ${batch.value.managerNameSnapshot || '该经理'} 的款项 ${formatCentsWithSymbol(batch.value.totalPayableCents)}？确认后批次进入「已收款」，可登记打款。`,
         '复核通过',
         { type: 'warning', confirmButtonText: '确认收款', cancelButtonText: '取消' }
       )
@@ -437,32 +466,6 @@ const handleConfirmItem = async (item: SettlementItem) => {
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
     showSettlementError(error, '确认到账失败')
-  }
-}
-
-/** 取消批次：二次确认 + 必填原因；已打款未确认的批次会被服务端拦截 */
-const handleCancel = async () => {
-  if (cancelBlocked.value) {
-    ElMessage.warning(cancelBlocked.value)
-    return
-  }
-  try {
-    const { value } = await ElMessageBox.prompt(
-      '取消后批次内订单将释放回「已通过」，可重新入批。请填写取消原因：',
-      '取消批次',
-      {
-        type: 'warning',
-        confirmButtonText: '确认取消批次',
-        cancelButtonText: '返回',
-        inputValidator: (input: string) => (input && input.trim().length >= 2 ? true : '请填写至少 2 个字的原因'),
-      }
-    )
-    await cancelBatch(batchId, String(value || '').trim())
-    ElMessage.success('批次已取消')
-    fetchDetail()
-  } catch (error) {
-    if (error === 'cancel' || error === 'close') return
-    showSettlementError(error, '取消批次失败')
   }
 }
 

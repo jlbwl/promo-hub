@@ -2,7 +2,7 @@
  * 线下结算接口封装（管理端）
  *
  * 金额字段一律使用整数分（*Cents）；管理员可跨团队操作，
- * 复核收款、确认到账、取消批次、对账汇总为管理员独占。
+ * 复核收款、确认到账、对账汇总为管理员独占。
  */
 import { get, getBlob, post, put } from '@promo/shared/utils/request'
 import type {
@@ -109,6 +109,16 @@ export async function registerFunding(
   return res.data
 }
 
+/** 接收确认：记录确认人与时间，幂等；确认后经理端不可撤销 */
+export async function confirmReceipt(
+  batchId: string
+): Promise<SettlementBatchDetail & { alreadyReceived?: boolean }> {
+  const res = await post<SettlementBatchDetail & { alreadyReceived?: boolean }>(
+    `/settlement/batches/${batchId}/receive`
+  )
+  return res.data
+}
+
 /** 复核收款：approve 通过 / reject 驳回（驳回必须填原因） */
 export async function reviewFunding(
   batchId: string,
@@ -146,18 +156,6 @@ export async function confirmItem(
 ): Promise<{ item: SettlementItem; batchStatus: string; batch: SettlementBatch | null }> {
   const res = await put<{ item: SettlementItem; batchStatus: string; batch: SettlementBatch | null }>(
     `/settlement/items/${itemId}/confirm`
-  )
-  return res.data
-}
-
-/** 取消批次（仅管理员），订单释放回 approved */
-export async function cancelBatch(
-  batchId: string,
-  reason: string
-): Promise<SettlementBatchDetail & { releasedOrders: number }> {
-  const res = await post<SettlementBatchDetail & { releasedOrders: number }>(
-    `/settlement/batches/${batchId}/cancel`,
-    { reason }
   )
   return res.data
 }

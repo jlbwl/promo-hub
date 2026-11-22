@@ -55,7 +55,7 @@
               </el-tag>
             </div>
             <div
-              v-if="row.optionLabel || row.fundAccount"
+              v-if="row.optionLabel"
               class="stat-item-tags"
             >
               <el-tag
@@ -64,14 +64,6 @@
                 type="info"
               >
                 {{ row.optionLabel }}
-              </el-tag>
-              <el-tag
-                v-if="row.fundAccount"
-                size="small"
-                type="primary"
-                plain
-              >
-                {{ row.fundAccount }}
               </el-tag>
             </div>
             <div class="stat-item-row">
@@ -124,15 +116,6 @@
                 style="margin-left: 4px;"
               >
                 {{ row.optionLabel }}
-              </el-tag>
-              <el-tag
-                v-if="row.fundAccount"
-                size="small"
-                type="primary"
-                plain
-                style="margin-left: 4px;"
-              >
-                {{ row.fundAccount }}
               </el-tag>
             </template>
           </el-table-column>

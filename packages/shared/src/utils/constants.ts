@@ -100,6 +100,7 @@ export const SETTLEMENT_BATCH_STATUS: Record<
   partial: { label: '部分打款', tag: 'warning' },
   completed: { label: '已完成', tag: 'success' },
   canceled: { label: '已取消', tag: 'info' },
+  no_payment: { label: '无需付款', tag: 'info' },
 }
 
 /** 明细状态文案与标签色 */
@@ -112,6 +113,8 @@ export const SETTLEMENT_ITEM_STATUS: Record<
   confirmed: { label: '已到账', tag: 'success' },
   failed: { label: '打款失败', tag: 'danger' },
   canceled: { label: '已取消', tag: 'info' },
+  included: { label: '已计入', tag: 'success' },
+  zero_due: { label: '无需付款', tag: 'info' },
 }
 
 /** 批次筛选下拉（按主流程顺序） */
@@ -123,6 +126,7 @@ export const SETTLEMENT_BATCH_STATUS_OPTIONS = [
   'partial',
   'completed',
   'canceled',
+  'no_payment',
 ].map((value) => ({ value, label: SETTLEMENT_BATCH_STATUS[value].label }))
 
 /**
@@ -131,17 +135,20 @@ export const SETTLEMENT_BATCH_STATUS_OPTIONS = [
  */
 export const SETTLEMENT_ERROR_MESSAGES: Record<string, string> = {
   ORDER_ALREADY_IN_BATCH: '所选订单中有已被其他批次占用的，请刷新列表后重试',
-  ORDER_NOT_ELIGIBLE: '所选订单状态已变化（需为「已通过」），请刷新列表后重试',
+  ORDER_NOT_ELIGIBLE: '所选订单状态已变化（需为已通过 / 待发放 / 已结算 / 已驳回），请刷新列表后重试',
   ORDER_NOT_FOUND: '部分订单已不存在，请刷新列表后重试',
   AMOUNT_MISMATCH: '付款金额与批次应付总额不一致，请按应付金额登记',
-  FUND_ACCOUNT_MISSING: '存在未填写收款账号的订单，补全后才能入批',
-  COMMISSION_NOT_READY: '存在佣金记录未就绪的订单，暂不能入批',
   MIXED_MANAGERS: '所选订单属于不同经理，不能合并为同一批次',
   BATCH_LIMIT_EXCEEDED: '单个批次订单数超出上限，请拆分为多个批次',
   BATCH_NO_CONFLICT: '批次号生成冲突，请重新提交',
   BATCH_NOT_FUNDED: '批次尚未确认收到经理款项，暂时不能登记打款',
-  BATCH_HAS_PAID_ITEMS: '批次内已有打款未确认的明细，不能取消',
-  BATCH_HAS_CONFIRMED_ITEMS: '批次内已有确认到账的明细，不能取消',
+  BATCH_HAS_PAID_ITEMS: '批次内已有打款记录的明细，不能撤销',
+  BATCH_HAS_CONFIRMED_ITEMS: '批次内已有确认到账的明细，不能撤销',
+  BATCH_RECEIVED_CONFIRMED: '批次已被平台确认接收，不能撤销',
+  BATCH_FUNDING_REGISTERED: '批次已登记付款，不能撤销',
+  BATCH_NOT_CANCELABLE: '当前批次状态不允许撤销，请刷新后重试',
+  BATCH_HAS_TEAM_SETTLEMENT:
+    '批次内订单已进入团队结算（预付/尾款），撤销会破坏团队结算批次入口，已禁止撤销',
   OVERPAY: '打款金额超过该笔剩余应付金额，请核对后重填',
   ITEM_ALREADY_CONFIRMED: '该笔已确认到账，不能重复打款',
   INVALID_ITEM_STATUS: '明细状态已变化，请刷新后重试',
@@ -149,6 +156,8 @@ export const SETTLEMENT_ERROR_MESSAGES: Record<string, string> = {
   IDEMPOTENCY_KEY_REUSED: '本次提交与历史请求冲突，请刷新后重试',
   VOUCHER_CONFLICT: '凭证写入冲突，请重新上传',
   ORDER_STATE_CONFLICT: '订单状态不是「待打款」，无法确认到账',
+  MANAGER_ONLY_READONLY: '经理结算批次仅需向平台交款，不再登记向推广者打款',
+  LEGACY_BATCH_READONLY: '历史批次已归档为只读，请联系平台处理',
 }
 
 /** 批次状态筛选的逗号参数（完全匹配 SQL IN） */

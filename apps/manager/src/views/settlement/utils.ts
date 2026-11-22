@@ -47,11 +47,6 @@ export function remainingCents(item: { payableAmountCents: number; paidAmountCen
   return Math.max(0, (Number(item.payableAmountCents) || 0) - (Number(item.paidAmountCents) || 0))
 }
 
-/** 批次是否已收款（只有此状态之后才允许登记打款） */
-export function canRegisterPayout(status: string): boolean {
-  return ['funded', 'paying', 'partial'].includes(status)
-}
-
 /** 批次是否还能上传凭证（已结束的批次不允许） */
 export function canUploadVoucher(status: string): boolean {
   return !['canceled', 'completed'].includes(status)

@@ -11,7 +11,6 @@ import {
   readSettlementVoucherByHash,
   readSettlementCandidates,
   readOrdersForSettlement,
-  readCommissionsByOrderIds,
   listSettlementBatches,
   listSettlementItems,
   listCommissionPaidBatches,
@@ -20,9 +19,10 @@ import {
   createSettlementBatchTx,
   registerSettlementFunding,
   reviewSettlementFunding,
+  confirmSettlementBatchReceipt,
+  cancelSettlementBatch,
   applySettlementItemPayment,
   confirmSettlementItem,
-  cancelSettlementBatch,
   insertSettlementVoucher,
   getSettlementReconciliation,
   type SettlementBatchRow,
@@ -46,6 +46,7 @@ export const BATCH_STATUS = {
   COMPLETED: 'completed',
   PARTIAL: 'partial',
   CANCELED: 'canceled',
+  NO_PAYMENT: 'no_payment',
 } as const
 
 export const ITEM_STATUS = {
@@ -54,6 +55,8 @@ export const ITEM_STATUS = {
   CONFIRMED: 'confirmed',
   FAILED: 'failed',
   CANCELED: 'canceled',
+  INCLUDED: 'included',
+  ZERO_DUE: 'zero_due',
 } as const
 
 export type SettlementOperator = {
@@ -243,6 +246,7 @@ export class SettlementService {
       list: result.list.map((row) => ({
         ...row,
         productPrice: Number(row.productPrice) || 0,
+        payableAmountCents: Number(row.payableAmountCents) || 0,
         commissionAmount: row.commissionAmount === null ? null : Number(row.commissionAmount),
       })),
       total: result.total,
@@ -297,43 +301,21 @@ export class SettlementService {
     }
 
     const notEligible = orders
-      .filter((order) => order.status !== 'approved' && order.status !== 'pending_payment')
+      .filter(
+        (order) =>
+          !['approved', 'pending_payment', 'settled', 'rejected'].includes(order.status)
+      )
       .map((order) => order.id)
     if (notEligible.length > 0) {
-      conflict('ORDER_NOT_ELIGIBLE', '存在状态不是「已通过 / 待发放」的订单', { orderIds: notEligible })
+      conflict('ORDER_NOT_ELIGIBLE', '存在状态不是「已通过 / 待发放 / 已结算 / 已驳回」的订单', {
+        orderIds: notEligible,
+      })
     }
     const alreadyInBatch = orders
       .filter((order) => !!order.payoutBatchId)
       .map((order) => order.id)
     if (alreadyInBatch.length > 0) {
       conflict('ORDER_ALREADY_IN_BATCH', '存在已加入其他批次的订单', { orderIds: alreadyInBatch })
-    }
-    // 已进入预付/尾款结算流程的订单不能再用旧批次重复结算
-    const stagedSettlement = orders
-      .filter((order) => Number(order.hasCommissionSettlement) > 0)
-      .map((order) => order.id)
-    if (stagedSettlement.length > 0) {
-      conflict('ORDER_HAS_STAGED_SETTLEMENT', '订单已进入预付/尾款结算流程，不能加入旧批次', {
-        orderIds: stagedSettlement,
-      })
-    }
-    const missingFundAccount = orders
-      .filter((order) => !String(order.fundAccount || '').trim())
-      .map((order) => order.id)
-    if (missingFundAccount.length > 0) {
-      conflict('FUND_ACCOUNT_MISSING', '存在未填写收款账号的订单', { orderIds: missingFundAccount })
-    }
-
-    const commissions = await readCommissionsByOrderIds(orderIds)
-    const commissionMap = new Map(commissions.map((commission) => [commission.orderId, commission]))
-    const commissionNotReady = orders
-      .filter((order) => {
-        const commission = commissionMap.get(order.id)
-        return !commission || commission.status !== 'pending'
-      })
-      .map((order) => order.id)
-    if (commissionNotReady.length > 0) {
-      conflict('COMMISSION_NOT_READY', '存在佣金记录未就绪的订单', { orderIds: commissionNotReady })
     }
 
     const managerId = orders[0].managerId || ''
@@ -342,25 +324,25 @@ export class SettlementService {
       (manager?.teamName || manager?.name || orders[0].teamName || '').trim()
 
     const items = orders.map((order) => {
-      // 价格非法时不能静默按 0 结算，必须中止并指出问题订单
-      const cents = toCents(order.productPrice)
+      // 驳回单按 0 元计入，不产生应付；其余订单必须价格合法
+      const isRejected = order.status === 'rejected'
+      const cents = isRejected ? 0 : toCents(order.productPrice)
       if (cents === null) {
         conflict('INVALID_ORDER_PRICE', '存在价格非法的订单，无法生成结算金额', {
           orderId: order.id,
           productPrice: order.productPrice,
         })
       }
-      const commission = commissionMap.get(order.id)
       return {
         id: randomUUID(),
         orderId: order.id,
-        commissionId: commission?.id || '',
+        commissionId: '',
         userId: order.userId || '',
         payeeNameSnapshot: order.userName || '',
         payeePhoneSnapshot: order.userPhone || '',
         payeeAccountSnapshot: order.fundAccount || '',
         productNameSnapshot: [order.productName, order.optionLabel].filter(Boolean).join(' / ').slice(0, 500),
-        grossAmountCents: cents,
+        grossAmountCents: isRejected ? 0 : cents,
         feeCents: 0,
         payableAmountCents: cents,
       }
@@ -371,6 +353,8 @@ export class SettlementService {
       id: randomUUID(),
       managerId,
       managerNameSnapshot,
+      // 经理结算独立于团队结算：批次只做经理 → 平台交款
+      settleMode: 'manager_only',
       totalPayableCents,
       itemCount: items.length,
       idempotencyKey,
@@ -394,11 +378,6 @@ export class SettlementService {
       }
       if (txResult.reason === 'ORDER_ALREADY_IN_BATCH') {
         conflict('ORDER_ALREADY_IN_BATCH', '订单已被其他批次占用', {
-          ...(txResult.orderId ? { orderIds: [txResult.orderId] } : {}),
-        })
-      }
-      if (txResult.reason === 'ORDER_HAS_STAGED_SETTLEMENT') {
-        conflict('ORDER_HAS_STAGED_SETTLEMENT', '订单已进入预付/尾款结算流程，不能加入旧批次', {
           ...(txResult.orderId ? { orderIds: [txResult.orderId] } : {}),
         })
       }
@@ -448,11 +427,37 @@ export class SettlementService {
       readSettlementItemsByBatch(batchId),
       readSettlementVouchersByBatch(batchId),
     ])
+    const batchView = mapBatch(batch)
+    if (operator.role === 'manager') {
+      batchView.canCancel = this.canCancelBatch(batch, operator, items)
+    } else if (operator.role === 'admin') {
+      batchView.canReceive = batch.status !== BATCH_STATUS.CANCELED && !batch.receivedAt
+    }
     return {
-      batch: mapBatch(batch),
+      batch: batchView,
       items: items.map(mapItem),
       vouchers: vouchers.map(mapVoucher),
     }
+  }
+
+  /** 经理端撤销入口的判定口径；服务层撤销时仍会二次校验并加锁 */
+  private canCancelBatch(
+    batch: SettlementBatchRow,
+    operator: SettlementOperator,
+    items: SettlementItemRow[]
+  ): boolean {
+    if (batch.settleMode !== 'manager_only') return false
+    if (batch.status !== BATCH_STATUS.PENDING_FUNDING) return false
+    if (batch.receivedAt) return false
+    if (batch.fundingRegisteredAt) return false
+    if (batch.fundingAmountCents !== null && batch.fundingAmountCents !== undefined) return false
+    if (batch.managerId !== operator.id || batch.createdBy !== operator.id) return false
+    return !items.some(
+      (item) =>
+        item.status === ITEM_STATUS.CONFIRMED ||
+        item.status === ITEM_STATUS.PAID ||
+        Number(item.paidAmountCents) > 0
+    )
   }
 
   async registerFunding(
@@ -463,6 +468,10 @@ export class SettlementService {
     const batch = await readSettlementBatch(batchId)
     if (!batch) throwNotFound('结算批次不存在')
     assertBatchAccess(batch, operator)
+    // 历史团队结算批次在经理端只读，后续处理统一由平台操作
+    if (batch.settleMode === 'legacy_team_payout' && operator.role === 'manager') {
+      conflict('LEGACY_BATCH_READONLY', '历史批次已归档为只读，请联系平台处理')
+    }
 
     const amountCents = parseMoney(input)
     if (amountCents === null || amountCents <= 0) {
@@ -557,6 +566,101 @@ export class SettlementService {
     return this.getBatchDetail(batchId, operator)
   }
 
+  /**
+   * 平台「接收确认」：独立字段 receivedAt/receivedBy，重复确认幂等。
+   * 确认后经理端撤销入口关闭，撤销接口也会拒绝。
+   */
+  async confirmReceipt(
+    batchId: string,
+    operator: SettlementOperator
+  ): Promise<Record<string, unknown>> {
+    assertAdmin(operator)
+    const result = await confirmSettlementBatchReceipt(batchId, operator.id)
+    if (result === 'NOT_FOUND') throwNotFound('结算批次不存在')
+    if (result === 'CANCELED') {
+      conflict('INVALID_BATCH_STATUS', '批次已撤销，不能确认接收', { status: BATCH_STATUS.CANCELED })
+    }
+    const detail = await this.getBatchDetail(batchId, operator)
+    return { ...detail, alreadyReceived: result === 'ALREADY' }
+  }
+
+  /**
+   * 经理撤销自己创建、且平台尚未接收确认的批次。
+   * 归属、状态、付款登记、明细与团队结算引用全部在服务层校验，
+   * 数据层事务再加锁二次校验，防止仅靠前端隐藏按钮。
+   */
+  async cancelBatch(
+    batchId: string,
+    reason: string,
+    operator: SettlementOperator
+  ): Promise<Record<string, unknown>> {
+    if (operator.role !== 'manager') {
+      throwForbidden('仅创建批次的经理本人可撤销批次')
+    }
+    const batch = await readSettlementBatch(batchId)
+    if (!batch) throwNotFound('结算批次不存在')
+    assertBatchAccess(batch, operator)
+    if (batch.settleMode === 'legacy_team_payout') {
+      conflict('LEGACY_BATCH_READONLY', '历史团队结算批次已归档为只读，不能撤销，请联系平台处理')
+    }
+    if (batch.createdBy !== operator.id) {
+      throwForbidden('只能撤销自己创建的结算批次')
+    }
+    if (batch.receivedAt) {
+      conflict('BATCH_RECEIVED_CONFIRMED', '批次已被平台确认接收，不能撤销')
+    }
+    if (batch.status !== BATCH_STATUS.PENDING_FUNDING) {
+      conflict('BATCH_NOT_CANCELABLE', '当前批次状态不允许撤销', { status: batch.status })
+    }
+    if (
+      batch.fundingRegisteredAt ||
+      (batch.fundingAmountCents !== null && batch.fundingAmountCents !== undefined)
+    ) {
+      conflict('BATCH_FUNDING_REGISTERED', '批次已登记付款，不能撤销')
+    }
+
+    const items = await readSettlementItemsByBatch(batchId)
+    if (items.some((item) => item.status === ITEM_STATUS.CONFIRMED)) {
+      conflict('BATCH_HAS_CONFIRMED_ITEMS', '批次内已有确认到账的明细，不能撤销')
+    }
+    if (
+      items.some(
+        (item) => item.status === ITEM_STATUS.PAID || Number(item.paidAmountCents) > 0
+      )
+    ) {
+      conflict('BATCH_HAS_PAID_ITEMS', '批次内已有打款记录的明细，不能撤销')
+    }
+
+    const normalizedReason = String(reason || '').trim().slice(0, 500) || '经理撤销批次'
+    const result = await cancelSettlementBatch(batchId, {
+      operatorId: operator.id,
+      reason: normalizedReason,
+    })
+    if (result === 'NOT_FOUND') throwNotFound('结算批次不存在')
+    if (result === 'RECEIVED') {
+      conflict('BATCH_RECEIVED_CONFIRMED', '批次已被平台确认接收，不能撤销')
+    }
+    if (result === 'FUNDING_REGISTERED') {
+      conflict('BATCH_FUNDING_REGISTERED', '批次已登记付款，不能撤销')
+    }
+    if (result === 'HAS_CONFIRMED_ITEMS') {
+      conflict('BATCH_HAS_CONFIRMED_ITEMS', '批次内已有确认到账的明细，不能撤销')
+    }
+    if (result === 'HAS_PAID_ITEMS') {
+      conflict('BATCH_HAS_PAID_ITEMS', '批次内已有打款记录的明细，不能撤销')
+    }
+    if (result === 'HAS_TEAM_SETTLEMENT') {
+      conflict(
+        'BATCH_HAS_TEAM_SETTLEMENT',
+        '批次内订单已进入团队结算（预付/尾款），撤销会破坏团队结算批次入口，已禁止撤销'
+      )
+    }
+    if (result === 'STATUS_CONFLICT') {
+      conflict('BATCH_NOT_CANCELABLE', '批次状态已变化，请刷新后重试')
+    }
+    return this.getBatchDetail(batchId, operator)
+  }
+
   async payItem(
     itemId: string,
     input: PayItemInput,
@@ -567,6 +671,9 @@ export class SettlementService {
     const batch = await readSettlementBatch(item.batchId)
     if (!batch) throwNotFound('结算批次不存在')
     assertBatchAccess(batch, operator)
+    if (batch.settleMode === 'manager_only') {
+      conflict('MANAGER_ONLY_READONLY', '经理结算批次仅需向平台交款，不再登记向推广者打款')
+    }
 
     const amountCents = parseMoney(input)
     if (amountCents === null || amountCents <= 0) {
@@ -661,38 +768,6 @@ export class SettlementService {
     }
   }
 
-  async cancelBatch(
-    batchId: string,
-    reason: string,
-    operator: SettlementOperator
-  ): Promise<Record<string, unknown>> {
-    assertAdmin(operator)
-    const trimmedReason = String(reason || '').trim()
-    if (!trimmedReason) throwBadRequest('取消批次必须填写原因')
-    const batch = await readSettlementBatch(batchId)
-    if (!batch) throwNotFound('结算批次不存在')
-
-    const result = await cancelSettlementBatch(batchId, operator.id, trimmedReason.slice(0, 500))
-    if (!result.ok) {
-      if (result.reason === 'NOT_FOUND') throwNotFound('结算批次不存在')
-      if (result.reason === 'HAS_CONFIRMED_ITEMS') {
-        conflict('BATCH_HAS_CONFIRMED_ITEMS', '批次内已有确认到账的明细，不能取消')
-      }
-      if (result.reason === 'HAS_PAID_ITEMS') {
-        conflict('BATCH_HAS_PAID_ITEMS', '批次内已有打款未确认的明细，不能取消')
-      }
-      if (result.reason === 'HAS_PARTIAL_PAYMENTS') {
-        conflict(
-          'BATCH_HAS_PARTIAL_PAYMENTS',
-          '批次内已有打款记录（含部分打款），不能取消；请继续完成打款或走人工核销'
-        )
-      }
-      conflict('INVALID_BATCH_STATUS', '当前批次状态不允许取消', { status: batch.status })
-    }
-    const detail = await this.getBatchDetail(batchId, operator)
-    return { ...detail, releasedOrders: result.releasedOrders }
-  }
-
   async listItems(
     query: ItemListQuery,
     operator: SettlementOperator
@@ -724,11 +799,17 @@ export class SettlementService {
     const batch = await readSettlementBatch(batchId)
     if (!batch) throwNotFound('结算批次不存在')
     assertBatchAccess(batch, operator)
+    if (batch.settleMode === 'legacy_team_payout' && operator.role === 'manager') {
+      conflict('LEGACY_BATCH_READONLY', '历史批次已归档为只读，请联系平台处理')
+    }
     if (([BATCH_STATUS.CANCELED, BATCH_STATUS.COMPLETED] as string[]).includes(batch.status)) {
       conflict('INVALID_BATCH_STATUS', '批次已结束，不能再上传凭证', { status: batch.status })
     }
 
     const scope = input.scope === 'item_payout' ? 'item_payout' : 'batch_funding'
+    if (scope === 'item_payout' && batch.settleMode === 'manager_only') {
+      conflict('MANAGER_ONLY_READONLY', '经理结算批次不再登记向推广者打款凭证')
+    }
     let itemId = ''
     if (scope === 'item_payout') {
       itemId = String(input.itemId || '').trim()

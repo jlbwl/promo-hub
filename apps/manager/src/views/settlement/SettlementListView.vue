@@ -30,7 +30,7 @@
             查询
           </el-button>
           <span class="toolbar-tip">
-            仅展示「已通过」、已填收款账号且未加入批次的订单
+            经理审核通过的订单均可入批，驳回单按 0 元计入
           </span>
         </div>
 
@@ -197,7 +197,7 @@ const candidateTableRef = ref<{ clearSelection: () => void } | null>(null)
 const selectedTotalCents = computed(() =>
   candidateList.value
     .filter((row) => selectedIds.value.includes(row.id))
-    .reduce((sum, row) => sum + Math.round((Number(row.productPrice) || 0) * 100), 0)
+    .reduce((sum, row) => sum + (Number(row.payableAmountCents) || 0), 0)
 )
 
 const showMobileBar = computed(

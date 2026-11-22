@@ -11,6 +11,8 @@ vi.mock('../../db.js', () => dbMocks)
 import {
   applySettlementItemPayment,
   cancelSettlementBatch,
+  confirmSettlementBatchReceipt,
+  createSettlementBatchTx,
   insertSettlementVoucher,
   listCommissionPaidBatches,
   listCommissionPaidBatchItems,
@@ -49,75 +51,53 @@ describe('settlement data layer', () => {
     vi.clearAllMocks()
   })
 
-  it('取消批次时释放明细并把订单回滚到 approved', async () => {
+  it('全部 0 元的经理结算批次创建即落 no_payment，明细标记 zero_due', async () => {
     const conn: FakeConn = { query: vi.fn() }
     conn.query
-      .mockResolvedValueOnce([[batchRow]])
-      .mockResolvedValueOnce([[{ confirmedCount: 0, paidCount: 0 }]])
+      .mockResolvedValueOnce([[]])
       .mockResolvedValueOnce([{ affectedRows: 1 }])
+      .mockResolvedValueOnce([[]])
       .mockResolvedValueOnce([{ affectedRows: 1 }])
-      .mockResolvedValueOnce([{ affectedRows: 1 }])
-      .mockResolvedValueOnce([[{ itemCount: 1, paidItemCount: 0, confirmedItemCount: 0, unsettledCount: 0 }]])
       .mockResolvedValueOnce([{ affectedRows: 1 }])
     setupTransaction(conn)
 
-    const result = await cancelSettlementBatch('b1', 'a1', '重复批次')
+    const result = await createSettlementBatchTx({
+      id: 'b1',
+      managerId: 'm1',
+      managerNameSnapshot: '一队',
+      settleMode: 'manager_only',
+      totalPayableCents: 0,
+      itemCount: 1,
+      idempotencyKey: 'k1',
+      requestHash: 'h1',
+      createdBy: 'm1',
+      remark: '',
+      items: [
+        {
+          id: 'i1',
+          orderId: 'o1',
+          commissionId: '',
+          userId: 'u1',
+          payeeNameSnapshot: '张三',
+          payeePhoneSnapshot: '',
+          payeeAccountSnapshot: '',
+          productNameSnapshot: '产品A',
+          grossAmountCents: 0,
+          feeCents: 0,
+          payableAmountCents: 0,
+        },
+      ],
+    })
 
-    expect(result).toEqual({ ok: true, releasedOrders: 1 })
-    const sqls = conn.query.mock.calls.map((call) => String(call[0]))
-    expect(
-      sqls.some(
-        (sql) =>
-          sql.includes("SET status = 'approved'") &&
-          sql.includes('payoutBatchId = NULL')
-      )
-    ).toBe(true)
-    expect(
-      sqls.some(
-        (sql) => sql.includes('active = NULL') && sql.includes("status IN ('pending','failed')")
-      )
-    ).toBe(true)
-  })
-
-  it('存在部分打款（status 仍为 pending 但 paidAmountCents>0）时拒绝取消，不释放订单', async () => {
-    const conn: FakeConn = { query: vi.fn() }
-    conn.query
-      .mockResolvedValueOnce([[batchRow]])
-      .mockResolvedValueOnce([[{
-        confirmedCount: 0,
-        paidCount: 0,
-        partialPaidCount: 1,
-        paidCents: 6000,
-        approvedVoucherCount: 0,
-      }]])
-    setupTransaction(conn)
-
-    const result = await cancelSettlementBatch('b1', 'a1', '重复批次')
-
-    expect(result).toEqual({ ok: false, reason: 'HAS_PARTIAL_PAYMENTS' })
-    const sqls = conn.query.mock.calls.map((call) => String(call[0]))
-    expect(sqls.some((sql) => sql.includes('payoutBatchId = NULL'))).toBe(false)
-    expect(sqls.some((sql) => sql.includes('active = NULL'))).toBe(false)
-  })
-
-  it('存在已审核通过的付款凭证时同样拒绝取消（即使金额字段缺失）', async () => {
-    const conn: FakeConn = { query: vi.fn() }
-    conn.query
-      .mockResolvedValueOnce([[batchRow]])
-      .mockResolvedValueOnce([[{
-        confirmedCount: 0,
-        paidCount: 0,
-        partialPaidCount: 0,
-        paidCents: 0,
-        approvedVoucherCount: 1,
-      }]])
-    setupTransaction(conn)
-
-    const result = await cancelSettlementBatch('b1', 'a1', '重复批次')
-
-    expect(result).toEqual({ ok: false, reason: 'HAS_PARTIAL_PAYMENTS' })
-    const sqls = conn.query.mock.calls.map((call) => String(call[0]))
-    expect(sqls.some((sql) => sql.includes('payoutBatchId = NULL'))).toBe(false)
+    expect(result.ok).toBe(true)
+    const batchInsert = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('INSERT INTO settlement_batches')
+    )
+    expect(batchInsert?.[1]).toEqual(expect.arrayContaining(['no_payment', 'manager_only']))
+    const itemInsert = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('INSERT INTO settlement_items')
+    )
+    expect(itemInsert?.[1]).toEqual(expect.arrayContaining(['zero_due']))
   })
 
   it('部分打款按累计值写入，累计不超过应付', async () => {
@@ -255,5 +235,146 @@ describe('settlement data layer', () => {
     expect(sql).toContain("COALESCE(o.teamName, '') = ?")
     expect(sql).toContain('NOT EXISTS')
     expect(dbMocks.query.mock.calls[0][1]).toEqual(['tail', '2026-11-22', 'm1', '金卢比22'])
+  })
+
+  it('接收确认写 receivedAt/receivedBy，重复确认返回 ALREADY 不报错', async () => {
+    dbMocks.queryOne.mockResolvedValue({
+      id: 'b1',
+      status: 'pending_funding',
+      receivedAt: null,
+    })
+    dbMocks.query.mockResolvedValue({ affectedRows: 1 })
+
+    await expect(confirmSettlementBatchReceipt('b1', 'a1')).resolves.toBe('ok')
+    const sql = String(dbMocks.query.mock.calls[0][0])
+    expect(sql).toContain('receivedAt = ?')
+    expect(sql).toContain('receivedBy = ?')
+    expect(sql).toContain('receivedAt IS NULL')
+    expect(dbMocks.query.mock.calls[0][1]).toEqual(
+      expect.arrayContaining(['a1', 'b1'])
+    )
+
+    dbMocks.query.mockClear()
+    dbMocks.queryOne.mockResolvedValue({
+      id: 'b1',
+      status: 'pending_funding',
+      receivedAt: '2026-11-23 10:00:00',
+    })
+    await expect(confirmSettlementBatchReceipt('b1', 'a1')).resolves.toBe('ALREADY')
+    expect(dbMocks.query).not.toHaveBeenCalled()
+  })
+
+  it('已撤销批次不能接收确认', async () => {
+    dbMocks.queryOne.mockResolvedValue({
+      id: 'b1',
+      status: 'canceled',
+      receivedAt: null,
+    })
+
+    await expect(confirmSettlementBatchReceipt('b1', 'a1')).resolves.toBe('CANCELED')
+    expect(dbMocks.query).not.toHaveBeenCalled()
+  })
+
+  it('撤销批次只释放本批次订单，并失效明细但不删除', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    conn.query
+      .mockResolvedValueOnce([
+        [
+          {
+            id: 'b1',
+            status: 'pending_funding',
+            receivedAt: null,
+            fundingRegisteredAt: null,
+            fundingAmountCents: null,
+          },
+        ],
+      ])
+      .mockResolvedValueOnce([[{ status: 'included', paidAmountCents: 0 }]])
+      .mockResolvedValueOnce([[]])
+      .mockResolvedValueOnce([{ affectedRows: 1 }])
+      .mockResolvedValueOnce([{ affectedRows: 1 }])
+      .mockResolvedValueOnce([{ affectedRows: 1 }])
+    setupTransaction(conn)
+
+    const result = await cancelSettlementBatch('b1', { operatorId: 'm1', reason: '重复建批' })
+
+    expect(result).toBe('ok')
+    const releaseOrders = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('SET payoutBatchId = NULL')
+    )
+    expect(releaseOrders?.[1]).toEqual(['b1'])
+    const cancelItems = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes("status = 'canceled', active = NULL")
+    )
+    expect(cancelItems?.[0]).toContain('UPDATE settlement_items')
+    expect(String(cancelItems?.[0])).not.toContain('DELETE')
+    expect(cancelItems?.[1]).toEqual(['重复建批', 'b1'])
+  })
+
+  it('撤销遇到团队结算引用时直接阻断，不释放订单也不改明细', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    conn.query
+      .mockResolvedValueOnce([
+        [
+          {
+            id: 'b1',
+            status: 'pending_funding',
+            receivedAt: null,
+            fundingRegisteredAt: null,
+            fundingAmountCents: null,
+          },
+        ],
+      ])
+      .mockResolvedValueOnce([[{ status: 'included', paidAmountCents: 0 }]])
+      .mockResolvedValueOnce([[{ orderId: 'o1' }]])
+    setupTransaction(conn)
+
+    const result = await cancelSettlementBatch('b1', { operatorId: 'm1', reason: '' })
+
+    expect(result).toBe('HAS_TEAM_SETTLEMENT')
+    expect(
+      conn.query.mock.calls.some(
+        (call) =>
+          String(call[0]).includes('SET payoutBatchId = NULL') ||
+          String(call[0]).includes('UPDATE settlement_items')
+      )
+    ).toBe(false)
+  })
+
+  it('已接收确认或已登记付款时事务内拒绝撤销', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    conn.query.mockResolvedValueOnce([
+      [
+        {
+          id: 'b1',
+          status: 'pending_funding',
+          receivedAt: '2026-11-23 10:00:00',
+          fundingRegisteredAt: null,
+          fundingAmountCents: null,
+        },
+      ],
+    ])
+    setupTransaction(conn)
+
+    await expect(
+      cancelSettlementBatch('b1', { operatorId: 'm1', reason: '' })
+    ).resolves.toBe('RECEIVED')
+    expect(conn.query).toHaveBeenCalledTimes(1)
+
+    conn.query.mockReset()
+    conn.query.mockResolvedValueOnce([
+      [
+        {
+          id: 'b1',
+          status: 'pending_funding',
+          receivedAt: null,
+          fundingRegisteredAt: '2026-11-23 09:00:00',
+          fundingAmountCents: 9950,
+        },
+      ],
+    ])
+    await expect(
+      cancelSettlementBatch('b1', { operatorId: 'm1', reason: '' })
+    ).resolves.toBe('FUNDING_REGISTERED')
   })
 })
