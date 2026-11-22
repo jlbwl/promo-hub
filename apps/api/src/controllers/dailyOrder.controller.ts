@@ -17,7 +17,7 @@ import { getOrdersPaginated } from '../data-memory.js'
 import type { OrderRow } from '../data-memory.js'
 import { sendError, sendServerError, sendSuccess } from '../utils/response.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
-import { buildDailyOrderGroups } from '../utils/dailyOrders.js'
+import { buildDailyOrderGroups, UNASSIGNED_TEAM_LABEL } from '../utils/dailyOrders.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import logger from '../utils/logger.js'
 
@@ -157,5 +157,72 @@ export const updateDailyOrderReceived = async (req: Request, res: Response): Pro
     return
   } catch (error) {
     sendServerError(res, error, '更新已收单标记失败')
+  }
+}
+
+/**
+ * POST /admin/daily-orders/prepay-batch-paid
+ * 按「做单日期 + 团队」批量标记预付已打款（可选限定渠道经理）。
+ * 逐笔复用佣金核销的单条打款规则与操作人留痕，全部在同一事务内完成。
+ */
+export const batchMarkDailyPrepayPaid = async (req: Request, res: Response): Promise<void> => {
+  const rawDate = req.body?.date
+  const date = typeof rawDate === 'string' ? rawDate.trim() : ''
+  const rawTeamName = req.body?.teamName
+  const rawManagerId = req.body?.managerId
+
+  if (!isValidDate(date)) {
+    sendError(res, '日期格式不正确，需为 YYYY-MM-DD', 400)
+    return
+  }
+  if (typeof rawTeamName !== 'string') {
+    sendError(res, '团队名称不能为空', 400)
+    return
+  }
+  if (rawManagerId !== undefined && typeof rawManagerId !== 'string') {
+    sendError(res, 'managerId 必须为字符串', 400)
+    return
+  }
+
+  // 页面上的「未归属团队」在库里对应空团队名，统一归一后再匹配
+  const rawTeam = rawTeamName.trim()
+  const teamName = rawTeam === UNASSIGNED_TEAM_LABEL ? '' : rawTeam
+  const managerId = (rawManagerId || '').trim()
+
+  try {
+    const admin = req.user?.id ? await readAdminById(req.user.id) : null
+    const adminName = admin?.name || req.user?.nickname || req.user?.phone || req.user?.id || ''
+
+    const result = await commissionSettlementService.batchMarkPrepayPaid(
+      { date, teamName, managerId },
+      {
+        id: req.user?.id || '',
+        name: adminName,
+        role: req.user?.role || '',
+        ip: req.ip || '',
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 500),
+      }
+    )
+
+    const displayTeam = teamName || UNASSIGNED_TEAM_LABEL
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'settlement',
+      targetId: `prepay-batch:${date}:${managerId || 'all'}:${displayTeam}`,
+      targetName: `每日收单批量预付打款 ${date} ${displayTeam}`,
+      detail: `成功 ${result.paidCount} 笔，跳过 ${result.skipped.length} 笔，合计 ¥${(
+        result.paidAmountCents / 100
+      ).toFixed(2)}`,
+    })
+
+    sendSuccess(
+      res,
+      result,
+      result.paidCount > 0
+        ? `已批量标记 ${result.paidCount} 笔预付打款`
+        : '没有可打款的预付款'
+    )
+  } catch (error) {
+    sendServerError(res, error, '批量标记预付打款失败')
   }
 }

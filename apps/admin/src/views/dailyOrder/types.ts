@@ -27,6 +27,21 @@ export interface DailyOrderManagerGroup {
   teams: DailyOrderTeamGroup[]
 }
 
+/** 按团队批量预付打款结果 */
+export interface DailyPrepayBatchPaidResult {
+  date: string
+  teamName: string
+  managerId: string
+  paidCount: number
+  paidAmountCents: number
+  /** 因已打款/已作废/已冲正/已抵扣被跳过的明细 */
+  skipped: Array<{
+    settlementId: string
+    orderId: string
+    reason: string
+  }>
+}
+
 export interface DailyOrderResult {
   date: string
   timeField: string

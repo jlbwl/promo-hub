@@ -25,6 +25,7 @@ vi.mock('../../services/index.js', () => ({
   commissionSettlementService: {
     markOrderReceived: vi.fn(),
     getOrderSummaries: vi.fn(),
+    batchMarkPrepayPaid: vi.fn(),
   },
 }))
 
@@ -33,6 +34,7 @@ vi.mock('../../data-memory.js', () => ({
 }))
 
 import {
+  insertOperationLog,
   readAdminById,
   readManagers,
   readMarkableOrder,
@@ -41,6 +43,7 @@ import {
 import { commissionSettlementService } from '../../services/index.js'
 import { getOrdersPaginated } from '../../data-memory.js'
 import {
+  batchMarkDailyPrepayPaid,
   getDailyOrders,
   updateDailyOrderReceived,
 } from '../dailyOrder.controller.js'
@@ -68,11 +71,11 @@ const makeRes = (): Response => {
   return res
 }
 
-const jsonPayload = (res: Response) =>
+const jsonPayload = <T = DailyOrderResult>(res: Response) =>
   vi.mocked(res.json).mock.calls[0][0] as {
     code: number
     message: string
-    data: DailyOrderResult
+    data: T
   }
 
 const makeOrder = (overrides: Partial<OrderRow> = {}): OrderRow =>
@@ -395,6 +398,78 @@ describe('dailyOrder.controller', () => {
       tail: null,
       settled: false,
     })
+  })
+
+  it('团队批量预付打款：未归属团队归一为空，并记录审计日志', async () => {
+    vi.mocked(readAdminById).mockResolvedValue({ name: '管理员甲' } as never)
+    vi.mocked(commissionSettlementService.batchMarkPrepayPaid).mockResolvedValue({
+      date: '2026-11-22',
+      teamName: '',
+      managerId: '',
+      paidCount: 2,
+      paidAmountCents: 8000,
+      skipped: [],
+    })
+
+    const res = makeRes()
+    await batchMarkDailyPrepayPaid(
+      makeReq({}, {
+        body: { date: '2026-11-22', teamName: '未归属团队', managerId: '' },
+        user: { id: 'a_1', role: 'admin', phone: '13600000000' },
+      }),
+      res
+    )
+
+    expect(commissionSettlementService.batchMarkPrepayPaid).toHaveBeenCalledWith(
+      { date: '2026-11-22', teamName: '', managerId: '' },
+      expect.objectContaining({ id: 'a_1', name: '管理员甲', role: 'admin', ip: '127.0.0.1' })
+    )
+    expect(insertOperationLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operationType: 'update',
+        targetType: 'settlement',
+        targetId: 'prepay-batch:2026-11-22:all:未归属团队',
+        detail: '成功 2 笔，跳过 0 笔，合计 ¥80.00',
+      })
+    )
+    const payload = jsonPayload<{ paidCount: number }>(res)
+    expect(payload.data.paidCount).toBe(2)
+    expect(payload.message).toContain('已批量标记 2 笔')
+  })
+
+  it('团队批量预付打款：参数非法返回 400', async () => {
+    const badDateRes = makeRes()
+    await batchMarkDailyPrepayPaid(
+      makeReq({}, { body: { date: '2026-13-40', teamName: '团队A' } }),
+      badDateRes
+    )
+    expect(badDateRes.status).toHaveBeenCalledWith(400)
+
+    const badTeamRes = makeRes()
+    await batchMarkDailyPrepayPaid(
+      makeReq({}, { body: { date: '2026-11-22', teamName: 123 } }),
+      badTeamRes
+    )
+    expect(badTeamRes.status).toHaveBeenCalledWith(400)
+    expect(commissionSettlementService.batchMarkPrepayPaid).not.toHaveBeenCalled()
+  })
+
+  it('团队批量预付打款：服务异常返回 500', async () => {
+    vi.mocked(commissionSettlementService.batchMarkPrepayPaid).mockRejectedValue(
+      new Error('db down')
+    )
+
+    const res = makeRes()
+    await batchMarkDailyPrepayPaid(
+      makeReq({}, {
+        body: { date: '2026-11-22', teamName: '团队A' },
+        user: { id: 'a_1', role: 'admin' },
+      }),
+      res
+    )
+
+    expect(res.status).toHaveBeenCalledWith(500)
+    expect(jsonPayload(res).message).toBe('db down')
   })
 
   it('数据库查询失败时降级到内存并按日取完', async () => {

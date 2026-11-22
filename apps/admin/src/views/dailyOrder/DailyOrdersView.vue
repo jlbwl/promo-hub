@@ -314,6 +314,22 @@
                   class="team-stat-hint"
                 >· 按全部订单统计</span>
               </div>
+              <button
+                v-if="section.filterKey && sectionPendingPrepayCount(section) > 0"
+                type="button"
+                class="batch-pay-btn"
+                :disabled="batchPayingKey !== null"
+                @click="handleBatchPrepayPaid({
+                  key: section.filterKey,
+                  teamName: section.title,
+                  count: sectionPendingPrepayCount(section),
+                  amountCents: sectionPendingPrepayAmount(section),
+                })"
+              >
+                {{ batchPayingKey === section.filterKey
+                  ? '打款中…'
+                  : `批量打款预付 ${sectionPendingPrepayCount(section)}` }}
+              </button>
             </header>
 
             <div
@@ -364,6 +380,23 @@
                     class="team-stat-hint"
                   >· 按全部订单统计</span>
                 </span>
+                <button
+                  v-if="!section.filterKey && pendingPrepayCountOfOrders(block.orders) > 0"
+                  type="button"
+                  class="batch-pay-btn"
+                  :disabled="batchPayingKey !== null"
+                  @click="handleBatchPrepayPaid({
+                    key: block.key,
+                    teamName: block.team.teamName,
+                    managerId: block.group.managerId,
+                    count: pendingPrepayCountOfOrders(block.orders),
+                    amountCents: pendingPrepayAmountOfOrders(block.orders),
+                  })"
+                >
+                  {{ batchPayingKey === block.key
+                    ? '打款中…'
+                    : `批量打款预付 ${pendingPrepayCountOfOrders(block.orders)}` }}
+                </button>
               </div>
               <el-table
                 v-if="filteredBlockOrders(block).length"
@@ -605,6 +638,22 @@
                 v-if="filterOf(section.filterKey) !== 'all'"
                 class="team-stat-hint"
               >· 按全部订单统计</span>
+              <button
+                v-if="sectionPendingPrepayCount(section) > 0"
+                type="button"
+                class="batch-pay-btn"
+                :disabled="batchPayingKey !== null"
+                @click="handleBatchPrepayPaid({
+                  key: section.filterKey,
+                  teamName: section.title,
+                  count: sectionPendingPrepayCount(section),
+                  amountCents: sectionPendingPrepayAmount(section),
+                })"
+              >
+                {{ batchPayingKey === section.filterKey
+                  ? '打款中…'
+                  : `批量打款预付 ${sectionPendingPrepayCount(section)}` }}
+              </button>
             </div>
 
             <button
@@ -686,6 +735,23 @@
                       class="team-stat-hint"
                     >· 按全部订单统计</span>
                   </span>
+                  <button
+                    v-if="!section.filterKey && pendingPrepayCountOfOrders(block.orders) > 0"
+                    type="button"
+                    class="batch-pay-btn"
+                    :disabled="batchPayingKey !== null"
+                    @click="handleBatchPrepayPaid({
+                      key: block.key,
+                      teamName: block.team.teamName,
+                      managerId: block.group.managerId,
+                      count: pendingPrepayCountOfOrders(block.orders),
+                      amountCents: pendingPrepayAmountOfOrders(block.orders),
+                    })"
+                  >
+                    {{ batchPayingKey === block.key
+                      ? '打款中…'
+                      : `批量打款预付 ${pendingPrepayCountOfOrders(block.orders)}` }}
+                  </button>
                 </div>
 
                 <!-- 筛选后无匹配订单：给出空态提示，避免出现空白区域 -->
@@ -823,9 +889,9 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, Calendar, Download, InfoFilled } from '@element-plus/icons-vue'
-import { get, put } from '@promo/shared/utils/request'
+import { get, post, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { Order } from '@promo/shared/types'
 import LoadFailed from '../../components/LoadFailed.vue'
@@ -845,7 +911,12 @@ import {
 } from '../commission/utils'
 import { dailyOrderFilterKey, downloadDailyOrdersExcel, prepayRatioView, todayDate } from './utils'
 import type { DailyOrderExportScope } from './utils'
-import type { DailyOrderManagerGroup, DailyOrderResult, DailyOrderTeamGroup } from './types'
+import type {
+  DailyOrderManagerGroup,
+  DailyOrderResult,
+  DailyOrderTeamGroup,
+  DailyPrepayBatchPaidResult,
+} from './types'
 
 const { isMobile } = useIsMobile()
 
@@ -860,6 +931,8 @@ const expandedSectionKey = ref<string | null>(null)
 const openOrderId = ref<string | null>(null)
 // 正在提交标记的订单，防止重复点击
 const togglingId = ref<string | null>(null)
+// 正在批量打款的团队键，防止重复提交
+const batchPayingKey = ref<string | null>(null)
 // 移动端底部日期抽屉
 const dateDrawerVisible = ref(false)
 const calendarDate = ref(new Date(`${date.value}T00:00:00`))
@@ -987,6 +1060,25 @@ const prepaySections = (source: DailyOrderManagerGroup[]): OrderSection[] => {
 const viewSections = computed<OrderSection[]>(() =>
   mode.value === 'prepay' ? prepaySections(groups.value) : submitSections(groups.value)
 )
+
+/** 团队内的待打款预付：只认已收单且预付状态仍为 pending */
+const pendingPrepayOfOrders = (orders: Order[]) =>
+  orders.filter((order) => order.received && order.commission?.prepay?.status === 'pending')
+
+const pendingPrepayCountOfOrders = (orders: Order[]) => pendingPrepayOfOrders(orders).length
+
+const pendingPrepayAmountOfOrders = (orders: Order[]) =>
+  pendingPrepayOfOrders(orders).reduce(
+    (sum, order) => sum + (Number(order.commission?.prepay?.amountCents) || 0),
+    0
+  )
+
+/** 预付模式下按团队聚合，按钮口径与团队小计一致 */
+const sectionPendingPrepayCount = (section: OrderSection) =>
+  section.blocks.reduce((sum, block) => sum + pendingPrepayCountOfOrders(block.orders), 0)
+
+const sectionPendingPrepayAmount = (section: OrderSection) =>
+  section.blocks.reduce((sum, block) => sum + pendingPrepayAmountOfOrders(block.orders), 0)
 
 /**
  * 团队内收单状态筛选：仅影响列表行显示，不参与任何金额/单数汇总。
@@ -1183,6 +1275,52 @@ const handleToggleReceived = async (
   } finally {
     togglingId.value = null
     openOrderId.value = null
+  }
+}
+
+/**
+ * 团队批量预付打款：二次确认后一次请求完成，服务端逐笔复用核销规则。
+ * 成功后按当前筛选状态刷新，不重置日期/视角/团队筛选。
+ */
+const handleBatchPrepayPaid = async (options: {
+  key: string
+  teamName: string
+  managerId?: string
+  count: number
+  amountCents: number
+}) => {
+  if (batchPayingKey.value || options.count <= 0) return
+  const teamLabel = options.teamName || '未归属团队'
+  try {
+    await ElMessageBox.confirm(
+      `将把「${teamLabel}」当天已收单的 ${options.count} 笔待打款预付（合计 ¥${(
+        options.amountCents / 100
+      ).toFixed(2)}）全部标记为已打款，操作不可撤销。`,
+      '批量标记预付已打款',
+      { confirmButtonText: '确认打款', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+
+  batchPayingKey.value = options.key
+  try {
+    const res = await post<DailyPrepayBatchPaidResult>(
+      '/admin/daily-orders/prepay-batch-paid',
+      { date: date.value, teamName: options.teamName, managerId: options.managerId || '' }
+    )
+    const paidCount = res.data?.paidCount || 0
+    const skippedCount = res.data?.skipped?.length || 0
+    ElMessage.success(
+      skippedCount
+        ? `已标记 ${paidCount} 笔，另有 ${skippedCount} 笔状态已变化被跳过`
+        : `已标记 ${paidCount} 笔预付为已打款`
+    )
+    await fetchData({ preserveView: true })
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '批量打款失败，请重试'))
+  } finally {
+    batchPayingKey.value = null
   }
 }
 
@@ -1674,6 +1812,30 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
+/* 团队批量预付打款：与筛选控件同尺寸，绿色区分资金动作 */
+.batch-pay-btn {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  color: #fff;
+  cursor: pointer;
+  background: #67c23a;
+  border: 1px solid #67c23a;
+  border-radius: 6px;
+
+  &:hover {
+    background: #85ce61;
+    border-color: #85ce61;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+}
+
 .team-subtotal {
   flex-shrink: 0;
   color: #909399;
@@ -1938,6 +2100,12 @@ onBeforeUnmount(() => {
 
   .mode-tip {
     flex-basis: 100%;
+  }
+
+  /* 移动端批量打款按钮不铺满整行，与团队标题左对齐 */
+  .batch-pay-btn {
+    align-self: flex-start;
+    margin-top: 6px;
   }
 
   .summary-value {

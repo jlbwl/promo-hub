@@ -11,6 +11,7 @@ import type {
   ReverseSettlementResult,
 } from '@promo/shared'
 import {
+  batchMarkPrepayPaidTx,
   cancelPrepaySettlementTx,
   insertCommissionVoucher,
   listCommissionSettlements,
@@ -34,6 +35,7 @@ import {
   type CommissionSettlementListFilters,
   type CommissionSettlementRow,
   type CommissionVoucherRow,
+  type BatchPrepayPaidResult,
   type MarkOrderReceivedResult,
   type MarkSettlementPaidResult,
   type OffsetSettlementTxResult,
@@ -354,6 +356,27 @@ export class CommissionSettlementService {
       paidAt: result.paidAt,
       settled: result.settled,
     }
+  }
+
+  /**
+   * 每日收单：按「日期 + 团队（可选渠道经理）」批量标记预付已打款。
+   * 逐笔复用单条 mark-paid 的校验与操作人留痕，全部动作在同一事务内完成。
+   */
+  async batchMarkPrepayPaid(
+    payload: { date: string; teamName: string; managerId?: string },
+    actor: CommissionActor
+  ): Promise<BatchPrepayPaidResult> {
+    return batchMarkPrepayPaidTx({
+      date: payload.date,
+      teamName: payload.teamName,
+      managerId: payload.managerId || '',
+      remark: `每日收单批量打款：${payload.date} ${payload.teamName || '未归属团队'}`.slice(0, 500),
+      adminId: actor.id,
+      adminName: actor.name,
+      operatorRole: actor.role,
+      ip: actor.ip,
+      userAgent: actor.userAgent,
+    })
   }
 
   /** 取消（作废）预付结算单：仅未打款、订单未确认完成时允许 */

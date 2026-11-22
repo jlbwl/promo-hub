@@ -1815,6 +1815,70 @@ async function lockStageSettlementTx(
   }
 }
 
+/** 已锁定结算单的打款执行体：单条核销与当日团队批量打款共用同一套规则 */
+async function applyMarkPaidTx(
+  conn: TxConn,
+  settlement: Pick<CommissionSettlementRow, 'id' | 'orderId' | 'amountCents'>,
+  actions: string[],
+  orderCompletedAt: string,
+  input: MarkSettlementPaidInput
+): Promise<MarkSettlementPaidResult> {
+  const status = deriveStageState(actions)
+  if (status === 'reversed') {
+    return { ok: false, reason: 'SETTLEMENT_REVERSED' } as const
+  }
+  if (status === 'offset') {
+    return { ok: false, reason: 'SETTLEMENT_OFFSET' } as const
+  }
+  if (status === 'paid') {
+    return { ok: false, reason: 'ALREADY_PAID' } as const
+  }
+  if (status === 'canceled') {
+    return { ok: false, reason: 'SETTLEMENT_CANCELED' } as const
+  }
+
+  if (input.voucherId) {
+    const [voucherRows] = await conn.query(
+      'SELECT id FROM commission_settlement_vouchers WHERE id = ? AND settlementId = ? LIMIT 1',
+      [input.voucherId, settlement.id]
+    )
+    if (!(voucherRows as Array<{ id?: string }>)[0]?.id) {
+      return { ok: false, reason: 'VOUCHER_NOT_FOUND' } as const
+    }
+  }
+
+  await insertOperationTx(conn, {
+    settlementId: settlement.id,
+    orderId: settlement.orderId,
+    action: 'mark_paid',
+    amountCents: Number(settlement.amountCents) || 0,
+    voucherId: input.voucherId,
+    operator: input,
+    remark: input.remark,
+  })
+
+  const [paidRows] = await conn.query(
+    `SELECT createdAt FROM commission_settlement_operations
+     WHERE settlementId = ? AND action = 'mark_paid'
+     ORDER BY createdAt DESC, id DESC LIMIT 1`,
+    [settlement.id]
+  )
+  // 只有订单已确认完成才可能进入结算；预付先打款、订单未完成时不能提前置为 settled
+  const settled = orderCompletedAt
+    ? await syncOrderSettledTx(conn, settlement.orderId)
+    : false
+  return {
+    ok: true,
+    settlementId: settlement.id,
+    orderId: settlement.orderId,
+    status: 'paid',
+    paidAt: toDateTimeString(
+      (paidRows as Array<{ createdAt?: unknown }>)[0]?.createdAt || new Date()
+    ),
+    settled,
+  } as const
+}
+
 /**
  * 标记结算单已打款：
  * - 只允许未取消的预付/尾款流水，已打款直接拒绝，防止重复付款；
@@ -1827,62 +1891,169 @@ export async function markSettlementPaidTx(
   return withTransaction(async (conn) => {
     const locked = await lockStageSettlementTx(conn, input.settlementId)
     if (!locked.ok) return locked
-
-    const { settlement, actions } = locked
-    const status = deriveStageState(actions)
-    if (status === 'reversed') {
-      return { ok: false, reason: 'SETTLEMENT_REVERSED' } as const
-    }
-    if (status === 'offset') {
-      return { ok: false, reason: 'SETTLEMENT_OFFSET' } as const
-    }
-    if (status === 'paid') {
-      return { ok: false, reason: 'ALREADY_PAID' } as const
-    }
-    if (status === 'canceled') {
-      return { ok: false, reason: 'SETTLEMENT_CANCELED' } as const
-    }
-
-    if (input.voucherId) {
-      const [voucherRows] = await conn.query(
-        'SELECT id FROM commission_settlement_vouchers WHERE id = ? AND settlementId = ? LIMIT 1',
-        [input.voucherId, settlement.id]
-      )
-      if (!(voucherRows as Array<{ id?: string }>)[0]?.id) {
-        return { ok: false, reason: 'VOUCHER_NOT_FOUND' } as const
-      }
-    }
-
-    await insertOperationTx(conn, {
-      settlementId: settlement.id,
-      orderId: settlement.orderId,
-      action: 'mark_paid',
-      amountCents: Number(settlement.amountCents) || 0,
-      voucherId: input.voucherId,
-      operator: input,
-      remark: input.remark,
-    })
-
-    const [paidRows] = await conn.query(
-      `SELECT createdAt FROM commission_settlement_operations
-       WHERE settlementId = ? AND action = 'mark_paid'
-       ORDER BY createdAt DESC, id DESC LIMIT 1`,
-      [settlement.id]
+    return applyMarkPaidTx(
+      conn,
+      locked.settlement,
+      locked.actions,
+      locked.orderCompletedAt,
+      input
     )
-    // 只有订单已确认完成才可能进入结算；预付先打款、订单未完成时不能提前置为 settled
-    const settled = locked.orderCompletedAt
-      ? await syncOrderSettledTx(conn, settlement.orderId)
-      : false
-    return {
-      ok: true,
-      settlementId: settlement.id,
-      orderId: settlement.orderId,
-      status: 'paid',
-      paidAt: toDateTimeString(
-        (paidRows as Array<{ createdAt?: unknown }>)[0]?.createdAt || new Date()
-      ),
-      settled,
-    } as const
+  })
+}
+
+export interface BatchPrepayPaidInput extends SettlementOperatorFields {
+  /** 做单日期（北京时间自然日，YYYY-MM-DD） */
+  date: string
+  /** 团队名（与每日收单页面展示一致，空团队由调用方归一为 ''） */
+  teamName: string
+  /** 限定渠道经理；为空表示整个团队（跨渠道） */
+  managerId?: string
+  remark: string
+}
+
+/** 批量打款跳过原因：只跳过，不视为失败 */
+export type BatchPrepayPaidSkipReason =
+  | 'ALREADY_PAID'
+  | 'SETTLEMENT_CANCELED'
+  | 'SETTLEMENT_REVERSED'
+  | 'SETTLEMENT_OFFSET'
+
+export interface BatchPrepayPaidResult {
+  date: string
+  teamName: string
+  managerId: string
+  /** 实际标记成功的笔数 */
+  paidCount: number
+  /** 实际标记成功的预付金额合计（分） */
+  paidAmountCents: number
+  /** 因已打款/已作废/已冲正/已抵扣而跳过的明细 */
+  skipped: Array<{
+    settlementId: string
+    orderId: string
+    reason: BatchPrepayPaidSkipReason
+  }>
+}
+
+/** 单阶段状态到跳过原因的映射（批量打款只跳过，不视为失败） */
+function skipReasonForState(
+  state: ReturnType<typeof deriveStageState>
+): BatchPrepayPaidSkipReason | null {
+  if (state === 'paid') return 'ALREADY_PAID'
+  if (state === 'canceled') return 'SETTLEMENT_CANCELED'
+  if (state === 'reversed') return 'SETTLEMENT_REVERSED'
+  if (state === 'offset') return 'SETTLEMENT_OFFSET'
+  return null
+}
+
+/**
+ * 当日团队批量预付打款。
+ *
+ * - 范围：指定做单日期、已收单、预付流水未冲正、订单未删除/未合并的预付款；
+ * - 规则：逐笔复用单条「标记已打款」执行体（同一事务、同一校验与操作人留痕）；
+ * - 幂等：已打款/已作废/已冲正/已抵扣的流水直接跳过，不写第二条 mark_paid；
+ * - 原子性：任意一笔出现非预期失败即抛错，整个事务回滚，不留半截打款状态。
+ */
+export async function batchMarkPrepayPaidTx(
+  input: BatchPrepayPaidInput
+): Promise<BatchPrepayPaidResult> {
+  return withTransaction(async (conn) => {
+    const params: unknown[] = [`${input.date} 00:00:00`, `${input.date} 00:00:00`, input.teamName]
+    let sql = `
+      SELECT s.id AS settlementId, s.orderId, s.amountCents, o.completedAt AS orderCompletedAt
+      FROM commission_settlements s
+      INNER JOIN orders o ON o.id = s.orderId
+      LEFT JOIN users u ON u.id = o.userId
+      INNER JOIN daily_order_receipts r ON r.orderId = o.id
+      WHERE s.settleStage = 'prepay'
+        AND s.reversalOfId = ''
+        AND o.deleted = 0
+        AND o.status <> 'merged'
+        AND o.createdAt >= ?
+        AND o.createdAt < DATE_ADD(?, INTERVAL 1 DAY)
+        AND TRIM(COALESCE(NULLIF(o.teamName, ''), u.teamName, '')) = ?`
+    if (input.managerId) {
+      sql += ' AND o.managerId = ?'
+      params.push(input.managerId)
+    }
+    sql += ' ORDER BY o.createdAt ASC, s.id ASC FOR UPDATE'
+
+    const [candidateRows] = await conn.query(sql, params)
+    const candidates = candidateRows as Array<{
+      settlementId: string
+      orderId: string
+      amountCents: number | string
+      orderCompletedAt?: unknown
+    }>
+
+    const result: BatchPrepayPaidResult = {
+      date: input.date,
+      teamName: input.teamName,
+      managerId: input.managerId || '',
+      paidCount: 0,
+      paidAmountCents: 0,
+      skipped: [],
+    }
+    if (candidates.length === 0) return result
+
+    const ids = candidates.map((row) => row.settlementId)
+    const placeholders = ids.map(() => '?').join(',')
+    const [actionRows] = await conn.query(
+      `SELECT settlementId, action FROM commission_settlement_operations
+       WHERE settlementId IN (${placeholders})
+       ORDER BY createdAt ASC, id ASC`,
+      ids
+    )
+    const actionsBySettlement = new Map<string, string[]>()
+    for (const row of actionRows as Array<{ settlementId?: string; action?: string }>) {
+      if (!row.settlementId || !row.action) continue
+      const list = actionsBySettlement.get(row.settlementId) || []
+      list.push(row.action)
+      actionsBySettlement.set(row.settlementId, list)
+    }
+
+    for (const candidate of candidates) {
+      const actions = actionsBySettlement.get(candidate.settlementId) || []
+      const skipReason = skipReasonForState(deriveStageState(actions))
+      if (skipReason) {
+        result.skipped.push({
+          settlementId: candidate.settlementId,
+          orderId: candidate.orderId,
+          reason: skipReason,
+        })
+        continue
+      }
+
+      const paid = await applyMarkPaidTx(
+        conn,
+        {
+          id: candidate.settlementId,
+          orderId: candidate.orderId,
+          amountCents: candidate.amountCents,
+        },
+        actions,
+        toDateTimeString(candidate.orderCompletedAt),
+        {
+          settlementId: candidate.settlementId,
+          voucherId: '',
+          remark: input.remark,
+          adminId: input.adminId,
+          adminName: input.adminName,
+          operatorRole: input.operatorRole,
+          ip: input.ip,
+          userAgent: input.userAgent,
+        }
+      )
+
+      if (paid.ok) {
+        result.paidCount += 1
+        result.paidAmountCents += Number(candidate.amountCents) || 0
+        continue
+      }
+      // 候选集已排除已打款/作废等状态，其余失败说明数据状态异常，整体回滚
+      throw new Error(`批量预付打款失败：${paid.reason}（结算单 ${candidate.settlementId}）`)
+    }
+
+    return result
   })
 }
 

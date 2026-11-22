@@ -18,6 +18,7 @@ vi.mock('../../../composables/useIsMobile', () => ({
 vi.mock('@promo/shared/utils/request', () => ({
   get: vi.fn(),
   put: vi.fn(),
+  post: vi.fn(),
 }))
 
 vi.mock('element-plus', () => ({
@@ -27,6 +28,9 @@ vi.mock('element-plus', () => ({
     error: vi.fn(),
     warning: vi.fn(),
   },
+  ElMessageBox: {
+    confirm: vi.fn(),
+  },
 }))
 
 vi.mock('../utils', async (importOriginal) => {
@@ -34,9 +38,9 @@ vi.mock('../utils', async (importOriginal) => {
   return { ...actual, downloadDailyOrdersExcel: vi.fn() }
 })
 
-import { ElMessage } from 'element-plus'
-import { get, put } from '@promo/shared/utils/request'
-import { downloadDailyOrdersExcel, prepayRatioView } from '../utils'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { get, post, put } from '@promo/shared/utils/request'
+import { downloadDailyOrdersExcel, prepayRatioView, todayDate } from '../utils'
 import DailyOrdersView from '../DailyOrdersView.vue'
 
 const makeOrder = (overrides: Partial<Order> = {}): Order =>
@@ -139,6 +143,35 @@ const multiManagerResult = (date = '2026-11-17'): DailyOrderResult => ({
   ],
   total: { orderCount: 2, amount: 150, receivedCount: 1, prepayAmountCents: 4500 },
 })
+
+/** 团队A 两单已收单：一单预付待打款、一单已打款 */
+const prepayPendingResult = (date = '2026-11-17'): DailyOrderResult => {
+  const result = makeResult(date)
+  const team = result.groups[0].teams[0]
+  team.orders = [
+    makeOrder({
+      id: 'o_1',
+      received: true,
+      commission: {
+        prepay: { settlementId: 'cs_1', amountCents: 3000, status: 'pending' },
+        tail: null,
+        settled: false,
+        prepayRatio: 30,
+      },
+    }),
+    makeOrder({
+      id: 'o_2',
+      received: true,
+      commission: {
+        prepay: { settlementId: 'cs_2', amountCents: 2000, status: 'paid' },
+        tail: null,
+        settled: false,
+        prepayRatio: 30,
+      },
+    }),
+  ]
+  return result
+}
 
 const emptyResult = (date = '2026-11-17'): DailyOrderResult => ({
   date,
@@ -352,6 +385,13 @@ beforeEach(() => {
     const date = String((params as { date?: string } | undefined)?.date || '2026-11-17')
     return { code: 0, data: state.response || makeResult(date) } as never
   })
+
+  vi.mocked(post).mockReset()
+  vi.mocked(post).mockResolvedValue({
+    code: 0,
+    data: { date: '2026-11-17', teamName: '团队A', managerId: '', paidCount: 1, paidAmountCents: 3000, skipped: [] },
+  } as never)
+  vi.mocked(ElMessageBox.confirm).mockResolvedValue('confirm' as never)
 
   vi.mocked(put).mockReset()
   vi.mocked(put).mockImplementation(async (url: string, body?: unknown) => ({
@@ -878,6 +918,56 @@ describe('每日收单页面', () => {
     expect(wrapper.findAll('.mobile-team')).toHaveLength(1)
     expect(wrapper.findAll('.collapse-header')).toHaveLength(1)
     expect(wrapper.find('.pull-refresh').text()).toBe('')
+  })
+
+  it('桌面端按团队展示批量预付打款，只统计待打款且带渠道经理', async () => {
+    state.response = prepayPendingResult()
+    const wrapper = await mountView()
+
+    const btn = wrapper.find('.team-header .batch-pay-btn')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toBe('批量打款预付 1')
+
+    await btn.trigger('click')
+    await flushPromises()
+
+    expect(ElMessageBox.confirm).toHaveBeenCalled()
+    expect(post).toHaveBeenCalledWith('/admin/daily-orders/prepay-batch-paid', {
+      date: todayDate(),
+      teamName: '团队A',
+      managerId: 'm_1',
+    })
+    expect(ElMessage.success).toHaveBeenCalledWith('已标记 1 笔预付为已打款')
+    // 成功后按当前筛选状态重新取数
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it('移动端预付模式按团队批量打款，不限定渠道经理', async () => {
+    state.mobile = true
+    state.response = prepayPendingResult()
+    const wrapper = await mountView()
+
+    await wrapper.findAll('.mode-btn')[1].trigger('click')
+    await nextTick()
+
+    const btn = wrapper.find('.mobile-section-filter .batch-pay-btn')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toBe('批量打款预付 1')
+
+    await btn.trigger('click')
+    await flushPromises()
+
+    expect(post).toHaveBeenCalledWith('/admin/daily-orders/prepay-batch-paid', {
+      date: todayDate(),
+      teamName: '团队A',
+      managerId: '',
+    })
+  })
+
+  it('没有待打款预付时不展示批量按钮', async () => {
+    const wrapper = await mountView()
+
+    expect(wrapper.find('.batch-pay-btn').exists()).toBe(false)
   })
 
   it('桌面端下拉手势不触发刷新', async () => {
