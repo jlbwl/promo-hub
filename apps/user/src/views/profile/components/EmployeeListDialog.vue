@@ -15,6 +15,12 @@
           />
         </div>
         <h3>员工子账户列表</h3>
+        <button
+          class="batch-btn"
+          @click="emit('batch-authorize')"
+        >
+          批量授权
+        </button>
         <van-icon
           name="cross"
           class="close-icon"
@@ -57,6 +63,13 @@
             </template>
             <template #right-icon>
               <div class="employee-actions">
+                <van-icon
+                  name="shield-o"
+                  size="18"
+                  color="#8A5222"
+                  title="授权登录"
+                  @click="emit('authorize', emp)"
+                />
                 <van-icon
                   name="edit"
                   size="18"
@@ -124,6 +137,8 @@ const emit = defineEmits<{
   'update:loading': [value: boolean]
   load: []
   edit: [emp: Employee]
+  authorize: [emp: Employee]
+  'batch-authorize': []
   add: []
   refresh: []
 }>()
@@ -192,7 +207,19 @@ const handleDeleteEmployee = async (emp: Employee) => {
       margin: 0;
     }
 
-    .close-icon {
+    .batch-btn {
+  margin-left: auto;
+  margin-right: 12px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--brand-deep);
+  background: rgba(138, 82, 34, 0.08);
+  border: 1px solid rgba(138, 82, 34, 0.2);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.close-icon {
       font-size: 20px;
       color: var(--mast-muted);
       cursor: pointer;

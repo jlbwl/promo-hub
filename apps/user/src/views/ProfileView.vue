@@ -98,8 +98,24 @@
       :finished="employeesFinished"
       @load="loadEmployees"
       @edit="handleEditEmployee"
+      @authorize="handleAuthorizeEmployee"
+      @batch-authorize="showEmployeeBatchAuth = true"
       @add="handleAddEmployee"
       @refresh="loadEmployees"
+    />
+
+    <!-- 员工授权登录弹窗 -->
+    <EmployeeAuthorizationDialog
+      v-model:show="showEmployeeAuth"
+      :employee="authEmployee"
+      @changed="loadEmployees"
+    />
+
+    <!-- 批量生成授权码弹窗 -->
+    <EmployeeBatchAuthorizationDialog
+      v-model:show="showEmployeeBatchAuth"
+      :employees="employees"
+      @changed="loadEmployees"
     />
 
     <!-- 设置密码弹窗 -->
@@ -121,6 +137,8 @@ import UserHeader from './profile/components/UserHeader.vue'
 import StatsCard from './profile/components/StatsCard.vue'
 import EmployeeFormDialog from './profile/components/EmployeeFormDialog.vue'
 import EmployeeListDialog from './profile/components/EmployeeListDialog.vue'
+import EmployeeAuthorizationDialog from './profile/components/EmployeeAuthorizationDialog.vue'
+import EmployeeBatchAuthorizationDialog from './profile/components/EmployeeBatchAuthorizationDialog.vue'
 import PasswordDialog from './profile/components/PasswordDialog.vue'
 import { useUserInfo } from './profile/composables/useUserInfo'
 import { useEmployees } from './profile/composables/useEmployees'
@@ -148,6 +166,18 @@ const {
 // 弹窗引用
 const employeeFormDialogRef = ref<{ open: (emp?: Employee) => void } | null>(null)
 const passwordDialogRef = ref<{ open: () => void } | null>(null)
+
+// 员工授权弹窗
+const showEmployeeAuth = ref(false)
+const authEmployee = ref<Employee | null>(null)
+// 批量生成授权码弹窗
+const showEmployeeBatchAuth = ref(false)
+
+// 打开员工授权弹窗
+const handleAuthorizeEmployee = (emp: Employee) => {
+  authEmployee.value = emp
+  showEmployeeAuth.value = true
+}
 
 onMounted(() => {
   loadUserInfo()

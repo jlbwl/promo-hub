@@ -16,6 +16,21 @@ const dataMocks = vi.hoisted(() => ({
   deleteEmployee: vi.fn(),
   updateEmployee: vi.fn(),
   readUser: vi.fn(),
+  readUserByPhone: vi.fn(),
+  bumpEmployeeAuthVersion: vi.fn(),
+  insertEmployeeAuthorization: vi.fn(),
+  readActiveAuthorizationByCodeHash: vi.fn(),
+  readEmployeeAuthorizationById: vi.fn(),
+  readEmployeeAuthorizationsByEmployeeId: vi.fn(),
+  revokeActiveEmployeeAuthorizations: vi.fn(),
+  revokeEmployeeAuthorizationById: vi.fn(),
+  consumeAuthorizationAndBindDevice: vi.fn(),
+  readActiveEmployeeDevice: vi.fn(),
+  readEmployeeDevices: vi.fn(),
+  touchEmployeeDevice: vi.fn(),
+  revokeEmployeeDeviceById: vi.fn(),
+  deleteEmployeeAuthorizationArtifacts: vi.fn(),
+  insertEmployeeAuthLog: vi.fn(),
 }))
 
 const authMocks = vi.hoisted(() => ({
@@ -58,6 +73,11 @@ describe('员工接口的数据库错误不得原样回显', () => {
   beforeEach(() => {
     res = { status: vi.fn().mockReturnThis(), json: vi.fn() }
     Object.values(dataMocks).forEach((fn) => fn.mockReset())
+    dataMocks.readUserByPhone.mockResolvedValue(null)
+    dataMocks.bumpEmployeeAuthVersion.mockResolvedValue(1)
+    dataMocks.insertEmployeeAuthLog.mockResolvedValue(undefined)
+    dataMocks.deleteEmployeeAuthorizationArtifacts.mockResolvedValue(undefined)
+    dataMocks.revokeActiveEmployeeAuthorizations.mockResolvedValue(undefined)
     authMocks.generateTokens.mockReset()
     authMocks.revokeAllRefreshTokens.mockReset().mockResolvedValue(undefined)
     passwordMocks.hashPassword.mockReset().mockResolvedValue('hashed')

@@ -65,27 +65,14 @@
           <van-icon name="arrow" />
         </div>
 
-        <div
-          class="option-item"
-          @click="goEmployeeLogin"
-        >
-          <div class="option-icon">
-            <van-icon
-              name="friends-o"
-              size="32"
-            />
-          </div>
-          <div class="option-content">
-            <div class="option-title">
-              员工专属登录
-            </div>
-            <div class="option-desc">
-              企业员工专属登录入口
-            </div>
-          </div>
-          <van-icon name="arrow" />
-        </div>
       </div>
+
+      <p
+        v-if="currentStep === 'select'"
+        class="employee-hint"
+      >
+        员工子账号不由本入口登录，请使用主账户提供的授权链接或授权码进入。
+      </p>
 
       <!-- 第二步：普通登录表单 -->
       <div
@@ -225,8 +212,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { showToast } from 'vant'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { loginWithIdentityFallback } from '@/composables/usePasswordLogin'
-import type { Employee, User } from '@promo/shared/types'
+import type { User } from '@promo/shared/types'
 
 const router = useRouter()
 const route = useRoute()
@@ -271,16 +257,6 @@ interface UserLoginResult {
   user: User
 }
 
-/**
- * 员工登录接口返回数据
- */
-interface EmployeeLoginResult {
-  token: string
-  refreshToken?: string
-  user: User
-  employee: Employee
-}
-
 // 登录后的回跳路径（守卫跳登录页时通过 query 携带；无则回首页）
 const getRedirectTarget = () => (route.query.redirect as string) || '/home'
 
@@ -308,39 +284,11 @@ const handlePasswordLogin = async () => {
 
   loading.value = true
   try {
-    await loginWithIdentityFallback<UserLoginResult, EmployeeLoginResult>({
-      loginUser: async () => {
-        const res = await post<UserLoginResult>('/users/login', { phone: pwdForm.phone, password: pwdForm.password })
-        return res.data
-      },
-      loginEmployee: async () => {
-        const res = await post<EmployeeLoginResult>('/employees/login', { phone: pwdForm.phone, password: pwdForm.password })
-        return res.data
-      },
-      onUserLogin: onLoginSuccess,
-      onEmployeeLogin: (data) => {
-        // 员工登录与普通登录互斥：清除普通用户 token，使用 employee_token 承载员工身份
-        // （request 层 user 作用域优先读 employee_token）
-        localStorage.removeItem('user_token')
-        localStorage.removeItem('user_refresh_token')
-        localStorage.setItem('employee_info', JSON.stringify(data.employee))
-        localStorage.setItem('user_info', JSON.stringify(data.user))
-        localStorage.setItem('employee_token', data.token)
-        localStorage.setItem('login_type', 'employee')
-        if (data.refreshToken) {
-          localStorage.setItem('employee_refresh_token', data.refreshToken)
-        }
-
-        showToast('员工登录成功')
-        setTimeout(() => {
-          router.replace(getRedirectTarget())
-        }, 1000)
-      },
-      notify: showToast,
-      onFailure: (error) => {
-        showToast(getErrorMessage(error, '登录失败'))
-      },
-    })
+    // 主登录页仅处理普通用户；员工必须走授权入口，不再自动回退到 /employees/login
+    const res = await post<UserLoginResult>('/users/login', { phone: pwdForm.phone, password: pwdForm.password })
+    onLoginSuccess(res.data)
+  } catch (err) {
+    showToast(getErrorMessage(err, '登录失败'))
   } finally {
     loading.value = false
   }
@@ -396,11 +344,6 @@ const handleGuestLogin = () => {
   router.replace('/home')
 }
 
-// 员工登录入口（保留回跳参数，登录成功后可回到原目标页）
-const goEmployeeLogin = () => {
-  const redirect = route.query.redirect as string | undefined
-  router.replace({ path: '/employee/login', query: redirect ? { redirect } : undefined })
-}
 </script>
 
 <style scoped lang="scss">
@@ -619,5 +562,13 @@ const goEmployeeLogin = () => {
   font-size: 12px;
   color: var(--muted);
   margin-top: 10px;
+}
+
+.employee-hint {
+  margin: 16px 4px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+  text-align: center;
 }
 </style>

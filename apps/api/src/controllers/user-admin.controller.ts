@@ -15,6 +15,7 @@ import {
   type UserRecord,
 } from '../data/index.js'
 import { verifySmsCode } from '../utils/sms.js'
+import { revokeAllEmployeeSessions } from '../middleware/auth.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail } from '../utils/auditDetail.js'
 import {
@@ -165,7 +166,8 @@ export const deleteUser = asyncHandler(
       )
     }
 
-    // 执行删除
+    // 执行删除前先失效该主账户名下所有员工会话，避免删除瞬间仍有员工在用旧 token
+    await revokeAllEmployeeSessions(userId)
     await deleteUserById(userId)
     await logAdminOperation(req, {
       operationType: 'delete',
@@ -192,6 +194,9 @@ async function deleteUserById(userId: string): Promise<void> {
     await conn.execute('DELETE FROM cart WHERE userId = ?', [userId])
     // 员工账号挂在用户下，必须一并删除，避免孤儿员工仍可登录
     await conn.execute('DELETE FROM employees WHERE userId = ?', [userId])
+    // 清理该主账户名下员工的授权与设备绑定（审计日志保留）
+    await conn.execute('DELETE FROM employee_devices WHERE userId = ?', [userId])
+    await conn.execute('DELETE FROM employee_authorizations WHERE userId = ?', [userId])
   })
 }
 
@@ -245,6 +250,10 @@ export const updateUserStatus = asyncHandler(
     if (usrIdx !== -1) {
       // 定点更新，避免全量读改写
       await updateUser(userId, { status: status ? 'active' : 'disabled' })
+      // 禁用/冻结主账户：立即失效其名下所有员工会话（access + refresh）
+      if (!status) {
+        await revokeAllEmployeeSessions(userId)
+      }
       logger.info('User status updated', { userId, status })
       const oldStatusLabel = statusLabel(users[usrIdx].status)
       const newStatusLabel = status ? '启用' : '禁用'

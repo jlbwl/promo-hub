@@ -89,6 +89,12 @@ export interface Employee {
   status: 'active' | 'inactive' | 'expired'
   createdAt: string
   updatedAt?: string
+  /** 会话版本号：主账户冻结/删除时递增，旧 access/refresh 立即失效 */
+  authVersion?: number
+  /** 首次完成主账户授权的时刻 */
+  authorizedAt?: string | null
+  /** 是否必须使用已授权设备才能密码登录（已全量强制，存量员工同样为 true） */
+  requiresAuthorization?: boolean | number
 }
 
 // ============ 订单相关 ============

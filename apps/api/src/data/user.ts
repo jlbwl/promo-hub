@@ -93,6 +93,13 @@ export async function readUser(id: string): Promise<UserRecord | null> {
   return { ...row, loginMethods: deserialize<string>(row.loginMethods) || ['sms'] }
 }
 
+/** 按手机号读取普通用户（用于员工手机号与普通用户手机号的一致性校验） */
+export async function readUserByPhone(phone: string): Promise<UserRecord | null> {
+  const row = (await queryOne('SELECT * FROM users WHERE phone = ? LIMIT 1', [phone])) as UserRow | null
+  if (!row) return null
+  return { ...row, loginMethods: deserialize<string>(row.loginMethods) || ['sms'] }
+}
+
 /**
  * 批量读取团队用户的当前团队名称（管理端判定「临时数据」用）。
  * 返回 id → teamName；查不到的 id（用户已删除）不会出现在 Map 中。
