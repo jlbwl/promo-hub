@@ -196,22 +196,24 @@ beforeEach(() => {
 })
 
 describe('PaymentInfoView', () => {
-  it('四张单行卡片依次为团队名称、收款人名字、支付宝号码、备注/卡号，团队名称只读', async () => {
+  it('团队名称为只读文本展示，其余三张卡片为可编辑输入框', async () => {
     const wrapper = mountView()
     await flushPromises()
 
+    const readonlyRow = wrapper.find('.readonly-row')
+    expect(readonlyRow.exists()).toBe(true)
+    expect(readonlyRow.find('.readonly-label').text()).toContain('团队名称')
+    expect(readonlyRow.find('.readonly-tag').text()).toBe('只读')
+    expect(readonlyRow.find('.readonly-value').text()).toBe('金卢比22')
+    expect(wrapper.find('input[data-label="团队名称"]').exists()).toBe(false)
+
     const inputs = wrapper.findAll('.van-field-stub-input, .van-field-stub-textarea')
     expect(inputs.map((node) => node.attributes('data-label'))).toEqual([
-      '团队名称',
       '收款人名字',
       '支付宝号码',
       '备注/卡号',
     ])
-    expect(inputs[0].attributes('readonly')).toBeDefined()
-    expect((inputs[0].element as HTMLInputElement).value).toBe('金卢比22')
-    expect(inputs[1].attributes('readonly')).toBeUndefined()
-    expect(inputs[2].attributes('readonly')).toBeUndefined()
-    expect(inputs[3].attributes('readonly')).toBeUndefined()
+    expect(inputs.every((node) => node.attributes('readonly') === undefined)).toBe(true)
   })
 
   it('点「验证提交」只打开短信弹窗，验证码通过后才一次性提交字段', async () => {
@@ -220,8 +222,8 @@ describe('PaymentInfoView', () => {
     await flushPromises()
 
     const inputs = wrapper.findAll('input.van-field-stub-input')
-    await inputs[1].setValue('李四')
-    await inputs[2].setValue('a@b.com')
+    await inputs[0].setValue('李四')
+    await inputs[1].setValue('a@b.com')
     expect(mockPut).not.toHaveBeenCalled()
     expect(mockPost).not.toHaveBeenCalled()
 
@@ -252,7 +254,7 @@ describe('PaymentInfoView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.findAll('input.van-field-stub-input')[1].setValue('李四')
+    await wrapper.findAll('input.van-field-stub-input')[0].setValue('李四')
     await openVerify(wrapper)
     await findButton(wrapper, '发送验证码')!.trigger('click')
     await flushPromises()
@@ -298,7 +300,7 @@ describe('PaymentInfoView', () => {
 
     expect((wrapper.find('.van-field-stub-textarea').element as HTMLTextAreaElement).value).toBe('')
 
-    await wrapper.findAll('input.van-field-stub-input')[1].setValue('李四')
+    await wrapper.findAll('input.van-field-stub-input')[0].setValue('李四')
     await openVerify(wrapper)
     await submitVerified(wrapper)
 
@@ -384,7 +386,7 @@ describe('PaymentInfoView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.findAll('input.van-field-stub-input')[1].setValue('李四')
+    await wrapper.findAll('input.van-field-stub-input')[0].setValue('李四')
     await openVerify(wrapper)
     await submitVerified(wrapper, '000000')
 
@@ -392,7 +394,7 @@ describe('PaymentInfoView', () => {
     expect(wrapper.find('.van-popup-stub').exists()).toBe(true)
     expect(wrapper.find('.verify-error').text()).toContain('验证码错误或已过期')
     expect(
-      (wrapper.findAll('input.van-field-stub-input')[1].element as HTMLInputElement).value
+      (wrapper.findAll('input.van-field-stub-input')[0].element as HTMLInputElement).value
     ).toBe('李四')
     expect(
       (wrapper
@@ -407,7 +409,7 @@ describe('PaymentInfoView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.findAll('input.van-field-stub-input')[1].setValue('李四')
+    await wrapper.findAll('input.van-field-stub-input')[0].setValue('李四')
     await openVerify(wrapper)
     await wrapper.find('.verify-cancel').trigger('click')
     await flushPromises()
@@ -416,7 +418,7 @@ describe('PaymentInfoView', () => {
     expect(mockPost).not.toHaveBeenCalled()
     expect(mockPut).not.toHaveBeenCalled()
     expect(
-      (wrapper.findAll('input.van-field-stub-input')[1].element as HTMLInputElement).value
+      (wrapper.findAll('input.van-field-stub-input')[0].element as HTMLInputElement).value
     ).toBe('李四')
     expect(findButton(wrapper, '验证提交')!.attributes('disabled')).toBeUndefined()
     wrapper.unmount()
@@ -430,7 +432,7 @@ describe('PaymentInfoView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.findAll('input.van-field-stub-input')[1].setValue('超长名字')
+    await wrapper.findAll('input.van-field-stub-input')[0].setValue('超长名字')
     await selectFile(wrapper, 0)
     await openVerify(wrapper)
     await submitVerified(wrapper)
@@ -438,7 +440,7 @@ describe('PaymentInfoView', () => {
     expect(mockPut).not.toHaveBeenCalled()
     expect(wrapper.find('.van-popup-stub').exists()).toBe(true)
     expect(wrapper.find('.verify-error').text()).toContain('收款码上传失败，请重试')
-    expect(wrapper.findAll('input.van-field-stub-input')[1].element).toHaveProperty(
+    expect(wrapper.findAll('input.van-field-stub-input')[0].element).toHaveProperty(
       'value',
       '超长名字'
     )
@@ -456,7 +458,7 @@ describe('PaymentInfoView', () => {
     expect(mockConfirm).not.toHaveBeenCalled()
 
     const inputs = wrapper.findAll('input.van-field-stub-input')
-    await inputs[1].setValue('李四')
+    await inputs[0].setValue('李四')
     await expect(guardState.leaveGuard!()).resolves.toBe(false)
     expect(mockConfirm).toHaveBeenCalledTimes(1)
 

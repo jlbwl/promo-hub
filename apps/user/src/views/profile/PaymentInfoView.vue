@@ -30,17 +30,19 @@
     </div>
 
     <template v-else>
-      <!-- 三个单行卡片：团队名称只读，收款人名字与支付宝号码可编辑但点「保存」才生效 -->
+      <!-- 团队名称只读展示；收款人名字与支付宝号码可编辑但点「保存」才生效 -->
       <div class="info-cards">
         <van-cell-group
           inset
           class="info-card"
         >
-          <van-field
-            label="团队名称"
-            :model-value="teamName || '未填写'"
-            readonly
-          />
+          <div class="readonly-row">
+            <span class="readonly-label">
+              团队名称
+              <em class="readonly-tag">只读</em>
+            </span>
+            <span class="readonly-value">{{ teamName || '未填写' }}</span>
+          </div>
         </van-cell-group>
         <van-cell-group
           inset
@@ -600,7 +602,7 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
-/* 三个单行卡片：团队名称只读，收款人名字/支付宝号码可编辑 */
+/* 团队名称只读展示，收款人名字/支付宝号码/备注卡号可编辑 */
 .info-cards {
   display: flex;
   flex-direction: column;
@@ -614,6 +616,49 @@ onBeforeUnmount(() => {
   line-height: 1.6;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+/* 团队名称是只读信息：纯文本排版，不使用输入框外观 */
+.readonly-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 44px;
+  padding: 12px 16px;
+  box-sizing: border-box;
+}
+
+.readonly-label {
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-width: 84px;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-2);
+}
+
+.readonly-tag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 10px;
+  font-style: normal;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.readonly-value {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 20px;
+  color: var(--text-1);
+  text-align: right;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .info-card {
