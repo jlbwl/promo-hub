@@ -72,14 +72,14 @@ describe('batchMarkPrepayPaidTx 团队批量预付打款', () => {
       paidCount: 1,
       paidAmountCents: 5970,
     })
-    expect(result.paid).toEqual([
-      {
-        settlementId: 'cs_1',
-        orderId: 'o1',
-        amountCents: 5970,
-        paidAt: '2026-11-22 10:00:00',
-      },
-    ])
+    expect(result.paid).toHaveLength(1)
+    expect(result.paid[0]).toMatchObject({
+      settlementId: 'cs_1',
+      orderId: 'o1',
+      amountCents: 5970,
+    })
+    // paidAt 由数据库时间按运行时区格式化，断言格式即可，避免依赖 CI 时区
+    expect(result.paid[0]?.paidAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
     expect(result.skipped).toEqual([
       { settlementId: 'cs_2', orderId: 'o2', reason: 'ALREADY_PAID' },
     ])
