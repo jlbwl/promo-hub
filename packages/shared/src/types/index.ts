@@ -593,6 +593,192 @@ export interface SettlementBatchDetail {
   vouchers: SettlementVoucher[]
 }
 
+// ============ 平台应付聚合（预付/尾款已打款，只读虚拟批次） ============
+export type CommissionPaidStage = 'prepay' | 'tail'
+
+/**
+ * 由 commission_settlements + commission_settlement_operations 实时聚合，
+ * 不落 settlement_batches，因此没有批次类操作（到账确认/打款/作废）。
+ */
+export interface CommissionPaidBatch {
+  id: string
+  batchNo: string
+  source: 'commission'
+  settleStage: CommissionPaidStage
+  settleStageText: string
+  managerId: string
+  managerNameSnapshot: string
+  teamName: string
+  payDate: string
+  status: 'paid'
+  itemCount: number
+  paidItemCount: number
+  totalPayableCents: number
+  amountCents: number
+  paidAt: string
+  createdAt: string
+  operatorNames: string[]
+}
+
+export interface CommissionPaidBatchItem {
+  settlementId: string
+  orderId: string
+  settleStage: CommissionPaidStage
+  settleStageText: string
+  amountCents: number
+  payeeNameSnapshot: string
+  payeePhoneSnapshot: string
+  productNameSnapshot: string
+  managerNameSnapshot: string
+  teamName: string
+  operatorName: string
+  operatorRole: string
+  remark: string
+  paidAt: string
+}
+
+export interface CommissionPaidBatchListResult {
+  list: CommissionPaidBatch[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+// ============ 平台应收（经理 → 平台，platform_receipts） ============
+/** unregistered：应缴未登记（默认）；registered：已登记待确认；confirmed：已确认到账 */
+export type PlatformReceiptStatus = 'unregistered' | 'registered' | 'confirmed'
+
+export interface PlatformReceipt {
+  id: string
+  receiptNo: string
+  source: 'receipt'
+  managerId: string
+  managerNameSnapshot: string
+  teamName: string
+  periodStart: string
+  periodEnd: string
+  periodKey: string
+  /** 系统按周期内审核通过订单推广费全额计算的值 */
+  systemDueAmountCents: number
+  /** 周期内合格订单推广费全额（冲减前） */
+  grossAmountCents: number
+  /** 已发生退款冲减（order_refunds 实退金额） */
+  refundAmountCents: number
+  /** 已发生冲正冲减（无退款记录时取 direction=-1 流水） */
+  reversalAmountCents: number
+  /** 当前应缴金额（可能被人工调整） */
+  dueAmountCents: number
+  orderCount: number
+  status: PlatformReceiptStatus
+  statusText: string
+  /** 未登记时为 null，不能与 0 混淆 */
+  paidAmountCents: number | null
+  paidAccount: string
+  paidVoucherNo: string
+  voucherId: string
+  registeredBy: string
+  registeredAt: string | null
+  confirmedBy: string
+  confirmedAt: string | null
+  reviewRemark: string
+  remark: string
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+  version: number
+}
+
+export interface PlatformReceiptAdjustment {
+  id: string
+  receiptId: string
+  fromAmountCents: number
+  toAmountCents: number
+  /** manual：人工调整；recalculate：系统重算 */
+  source: 'manual' | 'recalculate' | string
+  operatorId: string
+  operatorName: string
+  remark: string
+  createdAt: string
+}
+
+export interface PlatformReceiptVoucher {
+  id: string
+  scope: 'receipt_funding'
+  fileUrl: string
+  fileName: string
+  mime: string
+  size: number
+  uploadedBy: string
+  uploadedAt: string
+}
+
+export interface PlatformReceiptDetail {
+  receipt: PlatformReceipt
+  adjustments: PlatformReceiptAdjustment[]
+  vouchers: PlatformReceiptVoucher[]
+  replayed?: boolean
+  changed?: boolean
+}
+
+export interface PlatformReceiptListResult {
+  list: PlatformReceipt[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+/** 净额对账 · 应收侧（platform_receipts 聚合，日期为审核期间） */
+export interface PlatformLedgerReceivableSide {
+  receiptCount: number
+  periodStart: string
+  periodEnd: string
+  dueCents: number
+  receivedCents: number
+  pendingCents: number
+}
+
+/** 净额对账 · 应付侧（预付 + 尾款打款聚合，日期为实际打款日） */
+export interface PlatformLedgerPayableSide {
+  itemCount: number
+  amountCents: number
+  prepayCents: number
+  tailCents: number
+  firstPayDate: string
+  lastPayDate: string
+}
+
+export interface PlatformLedgerEntry {
+  key: string
+  managerId: string
+  managerNameSnapshot: string
+  teamName: string
+  receivable: PlatformLedgerReceivableSide | null
+  payable: PlatformLedgerPayableSide | null
+  /** 应收应缴 − 应付合计 */
+  netCents: number
+}
+
+export interface PlatformLedgerSummary {
+  receivable: {
+    receiptCount: number
+    dueCents: number
+    receivedCents: number
+    pendingCents: number
+  }
+  payable: {
+    itemCount: number
+    amountCents: number
+    prepayCents: number
+    tailCents: number
+  }
+  netCents: number
+}
+
+export interface PlatformLedgerOverview {
+  summary: PlatformLedgerSummary
+  entries: PlatformLedgerEntry[]
+}
+
 export interface SettlementReconciliationRow {
   managerId: string
   managerNameSnapshot: string

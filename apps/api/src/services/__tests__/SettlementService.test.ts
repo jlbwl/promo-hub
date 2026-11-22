@@ -14,6 +14,9 @@ const dataMocks = vi.hoisted(() => ({
   readCommissionsByOrderIds: vi.fn(),
   listSettlementBatches: vi.fn(),
   listSettlementItems: vi.fn(),
+  listCommissionPaidBatches: vi.fn(),
+  listCommissionPaidBatchItems: vi.fn(),
+  commissionPaidBatchId: vi.fn(() => 'cpb_test'),
   createSettlementBatchTx: vi.fn(),
   registerSettlementFunding: vi.fn(),
   reviewSettlementFunding: vi.fn(),
@@ -339,5 +342,104 @@ describe('SettlementService', () => {
       },
     })
     expect(dataMocks.registerSettlementFunding).not.toHaveBeenCalled()
+  })
+
+  it('预付/尾款虚拟批次按来源实时聚合，仅管理员可见', async () => {
+    dataMocks.listCommissionPaidBatches.mockResolvedValue({
+      total: 1,
+      list: [
+        {
+          payDate: '2026-11-22',
+          settleStage: 'prepay',
+          managerId: 'm1',
+          managerNameSnapshot: '一队',
+          teamName: '金卢比22',
+          itemCount: '3',
+          amountCents: '1980',
+          paidAt: '2026-11-22 10:00:00',
+          operatorNames: '管理员A',
+        },
+      ],
+    })
+
+    const result = (await service.listCommissionPaidBatches(
+      { page: 1, pageSize: 20 },
+      admin
+    )) as { list: Array<Record<string, unknown>>; total: number }
+
+    expect(result.total).toBe(1)
+    expect(result.list[0]).toMatchObject({
+      id: 'cpb_test',
+      batchNo: '预付-20261122-金卢比22',
+      source: 'commission',
+      settleStage: 'prepay',
+      settleStageText: '预付',
+      status: 'paid',
+      itemCount: 3,
+      amountCents: 1980,
+      totalPayableCents: 1980,
+      operatorNames: ['管理员A'],
+    })
+    expect(dataMocks.listCommissionPaidBatches).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 1, pageSize: 20 })
+    )
+  })
+
+  it('经理不能访问平台应付聚合', async () => {
+    await expect(
+      service.listCommissionPaidBatches({ page: 1 }, manager)
+    ).rejects.toMatchObject({ statusCode: 403 })
+    expect(dataMocks.listCommissionPaidBatches).not.toHaveBeenCalled()
+  })
+
+  it('虚拟批次明细拒绝非法类型', async () => {
+    await expect(
+      service.listCommissionPaidBatchItems(
+        {
+          payDate: '2026-11-22',
+          settleStage: 'other',
+          managerId: 'm1',
+          teamName: '金卢比22',
+        },
+        admin
+      )
+    ).rejects.toMatchObject({ statusCode: 400 })
+  })
+
+  it('虚拟批次导出仅含本次明细，且带经理/团队列', async () => {
+    dataMocks.listCommissionPaidBatchItems.mockResolvedValue([
+      {
+        settlementId: 'cs1',
+        orderId: 'o1',
+        settleStage: 'prepay',
+        amountCents: 540,
+        payeeNameSnapshot: '张三',
+        payeePhoneSnapshot: '138****0000',
+        productNameSnapshot: '产品A',
+        managerNameSnapshot: '一队',
+        teamName: '金卢比22',
+        operatorName: '管理员A',
+        operatorRole: 'admin',
+        remark: '',
+        paidAt: '2026-11-22 10:00:00',
+      },
+    ])
+
+    const csv = await service.exportCommissionPaidBatchCsv(
+      {
+        payDate: '2026-11-22',
+        settleStage: 'prepay',
+        managerId: 'm1',
+        teamName: '金卢比22',
+      },
+      admin
+    )
+
+    expect(csv).toContain(
+      '打款日期","类型","经理","团队","订单号","收款人","手机号","产品","金额(元)","操作人","备注'
+    )
+    expect(csv).toContain(
+      '"预付","一队","金卢比22","o1","张三","138****0000","产品A","5.40","管理员A"'
+    )
   })
 })

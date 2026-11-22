@@ -121,6 +121,71 @@ export const listSettlementBatches = async (req: Request, res: Response): Promis
   }
 }
 
+/** 平台应付聚合：预付/尾款已打款虚拟批次（只读） */
+export const listCommissionPaidBatches = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await settlementService.listCommissionPaidBatches(
+      {
+        managerId: optionalString(req.query.managerId),
+        stage: optionalString(req.query.stage),
+        keyword: optionalString(req.query.keyword),
+        startDate: optionalString(req.query.startDate),
+        endDate: optionalString(req.query.endDate),
+        page: parsePositiveInt(req.query.page, 1, MAX_PAGE),
+        pageSize: parsePositiveInt(req.query.pageSize, 20, MAX_PAGE_SIZE),
+      },
+      currentOperator(req)
+    )
+    sendSuccess(res, result)
+  } catch (error) {
+    sendSettlementError(res, error, '查询预付/尾款打款批次失败')
+  }
+}
+
+/** 虚拟批次明细 */
+export const listCommissionPaidBatchItems = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await settlementService.listCommissionPaidBatchItems(
+      {
+        payDate: String(req.query.payDate || ''),
+        settleStage: String(req.query.settleStage || ''),
+        managerId: String(req.query.managerId || ''),
+        teamName: String(req.query.teamName || ''),
+      },
+      currentOperator(req)
+    )
+    sendSuccess(res, result)
+  } catch (error) {
+    sendSettlementError(res, error, '查询预付/尾款打款明细失败')
+  }
+}
+
+/** 导出虚拟批次明细 */
+export const exportCommissionPaidBatch = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const operator = currentOperator(req)
+    const payDate = String(req.query.payDate || '')
+    const settleStage = String(req.query.settleStage || '')
+    const csv = await settlementService.exportCommissionPaidBatchCsv(
+      {
+        payDate,
+        settleStage,
+        managerId: String(req.query.managerId || ''),
+        teamName: String(req.query.teamName || ''),
+      },
+      operator
+    )
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="commission-paid-${settleStage}-${payDate}.csv"`
+    )
+    res.send(csv)
+  } catch (error) {
+    sendSettlementError(res, error, '导出预付/尾款打款明细失败')
+  }
+}
+
 /** 批次详情（含明细与凭证） */
 export const getSettlementBatch = async (req: Request, res: Response): Promise<void> => {
   try {

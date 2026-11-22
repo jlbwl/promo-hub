@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { query, queryOne, withTransaction } from '../db.js'
 import { formatMySQLDateTime } from './utils.js'
 import { likeContains } from '../utils/like.js'
@@ -393,6 +394,201 @@ export async function listSettlementBatches(
     [...values, pageSize, (page - 1) * pageSize]
   )) as SettlementBatchRow[]
   return { list, total }
+}
+
+export interface CommissionPaidBatchListParams {
+  managerId?: string
+  stage?: string
+  keyword?: string
+  startDate?: string
+  endDate?: string
+  page?: number
+  pageSize?: number
+}
+
+export interface CommissionPaidBatchRow {
+  payDate: string
+  settleStage: string
+  managerId: string
+  managerNameSnapshot: string
+  teamName: string
+  itemCount: number | string
+  amountCents: number | string
+  paidAt: string
+  operatorNames: string
+}
+
+export interface CommissionPaidBatchItemRow {
+  settlementId: string
+  orderId: string
+  settleStage: string
+  amountCents: number | string
+  payeeNameSnapshot: string
+  payeePhoneSnapshot: string
+  productNameSnapshot: string
+  managerNameSnapshot: string
+  teamName: string
+  operatorName: string
+  operatorRole: string
+  remark: string
+  paidAt: string
+}
+
+/**
+ * 平台应付（预付/尾款已打款）实时聚合。
+ *
+ * 只读取 commission_settlements + commission_settlement_operations，
+ * 以每笔结算单最后一笔动作为准：最后一笔必须是 mark_paid，后续被冲正/抵扣的不计入。
+ * 不写 settlement_batches，避免与旧批次的唯一约束和状态机冲突。
+ */
+function buildCommissionPaidWhere(params: CommissionPaidBatchListParams): {
+  whereClause: string
+  values: unknown[]
+} {
+  const where: string[] = [
+    "op.action = 'mark_paid'",
+    "cs.settleStage IN ('prepay', 'tail')",
+    `NOT EXISTS (
+      SELECT 1 FROM commission_settlement_operations x
+      WHERE x.settlementId = op.settlementId
+        AND x.id <> op.id
+        AND (x.createdAt > op.createdAt OR (x.createdAt = op.createdAt AND x.id > op.id))
+    )`,
+  ]
+  const values: unknown[] = []
+  if (params.stage) {
+    where.push('cs.settleStage = ?')
+    values.push(params.stage)
+  }
+  if (params.managerId) {
+    where.push("COALESCE(o.managerId, '') = ?")
+    values.push(params.managerId)
+  }
+  if (params.startDate) {
+    where.push('op.createdAt >= ?')
+    values.push(`${params.startDate} 00:00:00`)
+  }
+  if (params.endDate) {
+    where.push('op.createdAt < DATE_ADD(?, INTERVAL 1 DAY)')
+    values.push(`${params.endDate} 00:00:00`)
+  }
+  return { whereClause: where.join(' AND '), values }
+}
+
+const COMMISSION_PAID_FROM = `
+  FROM commission_settlement_operations op
+  JOIN commission_settlements cs ON cs.id = op.settlementId
+  JOIN orders o ON o.id = cs.orderId
+  LEFT JOIN managers m ON m.id = o.managerId`
+
+export async function listCommissionPaidBatches(
+  params: CommissionPaidBatchListParams
+): Promise<{ list: CommissionPaidBatchRow[]; total: number }> {
+  const { whereClause, values } = buildCommissionPaidWhere(params)
+  const groupBy = `GROUP BY DATE_FORMAT(op.createdAt, '%Y-%m-%d'), cs.settleStage, o.managerId, o.teamName`
+  const havingValues: unknown[] = []
+  let having = ''
+  if (params.keyword) {
+    having = `
+      HAVING (
+        managerNameSnapshot LIKE ? ESCAPE '!'
+        OR teamName LIKE ? ESCAPE '!'
+      )`
+    const like = likeContains(params.keyword)
+    havingValues.push(like, like)
+  }
+  const page = Math.max(1, params.page || 1)
+  const pageSize = Math.min(100, Math.max(1, params.pageSize || 20))
+
+  const countRow = await queryOne<{ total?: number | string }>(
+    `SELECT COUNT(1) AS total FROM (
+       SELECT 1,
+         MAX(COALESCE(m.name, m.teamName, o.managerId, '')) AS managerNameSnapshot,
+         COALESCE(o.teamName, '') AS teamName
+       ${COMMISSION_PAID_FROM}
+       WHERE ${whereClause}
+       ${groupBy}
+       ${having}
+     ) t`,
+    [...values, ...havingValues]
+  )
+  const total = Number(countRow?.total) || 0
+  if (total === 0) return { list: [], total }
+
+  const list = (await query(
+    `SELECT
+       DATE_FORMAT(op.createdAt, '%Y-%m-%d') AS payDate,
+       cs.settleStage AS settleStage,
+       COALESCE(o.managerId, '') AS managerId,
+       MAX(COALESCE(m.name, m.teamName, o.managerId, '')) AS managerNameSnapshot,
+       COALESCE(o.teamName, '') AS teamName,
+       COUNT(DISTINCT cs.id) AS itemCount,
+       SUM(CAST(cs.amountCents AS SIGNED)) AS amountCents,
+       MAX(op.createdAt) AS paidAt,
+       GROUP_CONCAT(DISTINCT op.operatorName) AS operatorNames
+     ${COMMISSION_PAID_FROM}
+     WHERE ${whereClause}
+     ${groupBy}
+     ${having}
+     ORDER BY MAX(op.createdAt) DESC
+     LIMIT ? OFFSET ?`,
+    [...values, ...havingValues, pageSize, (page - 1) * pageSize]
+  )) as CommissionPaidBatchRow[]
+  return { list, total }
+}
+
+export interface CommissionPaidBatchItemParams {
+  payDate: string
+  settleStage: string
+  managerId: string
+  teamName: string
+}
+
+export async function listCommissionPaidBatchItems(
+  params: CommissionPaidBatchItemParams
+): Promise<CommissionPaidBatchItemRow[]> {
+  return (await query(
+    `SELECT
+       cs.id AS settlementId,
+       cs.orderId AS orderId,
+       cs.settleStage AS settleStage,
+       CAST(cs.amountCents AS SIGNED) AS amountCents,
+       cs.payeeNameSnapshot AS payeeNameSnapshot,
+       cs.payeePhoneSnapshot AS payeePhoneSnapshot,
+       cs.productNameSnapshot AS productNameSnapshot,
+       COALESCE(m.name, m.teamName, o.managerId, '') AS managerNameSnapshot,
+       COALESCE(o.teamName, '') AS teamName,
+       op.operatorName AS operatorName,
+       op.operatorRole AS operatorRole,
+       op.remark AS remark,
+       op.createdAt AS paidAt
+     ${COMMISSION_PAID_FROM}
+     WHERE op.action = 'mark_paid'
+       AND cs.settleStage IN ('prepay', 'tail')
+       AND cs.settleStage = ?
+       AND DATE(op.createdAt) = ?
+       AND COALESCE(o.managerId, '') = ?
+       AND COALESCE(o.teamName, '') = ?
+       AND NOT EXISTS (
+         SELECT 1 FROM commission_settlement_operations x
+         WHERE x.settlementId = op.settlementId
+           AND x.id <> op.id
+           AND (x.createdAt > op.createdAt OR (x.createdAt = op.createdAt AND x.id > op.id))
+       )
+     ORDER BY op.createdAt ASC, cs.id ASC`,
+    [params.settleStage, params.payDate, params.managerId, params.teamName]
+  )) as CommissionPaidBatchItemRow[]
+}
+
+/** 虚拟批次 ID：来源+日期+经理+团队，仅用于前端行 key/详情定位 */
+export function commissionPaidBatchId(row: {
+  payDate: string
+  settleStage: string
+  managerId: string
+  teamName: string
+}): string {
+  const team = createHash('sha1').update(row.teamName).digest('hex').slice(0, 8)
+  return `cpb_${row.settleStage}_${row.payDate.replace(/-/g, '')}_${row.managerId || 'none'}_${team}`
 }
 
 export interface SettlementItemListParams {

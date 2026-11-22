@@ -6,6 +6,12 @@
  */
 import { get, getBlob, post, put } from '@promo/shared/utils/request'
 import type {
+  CommissionPaidBatchItem,
+  CommissionPaidBatchListResult,
+  PlatformLedgerOverview,
+  PlatformReceiptDetail,
+  PlatformReceiptListResult,
+  PlatformReceiptVoucher,
   SettlementBatch,
   SettlementBatchDetail,
   SettlementItem,
@@ -31,6 +37,42 @@ export async function fetchBatches(params: {
 }): Promise<BatchListResult> {
   const res = await get<BatchListResult>('/settlement/batches', params)
   return res.data
+}
+
+/** 平台应付虚拟批次：预付/尾款已打款，只读聚合 */
+export async function fetchCommissionPaidBatches(params: {
+  managerId?: string
+  stage?: string
+  keyword?: string
+  startDate?: string
+  endDate?: string
+  page: number
+  pageSize: number
+}): Promise<CommissionPaidBatchListResult> {
+  const res = await get<CommissionPaidBatchListResult>('/settlement/commission-batches', params)
+  return res.data
+}
+
+export async function fetchCommissionPaidBatchItems(params: {
+  payDate: string
+  settleStage: string
+  managerId: string
+  teamName: string
+}): Promise<{ list: CommissionPaidBatchItem[] }> {
+  const res = await get<{ list: CommissionPaidBatchItem[] }>(
+    '/settlement/commission-batches/items',
+    params
+  )
+  return res.data
+}
+
+export async function exportCommissionPaidBatchCsv(params: {
+  payDate: string
+  settleStage: string
+  managerId: string
+  teamName: string
+}): Promise<Blob> {
+  return getBlob('/settlement/commission-batches/export', params)
 }
 
 export async function fetchBatchDetail(id: string): Promise<SettlementBatchDetail> {
@@ -147,6 +189,124 @@ export async function exportItemsCsv(params: {
   endDate?: string
 }): Promise<Blob> {
   return getBlob('/settlement/items/export', params)
+}
+
+// ============ 平台应收（经理 → 平台，platform_receipts） ============
+
+export interface ReceiptQueryParams {
+  managerId?: string
+  status?: string
+  keyword?: string
+  periodStart?: string
+  periodEnd?: string
+  page?: number
+  pageSize?: number
+}
+
+export async function fetchPlatformReceipts(
+  params: ReceiptQueryParams
+): Promise<PlatformReceiptListResult> {
+  const res = await get<PlatformReceiptListResult>('/settlement/receipts', params)
+  return res.data
+}
+
+export async function fetchPlatformReceiptDetail(id: string): Promise<PlatformReceiptDetail> {
+  const res = await get<PlatformReceiptDetail>(`/settlement/receipts/${id}`)
+  return res.data
+}
+
+/** 新建应收单：同经理同周期幂等返回已有单 */
+export async function createPlatformReceipt(payload: {
+  managerId: string
+  periodStart: string
+  periodEnd: string
+  remark?: string
+}): Promise<PlatformReceiptDetail> {
+  const res = await post<PlatformReceiptDetail>('/settlement/receipts', payload)
+  return res.data
+}
+
+/** 人工调整应缴金额（后端写调整留痕） */
+export async function adjustPlatformReceiptAmount(
+  id: string,
+  payload: { amountCents: number; remark?: string }
+): Promise<PlatformReceiptDetail> {
+  const res = await put<PlatformReceiptDetail>(`/settlement/receipts/${id}/amount`, payload)
+  return res.data
+}
+
+/** 按审核通过订单重算应缴金额 */
+export async function recalculatePlatformReceipt(id: string): Promise<PlatformReceiptDetail> {
+  const res = await post<PlatformReceiptDetail>(`/settlement/receipts/${id}/recalculate`)
+  return res.data
+}
+
+/** 登记经理付款（管理员可代登记） */
+export async function registerPlatformReceiptPayment(
+  id: string,
+  payload: {
+    amountCents: number
+    paidAccount: string
+    paidVoucherNo?: string
+    voucherId?: string
+  }
+): Promise<PlatformReceiptDetail> {
+  const res = await put<PlatformReceiptDetail>(`/settlement/receipts/${id}/pay`, payload)
+  return res.data
+}
+
+/** 平台确认/驳回到账（驳回必须填原因） */
+export async function reviewPlatformReceipt(
+  id: string,
+  action: 'approve' | 'reject',
+  remark: string
+): Promise<PlatformReceiptDetail> {
+  const res = await put<PlatformReceiptDetail>(`/settlement/receipts/${id}/confirm`, {
+    action,
+    remark,
+  })
+  return res.data
+}
+
+export async function uploadPlatformReceiptVoucher(
+  id: string,
+  file: File
+): Promise<PlatformReceiptVoucher> {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await post<PlatformReceiptVoucher>(`/settlement/receipts/${id}/vouchers`, form)
+  return res.data
+}
+
+export async function exportPlatformReceiptsCsv(params: ReceiptQueryParams): Promise<Blob> {
+  return getBlob('/settlement/receipts/export', params)
+}
+
+export async function downloadPlatformReceiptVoucher(voucherId: string): Promise<Blob> {
+  return getBlob(`/settlement/receipts/vouchers/${voucherId}/download`)
+}
+
+// ============ 净额对账（应收 − 应付，按经理/团队汇总） ============
+
+export interface LedgerQueryParams {
+  managerId?: string
+  keyword?: string
+  startDate?: string
+  endDate?: string
+}
+
+export async function fetchPlatformLedger(
+  params: LedgerQueryParams
+): Promise<PlatformLedgerOverview> {
+  const res = await get<PlatformLedgerOverview>('/settlement/ledger', params)
+  return res.data
+}
+
+/** 按来源导出：应收 / 应付各一份 */
+export async function exportPlatformLedgerCsv(
+  params: LedgerQueryParams & { source: 'receivable' | 'payable' }
+): Promise<Blob> {
+  return getBlob('/settlement/ledger/export', params)
 }
 
 export function saveBlob(blob: Blob, fileName: string): void {

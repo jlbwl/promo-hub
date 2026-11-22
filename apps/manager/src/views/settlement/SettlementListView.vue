@@ -121,6 +121,15 @@
           @view="openBatch"
         />
       </el-tab-pane>
+
+      <!-- ===== 应缴平台（应收收款单） ===== -->
+      <el-tab-pane
+        label="应缴平台"
+        name="receipts"
+        lazy
+      >
+        <ReceiptList />
+      </el-tab-pane>
     </el-tabs>
 
     <!-- 移动端底部操作区：44px 触控 + 安全区 -->
@@ -158,6 +167,7 @@ import type { SettlementBatch, SettlementCandidate } from '@promo/shared/types'
 import CandidateTable from './components/CandidateTable.vue'
 import BatchTable from './components/BatchTable.vue'
 import CreateBatchDialog from './components/CreateBatchDialog.vue'
+import ReceiptList from './components/ReceiptList.vue'
 import { fetchBatches as fetchBatchesApi, fetchCandidates as fetchCandidatesApi } from './api'
 import { showSettlementError } from './utils'
 import { useIsMobile } from '@/composables/useIsMobile'
@@ -166,8 +176,14 @@ const route = useRoute()
 const router = useRouter()
 const { isMobile } = useIsMobile()
 
-type TabName = 'candidates' | 'batches'
-const activeTab = ref<TabName>(route.query.tab === 'batches' ? 'batches' : 'candidates')
+type TabName = 'candidates' | 'batches' | 'receipts'
+const initialTab: TabName =
+  route.query.tab === 'batches'
+    ? 'batches'
+    : route.query.tab === 'receipts'
+      ? 'receipts'
+      : 'candidates'
+const activeTab = ref<TabName>(initialTab)
 
 // ===== 待结算订单 =====
 const candidateKeyword = ref('')
@@ -278,7 +294,7 @@ const handleCreated = (batchId: string) => {
 const handleTabChange = (name: string | number) => {
   if (name === 'candidates') {
     fetchCandidates()
-  } else {
+  } else if (name === 'batches') {
     fetchBatches()
   }
 }
@@ -286,8 +302,8 @@ const handleTabChange = (name: string | number) => {
 // 切换页签同步到 URL，刷新后停留在当前页签
 watch(activeTab, (tab) => {
   const query = { ...route.query }
-  if (tab === 'batches') query.tab = 'batches'
-  else delete query.tab
+  if (tab === 'candidates') delete query.tab
+  else query.tab = tab
   router.replace({ path: route.path, query })
 })
 
@@ -295,13 +311,14 @@ watch(activeTab, (tab) => {
 watch(() => [candidatePagination.page, candidatePagination.pageSize], clearSelection)
 
 // 首屏只拉当前页签的数据，切换页签时按需补拉，避免同时请求两份列表
-const loadedTabs: Record<TabName, boolean> = { candidates: false, batches: false }
+// 应收页签由 ReceiptList 自行加载，这里不重复请求
+const loadedTabs: Record<TabName, boolean> = { candidates: false, batches: false, receipts: true }
 
 const loadTab = (tab: TabName) => {
   if (loadedTabs[tab]) return
   loadedTabs[tab] = true
   if (tab === 'candidates') fetchCandidates()
-  else fetchBatches()
+  else if (tab === 'batches') fetchBatches()
 }
 
 watch(activeTab, loadTab)

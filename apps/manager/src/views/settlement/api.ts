@@ -5,6 +5,9 @@
  */
 import { get, getBlob, post, put } from '@promo/shared/utils/request'
 import type {
+  PlatformReceiptDetail,
+  PlatformReceiptListResult,
+  PlatformReceiptVoucher,
   SettlementBatch,
   SettlementBatchDetail,
   SettlementCandidate,
@@ -152,4 +155,51 @@ export function saveBlob(blob: Blob, fileName: string): void {
   link.click()
   document.body.removeChild(link)
   URL.revokeObjectURL(url)
+}
+
+// ============ 应缴平台（应收收款单，platform_receipts） ============
+
+export async function fetchPlatformReceipts(params: {
+  status?: string
+  periodStart?: string
+  periodEnd?: string
+  page: number
+  pageSize: number
+}): Promise<PlatformReceiptListResult> {
+  const res = await get<PlatformReceiptListResult>('/settlement/receipts', params)
+  return res.data
+}
+
+export async function fetchPlatformReceiptDetail(id: string): Promise<PlatformReceiptDetail> {
+  const res = await get<PlatformReceiptDetail>(`/settlement/receipts/${id}`)
+  return res.data
+}
+
+/** 上传收款凭证（scope 固定 receipt_funding，由后端按应收单绑定） */
+export async function uploadReceiptVoucher(
+  receiptId: string,
+  file: File
+): Promise<PlatformReceiptVoucher> {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await post<PlatformReceiptVoucher>(`/settlement/receipts/${receiptId}/vouchers`, form)
+  return res.data
+}
+
+/** 登记向平台付款：unregistered → registered，等待平台确认 */
+export async function registerReceiptPayment(
+  receiptId: string,
+  payload: {
+    amountCents: number
+    paidAccount: string
+    paidVoucherNo?: string
+    voucherId?: string
+  }
+): Promise<PlatformReceiptDetail> {
+  const res = await put<PlatformReceiptDetail>(`/settlement/receipts/${receiptId}/pay`, payload)
+  return res.data
+}
+
+export async function downloadReceiptVoucher(voucherId: string): Promise<Blob> {
+  return getBlob(`/settlement/receipts/vouchers/${voucherId}/download`)
 }

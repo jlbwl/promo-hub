@@ -14,6 +14,9 @@ import {
   readCommissionsByOrderIds,
   listSettlementBatches,
   listSettlementItems,
+  listCommissionPaidBatches,
+  listCommissionPaidBatchItems,
+  commissionPaidBatchId,
   createSettlementBatchTx,
   registerSettlementFunding,
   reviewSettlementFunding,
@@ -97,6 +100,24 @@ export interface BatchListQuery extends SettlementBatchListParams {
 
 export interface ItemListQuery extends SettlementItemListParams {
   managerId?: string
+}
+
+/** 平台应付（预付/尾款已打款）聚合查询 */
+export interface CommissionPaidBatchQuery {
+  managerId?: string
+  stage?: string
+  keyword?: string
+  startDate?: string
+  endDate?: string
+  page?: number
+  pageSize?: number
+}
+
+export interface CommissionPaidBatchItemQuery {
+  payDate: string
+  settleStage: string
+  managerId: string
+  teamName: string
 }
 
 export interface CandidateQuery {
@@ -841,6 +862,134 @@ export class SettlementService {
         .join(',')
     )
     return `\uFEFF${header.map(escapeCsv).join(',')}\n${lines.join('\n')}\n`
+  }
+
+  /**
+   * 平台应付聚合：预付/尾款已打款，按打款日 + 经理 + 团队 + 类型实时生成虚拟批次。
+   * 只读，不写 settlement_batches。
+   */
+  async listCommissionPaidBatches(
+    query: CommissionPaidBatchQuery,
+    operator: SettlementOperator
+  ): Promise<Record<string, unknown>> {
+    assertAdmin(operator)
+    const page = Math.max(1, query.page || 1)
+    const pageSize = Math.min(100, Math.max(1, query.pageSize || 20))
+    const result = await listCommissionPaidBatches({ ...query, page, pageSize })
+    return {
+      list: result.list.map((row) => this.toCommissionPaidBatchView(row)),
+      total: result.total,
+      page,
+      pageSize,
+    }
+  }
+
+  async listCommissionPaidBatchItems(
+    query: CommissionPaidBatchItemQuery,
+    operator: SettlementOperator
+  ): Promise<Record<string, unknown>> {
+    assertAdmin(operator)
+    if (query.settleStage !== 'prepay' && query.settleStage !== 'tail') {
+      throwBadRequest('结算类型不合法')
+    }
+    const rows = await listCommissionPaidBatchItems(query)
+    return {
+      list: rows.map((row) => ({
+        settlementId: row.settlementId,
+        orderId: row.orderId,
+        settleStage: row.settleStage,
+        settleStageText: row.settleStage === 'tail' ? '尾款' : '预付',
+        amountCents: Number(row.amountCents) || 0,
+        payeeNameSnapshot: row.payeeNameSnapshot,
+        payeePhoneSnapshot: row.payeePhoneSnapshot,
+        productNameSnapshot: row.productNameSnapshot,
+        managerNameSnapshot: row.managerNameSnapshot,
+        teamName: row.teamName,
+        operatorName: row.operatorName,
+        operatorRole: row.operatorRole,
+        remark: row.remark,
+        paidAt: row.paidAt,
+      })),
+    }
+  }
+
+  /** 导出某个虚拟批次的明细，与列表展示口径一致 */
+  async exportCommissionPaidBatchCsv(
+    query: CommissionPaidBatchItemQuery,
+    operator: SettlementOperator
+  ): Promise<string> {
+    assertAdmin(operator)
+    if (query.settleStage !== 'prepay' && query.settleStage !== 'tail') {
+      throwBadRequest('结算类型不合法')
+    }
+    const rows = await listCommissionPaidBatchItems(query)
+    const header = [
+      '打款日期',
+      '类型',
+      '经理',
+      '团队',
+      '订单号',
+      '收款人',
+      '手机号',
+      '产品',
+      '金额(元)',
+      '操作人',
+      '备注',
+    ]
+    const lines = rows.map((row) =>
+      [
+        row.paidAt,
+        row.settleStage === 'tail' ? '尾款' : '预付',
+        row.managerNameSnapshot,
+        row.teamName,
+        row.orderId,
+        row.payeeNameSnapshot,
+        row.payeePhoneSnapshot,
+        row.productNameSnapshot,
+        centsToYuan(Number(row.amountCents) || 0),
+        row.operatorName,
+        row.remark,
+      ]
+        .map(escapeCsv)
+        .join(',')
+    )
+    return `\uFEFF${header.map(escapeCsv).join(',')}\n${lines.join('\n')}\n`
+  }
+
+  private toCommissionPaidBatchView(row: {
+    payDate: string
+    settleStage: string
+    managerId: string
+    managerNameSnapshot: string
+    teamName: string
+    itemCount: number | string
+    amountCents: number | string
+    paidAt: string
+    operatorNames: string
+  }): Record<string, unknown> {
+    const stageText = row.settleStage === 'tail' ? '尾款' : '预付'
+    const batchNo = `${stageText}-${row.payDate.replace(/-/g, '')}-${
+      row.teamName || row.managerNameSnapshot || '未归属'
+    }`
+    return {
+      id: commissionPaidBatchId(row),
+      batchNo,
+      source: 'commission',
+      settleStage: row.settleStage,
+      settleStageText: stageText,
+      managerId: row.managerId,
+      managerNameSnapshot: row.managerNameSnapshot,
+      teamName: row.teamName,
+      payDate: row.payDate,
+      status: 'paid',
+      itemCount: Number(row.itemCount) || 0,
+      paidItemCount: Number(row.itemCount) || 0,
+      totalPayableCents: Number(row.amountCents) || 0,
+      amountCents: Number(row.amountCents) || 0,
+      paidAt: row.paidAt,
+      createdAt: row.paidAt,
+      operatorNames: row.operatorNames ? row.operatorNames.split(',') : [],
+    }
   }
 
   async getReconciliation(

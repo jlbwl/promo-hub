@@ -17,6 +17,9 @@ import {
   getSettlementCandidates,
   createSettlementBatch,
   listSettlementBatches,
+  listCommissionPaidBatches,
+  listCommissionPaidBatchItems,
+  exportCommissionPaidBatch,
   getSettlementBatch,
   registerSettlementFunding,
   reviewSettlementFunding,
@@ -30,6 +33,22 @@ import {
   uploadSettlementVoucher,
   downloadSettlementVoucher,
 } from '../controllers/settlement.controller.js'
+import {
+  listPlatformReceipts,
+  createPlatformReceipt,
+  exportPlatformReceiptsCsv,
+  getPlatformReceipt,
+  adjustPlatformReceiptAmount,
+  recalculatePlatformReceipt,
+  registerPlatformReceiptPayment,
+  reviewPlatformReceipt,
+  uploadPlatformReceiptVoucher,
+  downloadPlatformReceiptVoucher,
+} from '../controllers/platformReceipt.controller.js'
+import {
+  getPlatformLedger,
+  exportPlatformLedgerCsv,
+} from '../controllers/platformLedger.controller.js'
 
 const router: Router = Router()
 
@@ -74,6 +93,12 @@ function settlementVoucherUpload(req: Request, res: Response, next: NextFunction
 router.get('/settlement/candidates', requireManager, getSettlementCandidates)
 router.post('/settlement/batches', requireManager, createSettlementBatch)
 router.get('/settlement/batches', requireManager, listSettlementBatches)
+
+// 平台应付（预付/尾款已打款）虚拟批次：只读聚合，仅管理员可见，不提供批次类操作
+router.get('/settlement/commission-batches', requireAdmin, listCommissionPaidBatches)
+router.get('/settlement/commission-batches/items', requireAdmin, listCommissionPaidBatchItems)
+router.get('/settlement/commission-batches/export', requireAdmin, exportCommissionPaidBatch)
+
 router.get('/settlement/batches/:id/export', requireManager, exportSettlementBatch)
 router.get('/settlement/batches/:id', requireManager, getSettlementBatch)
 router.post(
@@ -93,5 +118,26 @@ router.put('/settlement/items/:id/confirm', requireAdmin, confirmSettlementItem)
 
 router.get('/settlement/reconciliation', requireAdmin, getSettlementReconciliation)
 router.get('/settlement/vouchers/:id/download', requireManager, downloadSettlementVoucher)
+
+// 平台资金台账 · 净额对账：应收/应付/净额只读汇总，导出按来源拆分
+router.get('/settlement/ledger', requireAdmin, getPlatformLedger)
+router.get('/settlement/ledger/export', requireAdmin, exportPlatformLedgerCsv)
+
+// 平台应收（经理 → 平台）：独立载体 platform_receipts，不写旧批次
+router.get('/settlement/receipts', requireManager, listPlatformReceipts)
+router.get('/settlement/receipts/export', requireAdmin, exportPlatformReceiptsCsv)
+router.post('/settlement/receipts', requireAdmin, createPlatformReceipt)
+router.get('/settlement/receipts/vouchers/:id/download', requireManager, downloadPlatformReceiptVoucher)
+router.get('/settlement/receipts/:id', requireManager, getPlatformReceipt)
+router.put('/settlement/receipts/:id/amount', requireAdmin, adjustPlatformReceiptAmount)
+router.post('/settlement/receipts/:id/recalculate', requireAdmin, recalculatePlatformReceipt)
+router.put('/settlement/receipts/:id/pay', requireManager, registerPlatformReceiptPayment)
+router.put('/settlement/receipts/:id/confirm', requireAdmin, reviewPlatformReceipt)
+router.post(
+  '/settlement/receipts/:id/vouchers',
+  requireManager,
+  settlementVoucherUpload,
+  uploadPlatformReceiptVoucher
+)
 
 export default router

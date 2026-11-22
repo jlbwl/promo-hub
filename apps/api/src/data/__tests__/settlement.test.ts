@@ -12,6 +12,8 @@ import {
   applySettlementItemPayment,
   cancelSettlementBatch,
   insertSettlementVoucher,
+  listCommissionPaidBatches,
+  listCommissionPaidBatchItems,
 } from '../settlement.js'
 
 interface FakeConn {
@@ -191,5 +193,67 @@ describe('settlement data layer', () => {
     })
 
     expect(result).toEqual({ ok: false, reason: 'DUPLICATE' })
+  })
+
+  it('虚拟批次聚合只读 mark_paid 且排除后续冲正/抵扣动作', async () => {
+    dbMocks.queryOne.mockResolvedValue({ total: '1' })
+    dbMocks.query.mockResolvedValue([
+      {
+        payDate: '2026-11-22',
+        settleStage: 'prepay',
+        managerId: 'm1',
+        managerNameSnapshot: '一队',
+        teamName: '金卢比22',
+        itemCount: '3',
+        amountCents: '1980',
+        paidAt: '2026-11-22 10:00:00',
+        operatorNames: '管理员A',
+      },
+    ])
+
+    const result = await listCommissionPaidBatches({
+      managerId: 'm1',
+      stage: 'prepay',
+      keyword: '金卢比',
+      startDate: '2026-11-01',
+      endDate: '2026-11-22',
+      page: 1,
+      pageSize: 20,
+    })
+
+    expect(result.total).toBe(1)
+    const countSql = String(dbMocks.queryOne.mock.calls[0][0])
+    const listSql = String(dbMocks.query.mock.calls[0][0])
+    for (const sql of [countSql, listSql]) {
+      expect(sql).toContain("op.action = 'mark_paid'")
+      expect(sql).toContain("cs.settleStage IN ('prepay', 'tail')")
+      expect(sql).toContain('NOT EXISTS')
+      expect(sql).toContain('GROUP BY')
+      expect(sql).not.toContain('INSERT INTO settlement_batches')
+      expect(sql).not.toContain('UPDATE settlement_batches')
+    }
+    const params = dbMocks.query.mock.calls[0][1] as unknown[]
+    expect(params).toEqual(
+      expect.arrayContaining(['prepay', 'm1', '2026-11-01 00:00:00', '2026-11-22 00:00:00'])
+    )
+  })
+
+  it('虚拟批次明细按打款日/类型/经理/团队定位，且不返回未打款流水', async () => {
+    dbMocks.query.mockResolvedValue([])
+
+    await listCommissionPaidBatchItems({
+      payDate: '2026-11-22',
+      settleStage: 'tail',
+      managerId: 'm1',
+      teamName: '金卢比22',
+    })
+
+    const sql = String(dbMocks.query.mock.calls[0][0])
+    expect(sql).toContain("op.action = 'mark_paid'")
+    expect(sql).toContain('DATE(op.createdAt) = ?')
+    expect(sql).toContain("COALESCE(o.managerId, '') = ?")
+    expect(sql).toContain("COALESCE(o.teamName, '') = ?")
+    expect(sql).toContain('NOT EXISTS')
+    expect(dbMocks.query.mock.calls[0][1]).toEqual(['tail', '2026-11-22', 'm1', '金卢比22'])
   })
 })
