@@ -5,7 +5,10 @@
         <h3>线下结算</h3>
         <p>平台资金台账：经理 → 平台（线下批次 / 应收收款单）与 平台 → 推广者（预付/尾款打款）；金额统一精确到分。</p>
       </div>
-      <div class="page-actions">
+      <div
+        v-if="activeTab !== 'commission' || !isMobile"
+        class="page-actions"
+      >
         <el-button
           v-if="activeTab === 'receipt'"
           type="primary"
@@ -48,6 +51,7 @@
           导出明细
         </el-button>
         <el-button
+          v-if="!isMobile"
           type="primary"
           plain
           @click="refreshCurrent"
@@ -58,21 +62,22 @@
     </div>
 
     <el-radio-group
+      ref="ledgerTabsRef"
       v-model="activeTab"
       class="ledger-tabs"
       @change="handleTabChange"
     >
       <el-radio-button label="batch">
-        线下批次（经理→平台）
+        {{ isMobile ? '线下批次' : '线下批次（经理→平台）' }}
       </el-radio-button>
       <el-radio-button label="commission">
-        预付/尾款打款（平台→推广者）
+        {{ isMobile ? '预付尾款' : '预付/尾款打款（平台→推广者）' }}
       </el-radio-button>
       <el-radio-button label="receipt">
-        应收（经理→平台）
+        {{ isMobile ? '应收' : '应收（经理→平台）' }}
       </el-radio-button>
       <el-radio-button label="ledger">
-        净额对账
+        {{ isMobile ? '净额' : '净额对账' }}
       </el-radio-button>
     </el-radio-group>
 
@@ -182,6 +187,15 @@
         @click="openFilterDrawer"
       >
         筛选
+      </el-button>
+      <el-button
+        type="primary"
+        plain
+        class="mobile-refresh-btn"
+        :loading="loading"
+        @click="refreshCurrent"
+      >
+        刷新
       </el-button>
     </div>
 
@@ -442,11 +456,14 @@
           </template>
         </el-table-column>
         <el-table-column
-          prop="paidAt"
           label="最后打款时间"
           width="170"
           align="center"
-        />
+        >
+          <template #default="{ row }">
+            {{ formatLedgerTime(row.paidAt) }}
+          </template>
+        </el-table-column>
         <el-table-column
           label="操作"
           width="140"
@@ -674,7 +691,10 @@
           <p class="batch-manager">
             {{ batch.managerNameSnapshot || '—' }} / {{ batch.teamName || '—' }}
           </p>
-          <div class="batch-stats">
+          <p class="batch-meta">
+            最后打款 {{ formatLedgerTime(batch.paidAt) }}
+          </p>
+          <div class="batch-stats batch-stats--two">
             <div class="batch-stat">
               <span>已打款金额</span>
               <strong class="amount">{{ formatCents(batch.amountCents) }}</strong>
@@ -683,13 +703,11 @@
               <span>打款笔数</span>
               <strong>{{ batch.itemCount }}</strong>
             </div>
-            <div class="batch-stat">
-              <span>最后打款时间</span>
-              <strong class="batch-stat-time">{{ batch.paidAt }}</strong>
-            </div>
           </div>
           <div class="batch-card-foot">
-            <span class="batch-time">只读聚合，不可作废或确认到账</span>
+            <p class="batch-note">
+              只读聚合，不可作废或确认到账
+            </p>
             <div class="batch-card-actions">
               <button
                 type="button"
@@ -737,7 +755,10 @@
           <p class="batch-manager">
             {{ receipt.managerNameSnapshot || '—' }} / {{ receipt.teamName || '—' }}
           </p>
-          <div class="batch-stats">
+          <p class="batch-meta">
+            周期 {{ receipt.periodStart }} 至 {{ receipt.periodEnd }}
+          </p>
+          <div class="batch-stats batch-stats--two">
             <div class="batch-stat">
               <span>应缴金额</span>
               <strong class="amount">{{ formatCents(receipt.dueAmountCents) }}</strong>
@@ -748,22 +769,20 @@
                 {{ receipt.paidAmountCents === null ? '—' : formatCents(receipt.paidAmountCents) }}
               </strong>
             </div>
-            <div class="batch-stat">
-              <span>周期</span>
-              <strong class="batch-stat-time">{{ receipt.periodStart }} 至 {{ receipt.periodEnd }}</strong>
-            </div>
           </div>
           <div class="batch-card-foot">
-            <span class="batch-time">
-              {{ receipt.registeredAt ? `登记 ${receipt.registeredAt}` : '应缴未登记' }}
-            </span>
-            <button
-              type="button"
-              class="batch-detail-btn"
-              @click="openReceiptDetail(receipt)"
-            >
-              详情
-            </button>
+            <p class="batch-note">
+              {{ receipt.registeredAt ? `登记 ${formatLedgerTime(receipt.registeredAt)}` : '应缴未登记' }}
+            </p>
+            <div class="batch-card-actions">
+              <button
+                type="button"
+                class="batch-detail-btn"
+                @click="openReceiptDetail(receipt)"
+              >
+                详情
+              </button>
+            </div>
           </div>
         </article>
       </div>
@@ -775,15 +794,19 @@
       >
         <div class="ledger-summary-row">
           <span class="ledger-summary-label">应收（经理→平台）</span>
-          <span>应缴 {{ formatCents(ledgerSummary.receivable.dueCents) }}</span>
-          <span>已收 {{ formatCents(ledgerSummary.receivable.receivedCents) }}</span>
-          <span>待收 {{ formatCents(ledgerSummary.receivable.pendingCents) }}</span>
+          <div class="ledger-summary-values">
+            <span>应缴 {{ formatCents(ledgerSummary.receivable.dueCents) }}</span>
+            <span>已收 {{ formatCents(ledgerSummary.receivable.receivedCents) }}</span>
+            <span>待收 {{ formatCents(ledgerSummary.receivable.pendingCents) }}</span>
+          </div>
         </div>
         <div class="ledger-summary-row">
           <span class="ledger-summary-label">应付（平台→推广者）</span>
-          <span>预付 {{ formatCents(ledgerSummary.payable.prepayCents) }}</span>
-          <span>尾款 {{ formatCents(ledgerSummary.payable.tailCents) }}</span>
-          <span>合计 {{ formatCents(ledgerSummary.payable.amountCents) }}</span>
+          <div class="ledger-summary-values">
+            <span>预付 {{ formatCents(ledgerSummary.payable.prepayCents) }}</span>
+            <span>尾款 {{ formatCents(ledgerSummary.payable.tailCents) }}</span>
+            <span>合计 {{ formatCents(ledgerSummary.payable.amountCents) }}</span>
+          </div>
         </div>
         <div class="ledger-summary-row ledger-summary-net">
           <span class="ledger-summary-label">净额（应收应缴 − 应付合计）</span>
@@ -917,7 +940,7 @@
             <span class="batch-no">{{ entry.managerNameSnapshot || '—' }}</span>
             <span>{{ entry.teamName || '—' }}</span>
           </header>
-          <div class="batch-stats">
+          <div class="batch-stats batch-stats--two">
             <div class="batch-stat">
               <span>应收应缴</span>
               <strong class="amount">
@@ -1580,11 +1603,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, type ComponentPublicInstance } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { get } from '@promo/shared/utils/request'
-import { formatCents, formatCentsWithSymbol } from '@promo/shared/utils/helpers'
+import { formatCents, formatCentsWithSymbol, formatDate } from '@promo/shared/utils/helpers'
 import { SETTLEMENT_BATCH_STATUS_OPTIONS } from '@promo/shared/utils/constants'
 import type {
   CommissionPaidBatch,
@@ -1633,6 +1656,7 @@ import MobileFilterDrawer from '../../components/MobileFilterDrawer.vue'
 const router = useRouter()
 const { isMobile } = useIsMobile()
 const filterDrawer = ref<InstanceType<typeof MobileFilterDrawer> | null>(null)
+const ledgerTabsRef = ref<ComponentPublicInstance | null>(null)
 // 移动端隐藏每页条数，避免分页器超出视口
 const paginationLayout = computed(() =>
   isMobile.value ? 'prev, pager, next' : 'total, sizes, prev, pager, next',
@@ -1691,6 +1715,10 @@ const receiptStatusTag = (status: string) => {
   if (status === 'registered') return 'warning'
   return 'info'
 }
+
+/** 时间统一格式化：接口返回 ISO，卡片与表格展示到分钟 */
+const formatLedgerTime = (value: string | null | undefined) =>
+  value ? formatDate(value, 'YYYY-MM-DD HH:mm') : '—'
 
 const paidDetailVisible = ref(false)
 const paidDetailLoading = ref(false)
@@ -2116,6 +2144,13 @@ const handleTabChange = () => {
   pagination.page = 1
   pagination.total = 0
   refreshCurrent()
+  // 移动端页签单行滚动：切换后把当前项滚到可视区
+  if (!isMobile.value) return
+  nextTick(() => {
+    const root = ledgerTabsRef.value?.$el as HTMLElement | undefined
+    const active = root?.querySelector('.el-radio-button.is-active')
+    active?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' })
+  })
 }
 
 const handleReset = () => {
@@ -2367,10 +2402,15 @@ onMounted(() => {
 }
 
 .batch-no {
+  display: -webkit-box;
+  overflow: hidden;
   font-size: 14px;
   font-weight: 600;
+  line-height: 1.35;
   color: #303133;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .batch-manager {
@@ -2380,11 +2420,21 @@ onMounted(() => {
   overflow-wrap: anywhere;
 }
 
+.batch-meta {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: #909399;
+}
+
 .batch-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin-top: 10px;
+}
+
+.batch-stats--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .batch-stat {
@@ -2399,10 +2449,12 @@ onMounted(() => {
   }
 
   strong {
+    overflow: hidden;
     font-size: 13px;
     color: #303133;
-    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
     white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
 }
 
@@ -2411,6 +2463,10 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 12px;
+
+  :deep(.el-radio-button__inner) {
+    white-space: nowrap;
+  }
 }
 
 .batch-card-foot {
@@ -2421,15 +2477,17 @@ onMounted(() => {
   margin-top: 10px;
 }
 
+.batch-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #909399;
+}
+
 .batch-card-actions {
   display: flex;
   flex: 0 0 auto;
   gap: 8px;
-}
-
-.batch-stat-time {
-  font-size: 12px;
-  font-weight: 500;
 }
 
 .batch-time {
@@ -2459,6 +2517,92 @@ onMounted(() => {
 }
 
 @media (max-width: 768px) {
+  .page-head {
+    gap: 8px;
+
+    p {
+      display: -webkit-box;
+      overflow: hidden;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+    }
+  }
+
+  .page-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+
+    :deep(.el-button) {
+      width: 100%;
+      margin-left: 0;
+    }
+  }
+
+  .mobile-refresh-btn {
+    flex: 1;
+    margin-left: 0;
+  }
+
+  /* 四个页签单行横向滚动，避免折成三行 */
+  .ledger-tabs {
+    flex-wrap: nowrap;
+    padding-bottom: 2px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+
+    :deep(.el-radio-button) {
+      flex: 0 0 auto;
+    }
+
+    :deep(.el-radio-button__inner) {
+      display: flex;
+      align-items: center;
+      min-height: 44px;
+      padding: 0 12px;
+      font-size: 13px;
+    }
+  }
+
+  .batch-card-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .batch-card-actions {
+    width: 100%;
+  }
+
+  .batch-detail-btn {
+    flex: 1;
+  }
+
+  .ledger-summary {
+    padding: 10px 12px;
+  }
+
+  .ledger-summary-row {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .ledger-summary-label {
+    min-width: 0;
+  }
+
+  .ledger-summary-values {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 12px;
+    width: 100%;
+  }
+
   .pagination-container {
     flex-direction: column;
     align-items: center;
@@ -2520,6 +2664,12 @@ onMounted(() => {
   gap: 20px;
   font-size: 13px;
   color: #606266;
+}
+
+.ledger-summary-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
 }
 
 .ledger-summary-label {

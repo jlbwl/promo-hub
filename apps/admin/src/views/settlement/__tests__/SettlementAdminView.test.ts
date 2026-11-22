@@ -252,6 +252,61 @@ beforeEach(() => {
   } as never)
 })
 
+describe('移动端适配', () => {
+  it('移动端页签使用短标签，刷新并入筛选行', async () => {
+    state.mobile = true
+    const wrapper = await mountView()
+
+    const labels = wrapper
+      .findAllComponents({ name: 'ElRadioButton' })
+      .map((button) => button.props('label'))
+    expect(labels).toEqual(['batch', 'commission', 'receipt', 'ledger'])
+    expect(wrapper.findAllComponents({ name: 'ElRadioButton' }).map((button) => button.text())).toEqual([
+      '线下批次',
+      '预付尾款',
+      '应收',
+      '净额',
+    ])
+    expect(wrapper.find('.mobile-refresh-btn').exists()).toBe(true)
+    const filterButtons = wrapper
+      .findAllComponents({ name: 'ElButton' })
+      .filter((button) => ['筛选', '刷新'].includes(button.text()))
+    expect(filterButtons).toHaveLength(2)
+  })
+
+  it('桌面端保留完整页签文案与刷新按钮', async () => {
+    const wrapper = await mountView()
+
+    const texts = wrapper.findAllComponents({ name: 'ElRadioButton' }).map((button) => button.text())
+    expect(texts).toEqual([
+      '线下批次（经理→平台）',
+      '预付/尾款打款（平台→推广者）',
+      '应收（经理→平台）',
+      '净额对账',
+    ])
+    expect(wrapper.find('.mobile-refresh-btn').exists()).toBe(false)
+  })
+
+  it('移动端打款卡片格式化 ISO 时间，金额与笔数为两列', async () => {
+    state.mobile = true
+    vi.mocked(fetchCommissionPaidBatches).mockResolvedValue({
+      list: [makePaidBatch({ paidAt: '2026-11-22T01:10:50.000Z' })],
+      total: 1,
+      page: 1,
+      pageSize: 20,
+    } as never)
+    const wrapper = await mountView()
+
+    await switchLedgerTab(wrapper, 'commission')
+
+    const card = wrapper.find('.batch-card')
+    expect(card.text()).toContain('最后打款')
+    expect(card.text()).not.toContain('T01:10:50')
+    expect(card.find('.batch-stats--two').exists()).toBe(true)
+    expect(card.findAll('.batch-stat')).toHaveLength(2)
+  })
+})
+
 describe('线下结算批次列表', () => {
   it('移动端渲染批次卡片而非表格，并展示状态、金额与笔数', async () => {
     state.mobile = true
