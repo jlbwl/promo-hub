@@ -67,6 +67,26 @@
               >手机：{{ maskPhone(record.userPhone) }}</span>
             </div>
             <span class="record-time">{{ formatTime(record.createdAt) }}</span>
+            <!-- 预付信息：比例取下单快照，金额区分已打款与待打款 -->
+            <div
+              v-if="prepayCardInfo(record.commission).ratioText || prepayCardInfo(record.commission).amountText"
+              class="record-prepay"
+            >
+              <span
+                v-if="prepayCardInfo(record.commission).ratioText"
+                class="record-prepay__item"
+              >预付比例 {{ prepayCardInfo(record.commission).ratioText }}</span>
+              <span
+                v-if="prepayCardInfo(record.commission).amountText"
+                class="record-prepay__item"
+                :class="prepayCardInfo(record.commission).pending
+                  ? 'record-prepay__item--pending'
+                  : 'record-prepay__item--paid'"
+              >
+                {{ prepayCardInfo(record.commission).pending ? '预付待打款' : '已预付' }}
+                {{ prepayCardInfo(record.commission).amountText }}
+              </span>
+            </div>
             <span
               v-if="orderActionHint(record.status)"
               class="record-hint"
@@ -200,7 +220,14 @@ import { post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { formatMoney } from '@promo/shared/utils/helpers'
 import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
-import { getUserId, statusType, statusLabel, formatTime, maskPhone } from '../utils'
+import {
+  getUserId,
+  statusType,
+  statusLabel,
+  formatTime,
+  maskPhone,
+  prepayCardInfo,
+} from '../utils'
 import {
   canDeleteOrder,
   canSubmitFundAccount,
@@ -526,6 +553,31 @@ const handleDelete = async (record: Order) => {
   color: var(--faint);
   display: block;
   margin-bottom: 2px;
+}
+
+// 预付信息：整行独占，空间不足时在两项之间换行，单项不折行、不截断
+.record-prepay {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.5;
+
+  &__item {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  &__item--paid {
+    color: var(--success);
+  }
+
+  &__item--pending {
+    color: var(--warn);
+  }
 }
 
 .record-hint {

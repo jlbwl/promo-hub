@@ -28,6 +28,9 @@ vi.mock('../../services/index.js', () => ({
     settleOrder: vi.fn(),
     updateOrderTeamName: vi.fn(),
   },
+  commissionSettlementService: {
+    getOrderSummaries: vi.fn(async () => new Map()),
+  },
 }))
 
 vi.mock('../../data/index.js', () => ({
@@ -41,7 +44,7 @@ vi.mock('../../data-memory.js', () => ({
   getOrdersPaginated: vi.fn(),
 }))
 
-import { orderService } from '../../services/index.js'
+import { commissionSettlementService, orderService } from '../../services/index.js'
 import { insertOperationLog, readOrderReceiptsByOrderIds } from '../../data/index.js'
 import { getOrdersPaginated, type OrderRow } from '../../data-memory.js'
 import { AppError } from '@promo/shared'
@@ -400,6 +403,52 @@ describe('order.controller', () => {
         receivedAt: '2026-11-17 10:00:00',
         receivedByName: '管理员甲',
       })
+    })
+
+    it('用户端订单列表下发预付快照比例与已打款金额', async () => {
+      vi.mocked(orderService.getOrders).mockResolvedValue({
+        list: [{ id: 'o_1' } as OrderRow],
+        total: 1,
+      })
+      vi.mocked(commissionSettlementService.getOrderSummaries).mockResolvedValue(
+        new Map([
+          [
+            'o_1',
+            {
+              prepay: { settlementId: 'cs_1', amountCents: 3000, status: 'paid' },
+              tail: null,
+              settled: false,
+              prepayRatio: 30,
+            },
+          ],
+        ])
+      )
+      const res = makeRes()
+
+      await getOrders(makeReq({ user: { id: 'u_1', role: 'user' } }), res)
+
+      expect(commissionSettlementService.getOrderSummaries).toHaveBeenCalledWith(['o_1'])
+      const data = jsonPayload(res).data as { list: Array<Record<string, unknown>> }
+      expect(data.list[0]).toMatchObject({
+        commission: {
+          prepayRatio: 30,
+          prepay: { amountCents: 3000, status: 'paid' },
+        },
+      })
+    })
+
+    it('经理端订单列表不下发佣金阶段摘要', async () => {
+      vi.mocked(orderService.getOrders).mockResolvedValue({
+        list: [{ id: 'o_1' } as OrderRow],
+        total: 1,
+      })
+      const res = makeRes()
+
+      await getOrders(makeReq({ user: { id: 'm_1', role: 'manager' } }), res)
+
+      expect(commissionSettlementService.getOrderSummaries).not.toHaveBeenCalled()
+      const data = jsonPayload(res).data as { list: Array<Record<string, unknown>> }
+      expect('commission' in data.list[0]).toBe(false)
     })
 
     it('经理端订单列表不下发任何已收单字段', async () => {

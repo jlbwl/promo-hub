@@ -130,7 +130,7 @@ export interface Order {
   receivedByName?: string
   /** 确认完成时间：管理员手动确认订单已完成，作为尾款结算触发基准 */
   completedAt?: string
-  /** 佣金阶段摘要（仅管理端返回，用于展示预付/尾款进度） */
+  /** 佣金阶段摘要（管理端与用户端订单列表返回，用于展示预付/尾款进度） */
   commission?: OrderCommissionSummary
   createdAt: string
 }

@@ -31,7 +31,7 @@ const VanTagStub = defineComponent({
   },
 })
 
-const createOrder = (status: Order['status']): Order => ({
+const createOrder = (status: Order['status'], overrides: Partial<Order> = {}): Order => ({
   id: `o_${status}`,
   productId: 'p_1',
   productName: '测试产品',
@@ -39,12 +39,13 @@ const createOrder = (status: Order['status']): Order => ({
   status,
   createdAt: '',
   updatedAt: '',
+  ...overrides,
 } as unknown as Order)
 
-const mountList = (status: Order['status']) =>
+const mountList = (status: Order['status'], overrides: Partial<Order> = {}) =>
   mount(RecordList, {
     props: {
-      records: [createOrder(status)],
+      records: [createOrder(status, overrides)],
       loading: false,
       page: 1,
       total: 1,
@@ -78,4 +79,75 @@ describe('RecordList 操作按钮', () => {
       expect(wrapper.text()).toContain('仅待审核订单支持操作')
     }
   )
+})
+
+describe('RecordList 预付信息', () => {
+  const paidCommission: Order['commission'] = {
+    prepayRatio: 30,
+    prepay: { settlementId: 'cs_1', amountCents: 3000, status: 'paid' },
+    tail: null,
+    settled: false,
+  }
+
+  it('展示下单快照比例与已打款金额', () => {
+    const wrapper = mountList('approved', { commission: paidCommission })
+    const block = wrapper.find('.record-prepay')
+
+    expect(block.exists()).toBe(true)
+    expect(block.text()).toContain('预付比例 30%')
+    expect(block.text()).toContain('已预付')
+    expect(block.text()).toContain('¥30.00')
+    expect(wrapper.find('.record-prepay__item--paid').exists()).toBe(true)
+  })
+
+  it('比例带小数时与产品卡片口径一致（去掉末尾 0）', () => {
+    const wrapper = mountList('approved', {
+      commission: { ...paidCommission!, prepayRatio: 33.33 },
+    })
+
+    expect(wrapper.find('.record-prepay').text()).toContain('预付比例 33.33%')
+  })
+
+  it('已生成未打款时显示「预付待打款」，不显示成已预付', () => {
+    const wrapper = mountList('approved', {
+      commission: {
+        ...paidCommission!,
+        prepay: { settlementId: 'cs_1', amountCents: 3000, status: 'pending' },
+      },
+    })
+    const block = wrapper.find('.record-prepay')
+
+    expect(block.text()).toContain('预付待打款')
+    expect(block.text()).toContain('¥30.00')
+    expect(block.text()).not.toContain('已预付')
+    expect(wrapper.find('.record-prepay__item--pending').exists()).toBe(true)
+  })
+
+  it.each([null, 0])('比例为 %s 时不渲染比例字段', (ratio) => {
+    const wrapper = mountList('approved', {
+      commission: { ...paidCommission!, prepayRatio: ratio, prepay: null },
+    })
+
+    expect(wrapper.find('.record-prepay').exists()).toBe(false)
+  })
+
+  it('预付已取消/冲正时不展示金额，仅保留比例', () => {
+    const wrapper = mountList('approved', {
+      commission: {
+        ...paidCommission!,
+        prepay: { settlementId: 'cs_1', amountCents: 3000, status: 'canceled' },
+      },
+    })
+    const block = wrapper.find('.record-prepay')
+
+    expect(block.text()).toContain('预付比例 30%')
+    expect(block.text()).not.toContain('已预付')
+    expect(block.text()).not.toContain('¥30.00')
+  })
+
+  it('无佣金摘要时不渲染任何预付内容', () => {
+    const wrapper = mountList('approved')
+
+    expect(wrapper.find('.record-prepay').exists()).toBe(false)
+  })
 })

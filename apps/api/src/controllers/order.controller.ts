@@ -298,8 +298,11 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       }
     }
 
-    // 佣金阶段摘要仅管理端订单列表使用，避免影响经理端/用户端响应体
-    if (currentUser.role === 'admin' && result.list.length > 0) {
+    // 佣金阶段摘要：管理端与用户端（本人/员工所属用户）订单列表展示预付进度；经理端不下发
+    if (
+      (currentUser.role === 'admin' || currentUser.role === 'user' || currentUser.role === 'employee') &&
+      result.list.length > 0
+    ) {
       try {
         const summaries = await commissionSettlementService.getOrderSummaries(
           result.list.map((order) => order.id)
