@@ -41,6 +41,7 @@ vi.mock('../utils', async (importOriginal) => {
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { get, post, put } from '@promo/shared/utils/request'
 import {
+  DAILY_ORDER_MODE_STORAGE_KEY,
   downloadDailyOrdersExcel,
   downloadPrepayPaidExcel,
   prepayRatioView,
@@ -391,6 +392,7 @@ const mountView = async () => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  localStorage.clear()
   state.mobile = false
   state.response = makeResult()
   state.shouldFail = false
@@ -749,6 +751,29 @@ describe('每日收单页面', () => {
     await wrapper.findAll('.mode-btn')[0].trigger('click')
     await nextTick()
     expect(wrapper.findAll('.manager-card')).toHaveLength(2)
+  })
+
+  it('恢复上次排序视角，并在切换时写入本地记忆', async () => {
+    localStorage.setItem(DAILY_ORDER_MODE_STORAGE_KEY, 'prepay')
+    state.response = multiManagerResult()
+    const wrapper = await mountView()
+
+    // 直接以预付模式打开：一级为团队
+    expect(wrapper.findAll('.mode-btn')[1].classes()).toContain('active')
+    expect(wrapper.findAll('.manager-card')[0].find('.manager-name').text()).toBe('团队A')
+
+    await wrapper.findAll('.mode-btn')[0].trigger('click')
+    await nextTick()
+    expect(localStorage.getItem(DAILY_ORDER_MODE_STORAGE_KEY)).toBe('submit')
+  })
+
+  it('非法记忆值不影响页面，按默认交单模式打开', async () => {
+    localStorage.setItem(DAILY_ORDER_MODE_STORAGE_KEY, 'legacy-mode')
+    state.response = multiManagerResult()
+    const wrapper = await mountView()
+
+    expect(wrapper.findAll('.mode-btn')[0].classes()).toContain('active')
+    expect(wrapper.findAll('.manager-card')[0].find('.manager-name').text()).toBe('经理甲')
   })
 
   it('仅预付模式在团队头展示脱敏收款信息，交单模式不展示', async () => {

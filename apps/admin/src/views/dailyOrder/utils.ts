@@ -103,6 +103,36 @@ export interface DailyOrderExportOptions {
 /** 默认查询日期：北京时间今天 */
 export const todayDate = (): string => formatDate(new Date(), 'YYYY-MM-DD')
 
+/** 排序视角本地记忆键（仅管理端使用） */
+export const DAILY_ORDER_MODE_STORAGE_KEY = 'admin_daily_order_mode'
+/** 无记录时的默认排序视角：交单模式 */
+export const DEFAULT_DAILY_ORDER_MODE: DailyOrderExportMode = 'submit'
+
+const isDailyOrderMode = (value: unknown): value is DailyOrderExportMode =>
+  value === 'submit' || value === 'prepay'
+
+/**
+ * 读取上次选择的排序视角。
+ * 无记录、非法/历史脏数据、本地存储不可用（隐私模式等）一律回退默认，不抛错。
+ */
+export function readDailyOrderMode(): DailyOrderExportMode {
+  try {
+    const stored = localStorage.getItem(DAILY_ORDER_MODE_STORAGE_KEY)
+    return isDailyOrderMode(stored) ? stored : DEFAULT_DAILY_ORDER_MODE
+  } catch {
+    return DEFAULT_DAILY_ORDER_MODE
+  }
+}
+
+/** 记住排序视角；写入失败静默忽略，不影响页面交互 */
+export function saveDailyOrderMode(mode: DailyOrderExportMode): void {
+  try {
+    localStorage.setItem(DAILY_ORDER_MODE_STORAGE_KEY, mode)
+  } catch {
+    // 忽略隐私模式、配额不足等写入异常
+  }
+}
+
 /** 金额展示：固定两位小数 */
 export const formatAmount = (amount: number): string => (Number(amount) || 0).toFixed(2)
 

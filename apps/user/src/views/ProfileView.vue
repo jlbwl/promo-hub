@@ -116,6 +116,7 @@ import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { showDialog, showToast } from 'vant'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
+import { clearOrderContacts } from '../composables/useOrderContacts'
 import UserHeader from './profile/components/UserHeader.vue'
 import StatsCard from './profile/components/StatsCard.vue'
 import EmployeeFormDialog from './profile/components/EmployeeFormDialog.vue'
@@ -218,6 +219,8 @@ const doLogout = async () => {
     // 即使后端调用失败，也继续清除本地数据
     logger.warn('后端登出失败:', e)
   } finally {
+    // 清除当前账号的最近被推广人记忆（需在清除登录态之前解析账号键）
+    clearOrderContacts()
     // 统一清除所有角色的本地认证信息（含 user/employee 的 token、refresh token、login_type）
     clearAuthStorage()
     showToast('已退出登录')

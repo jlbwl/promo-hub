@@ -72,6 +72,7 @@ import { useRouter } from 'vue-router'
 import { showToast } from 'vant'
 import { formatTime, maskPhone } from '@promo/shared/utils/helpers'
 import { clearAuthStorage, post } from '@promo/shared/utils/request'
+import { clearOrderContacts } from '../composables/useOrderContacts'
 import UserAvatar from '@/components/UserAvatar.vue'
 
 const router = useRouter()
@@ -132,6 +133,8 @@ const doLogout = async () => {
   } catch (e) {
     // 后端失败也继续清理本地
   } finally {
+    // 清除当前员工账号的最近被推广人记忆（需在清除登录态之前解析账号键）
+    clearOrderContacts()
     // 统一清理用户端全部登录态（含 employee_token/refresh_token）
     clearAuthStorage()
     showToast('已退出登录')

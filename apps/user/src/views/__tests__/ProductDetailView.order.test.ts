@@ -5,9 +5,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, reactive, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import { showToast } from 'vant'
+import { showToast, showDialog } from 'vant'
 import { post } from '@promo/shared/utils/request'
 import ProductDetailView from '../ProductDetailView.vue'
+import {
+  ORDER_CONTACTS_TTL_MS,
+  loadOrderContacts,
+  rememberOrderContact,
+} from '../../composables/useOrderContacts'
 
 const routerMock = {
   back: vi.fn(),
@@ -79,6 +84,7 @@ vi.mock('@promo/user/composables/useProductDetail', () => {
 
 const mockPost = vi.mocked(post)
 const mockToast = vi.mocked(showToast)
+const mockDialog = vi.mocked(showDialog)
 
 const PassthroughStub = defineComponent({ template: '<div><slot /></div>' })
 
@@ -192,6 +198,7 @@ beforeEach(() => {
   localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
   mockPost.mockReset()
   mockToast.mockReset()
+  mockDialog.mockReset()
   routerMock.push.mockReset()
   routerMock.replace.mockReset()
 })
@@ -249,5 +256,92 @@ describe('做单信息弹窗', () => {
     expect(wrapper.find('.van-popup-stub').exists()).toBe(false)
     expect(wrapper.find('input[name="name"]').exists()).toBe(false)
     expect(wrapper.find('.info-form-error').exists()).toBe(false)
+  })
+})
+
+describe('最近使用的被推广人', () => {
+  it('提交成功后写入列表，再次打开可点选回填两个字段', async () => {
+    mockPost.mockResolvedValueOnce({ code: 0, data: {} } as never)
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    await wrapper.find('input[name="name"]').setValue('张三')
+    await wrapper.find('input[name="phone"]').setValue('13800138000')
+    await submitForm(wrapper)
+    expect(loadOrderContacts()).toHaveLength(1)
+
+    await openForm(wrapper)
+    const contacts = wrapper.findAll('.recent-contact')
+    expect(contacts).toHaveLength(1)
+    // 列表内手机号脱敏，点选后填入完整号码
+    expect(contacts[0].text()).toContain('138****8000')
+
+    await contacts[0].trigger('click')
+    await flushPromises()
+    expect((wrapper.find('input[name="name"]').element as HTMLInputElement).value).toBe('张三')
+    expect((wrapper.find('input[name="phone"]').element as HTMLInputElement).value).toBe(
+      '13800138000'
+    )
+  })
+
+  it('已有手动输入且内容不同时，先确认再覆盖', async () => {
+    rememberOrderContact('张三', '13800138000')
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    await wrapper.find('input[name="name"]').setValue('李四')
+    await wrapper.find('.recent-contact').trigger('click')
+    await flushPromises()
+
+    expect(mockDialog).toHaveBeenCalledTimes(1)
+    expect(mockDialog.mock.calls[0][0]).toMatchObject({
+      message: expect.stringContaining('覆盖'),
+    })
+    expect((wrapper.find('input[name="name"]').element as HTMLInputElement).value).toBe('张三')
+    expect((wrapper.find('input[name="phone"]').element as HTMLInputElement).value).toBe(
+      '13800138000'
+    )
+  })
+
+  it('取消覆盖时保留用户已输入的内容', async () => {
+    rememberOrderContact('张三', '13800138000')
+    mockDialog.mockRejectedValueOnce(new Error('cancel'))
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    await wrapper.find('input[name="name"]').setValue('李四')
+    await wrapper.find('.recent-contact').trigger('click')
+    await flushPromises()
+
+    expect((wrapper.find('input[name="name"]').element as HTMLInputElement).value).toBe('李四')
+    expect((wrapper.find('input[name="phone"]').element as HTMLInputElement).value).toBe('')
+  })
+
+  it('支持删除单条与清空整份列表', async () => {
+    const now = Date.now()
+    rememberOrderContact('张三', '13800138000', now - 1000)
+    rememberOrderContact('李四', '13900139000', now)
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    expect(wrapper.findAll('.recent-contact')).toHaveLength(2)
+
+    await wrapper.find('.recent-contact-remove').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.recent-contact')).toHaveLength(1)
+    expect(loadOrderContacts()).toHaveLength(1)
+
+    await wrapper.find('.recent-contacts-clear').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.recent-contact')).toHaveLength(0)
+    expect(loadOrderContacts()).toEqual([])
+  })
+
+  it('超过 12 小时未使用的记录不再展示', async () => {
+    rememberOrderContact('张三', '13800138000', Date.now() - ORDER_CONTACTS_TTL_MS - 1)
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    expect(wrapper.find('.recent-contact').exists()).toBe(false)
   })
 })

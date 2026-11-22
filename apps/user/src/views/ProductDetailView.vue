@@ -230,6 +230,44 @@
               ]"
             />
           </van-cell-group>
+          <!-- 最近使用的被推广人：点选回填，12 小时未再使用自动过期 -->
+          <div
+            v-if="recentContacts.length"
+            class="recent-contacts"
+          >
+            <div class="recent-contacts-head">
+              <span class="recent-contacts-title">最近使用（12 小时内）</span>
+              <button
+                type="button"
+                class="recent-contacts-clear"
+                @click="handleClearRecentContacts"
+              >
+                清空
+              </button>
+            </div>
+            <div class="recent-contacts-list">
+              <div
+                v-for="contact in recentContacts"
+                :key="`${contact.name}|${contact.phone}`"
+                class="recent-contact"
+                role="button"
+                tabindex="0"
+                @click="handleSelectRecentContact(contact)"
+                @keydown.enter.prevent="handleSelectRecentContact(contact)"
+              >
+                <span class="recent-contact-name">{{ contact.name }}</span>
+                <span class="recent-contact-phone">{{ maskOrderContactPhone(contact.phone) }}</span>
+                <button
+                  type="button"
+                  class="recent-contact-remove"
+                  aria-label="删除该记录"
+                  @click.stop="handleRemoveRecentContact(contact)"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          </div>
           <div class="info-form-footer">
             <!-- 提交失败在弹窗内提示，并保留已填内容，便于直接重试 -->
             <div
@@ -272,6 +310,14 @@ import {
   rotateOrderIdempotencyKey,
 } from '../composables/useProductOrder'
 import { useProductDetail } from '../composables/useProductDetail'
+import {
+  clearOrderContacts,
+  loadOrderContacts,
+  maskOrderContactPhone,
+  rememberOrderContact,
+  removeOrderContact,
+  type OrderContact,
+} from '../composables/useOrderContacts'
 
 // 路由实例
 const router = useRouter()
@@ -333,6 +379,8 @@ const infoForm = reactive({
 })
 // 弹窗内错误提示：失败时保留输入，用户可直接重试
 const submitError = ref('')
+// 当前账号最近使用的被推广人（最多 5 条，12 小时内有效）
+const recentContacts = ref<OrderContact[]>([])
 
 onMounted(async () => {
   await initDetail()
@@ -395,7 +443,43 @@ const handleGoOrder = async () => {
 
   // 保留上次失败时填写的内容，避免用户重填；成功后才会清空
   submitError.value = ''
+  // 每次打开都重新读取：过期项会被过滤，退出登录/换账号后自动读不到
+  recentContacts.value = loadOrderContacts()
   infoFormVisible.value = true
+}
+
+// 点选最近使用的被推广人：已有手动输入且内容不同时先确认，避免静默覆盖
+const handleSelectRecentContact = async (contact: OrderContact) => {
+  const nameConflict = !!infoForm.name.trim() && infoForm.name.trim() !== contact.name
+  const phoneConflict = !!infoForm.phone.trim() && infoForm.phone.trim() !== contact.phone
+  if (nameConflict || phoneConflict) {
+    try {
+      await showDialog({
+        title: '提示',
+        message: '选择后将覆盖当前已填写的内容，是否继续？',
+        showCancelButton: true,
+        confirmButtonText: '覆盖',
+        cancelButtonText: '取消',
+      })
+    } catch {
+      return
+    }
+  }
+  infoForm.name = contact.name
+  infoForm.phone = contact.phone
+  submitError.value = ''
+}
+
+// 删除单条最近使用记录
+const handleRemoveRecentContact = (contact: OrderContact) => {
+  removeOrderContact(contact)
+  recentContacts.value = loadOrderContacts()
+}
+
+// 清空当前账号的最近使用记录
+const handleClearRecentContacts = () => {
+  clearOrderContacts()
+  recentContacts.value = []
 }
 
 // 关闭信息弹窗（提交中禁止关闭，避免请求与界面状态脱节）
@@ -441,6 +525,9 @@ const submitGoOrder = async (userName: string, userPhone: string): Promise<void>
     // 成功响应已拿到：立即轮换幂等键，下一次做单生成新键（允许同客户同产品再次购买）
     rotateOrderIdempotencyKey(idempotencySignature)
     logger.debug('[做单] 成功, 响应:', JSON.stringify(res))
+
+    // 提交成功后写入/刷新最近使用记录（12 小时从本次使用时间重新计算）
+    rememberOrderContact(userName, userPhone)
 
     // 成功后关闭弹窗并清空，失败时保持原样以便重试
     infoFormVisible.value = false

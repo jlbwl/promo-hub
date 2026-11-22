@@ -226,6 +226,70 @@
     }
   }
 
+  .recent-contacts {
+    padding: 12px 20px 0;
+
+    .recent-contacts-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+
+    .recent-contacts-title {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .recent-contacts-clear {
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--brand);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .recent-contacts-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .recent-contact {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+      padding: 6px 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .recent-contact-name {
+      font-weight: 600;
+    }
+
+    .recent-contact-phone {
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .recent-contact-remove {
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1;
+      cursor: pointer;
+    }
+  }
+
   .info-form-footer {
     padding: 16px 20px 24px;
 

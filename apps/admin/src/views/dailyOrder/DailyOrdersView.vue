@@ -939,9 +939,11 @@ import {
   downloadDailyOrdersExcel,
   downloadPrepayPaidExcel,
   prepayRatioView,
+  readDailyOrderMode,
+  saveDailyOrderMode,
   todayDate,
 } from './utils'
-import type { DailyOrderExportScope } from './utils'
+import type { DailyOrderExportMode, DailyOrderExportScope } from './utils'
 import type {
   DailyOrderManagerGroup,
   DailyOrderResult,
@@ -981,8 +983,7 @@ const groupKey = (group: DailyOrderManagerGroup) => group.managerId || 'unassign
  * - prepay（预付模式）：团队 → 渠道经理，适合核算各团队应发预付款
  * 两种模式共用同一份接口数据，仅在前端重排，不新增请求。
  */
-type DailyOrderMode = 'submit' | 'prepay'
-const mode = ref<DailyOrderMode>('submit')
+const mode = ref<DailyOrderExportMode>(readDailyOrderMode())
 
 /** 二级分段：交单模式下是一个团队，预付模式下是一个渠道 */
 interface OrderBlock {
@@ -1190,10 +1191,11 @@ const currentModeFilters = (): Record<string, TeamFilter> => {
   return active
 }
 
-// 切换视角只重排前端数据，不重新请求接口
-const setMode = (next: DailyOrderMode) => {
+// 切换视角只重排前端数据，不重新请求接口；同时记住该选择
+const setMode = (next: DailyOrderExportMode) => {
   if (mode.value === next) return
   mode.value = next
+  saveDailyOrderMode(next)
   openOrderId.value = null
   expandedSectionKey.value = null
 }
