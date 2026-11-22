@@ -159,6 +159,9 @@
           <el-descriptions-item label="冲正冲减">
             {{ formatCents(detail.receipt.reversalAmountCents) }}
           </el-descriptions-item>
+          <el-descriptions-item label="抵扣冲减">
+            {{ formatCents(detail.receipt.offsetAmountCents) }}
+          </el-descriptions-item>
           <el-descriptions-item label="应缴金额">
             {{ formatCents(detail.receipt.dueAmountCents) }}
           </el-descriptions-item>

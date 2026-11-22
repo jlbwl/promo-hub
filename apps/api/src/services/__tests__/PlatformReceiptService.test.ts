@@ -39,6 +39,7 @@ const receiptRow = {
   grossAmountCents: '1990',
   refundAmountCents: '0',
   reversalAmountCents: '0',
+  offsetAmountCents: '0',
   dueAmountCents: '1990',
   orderCount: '2',
   status: 'unregistered',
@@ -78,6 +79,7 @@ describe('PlatformReceiptService', () => {
       grossAmountCents: 2490,
       refundAmountCents: 400,
       reversalAmountCents: 100,
+      offsetAmountCents: 30,
     })
     dataMocks.insertPlatformReceipt.mockResolvedValue({ ok: true })
 
@@ -93,6 +95,7 @@ describe('PlatformReceiptService', () => {
       grossAmountCents: 2490,
       refundAmountCents: 400,
       reversalAmountCents: 100,
+      offsetAmountCents: 30,
       orderCount: 2,
       idempotencyKey: 'receipt:m1:2026-11-01:2026-11-30',
     })
@@ -241,13 +244,47 @@ describe('PlatformReceiptService', () => {
     expect(dataMocks.reviewPlatformReceipt).not.toHaveBeenCalled()
   })
 
-  it('导出 CSV 含全额/冲减/应缴/已收/状态列且带 BOM', async () => {
+  it('重算按新口径传递全额/退款/冲正/抵扣', async () => {
+    dataMocks.computeManagerDueAmount.mockResolvedValue({
+      amountCents: 2440,
+      orderCount: 3,
+      grossAmountCents: 2970,
+      refundAmountCents: 400,
+      reversalAmountCents: 100,
+      offsetAmountCents: 30,
+    })
+    dataMocks.recalculatePlatformReceiptDue.mockResolvedValue({
+      ok: true,
+      changed: true,
+      fromAmountCents: 1990,
+      toAmountCents: 2440,
+    })
+
+    await service.recalculate('rcp_1', admin)
+
+    expect(dataMocks.computeManagerDueAmount).toHaveBeenCalledWith({
+      managerId: 'm1',
+      periodStart: '2026-11-01',
+      periodEnd: '2026-11-30',
+    })
+    expect(dataMocks.recalculatePlatformReceiptDue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        grossAmountCents: 2970,
+        refundAmountCents: 400,
+        reversalAmountCents: 100,
+        offsetAmountCents: 30,
+      })
+    )
+  })
+
+  it('导出 CSV 含全额/退款/冲正/抵扣/应缴/已收/状态列且带 BOM', async () => {
     dataMocks.listPlatformReceipts.mockResolvedValue({
       list: [
         {
           ...receiptRow,
           status: 'registered',
           paidAmountCents: '1990',
+          offsetAmountCents: '30',
         },
       ],
       total: 1,
@@ -260,9 +297,11 @@ describe('PlatformReceiptService', () => {
     expect(csv).toContain('"推广费全额(元)"')
     expect(csv).toContain('"退款冲减(元)"')
     expect(csv).toContain('"冲正冲减(元)"')
+    expect(csv).toContain('"抵扣冲减(元)"')
     expect(csv).toContain('"当前应缴(元)"')
     expect(csv).toContain('"已收金额(元)"')
     expect(csv).toContain('"已登记待确认"')
+    expect(csv).toContain('"0.30"')
     expect(csv).toContain('"19.90"')
   })
 

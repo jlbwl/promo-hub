@@ -1130,7 +1130,7 @@
         </el-form-item>
       </el-form>
       <p class="receipt-dialog-tip">
-        应缴金额 = 周期内合格订单推广费全额 − 已发生的退款/冲正冲减，未发生的冲减不预扣；
+        应缴金额 = 周期内合格订单推广费全额 − 已发生的退款/冲正/抵扣冲减，未发生的冲减不预扣；
         被驳回后不再合格的订单不计入应缴。创建后可人工调整并留痕。
         初始状态为「应缴未登记」，不会视为已到账。经理端登记付款须一次付清。
       </p>
@@ -1195,6 +1195,9 @@
           </el-descriptions-item>
           <el-descriptions-item label="冲正冲减">
             {{ formatCents(receiptDetail.receipt.reversalAmountCents) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="抵扣冲减">
+            {{ formatCents(receiptDetail.receipt.offsetAmountCents) }}
           </el-descriptions-item>
           <el-descriptions-item label="系统计算应缴">
             {{ formatCents(receiptDetail.receipt.systemDueAmountCents) }}

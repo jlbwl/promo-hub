@@ -33,6 +33,7 @@ export interface PlatformReceiptRow {
   grossAmountCents: number | string
   refundAmountCents: number | string
   reversalAmountCents: number | string
+  offsetAmountCents: number | string
   dueAmountCents: number | string
   orderCount: number | string
   status: string
@@ -87,8 +88,10 @@ export function buildPeriodKey(periodStart: string, periodEnd: string): string {
  * reviewedAt 落在 [periodStart 00:00, periodEnd + 1 天)。
  * 冲减（只扣实际发生的）：
  * - 退款：order_refunds 中该订单的实退金额（manual / review_reject 都算）；
- * - 冲正：commission_settlements.direction = -1 的金额；若该订单已有退款记录，
+ * - 冲正：commission_settlements.direction = -1 且 offsetOrderId = '' 的金额；若该订单已有退款记录，
  *   冲正金额不再重复扣（人工退款会同时写退款行与冲正行）；
+ * - 抵扣：direction = -1 且 offsetOrderId <> '' 的金额（平台以推广者欠款抵扣其应付佣金），
+ *   与冲正分开归类，同一笔负数流水只计一次；
  * - 被驳回订单本身不在合格集合内，全额不计入，也不会再重复扣退款；
  * - 每单应缴下限 0，再汇总，避免单笔冲减超过该单推广费时倒挂。
  */
@@ -102,6 +105,7 @@ export async function computeManagerDueAmount(params: {
   grossAmountCents: number
   refundAmountCents: number
   reversalAmountCents: number
+  offsetAmountCents: number
 }> {
   const row = await queryOne<{
     orderCount?: number | string
@@ -109,16 +113,19 @@ export async function computeManagerDueAmount(params: {
     grossAmountCents?: number | string
     refundAmountCents?: number | string
     reversalAmountCents?: number | string
+    offsetAmountCents?: number | string
   }>(
     `SELECT COUNT(1) AS orderCount,
             COALESCE(SUM(t.baseCents), 0) AS grossAmountCents,
             COALESCE(SUM(t.refundCents), 0) AS refundAmountCents,
             COALESCE(SUM(t.reversalCents), 0) AS reversalAmountCents,
-            COALESCE(SUM(GREATEST(t.baseCents - t.refundCents - t.reversalCents, 0)), 0) AS amountCents
+            COALESCE(SUM(t.offsetCents), 0) AS offsetAmountCents,
+            COALESCE(SUM(GREATEST(t.baseCents - t.refundCents - t.reversalCents - t.offsetCents, 0)), 0) AS amountCents
      FROM (
        SELECT CAST(ROUND(COALESCE(o.productPrice, 0) * 100) AS SIGNED) AS baseCents,
               COALESCE(r.refundCents, 0) AS refundCents,
-              CASE WHEN COALESCE(r.refundCents, 0) > 0 THEN 0 ELSE COALESCE(v.reversalCents, 0) END AS reversalCents
+              CASE WHEN COALESCE(r.refundCents, 0) > 0 THEN 0 ELSE COALESCE(v.reversalCents, 0) END AS reversalCents,
+              COALESCE(v.offsetCents, 0) AS offsetCents
        FROM orders o
        LEFT JOIN (
          SELECT orderId, SUM(amountCents) AS refundCents
@@ -126,7 +133,9 @@ export async function computeManagerDueAmount(params: {
          GROUP BY orderId
        ) r ON r.orderId = o.id
        LEFT JOIN (
-         SELECT orderId, SUM(ABS(amountCents)) AS reversalCents
+         SELECT orderId,
+                SUM(CASE WHEN offsetOrderId = '' THEN ABS(amountCents) ELSE 0 END) AS reversalCents,
+                SUM(CASE WHEN offsetOrderId <> '' THEN ABS(amountCents) ELSE 0 END) AS offsetCents
          FROM commission_settlements
          WHERE direction = -1
          GROUP BY orderId
@@ -150,6 +159,7 @@ export async function computeManagerDueAmount(params: {
     grossAmountCents: Number(row?.grossAmountCents) || 0,
     refundAmountCents: Number(row?.refundAmountCents) || 0,
     reversalAmountCents: Number(row?.reversalAmountCents) || 0,
+    offsetAmountCents: Number(row?.offsetAmountCents) || 0,
   }
 }
 
@@ -171,7 +181,7 @@ const RECEIPT_SELECT = `
          DATE_FORMAT(r.periodStart, '%Y-%m-%d') AS periodStart,
          DATE_FORMAT(r.periodEnd, '%Y-%m-%d') AS periodEnd,
          r.periodKey, r.systemDueAmountCents, r.grossAmountCents, r.refundAmountCents,
-         r.reversalAmountCents, r.dueAmountCents, r.orderCount, r.status,
+         r.reversalAmountCents, r.offsetAmountCents, r.dueAmountCents, r.orderCount, r.status,
          r.paidAmountCents, r.paidAccount, r.paidVoucherNo, r.voucherId,
          r.registeredBy, r.registeredAt, r.confirmedBy, r.confirmedAt,
          r.reviewRemark, r.remark, r.idempotencyKey, r.createdBy, r.createdAt, r.updatedAt, r.version
@@ -298,6 +308,7 @@ export interface CreatePlatformReceiptInput {
   grossAmountCents: number
   refundAmountCents: number
   reversalAmountCents: number
+  offsetAmountCents: number
   orderCount: number
   createdBy: string
   remark: string
@@ -317,10 +328,10 @@ export async function insertPlatformReceipt(
     await query(
       `INSERT INTO platform_receipts
         (id, receiptNo, managerId, managerNameSnapshot, teamName, periodStart, periodEnd, periodKey,
-         systemDueAmountCents, grossAmountCents, refundAmountCents, reversalAmountCents,
+         systemDueAmountCents, grossAmountCents, refundAmountCents, reversalAmountCents, offsetAmountCents,
          dueAmountCents, orderCount, status, idempotencyKey,
          createdBy, remark, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unregistered', ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unregistered', ?, ?, ?, ?, ?)`,
       [
         input.id,
         input.receiptNo,
@@ -334,6 +345,7 @@ export async function insertPlatformReceipt(
         input.grossAmountCents,
         input.refundAmountCents,
         input.reversalAmountCents,
+        input.offsetAmountCents,
         input.systemDueAmountCents,
         input.orderCount,
         input.idempotencyKey,
@@ -458,6 +470,7 @@ export async function recalculatePlatformReceiptDue(input: {
   grossAmountCents: number
   refundAmountCents: number
   reversalAmountCents: number
+  offsetAmountCents: number
   orderCount: number
   adjustmentId: string
   operatorId: string
@@ -476,7 +489,7 @@ export async function recalculatePlatformReceiptDue(input: {
       await conn.query(
         `UPDATE platform_receipts
          SET systemDueAmountCents = ?, grossAmountCents = ?, refundAmountCents = ?,
-             reversalAmountCents = ?, dueAmountCents = ?, orderCount = ?,
+             reversalAmountCents = ?, offsetAmountCents = ?, dueAmountCents = ?, orderCount = ?,
              updatedAt = NOW(), version = version + 1
          WHERE id = ? AND status = ?`,
         [
@@ -484,6 +497,7 @@ export async function recalculatePlatformReceiptDue(input: {
           input.grossAmountCents,
           input.refundAmountCents,
           input.reversalAmountCents,
+          input.offsetAmountCents,
           input.systemDueAmountCents,
           input.orderCount,
           input.receiptId,

@@ -35,6 +35,10 @@ const unregisteredRow = {
   status: 'unregistered',
   dueAmountCents: 1990,
   systemDueAmountCents: 1990,
+  grossAmountCents: 1990,
+  refundAmountCents: 0,
+  reversalAmountCents: 0,
+  offsetAmountCents: 0,
 }
 
 describe('platform receipt data layer', () => {
@@ -42,13 +46,14 @@ describe('platform receipt data layer', () => {
     vi.clearAllMocks()
   })
 
-  it('应缴金额按审核通过订单推广费全额冲减已发生退款/冲正后计算', async () => {
+  it('应缴金额按审核通过订单推广费全额冲减已发生退款/冲正/抵扣后计算', async () => {
     dbMocks.queryOne.mockResolvedValue({
       orderCount: '3',
-      amountCents: '2470',
+      amountCents: '2440',
       grossAmountCents: '2970',
       refundAmountCents: '400',
       reversalAmountCents: '100',
+      offsetAmountCents: '30',
     })
 
     const result = await computeManagerDueAmount({
@@ -58,11 +63,12 @@ describe('platform receipt data layer', () => {
     })
 
     expect(result).toEqual({
-      amountCents: 2470,
+      amountCents: 2440,
       orderCount: 3,
       grossAmountCents: 2970,
       refundAmountCents: 400,
       reversalAmountCents: 100,
+      offsetAmountCents: 30,
     })
     const sql = String(dbMocks.queryOne.mock.calls[0][0])
     expect(sql).toContain('FROM orders')
@@ -74,9 +80,14 @@ describe('platform receipt data layer', () => {
     // 冲减取数：退款事实取 order_refunds，冲正取 direction = -1 流水
     expect(sql).toContain('FROM order_refunds')
     expect(sql).toContain('direction = -1')
+    // 抵扣与冲正按 offsetOrderId 拆分，同一笔负数流水只计一次
+    expect(sql).toContain("SUM(CASE WHEN offsetOrderId = '' THEN ABS(amountCents) ELSE 0 END) AS reversalCents")
+    expect(sql).toContain("SUM(CASE WHEN offsetOrderId <> '' THEN ABS(amountCents) ELSE 0 END) AS offsetCents")
     // 同一订单已有退款时不再重复扣冲正
     expect(sql).toContain('CASE WHEN COALESCE(r.refundCents, 0) > 0 THEN 0')
-    expect(sql).toContain('GREATEST(t.baseCents - t.refundCents - t.reversalCents, 0)')
+    expect(sql).toContain(
+      'GREATEST(t.baseCents - t.refundCents - t.reversalCents - t.offsetCents, 0)'
+    )
     expect(sql).not.toContain('INSERT')
     expect(sql).not.toContain('UPDATE')
     expect(dbMocks.queryOne.mock.calls[0][1]).toEqual([
@@ -135,6 +146,7 @@ describe('platform receipt data layer', () => {
       grossAmountCents: 2490,
       refundAmountCents: 400,
       reversalAmountCents: 100,
+      offsetAmountCents: 30,
       orderCount: 2,
       createdBy: 'a1',
       remark: '',
@@ -145,6 +157,7 @@ describe('platform receipt data layer', () => {
     const sql = String(dbMocks.query.mock.calls[0][0])
     expect(sql).toContain('INSERT INTO platform_receipts')
     expect(sql).toContain("'unregistered'")
+    expect(sql).toContain('offsetAmountCents')
     expect(sql).not.toContain('settlement_batches')
     expect(sql).not.toContain('settlement_items')
   })
@@ -196,7 +209,7 @@ describe('platform receipt data layer', () => {
     )
   })
 
-  it('系统重算同步全额/退款/冲正三列，应缴变化写调整留痕', async () => {
+  it('系统重算同步全额/退款/冲正/抵扣四列，应缴变化写调整留痕', async () => {
     const conn: FakeConn = { query: vi.fn() }
     conn.query
       .mockResolvedValueOnce([[unregisteredRow]])
@@ -210,6 +223,7 @@ describe('platform receipt data layer', () => {
       grossAmountCents: 2970,
       refundAmountCents: 400,
       reversalAmountCents: 100,
+      offsetAmountCents: 30,
       orderCount: 3,
       adjustmentId: 'pra_2',
       operatorId: 'a1',
@@ -224,7 +238,8 @@ describe('platform receipt data layer', () => {
     expect(String(updateCall?.[0])).toContain('grossAmountCents = ?')
     expect(String(updateCall?.[0])).toContain('refundAmountCents = ?')
     expect(String(updateCall?.[0])).toContain('reversalAmountCents = ?')
-    expect(updateCall?.[1]).toEqual([2470, 2970, 400, 100, 2470, 3, 'rcp_1', 'unregistered'])
+    expect(String(updateCall?.[0])).toContain('offsetAmountCents = ?')
+    expect(updateCall?.[1]).toEqual([2470, 2970, 400, 100, 30, 2470, 3, 'rcp_1', 'unregistered'])
     const adjustmentCall = conn.query.mock.calls.find((call) =>
       String(call[0]).includes('INSERT INTO platform_receipt_adjustments')
     )

@@ -664,8 +664,10 @@ export interface PlatformReceipt {
   grossAmountCents: number
   /** 已发生退款冲减（order_refunds 实退金额） */
   refundAmountCents: number
-  /** 已发生冲正冲减（无退款记录时取 direction=-1 流水） */
+  /** 已发生冲正冲减（无退款记录时取 offsetOrderId 为空的 direction=-1 流水） */
   reversalAmountCents: number
+  /** 已发生抵扣冲减（offsetOrderId 非空的 direction=-1 流水，与冲正互斥计数） */
+  offsetAmountCents: number
   /** 当前应缴金额（可能被人工调整） */
   dueAmountCents: number
   orderCount: number
