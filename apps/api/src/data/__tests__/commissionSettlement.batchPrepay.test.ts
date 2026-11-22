@@ -72,6 +72,14 @@ describe('batchMarkPrepayPaidTx 团队批量预付打款', () => {
       paidCount: 1,
       paidAmountCents: 5970,
     })
+    expect(result.paid).toEqual([
+      {
+        settlementId: 'cs_1',
+        orderId: 'o1',
+        amountCents: 5970,
+        paidAt: '2026-11-22 10:00:00',
+      },
+    ])
     expect(result.skipped).toEqual([
       { settlementId: 'cs_2', orderId: 'o2', reason: 'ALREADY_PAID' },
     ])
@@ -152,6 +160,7 @@ describe('batchMarkPrepayPaidTx 团队批量预付打款', () => {
       managerId: '',
       paidCount: 0,
       paidAmountCents: 0,
+      paid: [],
       skipped: [],
     })
     expect(conn.query).toHaveBeenCalledTimes(1)

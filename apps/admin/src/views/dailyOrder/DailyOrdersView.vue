@@ -324,6 +324,7 @@
                   teamName: section.title,
                   count: sectionPendingPrepayCount(section),
                   amountCents: sectionPendingPrepayAmount(section),
+                  orders: section.blocks.flatMap((block) => block.orders),
                 })"
               >
                 {{ batchPayingKey === section.filterKey
@@ -391,6 +392,7 @@
                     managerId: block.group.managerId,
                     count: pendingPrepayCountOfOrders(block.orders),
                     amountCents: pendingPrepayAmountOfOrders(block.orders),
+                    orders: block.orders,
                   })"
                 >
                   {{ batchPayingKey === block.key
@@ -648,6 +650,7 @@
                   teamName: section.title,
                   count: sectionPendingPrepayCount(section),
                   amountCents: sectionPendingPrepayAmount(section),
+                  orders: section.blocks.flatMap((block) => block.orders),
                 })"
               >
                 {{ batchPayingKey === section.filterKey
@@ -746,6 +749,7 @@
                       managerId: block.group.managerId,
                       count: pendingPrepayCountOfOrders(block.orders),
                       amountCents: pendingPrepayAmountOfOrders(block.orders),
+                      orders: block.orders,
                     })"
                   >
                     {{ batchPayingKey === block.key
@@ -909,7 +913,13 @@ import {
   statusTagType,
   statusText,
 } from '../commission/utils'
-import { dailyOrderFilterKey, downloadDailyOrdersExcel, prepayRatioView, todayDate } from './utils'
+import {
+  dailyOrderFilterKey,
+  downloadDailyOrdersExcel,
+  downloadPrepayPaidExcel,
+  prepayRatioView,
+  todayDate,
+} from './utils'
 import type { DailyOrderExportScope } from './utils'
 import type {
   DailyOrderManagerGroup,
@@ -1288,6 +1298,8 @@ const handleBatchPrepayPaid = async (options: {
   managerId?: string
   count: number
   amountCents: number
+  /** 本次批量范围对应的订单，用于导出时补齐明细 */
+  orders: Order[]
 }) => {
   if (batchPayingKey.value || options.count <= 0) return
   const teamLabel = options.teamName || '未归属团队'
@@ -1295,9 +1307,9 @@ const handleBatchPrepayPaid = async (options: {
     await ElMessageBox.confirm(
       `将把「${teamLabel}」当天已收单的 ${options.count} 笔待打款预付（合计 ¥${(
         options.amountCents / 100
-      ).toFixed(2)}）全部标记为已打款，操作不可撤销。`,
+      ).toFixed(2)}）全部标记为已打款，操作不可撤销，完成后将导出本次打款明细。`,
       '批量标记预付已打款',
-      { confirmButtonText: '确认打款', cancelButtonText: '取消', type: 'warning' }
+      { confirmButtonText: '确认打款并导出', cancelButtonText: '取消', type: 'warning' }
     )
   } catch {
     return
@@ -1316,6 +1328,21 @@ const handleBatchPrepayPaid = async (options: {
         ? `已标记 ${paidCount} 笔，另有 ${skippedCount} 笔状态已变化被跳过`
         : `已标记 ${paidCount} 笔预付为已打款`
     )
+
+    // 只导出本次实际打款成功的明细；导出失败不影响已完成的打款
+    if (paidCount > 0) {
+      try {
+        await downloadPrepayPaidExcel({
+          date: date.value,
+          teamName: options.teamName,
+          paid: res.data?.paid || [],
+          orders: options.orders,
+        })
+      } catch {
+        ElMessage.error('打款已完成，但明细导出失败，请稍后重试')
+      }
+    }
+
     await fetchData({ preserveView: true })
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '批量打款失败，请重试'))

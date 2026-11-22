@@ -14,7 +14,7 @@ import {
   statusText,
 } from '../commission/utils'
 import type { Order } from '@promo/shared/types'
-import type { DailyOrderResult } from './types'
+import type { DailyOrderResult, DailyPrepayBatchPaidResult } from './types'
 
 export interface PrepayRatioView {
   /** 展示文案：30% / 33.33% / 未开启 */
@@ -417,6 +417,125 @@ export async function buildDailyOrdersWorkbook(
   })
 
   return workbook
+}
+
+/** 批量预付打款明细表头：只保留团队与订单信息，不含任何渠道维度 */
+export const PREPAY_PAID_EXPORT_HEADERS = [
+  '日期',
+  '团队名称',
+  '做单时间',
+  '产品名称',
+  '规格',
+  '客户姓名',
+  '手机号',
+  '推广费(元)',
+  '当天预付比例',
+  '本次预付打款(元)',
+  '打款时间',
+]
+
+export interface PrepayPaidExportOptions {
+  date: string
+  /** 团队名（未归属团队由调用方传入展示文案） */
+  teamName: string
+  /** 本次实际打款成功的明细，直接来自批量接口 */
+  paid: DailyPrepayBatchPaidResult['paid']
+  /** 页面已加载的当日订单，用于补齐产品/客户等订单信息 */
+  orders: Order[]
+  exportedAt?: Date
+}
+
+/**
+ * 批量预付打款核对表：只包含本次实际打款成功的明细，
+ * 被跳过的记录不进表；分组与列均不出现渠道名称、渠道经理等渠道维度。
+ */
+export async function buildPrepayPaidWorkbook(
+  options: PrepayPaidExportOptions
+): Promise<ExcelJS.Workbook> {
+  const exportedAt = options.exportedAt || new Date()
+  const teamLabel = options.teamName || '未归属团队'
+  const ordersById = new Map(options.orders.map((order) => [order.id, order]))
+  const rows = options.paid
+    .map((item) => ({ ...item, order: ordersById.get(item.orderId) }))
+    .sort((a, b) => {
+      const left = a.order?.createdAt || ''
+      const right = b.order?.createdAt || ''
+      return left.localeCompare(right) || a.orderId.localeCompare(b.orderId)
+    })
+
+  const exceljsModule = await import('exceljs')
+  const workbook = new exceljsModule.Workbook()
+  const worksheet = workbook.addWorksheet('预付打款明细')
+
+  const columnCount = PREPAY_PAID_EXPORT_HEADERS.length
+  const lastColumn = String.fromCharCode(64 + columnCount)
+
+  const titleRow = worksheet.addRow([`批量预付打款明细 ${options.date} · ${teamLabel}`])
+  worksheet.mergeCells(`A1:${lastColumn}1`)
+  titleRow.font = { bold: true, size: 14 }
+
+  const noteRow = worksheet.addRow([
+    `仅含本次实际打款成功的 ${rows.length} 笔；已打款、已作废、已冲正、已抵扣的记录不在此表。`,
+  ])
+  worksheet.mergeCells(`A2:${lastColumn}2`)
+  noteRow.font = { size: 10, color: { argb: 'FF909399' } }
+
+  const timeRow = worksheet.addRow([
+    `导出时间：${formatDate(exportedAt, 'YYYY-MM-DD HH:mm')}。`,
+  ])
+  worksheet.mergeCells(`A3:${lastColumn}3`)
+  timeRow.font = { size: 10, color: { argb: 'FF909399' } }
+
+  const headerRow = worksheet.addRow(PREPAY_PAID_EXPORT_HEADERS)
+  applyHeaderStyle(headerRow)
+
+  let totalCents = 0
+  rows.forEach((item) => {
+    const order = item.order
+    totalCents += Number(item.amountCents) || 0
+    worksheet.addRow([
+      options.date,
+      order?.teamName || teamLabel,
+      order ? formatTime(order.createdAt, '--') : '--',
+      order?.productName || '-',
+      order?.optionLabel || '',
+      order?.userName || '-',
+      order ? maskPhone(order.userPhone) : '-',
+      order ? displayProductPrice(order) : '',
+      order ? prepayRatioView(order).text : '',
+      formatCents(item.amountCents),
+      formatTime(item.paidAt, '--'),
+    ])
+  })
+
+  const subtotalRow = worksheet.addRow([
+    '',
+    '',
+    '',
+    '',
+    `合计（${rows.length} 笔）`,
+    '',
+    '',
+    '',
+    '',
+    formatCents(totalCents),
+    '',
+  ])
+  applySubtotalStyle(subtotalRow)
+
+  const widths = [12, 20, 18, 28, 12, 12, 14, 12, 16, 18, 18]
+  widths.forEach((width, index) => {
+    worksheet.getColumn(index + 1).width = width
+  })
+
+  return workbook
+}
+
+/** 生成并下载批量预付打款明细，文件名带日期与团队 */
+export async function downloadPrepayPaidExcel(options: PrepayPaidExportOptions): Promise<void> {
+  const workbook = await buildPrepayPaidWorkbook(options)
+  const teamLabel = (options.teamName || '未归属团队').replace(/[\\/:*?"<>|]/g, '_')
+  await downloadWorkbook(workbook, `批量预付打款_${options.date}_${teamLabel}.xlsx`)
 }
 
 /** 生成并下载 Excel，文件名带查询日期、排序视角与筛选口径 */

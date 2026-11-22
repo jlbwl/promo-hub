@@ -6,7 +6,12 @@ vi.mock('../../customer/utils', () => ({
 }))
 
 import { downloadWorkbook } from '../../customer/utils'
-import { buildDailyOrdersWorkbook, downloadDailyOrdersExcel } from '../utils'
+import {
+  buildDailyOrdersWorkbook,
+  buildPrepayPaidWorkbook,
+  downloadDailyOrdersExcel,
+  downloadPrepayPaidExcel,
+} from '../utils'
 import type { DailyOrderResult } from '../types'
 
 const makeOrder = (overrides: Partial<Order> = {}): Order =>
@@ -259,6 +264,61 @@ describe('每日收单导出', () => {
     expect(text).not.toContain('经理甲')
     expect(text).toContain('经理乙')
     expect(text).toContain('团队小计（2 单）（按全部订单统计）')
+  })
+
+  it('批量预付打款明细：只导出成功明细，且不出现任何渠道字段', async () => {
+    const workbook = await buildPrepayPaidWorkbook({
+      date: '2026-11-22',
+      teamName: '团队A',
+      paid: [
+        {
+          settlementId: 'cs_1',
+          orderId: 'o_1',
+          amountCents: 3000,
+          paidAt: '2026-11-22 10:05:00',
+        },
+      ],
+      orders: [
+        makeOrder({ id: 'o_1', received: true }),
+        makeOrder({ id: 'o_2', userName: '李四', received: true }),
+      ],
+      exportedAt: new Date('2026-11-22T10:10:00+08:00'),
+    })
+    const worksheet = workbook.getWorksheet('预付打款明细')
+    const rows: string[] = []
+    worksheet?.eachRow((row) => {
+      const values = (row.values as unknown[]) || []
+      rows.push(values.map((value) => (value == null ? '' : String(value))).join('|'))
+    })
+    const text = rows.join('\n')
+
+    expect(text).toContain('批量预付打款明细 2026-11-22 · 团队A')
+    expect(text).toContain('仅含本次实际打款成功的 1 笔')
+    expect(text).toContain('张三')
+    // 未在本次成功明细中的订单不进表
+    expect(text).not.toContain('李四')
+    expect(text).toContain('合计（1 笔）')
+    expect(text).toContain('30.00')
+
+    // 表头与正文都不出现渠道维度
+    const header = rows.find((row) => row.includes('本次预付打款(元)')) || ''
+    expect(header).toContain('团队名称')
+    expect(text).not.toContain('渠道')
+    expect(text).not.toContain('经理甲')
+  })
+
+  it('批量预付打款明细文件名带日期与团队', async () => {
+    await downloadPrepayPaidExcel({
+      date: '2026-11-22',
+      teamName: '团队A',
+      paid: [],
+      orders: [],
+    })
+
+    expect(downloadWorkbook).toHaveBeenCalledWith(
+      expect.anything(),
+      '批量预付打款_2026-11-22_团队A.xlsx'
+    )
   })
 
   it('下载文件名带查询日期与排序视角；仅已收单时补充口径', async () => {

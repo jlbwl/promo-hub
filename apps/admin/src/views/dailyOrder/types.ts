@@ -34,6 +34,13 @@ export interface DailyPrepayBatchPaidResult {
   managerId: string
   paidCount: number
   paidAmountCents: number
+  /** 本次实际打款成功的明细（不含渠道维度），导出以其为准 */
+  paid: Array<{
+    settlementId: string
+    orderId: string
+    amountCents: number
+    paidAt: string
+  }>
   /** 因已打款/已作废/已冲正/已抵扣被跳过的明细 */
   skipped: Array<{
     settlementId: string

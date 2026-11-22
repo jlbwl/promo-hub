@@ -35,12 +35,17 @@ vi.mock('element-plus', () => ({
 
 vi.mock('../utils', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../utils')>()
-  return { ...actual, downloadDailyOrdersExcel: vi.fn() }
+  return { ...actual, downloadDailyOrdersExcel: vi.fn(), downloadPrepayPaidExcel: vi.fn() }
 })
 
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { get, post, put } from '@promo/shared/utils/request'
-import { downloadDailyOrdersExcel, prepayRatioView, todayDate } from '../utils'
+import {
+  downloadDailyOrdersExcel,
+  downloadPrepayPaidExcel,
+  prepayRatioView,
+  todayDate,
+} from '../utils'
 import DailyOrdersView from '../DailyOrdersView.vue'
 
 const makeOrder = (overrides: Partial<Order> = {}): Order =>
@@ -386,10 +391,26 @@ beforeEach(() => {
     return { code: 0, data: state.response || makeResult(date) } as never
   })
 
+  vi.mocked(downloadPrepayPaidExcel).mockReset()
   vi.mocked(post).mockReset()
   vi.mocked(post).mockResolvedValue({
     code: 0,
-    data: { date: '2026-11-17', teamName: '团队A', managerId: '', paidCount: 1, paidAmountCents: 3000, skipped: [] },
+    data: {
+      date: '2026-11-17',
+      teamName: '团队A',
+      managerId: '',
+      paidCount: 1,
+      paidAmountCents: 3000,
+      paid: [
+        {
+          settlementId: 'cs_1',
+          orderId: 'o_1',
+          amountCents: 3000,
+          paidAt: '2026-11-22 10:00:00',
+        },
+      ],
+      skipped: [],
+    },
   } as never)
   vi.mocked(ElMessageBox.confirm).mockResolvedValue('confirm' as never)
 
@@ -931,14 +952,43 @@ describe('每日收单页面', () => {
     await btn.trigger('click')
     await flushPromises()
 
-    expect(ElMessageBox.confirm).toHaveBeenCalled()
+    expect(ElMessageBox.confirm).toHaveBeenCalledWith(
+      expect.any(String),
+      '批量标记预付已打款',
+      expect.objectContaining({ confirmButtonText: '确认打款并导出' })
+    )
     expect(post).toHaveBeenCalledWith('/admin/daily-orders/prepay-batch-paid', {
       date: todayDate(),
       teamName: '团队A',
       managerId: 'm_1',
     })
     expect(ElMessage.success).toHaveBeenCalledWith('已标记 1 笔预付为已打款')
+    // 只导出本次实际打款成功的明细，订单信息来自当前页面数据
+    expect(downloadPrepayPaidExcel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        date: todayDate(),
+        teamName: '团队A',
+        paid: [
+          expect.objectContaining({ orderId: 'o_1', amountCents: 3000 }),
+        ],
+        orders: expect.arrayContaining([expect.objectContaining({ id: 'o_1' })]),
+      })
+    )
     // 成功后按当前筛选状态重新取数
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it('导出失败不影响已完成的打款，仅提示导出未成功', async () => {
+    state.response = prepayPendingResult()
+    vi.mocked(downloadPrepayPaidExcel).mockRejectedValueOnce(new Error('export failed'))
+    const wrapper = await mountView()
+
+    await wrapper.find('.team-header .batch-pay-btn').trigger('click')
+    await flushPromises()
+
+    expect(ElMessage.success).toHaveBeenCalledWith('已标记 1 笔预付为已打款')
+    expect(ElMessage.error).toHaveBeenCalledWith('打款已完成，但明细导出失败，请稍后重试')
+    // 打款成功后仍刷新页面数据
     expect(get).toHaveBeenCalledTimes(2)
   })
 

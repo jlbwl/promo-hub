@@ -1926,6 +1926,13 @@ export interface BatchPrepayPaidResult {
   paidCount: number
   /** 实际标记成功的预付金额合计（分） */
   paidAmountCents: number
+  /** 本次实际打款成功的明细，供前端导出核对（不含任何渠道维度） */
+  paid: Array<{
+    settlementId: string
+    orderId: string
+    amountCents: number
+    paidAt: string
+  }>
   /** 因已打款/已作废/已冲正/已抵扣而跳过的明细 */
   skipped: Array<{
     settlementId: string
@@ -1991,6 +1998,7 @@ export async function batchMarkPrepayPaidTx(
       managerId: input.managerId || '',
       paidCount: 0,
       paidAmountCents: 0,
+      paid: [],
       skipped: [],
     }
     if (candidates.length === 0) return result
@@ -2047,6 +2055,12 @@ export async function batchMarkPrepayPaidTx(
       if (paid.ok) {
         result.paidCount += 1
         result.paidAmountCents += Number(candidate.amountCents) || 0
+        result.paid.push({
+          settlementId: candidate.settlementId,
+          orderId: candidate.orderId,
+          amountCents: Number(candidate.amountCents) || 0,
+          paidAt: paid.paidAt,
+        })
         continue
       }
       // 候选集已排除已打款/作废等状态，其余失败说明数据状态异常，整体回滚
