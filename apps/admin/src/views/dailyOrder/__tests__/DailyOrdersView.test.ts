@@ -367,6 +367,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 describe('每日收单页面', () => {
@@ -829,5 +830,66 @@ describe('每日收单页面', () => {
     const wrapper = await mountView()
 
     expect(wrapper.find('.load-failed-stub').text()).toBe('每日收单数据加载失败')
+  })
+
+  it('移动端下拉刷新沿用当前日期、视角与团队筛选重新取数', async () => {
+    state.mobile = true
+    state.response = multiManagerResult()
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) =>
+        ({
+          matches: true,
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        }) as unknown as MediaQueryList
+    )
+
+    const wrapper = await mountView()
+    // 切到预付模式并按团队筛选，等待下拉刷新后校验这些状态未被重置
+    await wrapper.findAll('.mode-btn')[1].trigger('click')
+    await nextTick()
+    await wrapper.find('.collapse-header').trigger('click')
+    await nextTick()
+    await wrapper.findAll('.mobile-section-filter .team-filter-btn')[0].trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.mobile-team')).toHaveLength(1)
+    expect(wrapper.findAll('.collapse-header')).toHaveLength(1)
+    expect(wrapper.findAll('.mode-btn')[1].classes()).toContain('active')
+
+    const callsBefore = vi.mocked(get).mock.calls
+    const callBefore = callsBefore[callsBefore.length - 1]
+    const root = wrapper.find('.daily-orders')
+    await root.trigger('touchstart', { touches: [{ clientX: 0, clientY: 0 }] })
+    await root.trigger('touchmove', { touches: [{ clientX: 0, clientY: 160 }] })
+    expect(wrapper.find('.pull-refresh').text()).toBe('松开刷新')
+    await root.trigger('touchend')
+    await flushPromises()
+
+    // 沿用当前日期重新取数
+    const callsAfter = vi.mocked(get).mock.calls
+    expect(callsAfter[callsAfter.length - 1]).toEqual(callBefore)
+    // 视角、团队筛选与展开状态均保留
+    expect(wrapper.findAll('.mode-btn')[1].classes()).toContain('active')
+    expect(wrapper.findAll('.mobile-team')).toHaveLength(1)
+    expect(wrapper.findAll('.collapse-header')).toHaveLength(1)
+    expect(wrapper.find('.pull-refresh').text()).toBe('')
+  })
+
+  it('桌面端下拉手势不触发刷新', async () => {
+    const wrapper = await mountView()
+    const callsBefore = vi.mocked(get).mock.calls.length
+
+    const root = wrapper.find('.daily-orders')
+    await root.trigger('touchstart', { touches: [{ clientX: 0, clientY: 0 }] })
+    await root.trigger('touchmove', { touches: [{ clientX: 0, clientY: 160 }] })
+    await root.trigger('touchend')
+    await flushPromises()
+
+    expect(vi.mocked(get).mock.calls.length).toBe(callsBefore)
   })
 })

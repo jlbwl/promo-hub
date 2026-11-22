@@ -1,5 +1,11 @@
 <template>
-  <div class="daily-orders">
+  <div
+    class="daily-orders"
+    @touchstart="onTouchStart"
+    @touchmove="onTouchMove"
+    @touchend="onTouchEnd"
+    @touchcancel="onTouchEnd"
+  >
     <!-- 查询工具条：日期切换即重新取数 -->
     <div class="toolbar">
       <!-- 移动端：日期与导出同一行，统计说明折叠为浮层 -->
@@ -133,6 +139,16 @@
           统计口径：按<strong>做单时间（createdAt，北京时间自然日）</strong>统计；已排除已删除、已合并去重记录；驳回单金额按 0 计；顶部与分组中的金额为「应发预付款」，仅统计已收单且预付未作废、未冲正、未抵扣的流水。
         </p>
       </template>
+    </div>
+
+    <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
+    <div
+      class="pull-refresh"
+      :style="{ height: `${distance}px` }"
+    >
+      <span v-if="refreshing || distance > 0">
+        {{ refreshing ? '正在刷新…' : distance >= PULL_THRESHOLD ? '松开刷新' : '下拉刷新' }}
+      </span>
     </div>
 
     <!-- 移动端日期选择：底部抽屉 + 月历，选中即重新取数 -->
@@ -815,6 +831,7 @@ import type { Order } from '@promo/shared/types'
 import LoadFailed from '../../components/LoadFailed.vue'
 import SwipeActionCell from '../../components/SwipeActionCell.vue'
 import { useIsMobile } from '../../composables/useIsMobile'
+import { PULL_THRESHOLD, usePullRefresh } from '../promo/composables/usePullRefresh'
 import {
   auditResultText,
   commissionStageTagType,
@@ -1054,24 +1071,40 @@ const resetTeamFilters = () => {
   Object.keys(teamFilters).forEach((key) => delete teamFilters[key])
 }
 
-const fetchData = async () => {
+/**
+ * @param preserveView 下拉刷新时保留当前视角、团队筛选与分组展开状态；
+ * 切换日期时保持原有行为（重置筛选并按端别初始化展开状态）
+ */
+const fetchData = async ({ preserveView = false } = {}) => {
   loading.value = true
   loadError.value = false
   try {
     const res = await get<DailyOrderResult>('/admin/daily-orders', { date: date.value })
     data.value = res.data || null
-    // 切换日期后重置团队筛选，避免沿用上一天的筛选状态
-    resetTeamFilters()
-    // 桌面默认展开第一个分组；移动端保持折叠，避免首屏过长
-    expandedSectionKey.value = isMobile.value ? null : (viewSections.value[0]?.key ?? null)
+    if (!preserveView) {
+      // 切换日期后重置团队筛选，避免沿用上一天的筛选状态
+      resetTeamFilters()
+      // 桌面默认展开第一个分组；移动端保持折叠，避免首屏过长
+      expandedSectionKey.value = isMobile.value ? null : (viewSections.value[0]?.key ?? null)
+    }
   } catch (error) {
-    data.value = null
-    loadError.value = true
-    ElMessage.error(getErrorMessage(error, '获取每日收单数据失败'))
+    if (preserveView) {
+      // 下拉刷新失败时保留已有数据，仅提示，避免整页退化为失败态
+      ElMessage.error(getErrorMessage(error, '刷新失败，请重试'))
+    } else {
+      data.value = null
+      loadError.value = true
+      ElMessage.error(getErrorMessage(error, '获取每日收单数据失败'))
+    }
   } finally {
     loading.value = false
   }
 }
+
+// 下拉刷新沿用当前日期、视角与团队筛选重新取数，不重置这些条件
+const { distance, refreshing, onTouchStart, onTouchMove, onTouchEnd } = usePullRefresh(() =>
+  fetchData({ preserveView: true })
+)
 
 const handleDateChange = (value?: string | null) => {
   if (!value) {
@@ -1241,6 +1274,11 @@ onBeforeUnmount(() => {
   strong {
     color: #606266;
   }
+}
+
+/* 移动端下拉刷新指示器：桌面端隐藏 */
+.pull-refresh {
+  display: none;
 }
 
 /* 移动端筛选区：日期 + 导出同一行，统计说明折叠为浮层 */
@@ -1866,6 +1904,16 @@ onBeforeUnmount(() => {
   .toolbar {
     /* 8 + 38 + 8 = 54px，符合 50~60px 的筛选区高度 */
     padding: 8px 12px;
+  }
+
+  .pull-refresh {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    transition: height 0.2s ease;
   }
 
   .summary-card {
