@@ -15,6 +15,7 @@ import ocrRoutes from './ocr.routes.js'
 import settlementRoutes from './settlement.routes.js'
 import commissionSettlementRoutes from './commissionSettlement.routes.js'
 import promoRoutes from './promo.routes.js'
+import feedbackRoutes from './feedback.routes.js'
 
 const router: Router = Router()
 
@@ -37,5 +38,7 @@ router.use(settlementRoutes)
 router.use(commissionSettlementRoutes)
 // 宣传资料公开接口（无鉴权，仅返回已发布内容）
 router.use(promoRoutes)
+// 意见反馈：用户端公开提交 + 管理端最小收纳
+router.use(feedbackRoutes)
 
 export default router

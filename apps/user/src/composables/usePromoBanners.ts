@@ -17,8 +17,12 @@ export interface HomeBannerItem {
   alt: string
   /** 叠加文案：优先取关联攻略标题 */
   title: string
-  /** 是否可点击：配置了攻略或外链 */
+  /** 是否可点击：配置了攻略、外链或意见反馈 */
   clickable: boolean
+  /** 意见反馈入口：点击直达 /feedback */
+  isFeedback: boolean
+  /** 叠加文案右侧 CTA，按跳转类型区分 */
+  cta: string
   materialId: string | null
   linkUrl: string
 }
@@ -26,12 +30,16 @@ export interface HomeBannerItem {
 const toHomeBanner = (banner: PromoBanner): HomeBannerItem => {
   const isMaterial = banner.linkType === 'material' && Boolean(banner.materialId)
   const isExternal = banner.linkType === 'url' && /^https?:\/\//i.test(banner.linkUrl)
+  const isFeedback = banner.linkType === 'feedback'
   return {
     key: banner.id,
     src: banner.imageUrl,
     alt: banner.materialTitle || banner.title || '运营活动',
+    // 反馈类型没有关联攻略，标题自然取运营备注
     title: banner.materialTitle || banner.title || '',
-    clickable: isMaterial || isExternal,
+    clickable: isMaterial || isExternal || isFeedback,
+    isFeedback,
+    cta: isFeedback ? '去提建议 ›' : isMaterial || isExternal ? '点击查看 ›' : '',
     materialId: banner.materialId,
     linkUrl: isExternal ? banner.linkUrl : '',
   }

@@ -80,6 +80,13 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('../views/GuideDetailView.vue'),
     meta: { title: '攻略', requiresAuth: false }
   },
+  // 意见反馈：从首页轮播进入，免登录，独立页
+  {
+    path: '/feedback',
+    name: 'Feedback',
+    component: () => import('../views/FeedbackView.vue'),
+    meta: { title: '意见反馈', requiresAuth: false }
+  },
   // 404 兜底路由
   {
     path: '/:pathMatch(.*)*',

@@ -641,7 +641,7 @@ export interface PromoMaterial extends PromoMaterialSummary {
   contentFormat: PromoContentFormat
 }
 
-export type PromoBannerLinkType = 'none' | 'material' | 'url'
+export type PromoBannerLinkType = 'none' | 'material' | 'url' | 'feedback'
 
 /** 公开轮播项：materialTitle 取自关联攻略，用于叠加文案 */
 export interface PromoBanner {

@@ -55,6 +55,13 @@
           maxlength="200"
           placeholder="便于后台识别，如：立减金攻略 2026-11"
         />
+        <!-- 反馈类型没有关联攻略，首页标题直接取这里的备注 -->
+        <div
+          v-if="form.linkType === 'feedback'"
+          class="tip"
+        >
+          意见反馈轮播的首页标题会直接使用这里填写的文案，请写成可对外展示的句子
+        </div>
       </el-form-item>
 
       <el-form-item label="点击跳转">
@@ -67,6 +74,9 @@
           </el-radio>
           <el-radio value="url">
             外链
+          </el-radio>
+          <el-radio value="feedback">
+            意见反馈
           </el-radio>
         </el-radio-group>
       </el-form-item>

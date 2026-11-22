@@ -31,7 +31,7 @@ import {
 import { sanitizeRichText } from '../utils/sanitize.js'
 
 const MATERIAL_STATUSES: PromoStatus[] = ['draft', 'published', 'archived']
-const BANNER_LINK_TYPES: PromoBannerLinkType[] = ['none', 'material', 'url']
+const BANNER_LINK_TYPES: PromoBannerLinkType[] = ['none', 'material', 'url', 'feedback']
 const DATETIME_PATTERN = /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?$/
 
 /** 一期只接受富文本；images 仅作为字段预留，不允许绕过编辑器写入 */

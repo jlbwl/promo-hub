@@ -86,7 +86,7 @@
                 class="banner-overlay"
               >
                 <span class="banner-title">{{ banner.title }}</span>
-                <span class="banner-cta">点击查看 ›</span>
+                <span class="banner-cta">{{ banner.cta }}</span>
               </div>
             </div>
           </van-swipe-item>
@@ -186,10 +186,14 @@ const searchKeyword = ref('')
 const { banners, error: bannerError, loadBanners } = usePromoBanners()
 
 /**
- * 轮播点击：攻略跳详情页，外链整页跳转；不可点击配置不响应
+ * 轮播点击：意见反馈直达反馈页，攻略跳详情页，外链整页跳转；不可点击配置不响应
  */
 const handleBannerClick = (banner: HomeBannerItem) => {
   if (!banner.clickable) return
+  if (banner.isFeedback) {
+    router.push({ name: 'Feedback' })
+    return
+  }
   if (banner.materialId) {
     router.push({ name: 'GuideDetail', params: { id: banner.materialId } })
     return

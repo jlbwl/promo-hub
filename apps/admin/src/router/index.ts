@@ -97,6 +97,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '宣传资料' }
       },
       {
+        path: 'feedback',
+        name: 'Feedback',
+        component: () => import('../views/feedback/FeedbackListView.vue'),
+        meta: { title: '意见反馈' }
+      },
+      {
         path: 'operation-logs',
         name: 'OperationLogs',
         component: () => import('../views/OperationLogView.vue'),

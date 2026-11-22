@@ -36,6 +36,26 @@ describe('usePromoBanners', () => {
     expect(banners.value[0].materialId).toBe('pm_1')
   })
 
+  it('反馈类型轮播可点击，标题取备注，CTA 使用「去提建议」', async () => {
+    const feedbackBanner: PromoBanner = {
+      id: 'bn_fb',
+      title: '征集团队使用建议',
+      imageUrl: 'https://cdn.example.com/feedback.jpg',
+      linkType: 'feedback',
+      materialId: null,
+      linkUrl: '',
+      sort: 1,
+    }
+    vi.mocked(get).mockResolvedValue({ code: 0, data: { list: [feedbackBanner] } } as never)
+    const { banners, loadBanners } = usePromoBanners()
+    await loadBanners()
+
+    expect(banners.value[0].isFeedback).toBe(true)
+    expect(banners.value[0].clickable).toBe(true)
+    expect(banners.value[0].title).toBe('征集团队使用建议')
+    expect(banners.value[0].cta).toBe('去提建议 ›')
+  })
+
   it('接口返回空列表时轮播为空且不报错（无静态兜底）', async () => {
     vi.mocked(get).mockResolvedValue({ code: 0, data: { list: [] } } as never)
     const { banners, error, loadBanners } = usePromoBanners()

@@ -73,6 +73,14 @@
             <el-icon><Promotion /></el-icon>
             <span>宣传资料</span>
           </el-menu-item>
+          <el-menu-item index="/feedback">
+            <el-icon><ChatDotRound /></el-icon>
+            <span>意见反馈</span>
+            <span
+              v-if="feedbackUnreadCount > 0"
+              class="menu-badge"
+            >{{ feedbackUnreadCount > 99 ? '99+' : feedbackUnreadCount }}</span>
+          </el-menu-item>
           <el-menu-item index="/settings">
             <el-icon><Setting /></el-icon>
             <span>系统设置</span>
@@ -129,11 +137,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Odometer, User, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin, Promotion, Menu as MenuIcon, Close, List } from '@element-plus/icons-vue'
+import { Odometer, User, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin, Promotion, ChatDotRound, Menu as MenuIcon, Close, List } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
 import IcpFooter from '../components/IcpFooter.vue'
 import { useIsMobile } from '../composables/useIsMobile'
+import { feedbackUnreadCount, refreshFeedbackUnread } from '../views/feedback/useFeedbackUnread'
 
 const route = useRoute()
 const router = useRouter()
@@ -200,6 +209,8 @@ const handleKeydown = (event: KeyboardEvent) => {
 }
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
+  // 进入后台拉一次未读数，低频场景不轮询
+  void refreshFeedbackUnread()
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
@@ -296,6 +307,18 @@ const handleLogout = async () => {
 
   .admin-menu {
     border-right: none;
+
+    .menu-badge {
+      min-width: 18px;
+      margin-left: auto;
+      padding: 0 6px;
+      border-radius: 9px;
+      background: #f56c6c;
+      color: #fff;
+      font-size: 11px;
+      line-height: 18px;
+      text-align: center;
+    }
   }
 }
 

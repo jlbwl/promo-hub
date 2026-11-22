@@ -6,7 +6,7 @@ import type { PromoStatus } from './promoMaterial.js'
  * 公开查询同时校验「轮播自身可见」与「关联攻略可见」：
  * 攻略下线后，指向它的轮播自动不再返回，不需要运营再点一次下线。
  */
-export type PromoBannerLinkType = 'none' | 'material' | 'url'
+export type PromoBannerLinkType = 'none' | 'material' | 'url' | 'feedback'
 
 export interface PromoBannerRow {
   id: string

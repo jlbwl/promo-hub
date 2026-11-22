@@ -62,6 +62,18 @@ export const ocrLimiter = rateLimit({
   }
 })
 
+// 意见反馈提交限流：低频人工入口，按 IP 抑制脚本刷写
+export const feedbackLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    code: 429,
+    message: '提交过于频繁，请稍后再试'
+  }
+})
+
 // 阶段 2：用户端收款码上传限流，防止脚本反复写盘
 export const paymentUploadLimiter = rateLimit({
   windowMs: 60 * 1000,

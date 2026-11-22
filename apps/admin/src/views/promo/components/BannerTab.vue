@@ -77,6 +77,9 @@
           <template v-else-if="row.linkType === 'url'">
             <span class="link">{{ row.linkUrl }}</span>
           </template>
+          <template v-else-if="row.linkType === 'feedback'">
+            <span>意见反馈页</span>
+          </template>
           <span
             v-else
             class="muted"
@@ -202,6 +205,9 @@
                 v-else-if="row.linkType === 'url'"
                 class="link"
               >外链：{{ row.linkUrl }}</span>
+              <span
+                v-else-if="row.linkType === 'feedback'"
+              >跳转：意见反馈</span>
               <span
                 v-else
                 class="muted"
