@@ -69,6 +69,11 @@ function audit(action: EmployeeAuthLogInput['action'], data: Omit<EmployeeAuthLo
   }).catch(() => undefined)
 }
 
+/**
+ * 员工登录链接：约定为「相对用户端部署 base 的路径」，不含 origin 与 /user 前缀。
+ * 前端用 import.meta.env.BASE_URL + 当前域名拼成完整地址，后端不感知部署前缀。
+ * code 统一在此做 URL 编码，前端解析时由路由 query 自动解码一次。
+ */
 function buildAuthorizationLink(code: string): string {
   return `/employee/login?code=${encodeURIComponent(code)}`
 }

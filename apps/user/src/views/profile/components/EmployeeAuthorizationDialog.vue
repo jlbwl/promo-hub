@@ -39,12 +39,12 @@
             {{ generated.code }}
           </div>
           <div class="link-row">
-            <span class="link-text">{{ generated.link }}</span>
+            <span class="link-text">{{ absoluteLink }}</span>
             <van-button
               size="mini"
               type="primary"
               plain
-              @click="copy(generated.link)"
+              @click="copy(absoluteLink)"
             >
               复制链接
             </van-button>
@@ -154,6 +154,7 @@ import { showConfirmDialog, showToast } from 'vant'
 import { get, post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { maskPhone } from '../utils'
+import { toAbsoluteEmployeeLoginUrl } from '../../../utils/employeeLoginUrl'
 import type { Employee } from '@promo/shared/types'
 
 interface GeneratedAuthorization {
@@ -203,6 +204,11 @@ const activeAuthorization = computed(() => {
   return authorizations.value.find((item) => item.status === 'active' && new Date(item.expiresAt).getTime() > now)
     || null
 })
+
+// 后端 link 为用户端 base 内的相对路径，展示与复制都必须补上 /user 前缀
+const absoluteLink = computed(() => (
+  generated.value ? toAbsoluteEmployeeLoginUrl(generated.value.link) : ''
+))
 
 function statusText(status: string, expiresAt: string): string {
   if (status === 'used') return '已使用'
@@ -275,12 +281,11 @@ async function generate() {
 }
 
 async function copy(text: string) {
-  const absolute = text.startsWith('http') ? text : `${window.location.origin}${text}`
   try {
-    await navigator.clipboard.writeText(absolute)
+    await navigator.clipboard.writeText(text)
     showToast('已复制')
   } catch {
-    showToast(absolute)
+    showToast(text)
   }
 }
 

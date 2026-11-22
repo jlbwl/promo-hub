@@ -132,6 +132,7 @@ import { showToast } from 'vant'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { maskPhone } from '../utils'
+import { toAbsoluteEmployeeLoginUrl } from '../../../utils/employeeLoginUrl'
 import type { Employee } from '@promo/shared/types'
 
 interface BatchItem {
@@ -186,8 +187,8 @@ function toggleAll() {
 }
 
 function linkOf(item: BatchItem): string {
-  if (!item.link) return ''
-  return item.link.startsWith('http') ? item.link : `${window.location.origin}${item.link}`
+  // 后端 link 为用户端 base 内的相对路径，需补 /user 前缀后再复制
+  return toAbsoluteEmployeeLoginUrl(item.link || '')
 }
 
 async function generate() {

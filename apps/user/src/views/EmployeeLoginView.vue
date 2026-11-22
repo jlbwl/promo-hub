@@ -131,14 +131,26 @@ interface EmployeeLoginResult {
 const router = useRouter()
 const route = useRoute()
 
+/**
+ * 读取授权码：兼容 query 数组与首尾空白。
+ * Vue Router 已对 query 做过一次解码，这里不再二次 decode，避免含 % 的码被破坏。
+ */
+function readAuthorizationCode(): string {
+  const raw = route.query.code
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+const initialCode = readAuthorizationCode()
+
 const loading = ref(false)
 // 带授权码链接、或本设备尚未授权时，默认展示授权码页
 const activeTab = ref(
-  route.query.code || localStorage.getItem('employee_bound') !== '1' ? 'authorize' : 'password'
+  initialCode || localStorage.getItem('employee_bound') !== '1' ? 'authorize' : 'password'
 )
 
 const authorizeForm = reactive({
-  code: String(route.query.code || ''),
+  code: initialCode,
 })
 
 const passwordForm = reactive({
