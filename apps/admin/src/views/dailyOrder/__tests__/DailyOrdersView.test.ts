@@ -365,8 +365,19 @@ const mountView = async () => {
         ElDropdownMenu: ElDropdownMenuStub,
         ElDropdownItem: ElDropdownItemStub,
         ElDrawer: ElDrawerStub,
+        ElDialog: defineComponent({
+          name: 'ElDialog',
+          props: { modelValue: Boolean },
+          setup(props, { slots }) {
+            return () =>
+              props.modelValue
+                ? h('div', { class: 'el-dialog-stub' }, slots.default?.())
+                : null
+          },
+        }),
         ElCalendar: ElCalendarStub,
         ElPopover: ElPopoverStub,
+        ElImage: defineComponent({ name: 'ElImage', setup: () => () => h('img') }),
         LoadFailed: LoadFailedStub,
       },
       directives: {
@@ -738,6 +749,65 @@ describe('每日收单页面', () => {
     await wrapper.findAll('.mode-btn')[0].trigger('click')
     await nextTick()
     expect(wrapper.findAll('.manager-card')).toHaveLength(2)
+  })
+
+  it('仅预付模式在团队头展示脱敏收款信息，交单模式不展示', async () => {
+    const result = makeResult()
+    result.groups[0].teams[0].teamUserId = 'u_team'
+    result.groups[0].teams[0].payment = {
+      teamUserId: 'u_team',
+      contactName: '张三',
+      payMethod: 'alipay',
+      payMethodLabel: '支付宝',
+      alipayAccountMasked: '138****8000',
+      cardNoMasked: '**** **** **** 7890',
+      hasAlipayQr: true,
+      hasWechatQr: false,
+    }
+    state.response = result
+    const wrapper = await mountView()
+
+    // 交单模式只有渠道→团队，不出现收款信息
+    expect(wrapper.find('.team-payment').exists()).toBe(false)
+
+    await wrapper.findAll('.mode-btn')[1].trigger('click')
+    await nextTick()
+
+    const card = wrapper.find('.manager-card')
+    const paymentText = card.find('.team-payment').text()
+    expect(paymentText).toContain('张三')
+    expect(paymentText).toContain('支付宝 138****8000')
+    expect(paymentText).toContain('卡号/备注 **** **** **** 7890')
+    expect(paymentText).toContain('查看完整')
+    expect(paymentText).not.toContain('13800138000')
+    // 团队筛选仍保留
+    expect(card.find('.manager-header .team-filter').exists()).toBe(true)
+  })
+
+  it('移动端预付模式同样在团队头展示收款信息', async () => {
+    state.mobile = true
+    const result = makeResult()
+    result.groups[0].teams[0].teamUserId = 'u_team'
+    result.groups[0].teams[0].payment = {
+      teamUserId: 'u_team',
+      contactName: '张三',
+      payMethod: 'alipay',
+      payMethodLabel: '支付宝',
+      alipayAccountMasked: '138****8000',
+      cardNoMasked: '',
+      hasAlipayQr: false,
+      hasWechatQr: true,
+    }
+    state.response = result
+    const wrapper = await mountView()
+
+    await wrapper.findAll('.mode-btn')[1].trigger('click')
+    await nextTick()
+
+    const payment = wrapper.find('.mobile-section-filter .team-payment')
+    expect(payment.exists()).toBe(true)
+    expect(payment.text()).toContain('支付宝 138****8000')
+    expect(payment.text()).toContain('微信码')
   })
 
   it('预付模式下团队筛选跨渠道生效，小计仍按全部订单统计', async () => {

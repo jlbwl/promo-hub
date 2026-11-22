@@ -1,8 +1,24 @@
 /** 每日收单接口返回结构（与服务端 utils/dailyOrders.ts 保持一致） */
 import type { Order } from '@promo/shared/types'
 
+/** 团队收款信息（服务端已脱敏，仅预付模式展示） */
+export interface DailyOrderTeamPayment {
+  teamUserId: string
+  contactName: string
+  payMethod: string
+  payMethodLabel: string
+  alipayAccountMasked: string
+  cardNoMasked: string
+  hasAlipayQr: boolean
+  hasWechatQr: boolean
+}
+
 export interface DailyOrderTeamGroup {
   teamName: string
+  /** 团队主账户 ID，用于查看完整收款信息 */
+  teamUserId?: string
+  /** 未建卡时为 null；服务端读取失败时不返回 */
+  payment?: DailyOrderTeamPayment | null
   orderCount: number
   /** 原推广费口径，保留用于兼容 */
   amount: number

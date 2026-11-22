@@ -195,6 +195,54 @@ export async function readCustomerByTeamUserId(
   return rows[0] ? toRecord(rows[0]) : null
 }
 
+/**
+ * 按团队用户 ID 批量读取收款卡（每日收单展示团队收款信息用）。
+ * 一团队一卡，teamUserId 唯一；分片避免 IN 参数过多。
+ */
+export async function readCustomersByTeamUserIds(
+  teamUserIds: string[]
+): Promise<CustomerRecord[]> {
+  const unique = Array.from(new Set(teamUserIds.filter(Boolean)))
+  if (unique.length === 0) return []
+
+  const result: CustomerRecord[] = []
+  const CHUNK = 500
+  for (let i = 0; i < unique.length; i += CHUNK) {
+    const chunk = unique.slice(i, i + CHUNK)
+    const placeholders = chunk.map(() => '?').join(', ')
+    const rows = (await query(
+      `SELECT * FROM customers WHERE teamUserId IN (${placeholders})`,
+      chunk
+    )) as CustomerRow[]
+    result.push(...rows.map(toRecord))
+  }
+  return result
+}
+
+/**
+ * 按团队名比较键批量读取收款卡（未绑定 teamUserId 的历史卡兜底）。
+ * nameKey 需已归一化（trim + 小写），与 teamNameKeyOf 口径一致。
+ */
+export async function readCustomersByGroupNameKeys(
+  nameKeys: string[]
+): Promise<CustomerRecord[]> {
+  const unique = Array.from(new Set(nameKeys.filter(Boolean)))
+  if (unique.length === 0) return []
+
+  const result: CustomerRecord[] = []
+  const CHUNK = 500
+  for (let i = 0; i < unique.length; i += CHUNK) {
+    const chunk = unique.slice(i, i + CHUNK)
+    const placeholders = chunk.map(() => '?').join(', ')
+    const rows = (await query(
+      `SELECT * FROM customers WHERE LOWER(TRIM(groupName)) IN (${placeholders})`,
+      chunk
+    )) as CustomerRow[]
+    result.push(...rows.map(toRecord))
+  }
+  return result
+}
+
 /** 按群号简称批量读取（导入计划比对用），分片避免 IN 参数过多 */
 export async function readCustomersByGroupNames(groupNames: string[]): Promise<CustomerRecord[]> {
   const unique = Array.from(new Set(groupNames.filter(Boolean)))

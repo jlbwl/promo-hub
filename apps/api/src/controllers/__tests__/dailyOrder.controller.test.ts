@@ -15,6 +15,8 @@ vi.mock('../../utils/logger.js', () => ({
 
 vi.mock('../../data/index.js', () => ({
   readOrdersByCreatedDate: vi.fn(),
+  readCustomersByTeamUserIds: vi.fn(),
+  readCustomersByGroupNameKeys: vi.fn(),
   readManagers: vi.fn(),
   readAdminById: vi.fn(),
   readMarkableOrder: vi.fn(),
@@ -36,6 +38,8 @@ vi.mock('../../data-memory.js', () => ({
 import {
   insertOperationLog,
   readAdminById,
+  readCustomersByGroupNameKeys,
+  readCustomersByTeamUserIds,
   readManagers,
   readMarkableOrder,
   readOrdersByCreatedDate,
@@ -97,6 +101,8 @@ describe('dailyOrder.controller', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(readManagers).mockResolvedValue([])
+    vi.mocked(readCustomersByTeamUserIds).mockResolvedValue([])
+    vi.mocked(readCustomersByGroupNameKeys).mockResolvedValue([])
     vi.mocked(commissionSettlementService.getOrderSummaries).mockResolvedValue(new Map())
   })
 
@@ -398,6 +404,57 @@ describe('dailyOrder.controller', () => {
       tail: null,
       settled: false,
     })
+  })
+
+  it('为团队分组附带脱敏收款信息（不返回完整账号与卡号）', async () => {
+    vi.mocked(readManagers).mockResolvedValue([manager('m_1', '经理甲')])
+    vi.mocked(readOrdersByCreatedDate).mockResolvedValue([
+      makeOrder({ id: 'o_1', userId: 'u_team', teamName: '团队A' }),
+    ])
+    vi.mocked(readCustomersByTeamUserIds).mockResolvedValue([
+      {
+        id: 'cust_1',
+        teamUserId: 'u_team',
+        groupName: '团队A',
+        contactName: '张三',
+        payMethod: 'alipay',
+        alipayAccount: '13800138000',
+        cardNo: '招商银行 6222 0212 3456 7890',
+        alipayQrFileId: 'pqf_1',
+        wechatQrFileId: '',
+      } as never,
+    ])
+
+    const res = makeRes()
+    await getDailyOrders(makeReq({ date: '2026-11-17' }), res)
+
+    const team = jsonPayload(res).data.groups[0].teams[0]
+    expect(team.teamUserId).toBe('u_team')
+    expect(team.payment).toMatchObject({
+      contactName: '张三',
+      payMethodLabel: '支付宝',
+      alipayAccountMasked: '138****8000',
+      hasAlipayQr: true,
+      hasWechatQr: false,
+    })
+    expect(team.payment?.cardNoMasked).toContain('7890')
+    expect(JSON.stringify(team.payment)).not.toContain('13800138000')
+    expect(JSON.stringify(team.payment)).not.toContain('6222')
+  })
+
+  it('收款信息读取失败不阻断每日收单，team.payment 保持未下发', async () => {
+    vi.mocked(readOrdersByCreatedDate).mockResolvedValue([
+      makeOrder({ id: 'o_1', userId: 'u_team' }),
+    ])
+    vi.mocked(readCustomersByTeamUserIds).mockRejectedValue(new Error('db down'))
+
+    const res = makeRes()
+    await getDailyOrders(makeReq({ date: '2026-11-17' }), res)
+
+    expect(res.status).not.toHaveBeenCalled()
+    const team = jsonPayload(res).data.groups[0].teams[0]
+    expect(team.payment).toBeUndefined()
+    expect(jsonPayload(res).data.total.orderCount).toBe(1)
   })
 
   it('团队批量预付打款：未归属团队归一为空，并记录审计日志', async () => {

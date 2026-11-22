@@ -283,6 +283,16 @@
                 >{{ section.subtitle }}</span>
               </div>
               <div
+                v-if="mode === 'prepay'"
+                class="team-payment-row"
+              >
+                <TeamPaymentSummary
+                  :team-name="section.title"
+                  :team-user-id="section.paymentTeamUserId"
+                  :payment="section.payment"
+                />
+              </div>
+              <div
                 v-if="section.filterKey"
                 class="team-filter"
                 role="group"
@@ -615,6 +625,16 @@
               class="mobile-section-filter"
             >
               <div
+                v-if="mode === 'prepay'"
+                class="team-payment-row"
+              >
+                <TeamPaymentSummary
+                  :team-name="section.title"
+                  :team-user-id="section.paymentTeamUserId"
+                  :payment="section.payment"
+                />
+              </div>
+              <div
                 class="team-filter"
                 role="group"
                 :aria-label="`${section.title} 收单状态筛选`"
@@ -900,6 +920,7 @@ import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { Order } from '@promo/shared/types'
 import LoadFailed from '../../components/LoadFailed.vue'
 import SwipeActionCell from '../../components/SwipeActionCell.vue'
+import TeamPaymentSummary from './components/TeamPaymentSummary.vue'
 import { useIsMobile } from '../../composables/useIsMobile'
 import { PULL_THRESHOLD, usePullRefresh } from '../promo/composables/usePullRefresh'
 import {
@@ -925,6 +946,7 @@ import type {
   DailyOrderManagerGroup,
   DailyOrderResult,
   DailyOrderTeamGroup,
+  DailyOrderTeamPayment,
   DailyPrepayBatchPaidResult,
 } from './types'
 
@@ -989,6 +1011,10 @@ interface OrderSection {
   prepayAmountCents: number
   /** 一级分组自身的团队筛选键（仅预付模式） */
   filterKey?: string
+  /** 团队收款信息（仅预付模式，服务端已脱敏） */
+  payment?: DailyOrderTeamPayment | null
+  /** 团队主账户 ID，用于查看完整收款信息（仅预付模式） */
+  paymentTeamUserId?: string
   blocks: OrderBlock[]
 }
 
@@ -1039,6 +1065,9 @@ const prepaySections = (source: DailyOrderManagerGroup[]): OrderSection[] => {
           prepayAmountCents: 0,
           // 筛选按团队维度生效，覆盖该团队下所有渠道
           filterKey: sectionKey,
+          // 同名团队跨渠道合并，收款信息取第一个团队分组（同一团队一张卡）
+          payment: team.payment,
+          paymentTeamUserId: team.teamUserId,
           blocks: [],
         }
         sections.set(sectionKey, section)
@@ -1730,6 +1759,13 @@ onBeforeUnmount(() => {
   gap: 8px 12px;
   padding: 12px 16px;
   background: #f5f7fa;
+}
+
+/* 团队收款信息独占一行，避免挤压筛选与批量打款按钮 */
+.team-payment-row {
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
 }
 
 .manager-title {

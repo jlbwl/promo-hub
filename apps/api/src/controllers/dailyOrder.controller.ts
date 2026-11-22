@@ -8,6 +8,8 @@ import type { Request, Response } from 'express'
 import { getErrorMessage, type Manager } from '@promo/shared'
 import {
   readAdminById,
+  readCustomersByGroupNameKeys,
+  readCustomersByTeamUserIds,
   readManagers,
   readMarkableOrder,
   readOrdersByCreatedDate,
@@ -17,7 +19,13 @@ import { getOrdersPaginated } from '../data-memory.js'
 import type { OrderRow } from '../data-memory.js'
 import { sendError, sendServerError, sendSuccess } from '../utils/response.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
-import { buildDailyOrderGroups, UNASSIGNED_TEAM_LABEL } from '../utils/dailyOrders.js'
+import {
+  attachTeamPaymentInfo,
+  buildDailyOrderGroups,
+  UNASSIGNED_TEAM_LABEL,
+} from '../utils/dailyOrders.js'
+import type { DailyOrderResult } from '../utils/dailyOrders.js'
+import { teamNameKeyOf } from '../services/TeamNameService.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import logger from '../utils/logger.js'
 
@@ -51,6 +59,44 @@ async function readDailyOrders(date: string): Promise<OrderRow[]> {
       if (result.list.length < MAX_PAGE_SIZE || list.length >= result.total) break
     }
     return list
+  }
+}
+
+/**
+ * 为每日收单结果补充团队收款信息（脱敏摘要）。
+ * 只读展示，不影响任何金额口径；读取失败时仅记录日志，不阻断收单页。
+ */
+async function attachTeamPayments(result: DailyOrderResult): Promise<void> {
+  try {
+    const teamUserIds: string[] = []
+    const teamNameKeys: string[] = []
+    for (const group of result.groups) {
+      for (const team of group.teams) {
+        if (team.teamName !== UNASSIGNED_TEAM_LABEL) {
+          teamNameKeys.push(teamNameKeyOf(team.teamName))
+        }
+        for (const order of team.orders) {
+          if (order.userId) teamUserIds.push(order.userId)
+        }
+      }
+    }
+
+    const [byTeamUser, byName] = await Promise.all([
+      readCustomersByTeamUserIds(teamUserIds),
+      readCustomersByGroupNameKeys(teamNameKeys),
+    ])
+
+    const seen = new Set<string>()
+    const cards = [...byTeamUser, ...byName].filter((card) => {
+      if (seen.has(card.id)) return false
+      seen.add(card.id)
+      return true
+    })
+    attachTeamPaymentInfo(result, cards)
+  } catch (error) {
+    logger.warn('[每日收单] 读取团队收款信息失败，本次不展示:', {
+      error: getErrorMessage(error),
+    })
   }
 }
 
@@ -91,7 +137,9 @@ export const getDailyOrders = async (req: Request, res: Response): Promise<void>
       })
     }
 
-    sendSuccess(res, buildDailyOrderGroups(date, ordersWithCommission, managers), '获取成功')
+    const result = buildDailyOrderGroups(date, ordersWithCommission, managers)
+    await attachTeamPayments(result)
+    sendSuccess(res, result, '获取成功')
   } catch (error) {
     sendServerError(res, error, '获取每日收单数据失败')
   }
