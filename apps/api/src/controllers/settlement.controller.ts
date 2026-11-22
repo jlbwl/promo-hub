@@ -138,7 +138,7 @@ export const listCommissionPaidBatches = async (req: Request, res: Response): Pr
     )
     sendSuccess(res, result)
   } catch (error) {
-    sendSettlementError(res, error, '查询预付/尾款打款批次失败')
+    sendSettlementError(res, error, '查询团队结算批次失败')
   }
 }
 
@@ -156,7 +156,7 @@ export const listCommissionPaidBatchItems = async (req: Request, res: Response):
     )
     sendSuccess(res, result)
   } catch (error) {
-    sendSettlementError(res, error, '查询预付/尾款打款明细失败')
+    sendSettlementError(res, error, '查询团队结算明细失败')
   }
 }
 
@@ -182,7 +182,7 @@ export const exportCommissionPaidBatch = async (req: Request, res: Response): Pr
     )
     res.send(csv)
   } catch (error) {
-    sendSettlementError(res, error, '导出预付/尾款打款明细失败')
+    sendSettlementError(res, error, '导出团队结算明细失败')
   }
 }
 

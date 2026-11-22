@@ -262,8 +262,8 @@ describe('移动端适配', () => {
       .map((button) => button.props('label'))
     expect(labels).toEqual(['batch', 'commission', 'receipt', 'ledger'])
     expect(wrapper.findAllComponents({ name: 'ElRadioButton' }).map((button) => button.text())).toEqual([
-      '线下批次',
-      '预付尾款',
+      '经理结算',
+      '团队结算',
       '应收',
       '净额',
     ])
@@ -279,8 +279,8 @@ describe('移动端适配', () => {
 
     const texts = wrapper.findAllComponents({ name: 'ElRadioButton' }).map((button) => button.text())
     expect(texts).toEqual([
-      '线下批次（经理→平台）',
-      '预付/尾款打款（平台→推广者）',
+      '经理结算（经理→平台）',
+      '团队结算（平台→推广者）',
       '应收（经理→平台）',
       '净额对账',
     ])
@@ -455,7 +455,7 @@ const switchLedgerTab = async (
 }
 
 describe('线下结算 · 平台应付聚合', () => {
-  it('桌面端切到预付/尾款页签后展示只读虚拟批次，不出现批次类操作', async () => {
+  it('桌面端切到团队结算页签后展示只读虚拟批次，不出现批次类操作', async () => {
     vi.mocked(fetchCommissionPaidBatches).mockResolvedValue({
       list: [makePaidBatch()],
       total: 1,
@@ -477,12 +477,12 @@ describe('线下结算 · 平台应付聚合', () => {
       expect.arrayContaining(['类型', '已打款金额', '最后打款时间', '操作'])
     )
     const text = wrapper.text()
-    expect(text).toContain('预付/尾款打款（平台→推广者）')
+    expect(text).toContain('团队结算（平台→推广者）')
     expect(text).not.toContain('确认到账')
     expect(text).not.toContain('作废')
   })
 
-  it('移动端展示预付/尾款卡片，只保留明细与导出', async () => {
+  it('移动端展示团队结算卡片，只保留明细与导出', async () => {
     state.mobile = true
     vi.mocked(fetchCommissionPaidBatches).mockResolvedValue({
       list: [makePaidBatch()],

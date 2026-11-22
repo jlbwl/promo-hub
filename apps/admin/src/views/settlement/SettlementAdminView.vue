@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h3>线下结算</h3>
-        <p>平台资金台账：经理 → 平台（线下批次 / 应收收款单）与 平台 → 推广者（预付/尾款打款）；金额统一精确到分。</p>
+        <p>平台资金台账：经理 → 平台（经理结算 / 应收收款单）与 平台 → 推广者（团队结算）；金额统一精确到分。</p>
       </div>
       <div
         v-if="activeTab !== 'commission' || !isMobile"
@@ -68,10 +68,10 @@
       @change="handleTabChange"
     >
       <el-radio-button label="batch">
-        {{ isMobile ? '线下批次' : '线下批次（经理→平台）' }}
+        {{ isMobile ? '经理结算' : '经理结算（经理→平台）' }}
       </el-radio-button>
       <el-radio-button label="commission">
-        {{ isMobile ? '预付尾款' : '预付/尾款打款（平台→推广者）' }}
+        {{ isMobile ? '团队结算' : '团队结算（平台→推广者）' }}
       </el-radio-button>
       <el-radio-button label="receipt">
         {{ isMobile ? '应收' : '应收（经理→平台）' }}
@@ -288,7 +288,7 @@
 
     <LoadFailed
       v-if="loadError && currentList.length === 0"
-      :message="activeTab === 'batch' ? '结算批次加载失败' : activeTab === 'commission' ? '预付/尾款打款数据加载失败' : activeTab === 'ledger' ? '净额对账加载失败' : '应收收款单加载失败'"
+      :message="activeTab === 'batch' ? '结算批次加载失败' : activeTab === 'commission' ? '团队结算数据加载失败' : activeTab === 'ledger' ? '净额对账加载失败' : '应收收款单加载失败'"
       :retrying="loading"
       @retry="refreshCurrent"
     />
@@ -320,7 +320,7 @@
               size="small"
               type="info"
             >
-              线下批次
+              经理结算
             </el-tag>
           </template>
         </el-table-column>
@@ -408,7 +408,7 @@
         :data="commissionList"
         border
         stripe
-        empty-text="暂无预付/尾款打款记录"
+        empty-text="暂无团队结算记录"
         style="width: 100%;"
       >
         <el-table-column
@@ -672,7 +672,7 @@
       >
         <el-empty
           v-if="!loading && commissionList.length === 0"
-          description="暂无预付/尾款打款记录"
+          description="暂无团队结算记录"
         />
         <article
           v-for="batch in commissionList"
@@ -1675,7 +1675,7 @@ const filterStatus = ref('')
 const filterKeyword = ref('')
 const filterDateRange = ref<string[] | null>(null)
 
-// 平台资金台账：线下批次 / 预付与尾款打款 / 应收收款单 / 净额对账
+// 平台资金台账：经理结算 / 团队结算 / 应收收款单 / 净额对账
 const activeTab = ref<'batch' | 'commission' | 'receipt' | 'ledger'>('batch')
 const filterStage = ref('')
 const filterReceiptStatus = ref('')
@@ -2053,7 +2053,7 @@ const fetchCommissionPaidData = async () => {
     pagination.total = result.total || 0
   } catch (error) {
     loadError.value = true
-    showSettlementError(error, '获取预付/尾款打款数据失败')
+    showSettlementError(error, '获取团队结算数据失败')
   } finally {
     loading.value = false
   }
