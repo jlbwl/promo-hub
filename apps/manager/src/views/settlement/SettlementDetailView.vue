@@ -75,14 +75,7 @@
       </div>
 
       <el-alert
-        v-if="batch.receivedAt"
-        type="info"
-        :closable="false"
-        show-icon
-        :title="`平台已于 ${batch.receivedAt} 确认接收，批次不可撤销。`"
-      />
-      <el-alert
-        v-else-if="isLegacyBatch"
+        v-if="isLegacyBatch"
         type="info"
         :closable="false"
         show-icon
@@ -447,7 +440,7 @@ const handleExport = async () => {
   }
 }
 
-/** 撤销批次：必须填写原因；平台确认接收或已登记付款后由后端拒绝 */
+/** 撤销批次：必须填写原因；经理登记付款或平台复核通过后由后端拒绝 */
 const handleCancel = async () => {
   if (cancelling.value) return
   try {

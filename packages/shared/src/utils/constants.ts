@@ -144,7 +144,6 @@ export const SETTLEMENT_ERROR_MESSAGES: Record<string, string> = {
   BATCH_NOT_FUNDED: '批次尚未确认收到经理款项，暂时不能登记打款',
   BATCH_HAS_PAID_ITEMS: '批次内已有打款记录的明细，不能撤销',
   BATCH_HAS_CONFIRMED_ITEMS: '批次内已有确认到账的明细，不能撤销',
-  BATCH_RECEIVED_CONFIRMED: '批次已被平台确认接收，不能撤销',
   BATCH_FUNDING_REGISTERED: '批次已登记付款，不能撤销',
   BATCH_NOT_CANCELABLE: '当前批次状态不允许撤销，请刷新后重试',
   BATCH_HAS_TEAM_SETTLEMENT:

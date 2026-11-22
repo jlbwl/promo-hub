@@ -19,7 +19,6 @@ import {
   createSettlementBatchTx,
   registerSettlementFunding,
   reviewSettlementFunding,
-  confirmSettlementBatchReceipt,
   cancelSettlementBatch,
   applySettlementItemPayment,
   confirmSettlementItem,
@@ -430,8 +429,6 @@ export class SettlementService {
     const batchView = mapBatch(batch)
     if (operator.role === 'manager') {
       batchView.canCancel = this.canCancelBatch(batch, operator, items)
-    } else if (operator.role === 'admin') {
-      batchView.canReceive = batch.status !== BATCH_STATUS.CANCELED && !batch.receivedAt
     }
     return {
       batch: batchView,
@@ -447,8 +444,8 @@ export class SettlementService {
     items: SettlementItemRow[]
   ): boolean {
     if (batch.settleMode !== 'manager_only') return false
+    // 只允许 pending_funding：登记付款后变 funded_pending_review，复核通过后变 completed，均被拦截
     if (batch.status !== BATCH_STATUS.PENDING_FUNDING) return false
-    if (batch.receivedAt) return false
     if (batch.fundingRegisteredAt) return false
     if (batch.fundingAmountCents !== null && batch.fundingAmountCents !== undefined) return false
     if (batch.managerId !== operator.id || batch.createdBy !== operator.id) return false
@@ -567,25 +564,9 @@ export class SettlementService {
   }
 
   /**
-   * 平台「接收确认」：独立字段 receivedAt/receivedBy，重复确认幂等。
-   * 确认后经理端撤销入口关闭，撤销接口也会拒绝。
-   */
-  async confirmReceipt(
-    batchId: string,
-    operator: SettlementOperator
-  ): Promise<Record<string, unknown>> {
-    assertAdmin(operator)
-    const result = await confirmSettlementBatchReceipt(batchId, operator.id)
-    if (result === 'NOT_FOUND') throwNotFound('结算批次不存在')
-    if (result === 'CANCELED') {
-      conflict('INVALID_BATCH_STATUS', '批次已撤销，不能确认接收', { status: BATCH_STATUS.CANCELED })
-    }
-    const detail = await this.getBatchDetail(batchId, operator)
-    return { ...detail, alreadyReceived: result === 'ALREADY' }
-  }
-
-  /**
-   * 经理撤销自己创建、且平台尚未接收确认的批次。
+   * 经理撤销自己创建、且尚未登记付款/未被平台复核通过的批次。
+   * 撤销锁定点已从「接收确认」迁移为「登记付款 / 复核通过」；
+   * 字段 receivedAt/receivedBy 已废弃，不再参与判定。
    * 归属、状态、付款登记、明细与团队结算引用全部在服务层校验，
    * 数据层事务再加锁二次校验，防止仅靠前端隐藏按钮。
    */
@@ -605,9 +586,6 @@ export class SettlementService {
     }
     if (batch.createdBy !== operator.id) {
       throwForbidden('只能撤销自己创建的结算批次')
-    }
-    if (batch.receivedAt) {
-      conflict('BATCH_RECEIVED_CONFIRMED', '批次已被平台确认接收，不能撤销')
     }
     if (batch.status !== BATCH_STATUS.PENDING_FUNDING) {
       conflict('BATCH_NOT_CANCELABLE', '当前批次状态不允许撤销', { status: batch.status })
@@ -637,9 +615,6 @@ export class SettlementService {
       reason: normalizedReason,
     })
     if (result === 'NOT_FOUND') throwNotFound('结算批次不存在')
-    if (result === 'RECEIVED') {
-      conflict('BATCH_RECEIVED_CONFIRMED', '批次已被平台确认接收，不能撤销')
-    }
     if (result === 'FUNDING_REGISTERED') {
       conflict('BATCH_FUNDING_REGISTERED', '批次已登记付款，不能撤销')
     }

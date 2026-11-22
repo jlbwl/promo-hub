@@ -109,16 +109,6 @@ export async function registerFunding(
   return res.data
 }
 
-/** 接收确认：记录确认人与时间，幂等；确认后经理端不可撤销 */
-export async function confirmReceipt(
-  batchId: string
-): Promise<SettlementBatchDetail & { alreadyReceived?: boolean }> {
-  const res = await post<SettlementBatchDetail & { alreadyReceived?: boolean }>(
-    `/settlement/batches/${batchId}/receive`
-  )
-  return res.data
-}
-
 /** 复核收款：approve 通过 / reject 驳回（驳回必须填原因） */
 export async function reviewFunding(
   batchId: string,

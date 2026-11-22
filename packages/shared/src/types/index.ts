@@ -541,14 +541,15 @@ export interface SettlementBatch {
   fundingConfirmedAt: string | null
   fundingReviewRemark: string
   cancelReason: string
-  /** 平台接收确认时间；非空后经理端不可撤销 */
+  /**
+   * @deprecated 「接收确认」功能已移除，字段仅随数据库列保留，不再使用。
+   * 撤销锁定改由「登记付款」与「复核通过」后的批次状态表达。
+   */
   receivedAt: string | null
-  /** 接收确认人（管理员 ID） */
+  /** @deprecated 同 receivedAt，保留字段但不再使用 */
   receivedBy: string
   /** 详情接口按当前操作人返回的撤销入口开关（后端仍会二次校验） */
   canCancel?: boolean
-  /** 详情接口按当前操作人返回的接收确认入口开关 */
-  canReceive?: boolean
   createdAt: string
   completedAt: string | null
 }

@@ -40,9 +40,12 @@ export interface SettlementBatchRow {
   createdAt: string
   updatedAt: string
   completedAt: string | null
-  /** 平台接收确认时间：非空后经理端不可撤销 */
+  /**
+   * @deprecated 「接收确认」功能已移除，保留数据库列但不再读写。
+   * 撤销锁定改由 fundingRegisteredAt（登记付款）与批次终态（复核通过）表达。
+   */
   receivedAt: string | null
-  /** 接收确认人（管理员 ID） */
+  /** @deprecated 同 receivedAt，保留列但不再使用 */
   receivedBy: string
   canceledAt: string | null
   canceledBy: string
@@ -915,42 +918,10 @@ export async function reviewSettlementFunding(
   }
 }
 
-export type ConfirmBatchReceiptResult = 'ok' | 'ALREADY' | 'NOT_FOUND' | 'CANCELED'
-
-/**
- * 平台「接收确认」：写独立字段 receivedAt / receivedBy，不动资金状态。
- * 已确认直接返回 ALREADY，保证重复确认幂等不报错。
- */
-export async function confirmSettlementBatchReceipt(
-  batchId: string,
-  operatorId: string
-): Promise<ConfirmBatchReceiptResult> {
-  const now = formatMySQLDateTime(new Date()) || ''
-  const batch = await readSettlementBatch(batchId)
-  if (!batch) return 'NOT_FOUND'
-  if (batch.receivedAt) return 'ALREADY'
-  if (batch.status === 'canceled') return 'CANCELED'
-
-  const result = (await query(
-    `UPDATE settlement_batches
-     SET receivedAt = ?, receivedBy = ?, updatedAt = NOW()
-     WHERE id = ? AND status <> 'canceled' AND receivedAt IS NULL`,
-    [now, operatorId, batchId]
-  )) as { affectedRows?: number }
-  if (Number(result?.affectedRows || 0) > 0) return 'ok'
-
-  // 并发下可能已被其他管理员确认，或批次刚被撤销
-  const latest = await readSettlementBatch(batchId)
-  if (!latest) return 'NOT_FOUND'
-  if (latest.receivedAt) return 'ALREADY'
-  return 'CANCELED'
-}
-
 export type CancelBatchResult =
   | 'ok'
   | 'NOT_FOUND'
   | 'STATUS_CONFLICT'
-  | 'RECEIVED'
   | 'FUNDING_REGISTERED'
   | 'HAS_PAID_ITEMS'
   | 'HAS_CONFIRMED_ITEMS'
@@ -969,7 +940,8 @@ export interface CancelBatchInput {
  * 2. 明细不删除，status=canceled、active=NULL，释放 (orderId, active) 唯一槽位；
  * 3. 任一订单已有 commission_settlements（团队结算预付/尾款）直接拒绝，
  *    避免撤销后团队结算失去批次入口；
- * 4. 已登记付款、已接收确认、非 pending_funding 一律拒绝。
+ * 4. 已登记付款、非 pending_funding（含复核通过后的终态）一律拒绝；
+ * 5. receivedAt/receivedBy 已废弃，不再参与锁定判断。
  */
 export async function cancelSettlementBatch(
   batchId: string,
@@ -980,7 +952,6 @@ export async function cancelSettlementBatch(
     await withTransaction(async (conn) => {
       const batch = await readBatchForUpdate(conn, batchId)
       if (!batch) throw new TxAbort('NOT_FOUND')
-      if (batch.receivedAt) throw new TxAbort('RECEIVED')
       if (batch.status !== 'pending_funding') throw new TxAbort('STATUS_CONFLICT')
       if (
         batch.fundingRegisteredAt ||
@@ -1024,7 +995,7 @@ export async function cancelSettlementBatch(
         conn,
         `UPDATE settlement_batches
          SET status = 'canceled', canceledAt = ?, canceledBy = ?, cancelReason = ?, updatedAt = NOW()
-         WHERE id = ? AND status = 'pending_funding' AND receivedAt IS NULL`,
+         WHERE id = ? AND status = 'pending_funding'`,
         [now, input.operatorId, input.reason, batchId]
       )
       if (affected === 0) throw new TxAbort('STATUS_CONFLICT')

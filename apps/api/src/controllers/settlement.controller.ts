@@ -250,32 +250,7 @@ export const reviewSettlementFunding = async (req: Request, res: Response): Prom
   }
 }
 
-/** 批次接收确认（仅管理员）：写 receivedAt/receivedBy，幂等，不重复报错 */
-export const confirmSettlementReceipt = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const result = await settlementService.confirmReceipt(
-      pathParam(req.params.id),
-      currentOperator(req)
-    )
-    const batch = result.batch as { batchNo?: string }
-    await logAdminOperation(req, {
-      operationType: 'update',
-      targetType: 'settlement',
-      targetId: pathParam(req.params.id),
-      targetName: batch?.batchNo || '结算批次',
-      detail: result.alreadyReceived ? '重复确认接收（幂等）' : '确认接收结算批次',
-    })
-    sendSuccess(
-      res,
-      result,
-      result.alreadyReceived ? '批次已确认接收（幂等重放）' : '接收确认成功，经理端不可再撤销'
-    )
-  } catch (error) {
-    sendSettlementError(res, error, '确认接收失败')
-  }
-}
-
-/** 经理撤销批次：仅本经理创建且平台未接收确认的批次 */
+/** 经理撤销批次：仅本经理创建、未登记付款且未复核通过的批次 */
 export const cancelSettlementBatch = async (req: Request, res: Response): Promise<void> => {
   try {
     const body = req.body as { reason?: unknown }

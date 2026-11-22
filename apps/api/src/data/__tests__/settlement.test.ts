@@ -11,7 +11,6 @@ vi.mock('../../db.js', () => dbMocks)
 import {
   applySettlementItemPayment,
   cancelSettlementBatch,
-  confirmSettlementBatchReceipt,
   createSettlementBatchTx,
   insertSettlementVoucher,
   listCommissionPaidBatches,
@@ -237,45 +236,7 @@ describe('settlement data layer', () => {
     expect(dbMocks.query.mock.calls[0][1]).toEqual(['tail', '2026-11-22', 'm1', '金卢比22'])
   })
 
-  it('接收确认写 receivedAt/receivedBy，重复确认返回 ALREADY 不报错', async () => {
-    dbMocks.queryOne.mockResolvedValue({
-      id: 'b1',
-      status: 'pending_funding',
-      receivedAt: null,
-    })
-    dbMocks.query.mockResolvedValue({ affectedRows: 1 })
-
-    await expect(confirmSettlementBatchReceipt('b1', 'a1')).resolves.toBe('ok')
-    const sql = String(dbMocks.query.mock.calls[0][0])
-    expect(sql).toContain('receivedAt = ?')
-    expect(sql).toContain('receivedBy = ?')
-    expect(sql).toContain('receivedAt IS NULL')
-    expect(dbMocks.query.mock.calls[0][1]).toEqual(
-      expect.arrayContaining(['a1', 'b1'])
-    )
-
-    dbMocks.query.mockClear()
-    dbMocks.queryOne.mockResolvedValue({
-      id: 'b1',
-      status: 'pending_funding',
-      receivedAt: '2026-11-23 10:00:00',
-    })
-    await expect(confirmSettlementBatchReceipt('b1', 'a1')).resolves.toBe('ALREADY')
-    expect(dbMocks.query).not.toHaveBeenCalled()
-  })
-
-  it('已撤销批次不能接收确认', async () => {
-    dbMocks.queryOne.mockResolvedValue({
-      id: 'b1',
-      status: 'canceled',
-      receivedAt: null,
-    })
-
-    await expect(confirmSettlementBatchReceipt('b1', 'a1')).resolves.toBe('CANCELED')
-    expect(dbMocks.query).not.toHaveBeenCalled()
-  })
-
-  it('撤销批次只释放本批次订单，并失效明细但不删除', async () => {
+  it('撤销批次只释放本批次订单，并失效明细但不删除；废弃的 receivedAt 不参与判定', async () => {
     const conn: FakeConn = { query: vi.fn() }
     conn.query
       .mockResolvedValueOnce([
@@ -283,7 +244,7 @@ describe('settlement data layer', () => {
           {
             id: 'b1',
             status: 'pending_funding',
-            receivedAt: null,
+            receivedAt: '2026-11-23 10:00:00',
             fundingRegisteredAt: null,
             fundingAmountCents: null,
           },
@@ -341,27 +302,8 @@ describe('settlement data layer', () => {
     ).toBe(false)
   })
 
-  it('已接收确认或已登记付款时事务内拒绝撤销', async () => {
+  it('已登记付款时事务内拒绝撤销', async () => {
     const conn: FakeConn = { query: vi.fn() }
-    conn.query.mockResolvedValueOnce([
-      [
-        {
-          id: 'b1',
-          status: 'pending_funding',
-          receivedAt: '2026-11-23 10:00:00',
-          fundingRegisteredAt: null,
-          fundingAmountCents: null,
-        },
-      ],
-    ])
-    setupTransaction(conn)
-
-    await expect(
-      cancelSettlementBatch('b1', { operatorId: 'm1', reason: '' })
-    ).resolves.toBe('RECEIVED')
-    expect(conn.query).toHaveBeenCalledTimes(1)
-
-    conn.query.mockReset()
     conn.query.mockResolvedValueOnce([
       [
         {
@@ -373,8 +315,11 @@ describe('settlement data layer', () => {
         },
       ],
     ])
+    setupTransaction(conn)
+
     await expect(
       cancelSettlementBatch('b1', { operatorId: 'm1', reason: '' })
     ).resolves.toBe('FUNDING_REGISTERED')
+    expect(conn.query).toHaveBeenCalledTimes(1)
   })
 })

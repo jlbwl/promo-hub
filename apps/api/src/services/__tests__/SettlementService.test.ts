@@ -19,7 +19,6 @@ const dataMocks = vi.hoisted(() => ({
   createSettlementBatchTx: vi.fn(),
   registerSettlementFunding: vi.fn(),
   reviewSettlementFunding: vi.fn(),
-  confirmSettlementBatchReceipt: vi.fn(),
   cancelSettlementBatch: vi.fn(),
   applySettlementItemPayment: vi.fn(),
   confirmSettlementItem: vi.fn(),
@@ -455,30 +454,26 @@ describe('SettlementService', () => {
     ).rejects.toMatchObject({ statusCode: 400 })
   })
 
-  it('接收确认写独立字段，重复确认幂等不报错', async () => {
-    dataMocks.confirmSettlementBatchReceipt
-      .mockResolvedValueOnce('ok')
-      .mockResolvedValueOnce('ALREADY')
+  it('废除接收确认后，历史 receivedAt 不再阻塞撤销', async () => {
+    dataMocks.readSettlementBatch.mockResolvedValue({
+      ...batchRow,
+      settleMode: 'manager_only',
+      receivedAt: '2026-11-23 10:00:00',
+    })
+    dataMocks.readSettlementItemsByBatch.mockResolvedValue([
+      { status: 'included', paidAmountCents: 0 },
+    ])
+    dataMocks.cancelSettlementBatch.mockResolvedValue('ok')
 
-    const first = (await service.confirmReceipt('b1', admin)) as { alreadyReceived: boolean }
-    const second = (await service.confirmReceipt('b1', admin)) as { alreadyReceived: boolean }
+    await service.cancelBatch('b1', '', manager)
 
-    expect(first.alreadyReceived).toBe(false)
-    expect(second.alreadyReceived).toBe(true)
-    expect(dataMocks.confirmSettlementBatchReceipt).toHaveBeenCalledWith('b1', 'a1')
-  })
-
-  it('经理不能执行接收确认，已撤销批次也不能确认', async () => {
-    await expect(service.confirmReceipt('b1', manager)).rejects.toMatchObject({ statusCode: 403 })
-
-    dataMocks.confirmSettlementBatchReceipt.mockResolvedValue('CANCELED')
-    await expect(service.confirmReceipt('b1', admin)).rejects.toMatchObject({
-      statusCode: 409,
-      details: { reason: 'INVALID_BATCH_STATUS' },
+    expect(dataMocks.cancelSettlementBatch).toHaveBeenCalledWith('b1', {
+      operatorId: 'm1',
+      reason: '经理撤销批次',
     })
   })
 
-  it('本经理创建且未被接收的待付款批次可以撤销', async () => {
+  it('本经理创建且未登记付款的待付款批次可以撤销', async () => {
     dataMocks.readSettlementBatch.mockResolvedValue({ ...batchRow, settleMode: 'manager_only' })
     dataMocks.readSettlementItemsByBatch.mockResolvedValue([
       { status: 'included', paidAmountCents: 0 },
@@ -493,17 +488,7 @@ describe('SettlementService', () => {
     })
   })
 
-  it('平台已接收确认、已登记付款、终态批次均拒绝撤销', async () => {
-    dataMocks.readSettlementBatch.mockResolvedValue({
-      ...batchRow,
-      settleMode: 'manager_only',
-      receivedAt: '2026-11-23 10:00:00',
-    })
-    await expect(service.cancelBatch('b1', '', manager)).rejects.toMatchObject({
-      statusCode: 409,
-      details: { reason: 'BATCH_RECEIVED_CONFIRMED' },
-    })
-
+  it('已登记付款、复核通过（completed）均拒绝撤销', async () => {
     dataMocks.readSettlementBatch.mockResolvedValue({
       ...batchRow,
       settleMode: 'manager_only',

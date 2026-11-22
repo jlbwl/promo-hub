@@ -8,6 +8,9 @@ import type { Knex } from 'knex'
  * - 一旦平台确认接收，经理端撤销入口与后端撤销接口一同拒绝。
  *
  * 幂等：按列存在性检查，重复执行不报错。
+ *
+ * @deprecated 「接收确认」功能已下线（与「复核通过」重复），
+ * 两列保留但不再读写；撤销锁定改由「登记付款 / 复核通过」后的批次状态表达。
  */
 
 const BATCHES = 'settlement_batches'

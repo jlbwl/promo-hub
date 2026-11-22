@@ -47,14 +47,6 @@
             导出对账单
           </el-button>
           <el-button
-            v-if="batch.canReceive"
-            type="warning"
-            :loading="receiving"
-            @click="handleReceive"
-          >
-            接收确认
-          </el-button>
-          <el-button
             v-if="canRegisterFunding(batch.status)"
             @click="fundingVisible = true"
           >
@@ -140,12 +132,6 @@
           </p>
           <p>
             <span>复核备注</span><strong>{{ batch.fundingReviewRemark || '—' }}</strong>
-          </p>
-          <p>
-            <span>接收确认</span>
-            <strong>
-              {{ batch.receivedAt ? `${batch.receivedAt}${batch.receivedBy ? ` · ${batch.receivedBy}` : ''}` : '未确认（经理可撤销）' }}
-            </strong>
           </p>
           <p>
             <span>完成时间</span><strong>{{ batch.completedAt || '—' }}</strong>
@@ -318,7 +304,6 @@ import FundingDialog from './components/FundingDialog.vue'
 import PayItemDialog from './components/PayItemDialog.vue'
 import {
   confirmItem,
-  confirmReceipt,
   exportBatchCsv,
   fetchBatchDetail,
   reviewFunding,
@@ -345,7 +330,6 @@ const detail = ref<SettlementBatchDetail | null>(null)
 const loading = ref(false)
 const loadError = ref('')
 const exporting = ref(false)
-const receiving = ref(false)
 const uploadedVoucherId = ref('')
 const fundingVisible = ref(false)
 const payVisible = ref(false)
@@ -398,27 +382,6 @@ const handleExport = async () => {
     showSettlementError(error, '导出对账单失败')
   } finally {
     exporting.value = false
-  }
-}
-
-/** 接收确认：记录确认人与时间；确认后经理端不可撤销 */
-const handleReceive = async () => {
-  if (receiving.value) return
-  try {
-    await ElMessageBox.confirm(
-      '确认接收后，该批次将锁定撤销入口，创建批次的经理不能再撤销。确认接收？',
-      '接收确认',
-      { type: 'warning', confirmButtonText: '确认接收', cancelButtonText: '取消' }
-    )
-    receiving.value = true
-    const result = await confirmReceipt(batchId)
-    ElMessage.success(result.alreadyReceived ? '批次已确认接收（幂等重放）' : '接收确认成功')
-    await fetchDetail()
-  } catch (error) {
-    if (error === 'cancel' || error === 'close') return
-    showSettlementError(error, '确认接收失败')
-  } finally {
-    receiving.value = false
   }
 }
 

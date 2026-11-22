@@ -106,7 +106,7 @@ export async function registerFunding(
   return res.data
 }
 
-/** 撤销批次：仅本经理创建、平台未接收确认且未登记付款的批次 */
+/** 撤销批次：仅本经理创建、尚未登记付款且未被平台复核通过的批次 */
 export async function cancelBatch(
   batchId: string,
   reason: string

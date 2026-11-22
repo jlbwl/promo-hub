@@ -23,7 +23,6 @@ import {
   getSettlementBatch,
   registerSettlementFunding,
   reviewSettlementFunding,
-  confirmSettlementReceipt,
   cancelSettlementBatch,
   paySettlementItem,
   confirmSettlementItem,
@@ -111,9 +110,7 @@ router.post(
 router.put('/settlement/batches/:id/funding', requireManager, registerSettlementFunding)
 router.put('/settlement/batches/:id/funding/confirm', requireAdmin, reviewSettlementFunding)
 
-// 接收确认闸门：平台确认后经理端不可撤销；重复确认幂等
-router.post('/settlement/batches/:id/receive', requireAdmin, confirmSettlementReceipt)
-// 撤销：服务层校验本经理创建 + 未接收确认 + 未登记付款 + 无团队结算引用
+// 撤销：服务层校验本经理创建 + 未登记付款 + 未复核通过 + 无团队结算引用
 router.post('/settlement/batches/:id/cancel', requireManager, cancelSettlementBatch)
 
 router.get('/settlement/items', requireManager, listSettlementItems)
