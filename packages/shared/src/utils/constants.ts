@@ -214,6 +214,60 @@ export const SETTLEMENT_ERROR_MESSAGES: Record<string, string> = {
   RECEIPT_ALREADY_CONFIRMED: '该应收单已确认到账，不能重复登记',
 }
 
+/** 结算写操作动作：同一错误码在不同动作下后端文案不同 */
+export type SettlementErrorAction =
+  | 'recompute'
+  | 'confirm'
+  | 'pay'
+  | 'voucher'
+  | 'adjust'
+  | 'register'
+  | 'review'
+
+/**
+ * 同码多文案的动作级覆盖：文案与后端对应分支的 message 原样一致。
+ * 未命中的动作回退到 SETTLEMENT_ERROR_MESSAGES 的单值文案。
+ */
+export const SETTLEMENT_ERROR_ACTION_MESSAGES: Record<
+  string,
+  Partial<Record<SettlementErrorAction, string>>
+> = {
+  TEAM_NOT_FOUND_IN_PREVIEW: {
+    recompute: '该团队在当前批次中已无成员，无法重算',
+    confirm: '该团队在当前批次中已无成员，无法确认',
+  },
+  TEAM_SETTLEMENT_NOT_DRAFT: {
+    recompute: '仅 draft 状态的团队尾款结算单可重算',
+    confirm: '仅 draft 状态的团队尾款结算单可确认',
+  },
+  TEAM_SETTLEMENT_PAID: {
+    confirm: '该结算单已打款，不能再次确认',
+    voucher: '已打款的结算单不能继续上传凭证',
+  },
+  TEAM_SETTLEMENT_NO_PAYMENT: {
+    pay: '净额为 0，确认后已直接结案，无需打款',
+    voucher: '净额为 0 的结算单无需打款凭证',
+  },
+  RECEIPT_NOT_UNREGISTERED: {
+    adjust: '仅「应缴未登记」的应收单可以调整金额',
+    recompute: '仅「应缴未登记」的应收单可以重算金额',
+  },
+  INVALID_RECEIPT_STATUS: {
+    register: '该应收单已登记付款，等待平台确认',
+    review: '仅「已登记待确认」的应收单可以复核',
+    voucher: '该应收单已确认到账，不能再上传凭证',
+  },
+}
+
+/** 按动作解析结算错误文案；动作未命中时回退单值映射 */
+export function resolveSettlementErrorMessage(
+  reason: string,
+  action?: SettlementErrorAction
+): string | undefined {
+  const actionMessage = action ? SETTLEMENT_ERROR_ACTION_MESSAGES[reason]?.[action] : undefined
+  return actionMessage || SETTLEMENT_ERROR_MESSAGES[reason]
+}
+
 /** 批次状态筛选的逗号参数（完全匹配 SQL IN） */
 export function toSettlementStatusParam(status?: string): string | undefined {
   return status && status.trim() ? status.trim() : undefined

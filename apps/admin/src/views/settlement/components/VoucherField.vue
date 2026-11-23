@@ -92,7 +92,7 @@ const handleFileChange = async (event: Event) => {
     fileName.value = voucher.fileName
     ElMessage.success('凭证上传成功')
   } catch (error) {
-    showSettlementError(error, '凭证上传失败')
+    showSettlementError(error, '凭证上传失败', 'voucher')
   } finally {
     uploading.value = false
   }

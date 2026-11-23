@@ -15,6 +15,8 @@ import {
   formatMergedOrderSummary,
   formatMergedOrderTag,
   SETTLEMENT_ERROR_MESSAGES,
+  resolveSettlementErrorMessage,
+  type SettlementErrorAction,
 } from '../constants'
 
 describe('constants', () => {
@@ -167,6 +169,40 @@ describe('constants', () => {
       for (const [code, message] of Object.entries(expected)) {
         expect(SETTLEMENT_ERROR_MESSAGES[code]).toBe(message)
       }
+    })
+
+    it('同码多文案按动作返回后端原文', () => {
+      const cases: Array<[string, SettlementErrorAction, string]> = [
+        ['TEAM_NOT_FOUND_IN_PREVIEW', 'recompute', '该团队在当前批次中已无成员，无法重算'],
+        ['TEAM_NOT_FOUND_IN_PREVIEW', 'confirm', '该团队在当前批次中已无成员，无法确认'],
+        ['TEAM_SETTLEMENT_NOT_DRAFT', 'recompute', '仅 draft 状态的团队尾款结算单可重算'],
+        ['TEAM_SETTLEMENT_NOT_DRAFT', 'confirm', '仅 draft 状态的团队尾款结算单可确认'],
+        ['TEAM_SETTLEMENT_PAID', 'confirm', '该结算单已打款，不能再次确认'],
+        ['TEAM_SETTLEMENT_PAID', 'voucher', '已打款的结算单不能继续上传凭证'],
+        ['TEAM_SETTLEMENT_NO_PAYMENT', 'pay', '净额为 0，确认后已直接结案，无需打款'],
+        ['TEAM_SETTLEMENT_NO_PAYMENT', 'voucher', '净额为 0 的结算单无需打款凭证'],
+        ['RECEIPT_NOT_UNREGISTERED', 'adjust', '仅「应缴未登记」的应收单可以调整金额'],
+        ['RECEIPT_NOT_UNREGISTERED', 'recompute', '仅「应缴未登记」的应收单可以重算金额'],
+        ['INVALID_RECEIPT_STATUS', 'register', '该应收单已登记付款，等待平台确认'],
+        ['INVALID_RECEIPT_STATUS', 'review', '仅「已登记待确认」的应收单可以复核'],
+        ['INVALID_RECEIPT_STATUS', 'voucher', '该应收单已确认到账，不能再上传凭证'],
+      ]
+      for (const [code, action, message] of cases) {
+        expect(resolveSettlementErrorMessage(code, action)).toBe(message)
+      }
+    })
+
+    it('动作未命中时回退单值文案，未知码返回 undefined', () => {
+      expect(resolveSettlementErrorMessage('TEAM_SETTLEMENT_PAID', 'recompute')).toBe(
+        SETTLEMENT_ERROR_MESSAGES.TEAM_SETTLEMENT_PAID
+      )
+      expect(resolveSettlementErrorMessage('INVALID_RECEIPT_STATUS')).toBe(
+        '应收单状态已变化，请刷新后重试'
+      )
+      expect(resolveSettlementErrorMessage('RECEIPT_NOT_UNREGISTERED', 'pay')).toBe(
+        SETTLEMENT_ERROR_MESSAGES.RECEIPT_NOT_UNREGISTERED
+      )
+      expect(resolveSettlementErrorMessage('NOT_MAPPED_CODE', 'pay')).toBeUndefined()
     })
   })
 

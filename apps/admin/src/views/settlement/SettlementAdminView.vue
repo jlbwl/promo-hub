@@ -1836,7 +1836,7 @@ const handleRecalculateReceipt = async () => {
     applyReceiptDetail(detail)
     ElMessage.success(detail.changed ? '应缴金额已重算' : '应缴金额无变化')
   } catch (error) {
-    showSettlementError(error, '重算应缴金额失败')
+    showSettlementError(error, '重算应缴金额失败', 'recompute')
   } finally {
     receiptActionLoading.value = false
   }
@@ -1859,7 +1859,7 @@ const handleAdjustReceiptAmount = async () => {
     adjustFormVisible.value = false
     ElMessage.success(detail.changed === false ? '金额未变化' : '应缴金额已调整')
   } catch (error) {
-    showSettlementError(error, '调整应缴金额失败')
+    showSettlementError(error, '调整应缴金额失败', 'adjust')
   } finally {
     receiptActionLoading.value = false
   }
@@ -1888,8 +1888,13 @@ const handleRegisterReceiptPayment = async () => {
   try {
     let voucherId = ''
     if (receiptVoucherFile.value) {
-      const voucher = await uploadPlatformReceiptVoucher(receipt.id, receiptVoucherFile.value)
-      voucherId = voucher.id
+      try {
+        const voucher = await uploadPlatformReceiptVoucher(receipt.id, receiptVoucherFile.value)
+        voucherId = voucher.id
+      } catch (error) {
+        showSettlementError(error, '凭证上传失败', 'voucher')
+        return
+      }
     }
     const detail = await registerPlatformReceiptPayment(receipt.id, {
       amountCents,
@@ -1902,7 +1907,7 @@ const handleRegisterReceiptPayment = async () => {
     await fetchReceiptData()
     ElMessage.success('付款登记成功，等待平台确认')
   } catch (error) {
-    showSettlementError(error, '登记付款失败')
+    showSettlementError(error, '登记付款失败', 'register')
   } finally {
     receiptActionLoading.value = false
   }
@@ -1917,7 +1922,7 @@ const handleConfirmReceipt = async () => {
     await fetchReceiptData()
     ElMessage.success('已确认到账')
   } catch (error) {
-    showSettlementError(error, '确认到账失败')
+    showSettlementError(error, '确认到账失败', 'review')
   } finally {
     receiptActionLoading.value = false
   }
@@ -1953,7 +1958,7 @@ const handleQuickConfirmReceipt = async (row: PlatformReceipt) => {
     await fetchReceiptData()
     ElMessage.success('已确认到账')
   } catch (error) {
-    showSettlementError(error, '确认到账失败')
+    showSettlementError(error, '确认到账失败', 'review')
   } finally {
     receiptActionLoading.value = false
   }

@@ -2,9 +2,10 @@ import { ElMessage } from 'element-plus'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { formatCents } from '@promo/shared/utils/helpers'
 import {
+  resolveSettlementErrorMessage,
   SETTLEMENT_BATCH_STATUS,
-  SETTLEMENT_ERROR_MESSAGES,
   SETTLEMENT_ITEM_STATUS,
+  type SettlementErrorAction,
 } from '@promo/shared/utils/constants'
 
 interface SettlementErrorLike {
@@ -12,16 +13,25 @@ interface SettlementErrorLike {
   data?: { reason?: string; [key: string]: unknown }
 }
 
-/** 从后端 409 的 details.reason 取用户可读文案 */
-export function resolveSettlementError(error: unknown, fallback: string): string {
+/** 从后端 409 的 details.reason 取用户可读文案（写操作可传动作以区分同码多文案） */
+export function resolveSettlementError(
+  error: unknown,
+  fallback: string,
+  action?: SettlementErrorAction
+): string {
   const err = error as SettlementErrorLike
   const reason = typeof err?.data?.reason === 'string' ? err.data.reason : ''
-  if (reason && SETTLEMENT_ERROR_MESSAGES[reason]) return SETTLEMENT_ERROR_MESSAGES[reason]
+  const message = reason ? resolveSettlementErrorMessage(reason, action) : undefined
+  if (message) return message
   return getErrorMessage(error, fallback) || fallback
 }
 
-export function showSettlementError(error: unknown, fallback: string): string {
-  const message = resolveSettlementError(error, fallback)
+export function showSettlementError(
+  error: unknown,
+  fallback: string,
+  action?: SettlementErrorAction
+): string {
+  const message = resolveSettlementError(error, fallback, action)
   ElMessage.error(message)
   return message
 }

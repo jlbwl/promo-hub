@@ -129,7 +129,7 @@ const handleSubmit = async () => {
     emit('success')
     emit('update:modelValue', false)
   } catch (error) {
-    showSettlementError(error, '调整团队尾款结算单失败')
+    showSettlementError(error, '调整团队尾款结算单失败', 'adjust')
   } finally {
     submitting.value = false
   }

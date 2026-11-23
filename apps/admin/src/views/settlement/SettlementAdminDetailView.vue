@@ -1810,7 +1810,7 @@ const handleRecalculateSettlement = async (row: TeamTailSettlementRecord) => {
     await loadTeamTailSettlements()
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
-      showSettlementError(error, '重算团队尾款快照失败')
+      showSettlementError(error, '重算团队尾款快照失败', 'recompute')
     }
   } finally {
     recalculatingId.value = ''
@@ -1867,7 +1867,7 @@ const handleConfirmSettlement = async (row: TeamTailSettlementRecord) => {
     }
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
-      showSettlementError(error, '确认团队尾款结算单失败')
+      showSettlementError(error, '确认团队尾款结算单失败', 'confirm')
     }
   } finally {
     confirmingId.value = ''
@@ -1975,7 +1975,7 @@ const handleBatchConfirm = async () => {
     }
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
-      showSettlementError(error, '批量确认团队尾款结算单失败')
+      showSettlementError(error, '批量确认团队尾款结算单失败', 'confirm')
     }
   } finally {
     batchConfirming.value = false
@@ -2135,7 +2135,7 @@ const handleConfirmItem = async (item: SettlementItem) => {
     fetchDetail()
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
-    showSettlementError(error, '确认到账失败')
+    showSettlementError(error, '确认到账失败', 'confirm')
   }
 }
 

@@ -438,8 +438,13 @@ const handleSubmitPayment = async () => {
   try {
     let voucherId = ''
     if (voucherFile.value) {
-      const voucher = await uploadReceiptVoucher(payReceipt.value.id, voucherFile.value)
-      voucherId = voucher.id
+      try {
+        const voucher = await uploadReceiptVoucher(payReceipt.value.id, voucherFile.value)
+        voucherId = voucher.id
+      } catch (error) {
+        showSettlementError(error, '凭证上传失败', 'voucher')
+        return
+      }
     }
     await registerReceiptPayment(payReceipt.value.id, {
       amountCents,
@@ -451,7 +456,7 @@ const handleSubmitPayment = async () => {
     payVisible.value = false
     await fetchList()
   } catch (error) {
-    showSettlementError(error, '登记付款失败')
+    showSettlementError(error, '登记付款失败', 'register')
   } finally {
     submitting.value = false
   }

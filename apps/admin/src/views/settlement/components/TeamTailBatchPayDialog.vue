@@ -284,7 +284,7 @@ const onItemFile = async (row: TeamTailSettlementRecord, event: Event) => {
     ElMessage.success(`${row.settlementNo} 凭证上传成功`)
   } catch (error) {
     entry.fileName = ''
-    showSettlementError(error, '凭证上传失败')
+    showSettlementError(error, '凭证上传失败', 'voucher')
   }
 }
 
@@ -367,7 +367,7 @@ const handleSubmit = async () => {
       ElMessage.warning('批量打款部分失败，请查看逐单结果')
     }
   } catch (error) {
-    showSettlementError(error, '批量打款失败')
+    showSettlementError(error, '批量打款失败', 'pay')
   } finally {
     submitting.value = false
   }
