@@ -14,6 +14,7 @@ import {
   formatMergedOrderSourceLabel,
   formatMergedOrderSummary,
   formatMergedOrderTag,
+  SETTLEMENT_ERROR_MESSAGES,
 } from '../constants'
 
 describe('constants', () => {
@@ -123,6 +124,12 @@ describe('constants', () => {
     it('仅主记录（无重复合并）时给出明确文案', () => {
       expect(formatMergedOrderSummary(1, 0)).toBe(MERGED_ORDER_ONLY_MASTER_TEXT)
       expect(formatMergedOrderSummary(0, 0)).toBe(MERGED_ORDER_ONLY_MASTER_TEXT)
+    })
+  })
+
+  describe('settlement error messages', () => {
+    it('批次创建重试耗尽时给出与后端 409 一致的运营可读文案', () => {
+      expect(SETTLEMENT_ERROR_MESSAGES.BATCH_RETRY_EXHAUSTED).toBe('批次创建繁忙，请稍后重试')
     })
   })
 

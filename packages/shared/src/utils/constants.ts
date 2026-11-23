@@ -164,6 +164,7 @@ export const SETTLEMENT_ERROR_MESSAGES: Record<string, string> = {
   MIXED_MANAGERS: '所选订单属于不同经理，不能合并为同一批次',
   BATCH_LIMIT_EXCEEDED: '单个批次订单数超出上限，请拆分为多个批次',
   BATCH_NO_CONFLICT: '批次号生成冲突，请重新提交',
+  BATCH_RETRY_EXHAUSTED: '批次创建繁忙，请稍后重试',
   BATCH_NOT_FUNDED: '批次尚未确认收到经理款项，暂时不能登记打款',
   BATCH_HAS_PAID_ITEMS: '批次内已有打款记录的明细，不能撤销',
   BATCH_HAS_CONFIRMED_ITEMS: '批次内已有确认到账的明细，不能撤销',
