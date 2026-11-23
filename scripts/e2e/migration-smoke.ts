@@ -1,0 +1,146 @@
+/**
+ * 空库迁移冒烟：模拟 MySQL 8 默认排序规则（utf8mb4_0900_ai_ci）的全新数据库，
+ * 执行全量迁移，并验证：
+ *   1. 迁移全部成功（无 1267）；
+ *   2. 业务表排序规则统一为 utf8mb4_unicode_ci；
+ *   3. 关键跨表 JOIN 不出现 1267（Illegal mix of collations）。
+ *
+ * 运行：pnpm test:migration-smoke
+ * 前置：本地 root@127.0.0.1:3306 免密；只创建/删除 promo_hub_migration_smoke，零生产风险。
+ * 说明：本脚本不触碰任何现有库，也不修改历史迁移。
+ */
+import { spawnSync } from 'child_process'
+import { createRequire } from 'module'
+import { join } from 'path'
+import { pathToFileURL } from 'url'
+
+const ROOT_DIR = join(__dirname, '..', '..')
+const API_DIR = join(ROOT_DIR, 'apps', 'api')
+const SMOKE_DB_NAME = 'promo_hub_migration_smoke'
+
+const apiRequire = createRequire(pathToFileURL(join(API_DIR, 'package.json')))
+
+const DB_ENV: Record<string, string> = {
+  DB_HOST: '127.0.0.1',
+  DB_PORT: '3306',
+  DB_USER: 'root',
+  DB_PASSWORD: '',
+  DB_NAME: SMOKE_DB_NAME,
+}
+
+interface MinimalConnection {
+  query: (sql: string, params?: unknown[]) => Promise<unknown>
+  end: () => Promise<unknown>
+}
+
+interface TableStatusRow {
+  TABLE_NAME: string
+  TABLE_COLLATION: string | null
+}
+
+/** 关键跨表 JOIN：只要排序规则不兼容，MySQL 在语句优化阶段就会报 1267（与数据量无关） */
+const JOIN_CHECKS: Array<{ name: string; sql: string }> = [
+  {
+    name: 'orders ↔ daily_order_receipts',
+    sql: 'SELECT o.id FROM orders o JOIN daily_order_receipts r ON r.orderId = o.id LIMIT 1',
+  },
+  {
+    name: 'orders ↔ settlement_items',
+    sql: 'SELECT o.id FROM orders o JOIN settlement_items si ON si.orderId = o.id LIMIT 1',
+  },
+  {
+    name: 'orders ↔ team_tail_settlement_items',
+    sql: 'SELECT o.id FROM orders o JOIN team_tail_settlement_items ti ON ti.orderId = o.id LIMIT 1',
+  },
+]
+
+async function run(): Promise<void> {
+  const mysql = apiRequire('mysql2/promise') as {
+    createConnection: (options: Record<string, unknown>) => Promise<MinimalConnection>
+  }
+
+  const admin = await mysql.createConnection({
+    host: DB_ENV.DB_HOST,
+    port: Number(DB_ENV.DB_PORT),
+    user: DB_ENV.DB_USER,
+    password: DB_ENV.DB_PASSWORD,
+  })
+
+  try {
+    const [[server]] = (await admin.query(
+      'SELECT @@character_set_server AS charset, @@collation_server AS collation'
+    )) as unknown as [Array<{ charset: string; collation: string }>]
+    console.log(`[migration-smoke] 服务器默认：${server.charset} / ${server.collation}`)
+
+    // 故意不指定 COLLATE，复现新环境继承服务器默认排序规则的场景
+    await admin.query(`DROP DATABASE IF EXISTS \`${SMOKE_DB_NAME}\``)
+    await admin.query(`CREATE DATABASE \`${SMOKE_DB_NAME}\` CHARACTER SET utf8mb4`)
+    await admin.query(`USE \`${SMOKE_DB_NAME}\``)
+    console.log(`[migration-smoke] 已创建空库 ${SMOKE_DB_NAME}（未指定 COLLATE）`)
+
+    const knexBin = join(API_DIR, 'node_modules', '.bin', 'knex')
+    const migrate = spawnSync(knexBin, ['migrate:latest'], {
+      cwd: API_DIR,
+      stdio: 'inherit',
+      env: { ...process.env, ...DB_ENV },
+    })
+    if (migrate.error) throw migrate.error
+    if (migrate.status !== 0) {
+      throw new Error(`knex migrate:latest 失败，退出码 ${migrate.status}`)
+    }
+
+    const smoke = await mysql.createConnection({
+      host: DB_ENV.DB_HOST,
+      port: Number(DB_ENV.DB_PORT),
+      user: DB_ENV.DB_USER,
+      password: DB_ENV.DB_PASSWORD,
+      database: SMOKE_DB_NAME,
+    })
+
+    try {
+      const tables = (await smoke.query(
+        `SELECT TABLE_NAME, TABLE_COLLATION
+           FROM information_schema.tables
+          WHERE TABLE_SCHEMA = ?
+            AND TABLE_NAME NOT LIKE 'knex_%'
+          ORDER BY TABLE_NAME`,
+        [SMOKE_DB_NAME]
+      )) as unknown as [TableStatusRow[]]
+
+      const mismatched = tables[0].filter((row) => row.TABLE_COLLATION !== 'utf8mb4_unicode_ci')
+      if (mismatched.length > 0) {
+        throw new Error(
+          `业务表排序规则不一致：${mismatched
+            .map((row) => `${row.TABLE_NAME}=${row.TABLE_COLLATION}`)
+            .join(', ')}`
+        )
+      }
+      console.log(`[migration-smoke] ${tables[0].length} 张业务表排序规则均为 utf8mb4_unicode_ci`)
+
+      for (const check of JOIN_CHECKS) {
+        try {
+          await smoke.query(check.sql)
+          console.log(`[migration-smoke] JOIN 通过：${check.name}`)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          if (message.includes('1267') || message.includes('Illegal mix of collations')) {
+            throw new Error(`JOIN 出现 1267：${check.name} -> ${message}`)
+          }
+          throw error
+        }
+      }
+    } finally {
+      await smoke.end()
+    }
+
+    console.log('[migration-smoke] 空库迁移冒烟通过')
+  } finally {
+    await admin.query(`DROP DATABASE IF EXISTS \`${SMOKE_DB_NAME}\``)
+    await admin.end()
+  }
+}
+
+run().catch((error) => {
+  console.error('[migration-smoke]', error)
+  process.exit(1)
+})

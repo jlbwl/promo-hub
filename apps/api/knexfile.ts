@@ -14,7 +14,9 @@ export default {
       user: process.env.DB_USER || 'root',
       password: process.env.DB_PASSWORD || '',
       database: process.env.DB_NAME || 'promo_db',
+      // knex 会把 charset/collate 写进建表 DDL，显式固定避免新库继承服务器默认的 0900_ai_ci
       charset: 'utf8mb4',
+      collate: 'utf8mb4_unicode_ci',
     },
     pool: {
       min: 2,
@@ -39,7 +41,9 @@ export default {
       user: process.env.DB_USER || 'root',
       password: process.env.DB_PASSWORD || '',
       database: process.env.DB_NAME || 'promo_db',
+      // knex 会把 charset/collate 写进建表 DDL，显式固定避免新库继承服务器默认的 0900_ai_ci
       charset: 'utf8mb4',
+      collate: 'utf8mb4_unicode_ci',
     },
     pool: {
       min: 2,

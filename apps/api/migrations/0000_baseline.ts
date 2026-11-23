@@ -1,7 +1,27 @@
 import type { Knex } from 'knex'
 
+const TABLE_CHARSET = 'utf8mb4'
+const TABLE_COLLATION = 'utf8mb4_unicode_ci'
+
+/**
+ * 显式固定业务表排序规则，避免新环境继承 MySQL 8 默认的 utf8mb4_0900_ai_ci，
+ * 与既有 utf8mb4_unicode_ci 列做 JOIN 时触发 1267（Illegal mix of collations）。
+ * 只影响新建库，不改动历史库。
+ */
+function createUtf8Table(
+  knex: Knex,
+  tableName: string,
+  callback: (table: Knex.CreateTableBuilder) => void
+): Knex.SchemaBuilder {
+  return knex.schema.createTable(tableName, (table) => {
+    table.charset(TABLE_CHARSET)
+    table.collate(TABLE_COLLATION)
+    callback(table)
+  })
+}
+
 export async function up(knex: Knex): Promise<void> {
-  await knex.schema.createTable('products', (table) => {
+  await createUtf8Table(knex, 'products', (table) => {
     table.string('id', 100).primary()
     table.string('title', 500).notNullable().defaultTo('')
     table.text('description', 'longtext')
@@ -26,7 +46,7 @@ export async function up(knex: Knex): Promise<void> {
     table.datetime('updatedAt').notNullable().defaultTo(knex.fn.now())
   })
 
-  await knex.schema.createTable('managers', (table) => {
+  await createUtf8Table(knex, 'managers', (table) => {
     table.string('id', 100).primary()
     table.string('username', 200).notNullable()
     table.string('password', 500).notNullable().defaultTo('')
@@ -38,7 +58,7 @@ export async function up(knex: Knex): Promise<void> {
     table.datetime('updatedAt').notNullable().defaultTo(knex.fn.now())
   })
 
-  await knex.schema.createTable('users', (table) => {
+  await createUtf8Table(knex, 'users', (table) => {
     table.string('id', 100).primary()
     table.string('phone', 50).defaultTo('')
     table.string('password', 500).notNullable().defaultTo('')
@@ -53,7 +73,7 @@ export async function up(knex: Knex): Promise<void> {
     table.datetime('updatedAt').notNullable().defaultTo(knex.fn.now())
   })
 
-  await knex.schema.createTable('orders', (table) => {
+  await createUtf8Table(knex, 'orders', (table) => {
     table.string('id', 100).primary()
     table.string('productId', 100).defaultTo('')
     table.string('userId', 100).defaultTo('')
@@ -92,7 +112,7 @@ export async function up(knex: Knex): Promise<void> {
     table.index(['createdAt'], 'idx_createdAt')
   })
 
-  await knex.schema.createTable('commissions', (table) => {
+  await createUtf8Table(knex, 'commissions', (table) => {
     table.string('id', 100).primary()
     table.string('orderId', 100).defaultTo('')
     table.string('userId', 100).defaultTo('')
@@ -105,7 +125,7 @@ export async function up(knex: Knex): Promise<void> {
     table.datetime('paidAt').nullable()
   })
 
-  await knex.schema.createTable('employees', (table) => {
+  await createUtf8Table(knex, 'employees', (table) => {
     table.string('id', 100).primary()
     table.string('userId', 100).notNullable()
     table.string('phone', 50).notNullable()
@@ -121,7 +141,7 @@ export async function up(knex: Knex): Promise<void> {
     table.index(['expiresAt'], 'idx_expiresAt')
   })
 
-  await knex.schema.createTable('admins', (table) => {
+  await createUtf8Table(knex, 'admins', (table) => {
     table.string('id', 100).primary()
     table.string('phone', 50).notNullable()
     table.string('password', 500).notNullable()
@@ -131,7 +151,7 @@ export async function up(knex: Knex): Promise<void> {
     table.datetime('updatedAt').notNullable().defaultTo(knex.fn.now())
   })
 
-  await knex.schema.createTable('operation_logs', (table) => {
+  await createUtf8Table(knex, 'operation_logs', (table) => {
     table.string('id', 100).primary()
     table.string('adminId', 100).defaultTo('')
     table.string('adminPhone', 50).defaultTo('')
@@ -145,7 +165,7 @@ export async function up(knex: Knex): Promise<void> {
     table.datetime('createdAt').notNullable().defaultTo(knex.fn.now())
   })
 
-  await knex.schema.createTable('cart', (table) => {
+  await createUtf8Table(knex, 'cart', (table) => {
     table.string('id', 100).primary()
     table.string('userId', 100).notNullable()
     table.string('managerId', 100).defaultTo('')
@@ -162,7 +182,7 @@ export async function up(knex: Knex): Promise<void> {
     table.index(['productId'], 'idx_productId')
   })
 
-  await knex.schema.createTable('product_categories', (table) => {
+  await createUtf8Table(knex, 'product_categories', (table) => {
     table.string('id', 100).primary()
     table.string('name', 200).notNullable()
     table.string('value', 200).notNullable()

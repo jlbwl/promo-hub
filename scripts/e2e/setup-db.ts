@@ -40,7 +40,7 @@ export async function rebuildE2eDatabase(): Promise<void> {
     password: DB_ENV.DB_PASSWORD,
   })
   await connection.query(`DROP DATABASE IF EXISTS \`${E2E_DB_NAME}\``)
-  await connection.query(`CREATE DATABASE \`${E2E_DB_NAME}\` CHARACTER SET utf8mb4`)
+  await connection.query(`CREATE DATABASE \`${E2E_DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`)
   await connection.end()
 
   const knexBin = join(API_DIR, 'node_modules', '.bin', 'knex')
