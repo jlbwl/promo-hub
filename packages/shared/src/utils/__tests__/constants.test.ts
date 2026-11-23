@@ -131,6 +131,43 @@ describe('constants', () => {
     it('批次创建重试耗尽时给出与后端 409 一致的运营可读文案', () => {
       expect(SETTLEMENT_ERROR_MESSAGES.BATCH_RETRY_EXHAUSTED).toBe('批次创建繁忙，请稍后重试')
     })
+
+    it('结算域其余后端错误码均按后端 message 覆盖', () => {
+      const expected: Record<string, string> = {
+        INVALID_ORDER_PRICE: '存在价格非法的订单，无法生成结算金额',
+        BATCH_NOT_COMPLETED: '仅复核通过的批次可查看团队尾款预览',
+        TEAM_NOT_FOUND_IN_PREVIEW: '该团队在当前批次中已无成员，无法重算',
+        TEAM_SETTLEMENT_NOT_DRAFT: '仅 draft 状态的团队尾款结算单可重算',
+        TEAM_SETTLEMENT_PAID: '该结算单已打款，不能再次确认',
+        TEAM_SETTLEMENT_DEDUCTION_CONFLICT: '驳回扣减对应的应退任务已被其他结算单结案',
+        TEAM_SETTLEMENT_ORDER_CONFLICT: '订单已在其他已确认/已打款的团队结算单中',
+        TEAM_SETTLEMENT_CONFIRM_FAILED: '确认团队尾款结算单失败，请稍后重试',
+        TEAM_SETTLEMENT_NOT_CONFIRMED: '请先确认快照后再打款',
+        TEAM_SETTLEMENT_NO_PAYMENT: '净额为 0，确认后已直接结案，无需打款',
+        TEAM_SETTLEMENT_CARRYOVER: '净额为负的结算单走挂账，不允许打款',
+        TEAM_SETTLEMENT_AMOUNT_MISMATCH: '打款金额必须等于快照净额，不支持部分打款',
+        TEAM_SETTLEMENT_SNAPSHOT_INVALID: '快照明细与当前佣金数据不一致，请人工核对',
+        TEAM_SETTLEMENT_TAIL_PAID: '逐单尾款已打款但快照未扣减，请先核对后重新生成',
+        TEAM_SETTLEMENT_TAIL_STATE: '尾款流水状态不支持团队打款',
+        TEAM_SETTLEMENT_ORDER_NOT_PAYABLE: '订单已删除或不存在，无法打款',
+        TEAM_SETTLEMENT_PAY_FAILED: '团队尾款打款登记失败，请稍后重试',
+        TEAM_SETTLEMENT_NOT_REOPENABLE: '仅已确认或无需打款的结算单可退回 draft',
+        TEAM_SETTLEMENT_ALREADY_CARRIED_IN:
+          '该单的挂账已被下一期结算单抵扣，不能退回 draft；请先处理下一期结算单',
+        TEAM_SETTLEMENT_REOPEN_FAILED: '退回 draft 失败，请稍后重试',
+        TEAM_SETTLEMENT_NOT_ADJUSTABLE: '已打款或已结案的结算单不允许调整',
+        TEAM_SETTLEMENT_ADJUST_FAILED: '调整失败，请稍后重试',
+        TEAM_SNAPSHOT_STALE: '快照与当前数据不一致，请先重算后再确认',
+        RECEIPT_NO_CONFLICT: '收款单号生成冲突，请重试',
+        RECEIPT_EXISTS: '该经理周期已存在应收单',
+        RECEIPT_NOT_UNREGISTERED: '仅「应缴未登记」的应收单可以调整金额',
+        INVALID_RECEIPT_STATUS: '应收单状态已变化，请刷新后重试',
+        RECEIPT_ALREADY_CONFIRMED: '该应收单已确认到账，不能重复登记',
+      }
+      for (const [code, message] of Object.entries(expected)) {
+        expect(SETTLEMENT_ERROR_MESSAGES[code]).toBe(message)
+      }
+    })
   })
 
   describe('constant usage scenarios', () => {
