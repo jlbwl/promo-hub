@@ -16,7 +16,7 @@ function currentOperator(req: Request): SettlementOperator {
   if (!user?.id) {
     throw new AppError('未登录或会话已过期', 401, 401)
   }
-  return { id: user.id, role: user.role }
+  return { id: user.id, role: user.role, name: user.nickname || '' }
 }
 
 function sendSettlementError(res: Response, error: unknown, fallback: string): void {
@@ -405,6 +405,205 @@ export const exportTeamTailPreview = async (req: Request, res: Response): Promis
     res.send(csv)
   } catch (error) {
     sendSettlementError(res, error, '导出团队尾款预览失败')
+  }
+}
+
+/** 生成团队尾款 draft 快照（仅管理员；重复生成返回已有快照） */
+export const generateTeamTailSettlements = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const result = await settlementService.generateTeamTailSettlements(
+      pathParam(req.params.id),
+      currentOperator(req)
+    )
+    sendSuccess(res, result)
+  } catch (error) {
+    sendSettlementError(res, error, '生成团队尾款结算快照失败')
+  }
+}
+
+/** 批次下已生成的团队尾款快照（仅管理员） */
+export const listTeamTailSettlements = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await settlementService.listTeamTailSettlements(
+      pathParam(req.params.id),
+      currentOperator(req)
+    )
+    sendSuccess(res, result)
+  } catch (error) {
+    sendSettlementError(res, error, '查询团队尾款结算快照失败')
+  }
+}
+
+/** 团队尾款快照详情（仅管理员） */
+export const getTeamTailSettlementDetail = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const result = await settlementService.getTeamTailSettlementDetail(
+      pathParam(req.params.id),
+      currentOperator(req)
+    )
+    sendSuccess(res, result)
+  } catch (error) {
+    sendSettlementError(res, error, '查询团队尾款结算详情失败')
+  }
+}
+
+/** 重算 draft 快照（仅管理员；仅 draft 可重算，写重算日志） */
+export const recalculateTeamTailSettlement = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const body = (req.body || {}) as { reason?: unknown }
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : ''
+    const result = await settlementService.recalculateTeamTailSettlement(
+      pathParam(req.params.id),
+      reason,
+      currentOperator(req)
+    )
+    sendSuccess(res, result)
+  } catch (error) {
+    sendSettlementError(res, error, '重算团队尾款结算快照失败')
+  }
+}
+
+/** 确认团队尾款快照（仅管理员；确认后禁止重算） */
+export const confirmTeamTailSettlement = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const body = (req.body || {}) as { remark?: unknown; carryoverMemo?: unknown }
+    const result = await settlementService.confirmTeamTailSettlement(
+      pathParam(req.params.id),
+      {
+        remark: optionalString(body.remark),
+        carryoverMemo: optionalString(body.carryoverMemo),
+      },
+      currentOperator(req)
+    )
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'settlement',
+      targetId: pathParam(req.params.id),
+      targetName: result.settlement.settlementNo,
+      detail: `确认团队尾款结算单，净额 ${(result.settlement.netAmountCents / 100).toFixed(2)} 元`,
+    })
+    sendSuccess(
+      res,
+      result,
+      result.idempotent
+        ? '结算单已确认'
+        : result.closedAsNoPayment
+          ? '净额为 0，已直接结案，无需打款'
+          : '结算单已确认，快照已冻结'
+    )
+  } catch (error) {
+    sendSettlementError(res, error, '确认团队尾款结算单失败')
+  }
+}
+
+/** 登记团队尾款打款（仅管理员；金额必须等于快照净额） */
+export const payTeamTailSettlement = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const body = (req.body || {}) as {
+      amountCents?: unknown
+      voucherId?: unknown
+      voucherNo?: unknown
+      remark?: unknown
+    }
+    const result = await settlementService.payTeamTailSettlement(
+      pathParam(req.params.id),
+      {
+        amountCents: Number(body.amountCents),
+        voucherId: optionalString(body.voucherId),
+        voucherNo: optionalString(body.voucherNo),
+        remark: optionalString(body.remark),
+      },
+      currentOperator(req)
+    )
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'settlement',
+      targetId: pathParam(req.params.id),
+      targetName: result.settlement.settlementNo,
+      detail: result.alreadyPaid
+        ? '团队尾款已打款，重复登记返回原状态'
+        : `团队尾款打款 ${(result.settlement.paidAmountCents / 100).toFixed(2)} 元，回写尾款 ${result.paidOrderCount} 单`,
+    })
+    sendSuccess(
+      res,
+      result,
+      result.alreadyPaid ? '该结算单已打款，无需重复登记' : '打款登记成功'
+    )
+  } catch (error) {
+    sendSettlementError(res, error, '团队尾款打款登记失败')
+  }
+}
+
+/** 已确认/无需打款的结算单退回 draft（仅管理员；必须填写原因并留痕） */
+export const reopenTeamTailSettlement = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const body = (req.body || {}) as { reason?: unknown }
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : ''
+    const result = await settlementService.reopenTeamTailSettlement(
+      pathParam(req.params.id),
+      { reason },
+      currentOperator(req)
+    )
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'settlement',
+      targetId: pathParam(req.params.id),
+      targetName: result.settlement.settlementNo,
+      detail: `团队尾款结算单退回 draft，原因：${reason}`,
+    })
+    sendSuccess(res, result, '已退回 draft，可重新生成或重算')
+  } catch (error) {
+    sendSettlementError(res, error, '退回团队尾款结算单失败')
+  }
+}
+
+/** 上传团队尾款打款凭证（复用 settlement_vouchers，私有目录） */
+export const uploadTeamTailSettlementVoucher = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const file = req.file
+  if (!file) {
+    sendError(res, '请上传凭证文件（支持 JPG/PNG/WebP/PDF）', 400, 400, {
+      reason: 'UNSUPPORTED_TYPE',
+    })
+    return
+  }
+  try {
+    const fileHash = await sha256File(file.path)
+    const result = await settlementService.uploadTeamTailSettlementVoucher(
+      pathParam(req.params.id),
+      {
+        storageKey: basename(file.filename),
+        fileName: file.originalname,
+        mime: file.mimetype,
+        size: file.size,
+        fileHash,
+      },
+      currentOperator(req)
+    )
+    if (result.reused) {
+      await removeFileQuietly(file.path)
+    }
+    sendSuccess(res, result.voucher, result.reused ? '凭证已存在，返回已有记录' : '凭证上传成功')
+  } catch (error) {
+    await removeFileQuietly(file.path)
+    sendSettlementError(res, error, '凭证上传失败')
   }
 }
 

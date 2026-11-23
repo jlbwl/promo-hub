@@ -18,6 +18,13 @@ import type {
   SettlementReconciliation,
   SettlementVoucher,
   TeamTailPreviewResult,
+  GenerateTeamTailSettlementsResult,
+  TeamTailSettlementRecord,
+  TeamTailSettlementDetail,
+  ConfirmTeamTailSettlementResult,
+  PayTeamTailSettlementInput,
+  PayTeamTailSettlementResult,
+  ReopenTeamTailSettlementResult,
 } from '@promo/shared/types'
 
 export interface BatchListResult {
@@ -92,6 +99,97 @@ export async function fetchTeamTailPreview(batchId: string): Promise<TeamTailPre
 /** 导出团队尾款预览（团队版，不含渠道/经理/账号信息） */
 export async function exportTeamTailPreviewCsv(batchId: string): Promise<Blob> {
   return getBlob(`/settlement/batches/${batchId}/team-tail-preview/export`)
+}
+
+/** 生成团队尾款 draft 快照（幂等，重复生成返回已有快照） */
+export async function generateTeamTailSettlements(
+  batchId: string
+): Promise<GenerateTeamTailSettlementsResult> {
+  const res = await post<GenerateTeamTailSettlementsResult>(
+    `/settlement/batches/${batchId}/team-tail-settlements`,
+    {}
+  )
+  return res.data
+}
+
+/** 批次下已生成的团队尾款快照 */
+export async function fetchTeamTailSettlements(
+  batchId: string
+): Promise<TeamTailSettlementRecord[]> {
+  const res = await get<TeamTailSettlementRecord[]>(
+    `/settlement/batches/${batchId}/team-tail-settlements`
+  )
+  return res.data
+}
+
+/** 团队尾款快照详情（单头 + 明细 + 重算日志） */
+export async function fetchTeamTailSettlementDetail(
+  id: string
+): Promise<TeamTailSettlementDetail> {
+  const res = await get<TeamTailSettlementDetail>(`/settlement/team-tail-settlements/${id}`)
+  return res.data
+}
+
+/** 重算 draft 快照（仅 draft，写重算日志） */
+export async function recalculateTeamTailSettlement(
+  id: string,
+  reason: string
+): Promise<TeamTailSettlementRecord> {
+  const res = await post<TeamTailSettlementRecord>(
+    `/settlement/team-tail-settlements/${id}/recalculate`,
+    { reason }
+  )
+  return res.data
+}
+
+/** 确认团队尾款快照（确认后禁止重算） */
+export async function confirmTeamTailSettlement(
+  id: string,
+  payload: { remark?: string; carryoverMemo?: string }
+): Promise<ConfirmTeamTailSettlementResult> {
+  const res = await post<ConfirmTeamTailSettlementResult>(
+    `/settlement/team-tail-settlements/${id}/confirm`,
+    payload
+  )
+  return res.data
+}
+
+/** 登记团队尾款打款（金额必须等于快照净额） */
+export async function payTeamTailSettlement(
+  id: string,
+  payload: PayTeamTailSettlementInput
+): Promise<PayTeamTailSettlementResult> {
+  const res = await post<PayTeamTailSettlementResult>(
+    `/settlement/team-tail-settlements/${id}/pay`,
+    payload
+  )
+  return res.data
+}
+
+/** 确认/结案后退回 draft（必须填写原因） */
+export async function reopenTeamTailSettlement(
+  id: string,
+  reason: string
+): Promise<ReopenTeamTailSettlementResult> {
+  const res = await post<ReopenTeamTailSettlementResult>(
+    `/settlement/team-tail-settlements/${id}/reopen`,
+    { reason }
+  )
+  return res.data
+}
+
+/** 上传团队尾款打款凭证（复用 settlement_vouchers） */
+export async function uploadTeamTailVoucher(
+  id: string,
+  file: File
+): Promise<SettlementVoucher> {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await post<SettlementVoucher>(
+    `/settlement/team-tail-settlements/${id}/vouchers`,
+    form
+  )
+  return res.data
 }
 
 /** 上传凭证（可代经理补录；也可作为打款凭证） */

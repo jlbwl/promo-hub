@@ -144,6 +144,8 @@ export interface PrepayRefundTaskRow {
   refundNo: string
   handledBy: string
   handledAt: string | Date | null
+  handledRemark?: string
+  teamSettlementId?: string
   createdBy: string
   createdAt: string | Date | null
 }
@@ -193,7 +195,10 @@ export interface RegisterPrepayRefundInput extends SettlementOperatorFields {
 
 export type RegisterPrepayRefundResult =
   | { ok: true; task: PrepayRefundTaskRow; refundId: string }
-  | { ok: false; reason: 'TASK_NOT_FOUND' | 'ALREADY_REFUNDED' | 'REFUND_NO_EXISTS' }
+  | {
+      ok: false
+      reason: 'TASK_NOT_FOUND' | 'ALREADY_REFUNDED' | 'ALREADY_OFFSET' | 'REFUND_NO_EXISTS'
+    }
 
 interface MarkableOrderTxRow {
   id: string
@@ -1090,6 +1095,7 @@ export async function registerPrepayRefundTx(
     const task = (rows as PrepayRefundTaskRow[])[0]
     if (!task) return { ok: false, reason: 'TASK_NOT_FOUND' }
     if (task.status === 'refunded') return { ok: false, reason: 'ALREADY_REFUNDED' }
+    if (task.status === 'offset') return { ok: false, reason: 'ALREADY_OFFSET' }
 
     const refundId = `orf_${randomUUID().replace(/-/g, '')}`
     try {
@@ -1354,6 +1360,7 @@ export type MarkSettlementPaidResult =
         | 'SETTLEMENT_REVERSED'
         | 'SETTLEMENT_OFFSET'
         | 'VOUCHER_NOT_FOUND'
+        | 'ORDER_IN_TEAM_SETTLEMENT'
     }
 
 export interface SettlementStageActionInput extends SettlementOperatorFields {
@@ -1816,7 +1823,7 @@ async function lockStageSettlementTx(
 }
 
 /** 已锁定结算单的打款执行体：单条核销与当日团队批量打款共用同一套规则 */
-async function applyMarkPaidTx(
+export async function applyMarkPaidTx(
   conn: TxConn,
   settlement: Pick<CommissionSettlementRow, 'id' | 'orderId' | 'amountCents'>,
   actions: string[],
@@ -1891,6 +1898,26 @@ export async function markSettlementPaidTx(
   return withTransaction(async (conn) => {
     const locked = await lockStageSettlementTx(conn, input.settlementId)
     if (!locked.ok) return locked
+
+    // 团队尾款结算已确认/已打款的订单，逐单尾款入口不再重复打款；
+    // 仅对仍可打款的流水校验，终态流水按原有规则拒绝。
+    if (
+      locked.settlement.settleStage === 'tail' &&
+      deriveStageState(locked.actions) === 'pending'
+    ) {
+      const [teamRows] = await conn.query(
+        `SELECT h.status, h.settlementNo
+           FROM team_tail_settlement_items i
+           JOIN team_tail_settlements h ON h.id = i.teamSettlementId
+          WHERE i.orderId = ? AND h.status IN ('confirmed', 'paid', 'no_payment')
+          LIMIT 1`,
+        [locked.settlement.orderId]
+      )
+      if ((teamRows as Array<{ status?: string }>)[0]?.status) {
+        return { ok: false, reason: 'ORDER_IN_TEAM_SETTLEMENT' } as const
+      }
+    }
+
     return applyMarkPaidTx(
       conn,
       locked.settlement,

@@ -24,8 +24,22 @@ import {
   confirmSettlementItem,
   insertSettlementVoucher,
   getSettlementReconciliation,
+  generateTeamTailSettlementDrafts,
+  confirmTeamTailSettlement,
+  payTeamTailSettlement,
+  reopenTeamTailSettlement,
+  listTeamTailSettlementsByBatch,
   readTeamTailPreview,
+  readTeamTailSettlement,
+  readTeamTailSettlementDetail,
+  recalculateTeamTailSettlementDraft,
+  type GenerateTeamTailSettlementsResult,
+  type ConfirmTeamTailSettlementResult,
+  type PayTeamTailSettlementResult,
+  type ReopenTeamTailSettlementResult,
   type TeamTailPreviewResult,
+  type TeamTailSettlementDetail,
+  type TeamTailSettlementRecord,
   type SettlementBatchRow,
   type SettlementItemRow,
   type SettlementVoucherRow,
@@ -63,6 +77,7 @@ export const ITEM_STATUS = {
 export type SettlementOperator = {
   id: string
   role: 'admin' | 'manager' | 'user' | 'employee'
+  name?: string
 }
 
 export interface CreateBatchInput {
@@ -1017,6 +1032,369 @@ export class SettlementService {
       .map(escapeCsv)
       .join(',')
     return `\uFEFF${header.map(escapeCsv).join(',')}\n${[...lines, totalLine].join('\n')}\n`
+  }
+
+  /**
+   * 生成团队尾款 draft 快照（P1）：把预览结果固化，不落任何订单/佣金/资金状态。
+   * 同批次同团队重复生成返回已有快照。
+   */
+  async generateTeamTailSettlements(
+    batchId: string,
+    operator: SettlementOperator
+  ): Promise<GenerateTeamTailSettlementsResult> {
+    assertAdmin(operator)
+    const batch = await readSettlementBatch(batchId)
+    if (!batch) throwNotFound('结算批次不存在')
+    this.assertTeamTailPreviewable(batch)
+    const preview = await readTeamTailPreview(batch)
+    return generateTeamTailSettlementDrafts({
+      batch,
+      preview,
+      operator: { id: operator.id, name: operator.name || operator.id },
+    })
+  }
+
+  /** 批次下已生成的团队尾款快照（仅管理员） */
+  async listTeamTailSettlements(
+    batchId: string,
+    operator: SettlementOperator
+  ): Promise<TeamTailSettlementRecord[]> {
+    assertAdmin(operator)
+    const batch = await readSettlementBatch(batchId)
+    if (!batch) throwNotFound('结算批次不存在')
+    return listTeamTailSettlementsByBatch(batchId)
+  }
+
+  /** 团队尾款快照详情（单头 + 逐单明细 + 重算日志） */
+  async getTeamTailSettlementDetail(
+    id: string,
+    operator: SettlementOperator
+  ): Promise<TeamTailSettlementDetail> {
+    assertAdmin(operator)
+    const detail = await readTeamTailSettlementDetail(id)
+    if (!detail) throwNotFound('团队尾款结算单不存在')
+    return detail
+  }
+
+  /**
+   * 重算 draft 快照：仅 draft 可重算，重算写日志并累加次数。
+   * confirmed 之后（后续阶段）一律拒绝。
+   */
+  async recalculateTeamTailSettlement(
+    id: string,
+    reason: string,
+    operator: SettlementOperator
+  ): Promise<TeamTailSettlementRecord> {
+    assertAdmin(operator)
+    const existing = await readTeamTailSettlement(id)
+    if (!existing) throwNotFound('团队尾款结算单不存在')
+    const batch = await readSettlementBatch(existing.sourceBatchId)
+    if (!batch) throwNotFound('结算批次不存在')
+    this.assertTeamTailPreviewable(batch)
+    const preview = await readTeamTailPreview(batch)
+    const team = preview.teams.find((item) => item.teamKey === existing.teamKey)
+    if (!team) {
+      conflict('TEAM_NOT_FOUND_IN_PREVIEW', '该团队在当前批次中已无成员，无法重算')
+    }
+    const result = await recalculateTeamTailSettlementDraft({
+      id,
+      team,
+      orders: preview.orders,
+      operator: { id: operator.id, name: operator.name || operator.id },
+      reason: String(reason || '').trim() || '手动重算',
+    })
+    if (!result.ok) {
+      if (result.reason === 'NOT_FOUND') throwNotFound('团队尾款结算单不存在')
+      if (result.reason === 'NOT_DRAFT') {
+        conflict('TEAM_SETTLEMENT_NOT_DRAFT', '仅 draft 状态的团队尾款结算单可重算')
+      }
+      conflict('TEAM_NOT_FOUND_IN_PREVIEW', '该团队在当前批次中已无成员，无法重算')
+    }
+    return result.settlement
+  }
+
+  /**
+   * 确认 draft 快照（P2）：记录确认人/时间，之后禁止重算。
+   * 确认前做一次漂移校验，避免确认过期快照导致重复打款。
+   */
+  async confirmTeamTailSettlement(
+    id: string,
+    input: { remark?: string; carryoverMemo?: string },
+    operator: SettlementOperator
+  ): Promise<Extract<ConfirmTeamTailSettlementResult, { ok: true }>> {
+    assertAdmin(operator)
+    const detail = await readTeamTailSettlementDetail(id)
+    if (!detail) throwNotFound('团队尾款结算单不存在')
+    const existing = detail.settlement
+
+    if (existing.status === 'draft') {
+      const batch = await readSettlementBatch(existing.sourceBatchId)
+      if (!batch) throwNotFound('结算批次不存在')
+      this.assertTeamTailPreviewable(batch)
+      const preview = await readTeamTailPreview(batch)
+      const team = preview.teams.find((item) => item.teamKey === existing.teamKey)
+      if (!team) {
+        conflict('TEAM_NOT_FOUND_IN_PREVIEW', '该团队在当前批次中已无成员，无法确认')
+      }
+      this.assertTeamTailSnapshotFresh(existing, detail.items, team, preview.orders)
+    }
+
+    const result = await confirmTeamTailSettlement({
+      id,
+      remark: String(input.remark || '').trim().slice(0, 500),
+      carryoverMemo: String(input.carryoverMemo || '').trim().slice(0, 500),
+      operator: { id: operator.id, name: operator.name || operator.id, role: operator.role },
+    })
+    if (!result.ok) {
+      switch (result.reason) {
+        case 'NOT_FOUND':
+          return throwNotFound('团队尾款结算单不存在')
+        case 'ALREADY_PAID':
+          return conflict('TEAM_SETTLEMENT_PAID', '该结算单已打款，不能再次确认')
+        case 'NOT_DRAFT':
+          return conflict('TEAM_SETTLEMENT_NOT_DRAFT', '仅 draft 状态的团队尾款结算单可确认')
+        case 'DEDUCTION_CONFLICT':
+          return conflict(
+            'TEAM_SETTLEMENT_DEDUCTION_CONFLICT',
+            '驳回扣减对应的应退任务已被其他结算单结案'
+          )
+        case 'ORDER_CONFLICT':
+          return conflict(
+            'TEAM_SETTLEMENT_ORDER_CONFLICT',
+            '订单已在其他已确认/已打款的团队结算单中',
+            { conflicts: result.conflicts || [] }
+          )
+        default:
+          return conflict(
+            'TEAM_SETTLEMENT_CONFIRM_FAILED',
+            '确认团队尾款结算单失败，请稍后重试'
+          )
+      }
+    }
+    return result
+  }
+
+  /**
+   * 登记团队尾款打款（P2）：金额必须等于快照净额；挂账单禁止打款。
+   * 同一事务内回写订单尾款流水、结案驳回扣减；重复调用返回已打款。
+   */
+  async payTeamTailSettlement(
+    id: string,
+    input: { amountCents: number; voucherId?: string; voucherNo?: string; remark?: string },
+    operator: SettlementOperator
+  ): Promise<Extract<PayTeamTailSettlementResult, { ok: true }>> {
+    assertAdmin(operator)
+    const amountCents = Number(input.amountCents)
+    if (!Number.isInteger(amountCents) || amountCents < 0) {
+      throwBadRequest('打款金额必须为不小于 0 的整数分')
+    }
+
+    const result = await payTeamTailSettlement({
+      id,
+      amountCents,
+      voucherId: String(input.voucherId || '').trim(),
+      voucherNo: String(input.voucherNo || '').trim().slice(0, 100),
+      remark: String(input.remark || '').trim().slice(0, 500),
+      operator: { id: operator.id, name: operator.name || operator.id, role: operator.role },
+    })
+    if (!result.ok) {
+      switch (result.reason) {
+        case 'NOT_FOUND':
+          return throwNotFound('团队尾款结算单不存在')
+        case 'NOT_CONFIRMED':
+          return conflict('TEAM_SETTLEMENT_NOT_CONFIRMED', '请先确认快照后再打款')
+        case 'NO_PAYMENT_REQUIRED':
+          return conflict(
+            'TEAM_SETTLEMENT_NO_PAYMENT',
+            '净额为 0，确认后已直接结案，无需打款'
+          )
+        case 'CARRYOVER_NOT_PAYABLE':
+          return conflict('TEAM_SETTLEMENT_CARRYOVER', '净额为负的结算单走挂账，不允许打款')
+        case 'VOUCHER_REQUIRED':
+          return throwBadRequest('打款凭证与打款流水号均为必填')
+        case 'AMOUNT_MISMATCH':
+          return conflict(
+            'TEAM_SETTLEMENT_AMOUNT_MISMATCH',
+            '打款金额必须等于快照净额，不支持部分打款',
+            { expectedNetAmountCents: result.expectedNetAmountCents }
+          )
+        case 'ORDER_CONFLICT':
+          return conflict(
+            'TEAM_SETTLEMENT_ORDER_CONFLICT',
+            '订单已在其他已确认/已打款的团队结算单中',
+            { conflicts: result.conflicts || [] }
+          )
+        case 'SNAPSHOT_ITEM_INVALID':
+          return conflict(
+            'TEAM_SETTLEMENT_SNAPSHOT_INVALID',
+            '快照明细与当前佣金数据不一致，请人工核对'
+          )
+        case 'TAIL_ALREADY_PAID':
+          return conflict(
+            'TEAM_SETTLEMENT_TAIL_PAID',
+            '逐单尾款已打款但快照未扣减，请先核对后重新生成',
+            { orderId: result.orderId }
+          )
+        case 'TAIL_STATE_INVALID':
+          return conflict('TEAM_SETTLEMENT_TAIL_STATE', '尾款流水状态不支持团队打款', {
+            orderId: result.orderId,
+          })
+        case 'VOUCHER_NOT_FOUND':
+          return throwBadRequest('打款凭证不存在或不属于当前结算单')
+        case 'ORDER_NOT_PAYABLE':
+          return conflict(
+            'TEAM_SETTLEMENT_ORDER_NOT_PAYABLE',
+            '订单已删除或不存在，无法打款',
+            { orderId: result.orderId }
+          )
+        case 'DEDUCTION_CONFLICT':
+          return conflict(
+            'TEAM_SETTLEMENT_DEDUCTION_CONFLICT',
+            '驳回扣减对应的应退任务已被其他结算单结案'
+          )
+        default:
+          return conflict('TEAM_SETTLEMENT_PAY_FAILED', '团队尾款打款登记失败，请稍后重试')
+      }
+    }
+    return result
+  }
+
+  /**
+   * 确认/结案后退回 draft（P2）：必须填写原因，记录操作人与原因，允许重新生成/重算。
+   */
+  async reopenTeamTailSettlement(
+    id: string,
+    input: { reason: string },
+    operator: SettlementOperator
+  ): Promise<Extract<ReopenTeamTailSettlementResult, { ok: true }>> {
+    assertAdmin(operator)
+    const reason = String(input.reason || '').trim().slice(0, 500)
+    if (!reason) throwBadRequest('请填写退回 draft 的原因')
+
+    const result = await reopenTeamTailSettlement({
+      id,
+      reason,
+      operator: { id: operator.id, name: operator.name || operator.id, role: operator.role },
+    })
+    if (!result.ok) {
+      switch (result.reason) {
+        case 'NOT_FOUND':
+          return throwNotFound('团队尾款结算单不存在')
+        case 'NOT_REOPENABLE':
+          return conflict(
+            'TEAM_SETTLEMENT_NOT_REOPENABLE',
+            '仅已确认或无需打款的结算单可退回 draft'
+          )
+        case 'REASON_REQUIRED':
+          return throwBadRequest('请填写退回 draft 的原因')
+        default:
+          return conflict('TEAM_SETTLEMENT_REOPEN_FAILED', '退回 draft 失败，请稍后重试')
+      }
+    }
+    return result
+  }
+
+  /**
+   * 团队尾款打款凭证：复用 settlement_vouchers，scope=team_tail_payout。
+   * 已打款/无需打款后不再允许上传；同文件哈希幂等返回已有记录。
+   */
+  async uploadTeamTailSettlementVoucher(
+    id: string,
+    input: Omit<UploadVoucherInput, 'scope' | 'itemId'>,
+    operator: SettlementOperator
+  ): Promise<{ voucher: Record<string, unknown>; reused: boolean }> {
+    assertAdmin(operator)
+    const settlement = await readTeamTailSettlement(id)
+    if (!settlement) throwNotFound('团队尾款结算单不存在')
+    if (settlement.status === 'paid') {
+      conflict('TEAM_SETTLEMENT_PAID', '已打款的结算单不能继续上传凭证')
+    }
+    if (settlement.status === 'no_payment') {
+      conflict('TEAM_SETTLEMENT_NO_PAYMENT', '净额为 0 的结算单无需打款凭证')
+    }
+
+    const existing = await readSettlementVoucherByHash(
+      'team_tail_payout',
+      settlement.sourceBatchId,
+      id,
+      input.fileHash
+    )
+    if (existing) {
+      return { voucher: mapVoucher(existing), reused: true }
+    }
+
+    const voucherId = randomUUID()
+    const result = await insertSettlementVoucher({
+      id: voucherId,
+      scope: 'team_tail_payout',
+      batchId: settlement.sourceBatchId,
+      itemId: id,
+      fileUrl: toVoucherApiUrl(voucherId),
+      storageKey: input.storageKey,
+      fileHash: input.fileHash,
+      fileName: input.fileName.slice(0, 255),
+      mime: input.mime.slice(0, 100),
+      size: input.size,
+      uploadedBy: operator.id,
+    })
+    if (!result.ok) {
+      const replay = await readSettlementVoucherByHash(
+        'team_tail_payout',
+        settlement.sourceBatchId,
+        id,
+        input.fileHash
+      )
+      if (replay) return { voucher: mapVoucher(replay), reused: true }
+      conflict('VOUCHER_CONFLICT', '凭证写入冲突，请重试')
+    }
+    const voucher = await readSettlementVoucher(voucherId)
+    if (!voucher) throwNotFound('凭证写入后未能读取，请刷新重试')
+    return { voucher: mapVoucher(voucher), reused: false }
+  }
+
+  /** 确认前校验快照与当前预览一致，防止确认过期快照后重复打款 */
+  private assertTeamTailSnapshotFresh(
+    settlement: TeamTailSettlementRecord,
+    items: TeamTailSettlementDetail['items'],
+    team: TeamTailPreviewResult['teams'][number],
+    orders: TeamTailPreviewResult['orders']
+  ): void {
+    const drift: string[] = []
+    if (settlement.netAmountCents !== team.netAmountCents) drift.push('团队净额')
+    if (settlement.qualifiedTailCents !== team.qualifiedTailCents) drift.push('合格尾款')
+    if (settlement.rejectedDeductionCents !== team.rejectedDeductionCents) {
+      drift.push('驳回扣减')
+    }
+    if (settlement.orderCount !== team.orderCount) drift.push('订单数')
+
+    const current = new Map(
+      orders.filter((order) => order.teamKey === team.teamKey).map((order) => [order.orderId, order])
+    )
+    const snapshot = new Map(items.map((item) => [item.orderId, item]))
+    if (snapshot.size !== current.size) drift.push('订单集合')
+
+    for (const [orderId, item] of snapshot) {
+      const now = current.get(orderId)
+      if (!now) {
+        drift.push(`订单 ${orderId} 已移出团队`)
+        continue
+      }
+      if (
+        item.kind !== now.kind ||
+        item.snapshotTailCents !== now.snapshotTailCents ||
+        item.paidTailDeductionCents !== now.paidTailDeductionCents ||
+        item.qualifiedTailCents !== now.qualifiedTailCents ||
+        item.deductionCents !== now.deductionCents
+      ) {
+        drift.push(`订单 ${orderId} 口径变化`)
+      }
+    }
+
+    if (drift.length > 0) {
+      conflict('TEAM_SNAPSHOT_STALE', '快照与当前数据不一致，请先重算后再确认', {
+        fields: drift.slice(0, 10),
+      })
+    }
   }
 
   /**

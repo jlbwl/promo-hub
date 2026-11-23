@@ -350,13 +350,17 @@ export interface PrepayRefundTask {
   orderId: string
   settlementId: string
   amountCents: number
-  status: 'pending' | 'refunded'
+  status: 'pending' | 'refunded' | 'offset'
   reason: string
   source: string
   refundId: string
   refundNo: string
   handledBy: string
   handledAt: string
+  /** 团队尾款结算抵扣结案说明 */
+  handledRemark?: string
+  /** 抵扣结案的团队尾款结算单 ID */
+  teamSettlementId?: string
   createdBy: string
   createdAt: string
   /** 联表带出的收款人/产品信息（登记退款接口返回时可能为空） */
@@ -520,7 +524,7 @@ export type SettlementItemStatus =
 export type SettlementSettleMode = 'manager_only' | 'legacy_team_payout'
 
 /** 凭证用途：经理→平台 付款凭证 / 平台→推广者 打款凭证 */
-export type SettlementVoucherScope = 'batch_funding' | 'item_payout'
+export type SettlementVoucherScope = 'batch_funding' | 'item_payout' | 'team_tail_payout'
 
 /** 金额字段统一为整数分（*Cents），前端只做展示换算，不做二次计算落库 */
 export interface SettlementBatch {
@@ -715,6 +719,160 @@ export interface TeamTailPreviewResult {
   orders: TeamTailPreviewOrder[]
   totals: TeamTailPreviewTotals
   generatedAt: string
+}
+
+// ============ 团队尾款结算单（P1：draft 快照） ============
+export interface TeamTailSettlementRecord {
+  id: string
+  settlementNo: string
+  sourceBatchId: string
+  managerId: string
+  managerNameSnapshot: string
+  teamKey: string
+  teamNameSnapshot: string
+  status: string
+  calcVersion: string
+  orderCount: number
+  qualifiedCount: number
+  rejectedCount: number
+  pendingCount: number
+  exceptionCount: number
+  qualifiedTailCents: number
+  paidTailDeductionCents: number
+  rejectedPaidPrepayCents: number
+  rejectedPaidTailCents: number
+  refundedCents: number
+  reversalCents: number
+  offsetRecoveredCents: number
+  rejectedDeductionCents: number
+  pendingTailCents: number
+  netAmountCents: number
+  settlementDirection: string
+  carryoverCents: number
+  recalcCount: number
+  calculatedBy: string
+  calculatedAt: string
+  lastRecalculatedBy: string
+  lastRecalculatedAt: string | null
+  confirmedBy: string
+  confirmedAt: string | null
+  paidBy: string
+  paidAt: string | null
+  paidAmountCents: number
+  voucherId: string
+  voucherNo: string
+  payRemark: string
+  carryoverMemo: string
+  carryoverStatus: string
+  remark: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface TeamTailSettlementItemRecord {
+  id: string
+  teamSettlementId: string
+  orderId: string
+  teamNameSnapshot: string
+  productNameSnapshot: string
+  orderStatusSnapshot: string
+  kind: TeamTailPreviewKind
+  completedAtSnapshot: string | null
+  snapshotTailCents: number
+  paidTailDeductionCents: number
+  qualifiedTailCents: number
+  paidPrepayCents: number
+  rejectedPaidTailCents: number
+  refundedCents: number
+  reversalCents: number
+  offsetRecoveredCents: number
+  deductionCents: number
+  netCents: number
+  pendingTailCents: number
+  exceptionLabels: string
+  commissionSettlementId: string
+  prepayRefundTaskId: string
+  createdAt: string
+}
+
+export interface TeamTailSettlementRecalcLogRecord {
+  id: string
+  teamSettlementId: string
+  beforeNetAmountCents: number
+  afterNetAmountCents: number
+  reason: string
+  operatorId: string
+  operatorName: string
+  createdAt: string
+}
+
+export interface TeamTailSettlementDeductionLogRecord {
+  id: string
+  teamSettlementId: string
+  orderId: string
+  deductionCents: number
+  prepayRefundTaskId: string
+  taskStatus: string
+  remark: string
+  operatorId: string
+  operatorName: string
+  createdAt: string
+}
+
+export interface TeamTailSettlementVoucherRecord {
+  id: string
+  fileName: string
+  fileUrl: string
+  mime: string
+  size: number
+  uploadedBy: string
+  uploadedAt: string
+}
+
+export interface TeamTailSettlementDetail {
+  settlement: TeamTailSettlementRecord
+  items: TeamTailSettlementItemRecord[]
+  recalcLogs: TeamTailSettlementRecalcLogRecord[]
+  deductionLogs: TeamTailSettlementDeductionLogRecord[]
+  vouchers: TeamTailSettlementVoucherRecord[]
+}
+
+export interface TeamTailSettlementOrderConflict {
+  orderId: string
+  teamSettlementId: string
+  settlementNo: string
+  status: string
+}
+
+export interface ConfirmTeamTailSettlementResult {
+  settlement: TeamTailSettlementRecord
+  idempotent: boolean
+  closedDeductionCount: number
+  closedAsNoPayment: boolean
+}
+
+export interface PayTeamTailSettlementInput {
+  amountCents: number
+  voucherId?: string
+  voucherNo?: string
+  remark?: string
+}
+
+export interface PayTeamTailSettlementResult {
+  settlement: TeamTailSettlementRecord
+  alreadyPaid: boolean
+  paidOrderCount: number
+  paidTailCents: number
+}
+
+export interface ReopenTeamTailSettlementResult {
+  settlement: TeamTailSettlementRecord
+}
+
+export interface GenerateTeamTailSettlementsResult {
+  createdCount: number
+  existingCount: number
+  settlements: TeamTailSettlementRecord[]
 }
 
 // ============ 平台应付聚合（预付/尾款已打款，只读虚拟批次） ============

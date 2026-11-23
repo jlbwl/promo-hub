@@ -149,6 +149,14 @@
             <span class="section-tip">只读计算，不生成结算单；实时取自批次成员与佣金流水</span>
             <el-button
               size="small"
+              type="primary"
+              :loading="generatingSettlements"
+              @click="handleGenerateSettlements"
+            >
+              生成结算快照
+            </el-button>
+            <el-button
+              size="small"
               :loading="teamPreviewLoading"
               @click="loadTeamPreview"
             >
@@ -419,6 +427,533 @@
         </template>
       </section>
 
+      <section
+        v-if="canPreviewTeamTail"
+        class="detail-card"
+      >
+        <div class="section-head">
+          <h4>团队尾款结算快照</h4>
+          <div class="section-actions">
+            <span class="section-tip">draft → confirmed → paid；净额 0 直接结案、净额负走挂账，确认后冻结快照</span>
+            <el-button
+              size="small"
+              :loading="teamSettlementsLoading"
+              @click="loadTeamTailSettlements"
+            >
+              刷新
+            </el-button>
+          </div>
+        </div>
+
+        <el-table
+          v-loading="teamSettlementsLoading"
+          :data="teamSettlements"
+          border
+          stripe
+          style="width: 100%;"
+        >
+          <el-table-column
+            prop="settlementNo"
+            label="快照单号"
+            min-width="170"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            prop="teamNameSnapshot"
+            label="团队"
+            min-width="110"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            label="状态"
+            width="130"
+            align="center"
+          >
+            <template #default="{ row }">
+              <el-tag
+                size="small"
+                :type="teamSettlementStatusTag(row.status)"
+              >
+                {{ teamSettlementStatusText(row.status) }}
+              </el-tag>
+              <el-tag
+                v-if="row.carryoverStatus === 'pending'"
+                size="small"
+                type="danger"
+                class="carryover-tag"
+              >
+                挂账待结转
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="订单（合格/驳回/未到期/异常）"
+            width="200"
+            align="center"
+          >
+            <template #default="{ row }">
+              {{ row.qualifiedCount }} / {{ row.rejectedCount }} /
+              {{ row.pendingCount }} / {{ row.exceptionCount }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="合格尾款"
+            width="105"
+            align="right"
+          >
+            <template #default="{ row }">
+              {{ formatCents(row.qualifiedTailCents) }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="驳回扣减"
+            width="105"
+            align="right"
+          >
+            <template #default="{ row }">
+              {{ formatCents(row.rejectedDeductionCents) }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="净额"
+            width="125"
+            align="right"
+          >
+            <template #default="{ row }">
+              <div class="net-cell">
+                <span :class="{ 'net-negative': row.netAmountCents < 0 }">
+                  {{ formatCents(row.netAmountCents) }}
+                </span>
+                <el-tag
+                  v-if="row.settlementDirection === 'carryover'"
+                  size="small"
+                  type="danger"
+                >
+                  挂账结转
+                </el-tag>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="生成人 / 时间"
+            min-width="150"
+          >
+            <template #default="{ row }">
+              {{ row.calculatedBy }}<br>
+              <span class="preview-note">{{ row.calculatedAt }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="确认 / 打款"
+            min-width="190"
+          >
+            <template #default="{ row }">
+              <template v-if="row.confirmedBy">
+                {{ row.confirmedBy }}<br>
+                <span class="preview-note">{{ row.confirmedAt }}</span>
+              </template>
+              <template v-else>
+                —
+              </template>
+              <template v-if="row.paidBy">
+                <br>
+                <span class="preview-note">
+                  {{ row.paidBy }} {{ row.paidAt }} · {{ formatCents(row.paidAmountCents) }}
+                </span>
+              </template>
+            </template>
+          </el-table-column>
+          <el-table-column
+            prop="calcVersion"
+            label="口径"
+            width="70"
+            align="center"
+          />
+          <el-table-column
+            label="重算"
+            width="150"
+          >
+            <template #default="{ row }">
+              {{ row.recalcCount }} 次
+              <template v-if="row.lastRecalculatedBy">
+                <br>
+                <span class="preview-note">
+                  {{ row.lastRecalculatedBy }} {{ row.lastRecalculatedAt }}
+                </span>
+              </template>
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="操作"
+            width="330"
+            fixed="right"
+          >
+            <template #default="{ row }">
+              <el-button
+                link
+                type="primary"
+                size="small"
+                @click="handleViewSettlementDetail(row)"
+              >
+                明细
+              </el-button>
+              <el-button
+                v-if="row.status === 'draft'"
+                link
+                type="primary"
+                size="small"
+                :loading="confirmingId === row.id"
+                @click="handleConfirmSettlement(row)"
+              >
+                确认
+              </el-button>
+              <el-button
+                v-if="canPayTeamSettlement(row)"
+                link
+                type="success"
+                size="small"
+                @click="openTeamTailPay(row)"
+              >
+                打款
+              </el-button>
+              <el-button
+                v-if="canReopenSettlement(row)"
+                link
+                type="danger"
+                size="small"
+                :loading="reopeningId === row.id"
+                @click="handleReopenSettlement(row)"
+              >
+                退回 draft
+              </el-button>
+              <el-button
+                link
+                type="warning"
+                size="small"
+                :loading="recalculatingId === row.id"
+                :disabled="row.status !== 'draft'"
+                @click="handleRecalculateSettlement(row)"
+              >
+                重算
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <p
+          v-if="!teamSettlementsLoading && teamSettlements.length === 0"
+          class="preview-note"
+        >
+          尚未生成快照。点击上方「生成结算快照」，按当前预览结果固化；重复生成不会产生第二份。
+        </p>
+      </section>
+
+      <el-dialog
+        v-model="settlementDetailVisible"
+        title="团队尾款快照详情"
+        width="980px"
+      >
+        <div v-loading="settlementDetailLoading">
+          <template v-if="settlementDetail">
+            <div class="summary-grid preview-summary">
+              <div class="summary-item">
+                <span class="summary-label">快照单号</span>
+                <strong class="summary-value">{{ settlementDetail.settlement.settlementNo }}</strong>
+              </div>
+              <div class="summary-item">
+                <span class="summary-label">团队</span>
+                <strong class="summary-value">{{ settlementDetail.settlement.teamNameSnapshot }}</strong>
+              </div>
+              <div class="summary-item">
+                <span class="summary-label">净额</span>
+                <strong
+                  class="summary-value"
+                  :class="{ 'net-negative': settlementDetail.settlement.netAmountCents < 0 }"
+                >
+                  {{ formatCents(settlementDetail.settlement.netAmountCents) }}
+                </strong>
+              </div>
+              <div class="summary-item">
+                <span class="summary-label">口径 / 重算</span>
+                <strong class="summary-value">
+                  {{ settlementDetail.settlement.calcVersion }} / {{ settlementDetail.settlement.recalcCount }} 次
+                </strong>
+              </div>
+            </div>
+            <div class="summary-grid preview-summary">
+              <div class="summary-item">
+                <span class="summary-label">状态</span>
+                <strong class="summary-value">
+                  {{ teamSettlementStatusText(settlementDetail.settlement.status) }}
+                </strong>
+              </div>
+              <div class="summary-item">
+                <span class="summary-label">确认人 / 时间</span>
+                <strong class="summary-value">
+                  {{ settlementDetail.settlement.confirmedBy || '—' }}
+                  <span class="preview-note">{{ settlementDetail.settlement.confirmedAt }}</span>
+                </strong>
+              </div>
+              <div class="summary-item">
+                <span class="summary-label">打款人 / 时间</span>
+                <strong class="summary-value">
+                  {{ settlementDetail.settlement.paidBy || '—' }}
+                  <span class="preview-note">{{ settlementDetail.settlement.paidAt }}</span>
+                </strong>
+              </div>
+              <div class="summary-item">
+                <span class="summary-label">打款金额 / 流水号</span>
+                <strong class="summary-value">
+                  {{ settlementDetail.settlement.paidAt ? formatCents(settlementDetail.settlement.paidAmountCents) : '—' }}
+                  <span class="preview-note">{{ settlementDetail.settlement.voucherNo }}</span>
+                </strong>
+              </div>
+            </div>
+            <el-alert
+              v-if="settlementDetail.settlement.carryoverStatus === 'pending'"
+              type="warning"
+              :closable="false"
+              show-icon
+              class="carryover-alert"
+            >
+              该结算单净额为负，已挂账结转：{{ settlementDetail.settlement.carryoverMemo || '结转至下一期团队尾款结算抵扣' }}
+            </el-alert>
+            <el-alert
+              v-if="settlementDetail.settlement.status === 'no_payment'"
+              type="success"
+              :closable="false"
+              show-icon
+              class="carryover-alert"
+            >
+              该结算单净额为 0，确认后已直接结案，无需打款与凭证。
+            </el-alert>
+            <el-table
+              :data="settlementDetail.items"
+              size="small"
+              border
+            >
+              <el-table-column
+                prop="orderId"
+                label="订单号"
+                min-width="140"
+                show-overflow-tooltip
+              />
+              <el-table-column
+                prop="productNameSnapshot"
+                label="商品"
+                min-width="130"
+                show-overflow-tooltip
+              />
+              <el-table-column
+                label="类型"
+                width="75"
+                align="center"
+              >
+                <template #default="{ row }">
+                  <el-tag
+                    size="small"
+                    :type="orderKindTag(row.kind)"
+                  >
+                    {{ orderKindText(row.kind) }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column
+                label="尾款"
+                width="85"
+                align="right"
+              >
+                <template #default="{ row }">
+                  {{ formatCents(row.snapshotTailCents) }}
+                </template>
+              </el-table-column>
+              <el-table-column
+                label="已付尾款"
+                width="85"
+                align="right"
+              >
+                <template #default="{ row }">
+                  {{ formatCents(row.paidTailDeductionCents) }}
+                </template>
+              </el-table-column>
+              <el-table-column
+                label="已付预付"
+                width="85"
+                align="right"
+              >
+                <template #default="{ row }">
+                  {{ formatCents(row.paidPrepayCents) }}
+                </template>
+              </el-table-column>
+              <el-table-column
+                label="已退款"
+                width="85"
+                align="right"
+              >
+                <template #default="{ row }">
+                  {{ formatCents(row.refundedCents) }}
+                </template>
+              </el-table-column>
+              <el-table-column
+                label="抵扣回收"
+                width="90"
+                align="right"
+              >
+                <template #default="{ row }">
+                  {{ formatCents(row.offsetRecoveredCents) }}
+                </template>
+              </el-table-column>
+              <el-table-column
+                label="扣减"
+                width="85"
+                align="right"
+              >
+                <template #default="{ row }">
+                  {{ formatCents(row.deductionCents) }}
+                </template>
+              </el-table-column>
+              <el-table-column
+                label="净额"
+                width="90"
+                align="right"
+              >
+                <template #default="{ row }">
+                  <span :class="{ 'net-negative': row.netCents < 0 }">
+                    {{ formatCents(row.netCents) }}
+                  </span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                label="备注"
+                min-width="120"
+                show-overflow-tooltip
+              >
+                <template #default="{ row }">
+                  {{ parseExceptionLabels(row.exceptionLabels) }}
+                </template>
+              </el-table-column>
+            </el-table>
+
+            <template v-if="settlementDetail.recalcLogs.length">
+              <h5 class="preview-note">
+                重算记录
+              </h5>
+              <el-table
+                :data="settlementDetail.recalcLogs"
+                size="small"
+                border
+              >
+                <el-table-column
+                  prop="createdAt"
+                  label="时间"
+                  min-width="150"
+                />
+                <el-table-column
+                  prop="operatorName"
+                  label="操作人"
+                  width="120"
+                />
+                <el-table-column
+                  prop="reason"
+                  label="原因"
+                  min-width="200"
+                  show-overflow-tooltip
+                />
+                <el-table-column
+                  label="净额变化"
+                  width="200"
+                  align="right"
+                >
+                  <template #default="{ row }">
+                    {{ formatCents(row.beforeNetAmountCents) }} →
+                    {{ formatCents(row.afterNetAmountCents) }}
+                  </template>
+                </el-table-column>
+              </el-table>
+            </template>
+            <template v-if="settlementDetail.deductionLogs.length">
+              <h5 class="preview-note">
+                驳回扣减结案记录
+              </h5>
+              <el-table
+                :data="settlementDetail.deductionLogs"
+                size="small"
+                border
+              >
+                <el-table-column
+                  prop="orderId"
+                  label="订单号"
+                  min-width="140"
+                  show-overflow-tooltip
+                />
+                <el-table-column
+                  label="扣减"
+                  width="100"
+                  align="right"
+                >
+                  <template #default="{ row }">
+                    {{ formatCents(row.deductionCents) }}
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  prop="taskStatus"
+                  label="应退任务"
+                  width="100"
+                  align="center"
+                />
+                <el-table-column
+                  prop="remark"
+                  label="说明"
+                  min-width="220"
+                  show-overflow-tooltip
+                />
+                <el-table-column
+                  prop="operatorName"
+                  label="操作人"
+                  width="100"
+                />
+                <el-table-column
+                  prop="createdAt"
+                  label="时间"
+                  min-width="150"
+                />
+              </el-table>
+            </template>
+
+            <template v-if="settlementDetail.vouchers.length">
+              <h5 class="preview-note">
+                打款凭证
+              </h5>
+              <div class="voucher-list">
+                <div
+                  v-for="voucher in settlementDetail.vouchers"
+                  :key="voucher.id"
+                  class="voucher-item"
+                >
+                  <div class="voucher-meta">
+                    <span class="voucher-name">{{ voucher.fileName }}</span>
+                    <span class="voucher-time">{{ voucher.uploadedAt }}</span>
+                  </div>
+                  <el-button
+                    text
+                    type="primary"
+                    :loading="teamVoucherDownloadingId === voucher.id"
+                    @click="handleTeamVoucherDownload(voucher)"
+                  >
+                    下载
+                  </el-button>
+                </div>
+              </div>
+            </template>
+          </template>
+        </div>
+      </el-dialog>
+
+      <TeamTailPayDialog
+        v-model="teamTailPayVisible"
+        :settlement="teamTailPayTarget"
+        @success="handleTeamTailPaySuccess"
+      />
+
       <section class="detail-card">
         <div class="section-head">
           <h4>付款凭证</h4>
@@ -580,17 +1115,28 @@ import type {
   TeamTailPreviewKind,
   TeamTailPreviewOrder,
   TeamTailPreviewResult,
+  TeamTailSettlementDetail,
+  TeamTailSettlementRecord,
+  TeamTailSettlementVoucherRecord,
 } from '@promo/shared/types'
 import VoucherField from './components/VoucherField.vue'
 import VoucherList from './components/VoucherList.vue'
 import FundingDialog from './components/FundingDialog.vue'
 import PayItemDialog from './components/PayItemDialog.vue'
+import TeamTailPayDialog from './components/TeamTailPayDialog.vue'
 import {
   confirmItem,
+  confirmTeamTailSettlement,
+  downloadVoucher,
   exportBatchCsv,
   exportTeamTailPreviewCsv,
   fetchBatchDetail,
   fetchTeamTailPreview,
+  fetchTeamTailSettlementDetail,
+  fetchTeamTailSettlements,
+  generateTeamTailSettlements,
+  recalculateTeamTailSettlement,
+  reopenTeamTailSettlement,
   reviewFunding,
   saveBlob,
 } from './api'
@@ -626,6 +1172,19 @@ const teamPreviewLoading = ref(false)
 const teamPreviewError = ref('')
 const exportingTeamPreview = ref(false)
 
+const teamSettlements = ref<TeamTailSettlementRecord[]>([])
+const teamSettlementsLoading = ref(false)
+const generatingSettlements = ref(false)
+const recalculatingId = ref('')
+const confirmingId = ref('')
+const reopeningId = ref('')
+const teamTailPayVisible = ref(false)
+const teamTailPayTarget = ref<TeamTailSettlementRecord | null>(null)
+const teamVoucherDownloadingId = ref('')
+const settlementDetailVisible = ref(false)
+const settlementDetailLoading = ref(false)
+const settlementDetail = ref<TeamTailSettlementDetail | null>(null)
+
 const batch = computed<SettlementBatch>(() => detail.value?.batch as SettlementBatch)
 const items = computed<SettlementItem[]>(() => detail.value?.items || [])
 const vouchers = computed(() => detail.value?.vouchers || [])
@@ -640,7 +1199,10 @@ const fetchDetail = async () => {
   try {
     detail.value = await fetchBatchDetail(batchId)
     loadError.value = ''
-    if (canPreviewTeamTail.value) void loadTeamPreview()
+    if (canPreviewTeamTail.value) {
+      void loadTeamPreview()
+      void loadTeamTailSettlements()
+    }
   } catch (error) {
     loadError.value = showSettlementError(error, '获取批次详情失败')
   } finally {
@@ -681,6 +1243,33 @@ const ORDER_KIND_TAG: Record<TeamTailPreviewKind, 'success' | 'danger' | 'warnin
 const orderKindText = (kind: TeamTailPreviewKind): string => ORDER_KIND_TEXT[kind] || kind
 const orderKindTag = (kind: TeamTailPreviewKind) => ORDER_KIND_TAG[kind] || 'info'
 
+const TEAM_SETTLEMENT_STATUS_TEXT: Record<string, string> = {
+  draft: '待确认',
+  confirmed: '已确认',
+  paid: '已打款',
+  no_payment: '无需打款',
+}
+const teamSettlementStatusText = (status: string): string =>
+  TEAM_SETTLEMENT_STATUS_TEXT[status] || status
+const teamSettlementStatusTag = (
+  status: string
+): 'info' | 'warning' | 'success' | 'danger' => {
+  if (status === 'confirmed') return 'warning'
+  if (status === 'paid') return 'success'
+  if (status === 'no_payment') return 'success'
+  return 'info'
+}
+
+const parseExceptionLabels = (value: string): string => {
+  if (!value) return '—'
+  try {
+    const parsed = JSON.parse(value) as unknown
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed.join('、') : '—'
+  } catch {
+    return value
+  }
+}
+
 const handleExportTeamPreview = async () => {
   if (exportingTeamPreview.value) return
   exportingTeamPreview.value = true
@@ -691,6 +1280,208 @@ const handleExportTeamPreview = async () => {
     showSettlementError(error, '导出团队尾款预览失败')
   } finally {
     exportingTeamPreview.value = false
+  }
+}
+
+/** 已生成的 draft 快照列表 */
+const loadTeamTailSettlements = async () => {
+  if (teamSettlementsLoading.value) return
+  teamSettlementsLoading.value = true
+  try {
+    teamSettlements.value = await fetchTeamTailSettlements(batchId)
+  } catch (error) {
+    teamSettlements.value = []
+    showSettlementError(error, '获取团队尾款快照失败')
+  } finally {
+    teamSettlementsLoading.value = false
+  }
+}
+
+/** 把当前预览固化为 draft 快照；重复生成只返回已有快照 */
+const handleGenerateSettlements = async () => {
+  if (generatingSettlements.value) return
+  try {
+    await ElMessageBox.confirm(
+      '将按当前预览结果生成 draft 快照。生成后订单/退款/冲正变化不会自动重算，需在快照上手动重算并留痕。是否继续？',
+      '生成团队尾款快照',
+      { type: 'warning', confirmButtonText: '生成快照', cancelButtonText: '取消' }
+    )
+    generatingSettlements.value = true
+    const result = await generateTeamTailSettlements(batchId)
+    ElMessage.success(
+      `生成完成：新建 ${result.createdCount} 张，已存在 ${result.existingCount} 张`
+    )
+    await loadTeamTailSettlements()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      showSettlementError(error, '生成团队尾款快照失败')
+    }
+  } finally {
+    generatingSettlements.value = false
+  }
+}
+
+/** 重算 draft 快照，必须填写原因并写重算日志 */
+const handleRecalculateSettlement = async (row: TeamTailSettlementRecord) => {
+  if (recalculatingId.value) return
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '重算会覆盖该 draft 快照的金额与明细，并记录重算人与原因。请填写重算原因：',
+      '重算团队尾款快照',
+      {
+        confirmButtonText: '确认重算',
+        cancelButtonText: '取消',
+        inputPlaceholder: '例如：订单完成/退款登记后需要同步',
+        inputValidator: (input: string) =>
+          Boolean(input && input.trim()) || '请填写重算原因',
+      }
+    )
+    recalculatingId.value = row.id
+    await recalculateTeamTailSettlement(row.id, String(value || '').trim())
+    ElMessage.success('重算完成')
+    await loadTeamTailSettlements()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      showSettlementError(error, '重算团队尾款快照失败')
+    }
+  } finally {
+    recalculatingId.value = ''
+  }
+}
+
+/** 确认快照：普通单冻结金额；净额 0 直接结案；负净额单填写挂账结转方式 */
+const handleConfirmSettlement = async (row: TeamTailSettlementRecord) => {
+  if (confirmingId.value) return
+  const carryover = row.settlementDirection === 'carryover' || row.netAmountCents < 0
+  const noPayment = !carryover && row.netAmountCents === 0
+  try {
+    let carryoverMemo = ''
+    if (carryover) {
+      const { value } = await ElMessageBox.prompt(
+        `净额为 ${formatCentsWithSymbol(row.netAmountCents)}，确认后走挂账、不产生打款。请填写结转方式：`,
+        '确认挂账',
+        {
+          type: 'warning',
+          confirmButtonText: '确认挂账',
+          cancelButtonText: '取消',
+          inputValue: '结转至下一期团队尾款结算抵扣',
+          inputValidator: (input: string) =>
+            Boolean(input && input.trim()) || '请填写结转方式',
+        }
+      )
+      carryoverMemo = String(value || '').trim()
+    } else if (noPayment) {
+      await ElMessageBox.confirm(
+        '该结算单净额为 0，确认后直接结案、无需打款、无需凭证。是否确认？',
+        '确认结案',
+        { type: 'warning', confirmButtonText: '确认结案', cancelButtonText: '取消' }
+      )
+    } else {
+      await ElMessageBox.confirm(
+        `确认后快照冻结、禁止重算；驳回扣减将统一在确认时结案。应打款净额 ${formatCentsWithSymbol(row.netAmountCents)}，是否确认？`,
+        '确认团队尾款快照',
+        { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' }
+      )
+    }
+
+    confirmingId.value = row.id
+    const result = await confirmTeamTailSettlement(row.id, { carryoverMemo })
+    ElMessage.success(
+      result.idempotent
+        ? '结算单已确认'
+        : result.closedAsNoPayment
+          ? '净额为 0，已直接结案，无需打款'
+          : `确认完成${result.closedDeductionCount ? `，结案 ${result.closedDeductionCount} 个退款任务` : ''}`
+    )
+    await loadTeamTailSettlements()
+    if (settlementDetailVisible.value && settlementDetail.value?.settlement.id === row.id) {
+      settlementDetail.value = await fetchTeamTailSettlementDetail(row.id)
+    }
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      showSettlementError(error, '确认团队尾款结算单失败')
+    }
+  } finally {
+    confirmingId.value = ''
+  }
+}
+
+/** 已确认/无需打款的结算单可退回 draft，重新生成或重算 */
+const canReopenSettlement = (row: TeamTailSettlementRecord): boolean =>
+  row.status === 'confirmed' || row.status === 'no_payment'
+
+const handleReopenSettlement = async (row: TeamTailSettlementRecord) => {
+  if (reopeningId.value) return
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '退回 draft 会解除快照冻结，可重新生成或重算，并记录操作人与原因。请填写退回原因：',
+      '退回 draft',
+      {
+        type: 'warning',
+        confirmButtonText: '确认退回',
+        cancelButtonText: '取消',
+        inputPlaceholder: '例如：发现订单完成/退款事实变化，需要重算',
+        inputValidator: (input: string) =>
+          Boolean(input && input.trim()) || '请填写退回原因',
+      }
+    )
+    reopeningId.value = row.id
+    await reopenTeamTailSettlement(row.id, String(value || '').trim())
+    ElMessage.success('已退回 draft，可重新生成或重算')
+    await loadTeamTailSettlements()
+    if (settlementDetailVisible.value && settlementDetail.value?.settlement.id === row.id) {
+      settlementDetail.value = await fetchTeamTailSettlementDetail(row.id)
+    }
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      showSettlementError(error, '退回团队尾款结算单失败')
+    }
+  } finally {
+    reopeningId.value = ''
+  }
+}
+
+/** 仅已确认且有正净额的结算单可打款 */
+const canPayTeamSettlement = (row: TeamTailSettlementRecord): boolean =>
+  row.status === 'confirmed' &&
+  row.settlementDirection !== 'carryover' &&
+  row.netAmountCents > 0
+
+const openTeamTailPay = (row: TeamTailSettlementRecord) => {
+  teamTailPayTarget.value = row
+  teamTailPayVisible.value = true
+}
+
+const handleTeamTailPaySuccess = async () => {
+  await loadTeamTailSettlements()
+  if (settlementDetailVisible.value && teamTailPayTarget.value) {
+    settlementDetail.value = await fetchTeamTailSettlementDetail(teamTailPayTarget.value.id)
+  }
+}
+
+const handleTeamVoucherDownload = async (voucher: TeamTailSettlementVoucherRecord) => {
+  if (teamVoucherDownloadingId.value) return
+  teamVoucherDownloadingId.value = voucher.id
+  try {
+    const blob = await downloadVoucher(voucher.id)
+    saveBlob(blob, voucher.fileName || '凭证')
+  } catch (error) {
+    showSettlementError(error, '凭证下载失败')
+  } finally {
+    teamVoucherDownloadingId.value = ''
+  }
+}
+
+const handleViewSettlementDetail = async (row: TeamTailSettlementRecord) => {
+  settlementDetailVisible.value = true
+  settlementDetailLoading.value = true
+  settlementDetail.value = null
+  try {
+    settlementDetail.value = await fetchTeamTailSettlementDetail(row.id)
+  } catch (error) {
+    showSettlementError(error, '获取快照明细失败')
+  } finally {
+    settlementDetailLoading.value = false
   }
 }
 
@@ -963,6 +1754,51 @@ onMounted(() => {
   margin: 10px 0 0;
   font-size: 12px;
   line-height: 1.6;
+  color: #909399;
+}
+
+.carryover-tag {
+  margin-top: 4px;
+}
+
+.carryover-alert {
+  margin-bottom: 12px;
+}
+
+.voucher-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.voucher-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: #fafafa;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+}
+
+.voucher-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 4px;
+}
+
+.voucher-name {
+  overflow: hidden;
+  font-size: 13px;
+  color: #303133;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voucher-time {
+  font-size: 12px;
   color: #909399;
 }
 </style>

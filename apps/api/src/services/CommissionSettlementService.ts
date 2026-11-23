@@ -125,13 +125,15 @@ function toPrepayRefundTaskView(
     orderId: row.orderId,
     settlementId: row.settlementId || '',
     amountCents: Number(row.amountCents) || 0,
-    status: row.status === 'refunded' ? 'refunded' : 'pending',
+    status: row.status === 'refunded' ? 'refunded' : row.status === 'offset' ? 'offset' : 'pending',
     reason: row.reason || '',
     source: row.source || '',
     refundId: row.refundId || '',
     refundNo: row.refundNo || '',
     handledBy: row.handledBy || '',
     handledAt: toDateTime(row.handledAt),
+    handledRemark: row.handledRemark || '',
+    teamSettlementId: row.teamSettlementId || '',
     createdBy: row.createdBy || '',
     createdAt: toDateTime(row.createdAt),
     payeeName: row.payeeName || '',
@@ -220,6 +222,8 @@ export class CommissionSettlementService {
           return throwNotFound('退款任务不存在')
         case 'ALREADY_REFUNDED':
           return throwConflict('该退款任务已核销，请勿重复登记')
+        case 'ALREADY_OFFSET':
+          return throwConflict('该退款任务已随团队尾款结算抵扣，请勿重复登记')
         case 'REFUND_NO_EXISTS':
           return throwConflict('退款单号已存在，请核对后重试')
       }
@@ -342,6 +346,8 @@ export class CommissionSettlementService {
           return throwConflict('该笔佣金已退款冲正，不能再次打款')
         case 'SETTLEMENT_OFFSET':
           return throwConflict('该笔佣金已人工抵扣，不能再次打款')
+        case 'ORDER_IN_TEAM_SETTLEMENT':
+          return throwConflict('该订单尾款已进入团队尾款结算单，请到团队结算单打款')
         case 'VOUCHER_NOT_FOUND':
           return throwBadRequest('凭证不存在或不属于该结算单')
         default:

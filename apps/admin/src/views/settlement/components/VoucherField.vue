@@ -44,6 +44,8 @@ const props = withDefaults(defineProps<{
   modelValue?: string
   disabled?: boolean
   uploadLabel?: string
+  /** 自定义上传入口（团队尾款打款凭证等），返回已落库的凭证 */
+  uploader?: (file: File) => Promise<{ id: string; fileName: string }>
 }>(), {
   itemId: '',
   modelValue: '',
@@ -83,7 +85,9 @@ const handleFileChange = async (event: Event) => {
   }
   uploading.value = true
   try {
-    const voucher = await uploadVoucher(props.batchId, file, props.scope, props.itemId || undefined)
+    const voucher = props.uploader
+      ? await props.uploader(file)
+      : await uploadVoucher(props.batchId, file, props.scope, props.itemId || undefined)
     emit('update:modelValue', voucher.id)
     fileName.value = voucher.fileName
     ElMessage.success('凭证上传成功')

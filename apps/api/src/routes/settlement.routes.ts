@@ -30,6 +30,14 @@ import {
   exportSettlementItems,
   getTeamTailPreview,
   exportTeamTailPreview,
+  generateTeamTailSettlements,
+  listTeamTailSettlements,
+  getTeamTailSettlementDetail,
+  recalculateTeamTailSettlement,
+  confirmTeamTailSettlement,
+  payTeamTailSettlement,
+  reopenTeamTailSettlement,
+  uploadTeamTailSettlementVoucher,
   listSettlementItems,
   getSettlementReconciliation,
   uploadSettlementVoucher,
@@ -107,6 +115,51 @@ router.get(
   '/settlement/batches/:id/team-tail-preview/export',
   requireAdmin,
   exportTeamTailPreview
+)
+
+// 团队尾款 draft 快照：生成幂等、仅 draft 可重算，不涉及打款
+router.get(
+  '/settlement/batches/:id/team-tail-settlements',
+  requireAdmin,
+  listTeamTailSettlements
+)
+router.post(
+  '/settlement/batches/:id/team-tail-settlements',
+  requireAdmin,
+  generateTeamTailSettlements
+)
+router.get(
+  '/settlement/team-tail-settlements/:id',
+  requireAdmin,
+  getTeamTailSettlementDetail
+)
+router.post(
+  '/settlement/team-tail-settlements/:id/recalculate',
+  requireAdmin,
+  recalculateTeamTailSettlement
+)
+
+// 团队尾款确认与打款：draft → confirmed → paid（净额 0 → no_payment）；挂账单禁止打款
+router.post(
+  '/settlement/team-tail-settlements/:id/confirm',
+  requireAdmin,
+  confirmTeamTailSettlement
+)
+router.post(
+  '/settlement/team-tail-settlements/:id/reopen',
+  requireAdmin,
+  reopenTeamTailSettlement
+)
+router.post(
+  '/settlement/team-tail-settlements/:id/pay',
+  requireAdmin,
+  payTeamTailSettlement
+)
+router.post(
+  '/settlement/team-tail-settlements/:id/vouchers',
+  requireAdmin,
+  settlementVoucherUpload,
+  uploadTeamTailSettlementVoucher
 )
 
 router.get('/settlement/batches/:id/export', requireManager, exportSettlementBatch)
