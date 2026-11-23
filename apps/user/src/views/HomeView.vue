@@ -101,7 +101,7 @@
         <van-list
           v-model:loading="loading"
           :finished="finished"
-          :finished-text="listError ? '' : '没有更多了'"
+          :finished-text="listError || loadMoreError ? '' : '没有更多了'"
           @load="loadProducts"
         >
           <!-- 列表加载失败：独立错误态，避免与「没有更多了」空态混淆 -->
@@ -128,6 +128,21 @@
               @click="goToDetail"
               @add-to-cart="addToCart"
             />
+          </div>
+          <!-- 追加分页失败：只在已有数据时出现在列表尾部，点击重试同一页 -->
+          <div
+            v-if="loadMoreError"
+            class="list-error list-error--more"
+          >
+            <p>加载失败</p>
+            <van-button
+              size="small"
+              type="primary"
+              plain
+              @click="retryLoadMore"
+            >
+              点击重试
+            </van-button>
           </div>
         </van-list>
       </div>
@@ -257,6 +272,11 @@ const finished = ref(false)
 const listError = ref(false)
 
 /**
+ * 追加分页失败状态：列表尾部提供可点击重试，避免静默截断并伪装成「没有更多了」
+ */
+const loadMoreError = ref(false)
+
+/**
  * 下拉刷新状态
  */
 const refreshing = ref(false)
@@ -283,6 +303,11 @@ const pageSize = 10
  * @returns 请求是否成功（分页追加时若有请求进行中则跳过，避免重复请求）
  */
 const loadProducts = async (replace = false): Promise<boolean> => {
+  // 追加失败后等待用户点击重试：阻止 van-list 自动重复触发，避免失败请求循环
+  if (!replace && loadMoreError.value) {
+    loading.value = false
+    return false
+  }
   // 分页追加请求：已有请求未完成时忽略；首屏/刷新/切换查询需要覆盖旧结果，允许并发发起
   if (!replace && inFlightCount > 0) {
     return true
@@ -305,6 +330,7 @@ const loadProducts = async (replace = false): Promise<boolean> => {
       return true
     }
     listError.value = false
+    loadMoreError.value = false
     const { list, total } = res.data
     totalCount.value = total
     // 检查产品在购物车中的状态
@@ -347,9 +373,9 @@ const loadProducts = async (replace = false): Promise<boolean> => {
     // 首屏/刷新且无任何数据时进入错误态，由用户主动重试
     if (products.value.length === 0) {
       listError.value = true
-    }
-    if (!replace) {
-      finished.value = true
+    } else if (!replace) {
+      // 追加失败：保留已有数据，尾部给出可点击重试，不能置 finished 伪装成「没有更多了」
+      loadMoreError.value = true
     }
     return false
   } finally {
@@ -390,6 +416,7 @@ const reloadProducts = async () => {
   page.value = 1
   finished.value = false
   listError.value = false
+  loadMoreError.value = false
   await loadProducts(true)
 }
 
@@ -397,6 +424,14 @@ const reloadProducts = async () => {
  * 列表错误态重试
  */
 const retryLoad = () => reloadProducts()
+
+/**
+ * 追加分页失败重试：失败时页码未推进，重试请求同一页
+ */
+const retryLoadMore = async () => {
+  loadMoreError.value = false
+  await loadProducts()
+}
 
 /**
  * 分类加载失败重试：成功后重新加载当前筛选结果
@@ -551,6 +586,10 @@ const onRefresh = async () => {
     font-size: 14px;
     color: var(--ink-2);
   }
+}
+
+.list-error--more {
+  padding: 20px 16px;
 }
 
 // 浅色主视觉

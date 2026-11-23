@@ -130,4 +130,70 @@ describe('产品列表加载失败', () => {
     expect(productPages).toEqual([1, 2])
     expect(wrapper.find('.finished-flag').text()).toBe('true')
   })
+
+  it('追加第 2 页失败时展示重试入口，且不进入 finished', async () => {
+    const makeList = (page: number) =>
+      Array.from({ length: 10 }, (_, i) => ({ id: `p${page}-${i}`, title: `产品${page}-${i}` }))
+    mockGet.mockImplementation((url: string, params?: { page?: number }) => {
+      if (url === '/categories') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: [] } })
+      }
+      const page = params?.page || 1
+      if (page === 1) {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: makeList(1), total: 20 } })
+      }
+      return Promise.reject(new Error('network down'))
+    })
+
+    const wrapper = mountHome()
+    await flushPromises()
+
+    wrapper.findComponent({ name: 'VanList' }).vm.$emit('load')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('加载失败')
+    expect(wrapper.text()).toContain('点击重试')
+    expect(wrapper.text()).not.toContain('没有更多了')
+    expect(wrapper.find('.finished-flag').text()).toBe('false')
+  })
+
+  it('追加失败后 van-list 自动触发不会重复请求，点击重试可恢复同一页', async () => {
+    const makeList = (page: number) =>
+      Array.from({ length: 10 }, (_, i) => ({ id: `p${page}-${i}`, title: `产品${page}-${i}` }))
+    let page2Attempts = 0
+    mockGet.mockImplementation((url: string, params?: { page?: number }) => {
+      if (url === '/categories') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: [] } })
+      }
+      const page = params?.page || 1
+      if (page === 1) {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: makeList(1), total: 20 } })
+      }
+      page2Attempts += 1
+      if (page2Attempts === 1) {
+        return Promise.reject(new Error('network down'))
+      }
+      return Promise.resolve({ code: 0, message: 'ok', data: { list: makeList(2), total: 20 } })
+    })
+
+    const wrapper = mountHome()
+    await flushPromises()
+
+    const vanList = wrapper.findComponent({ name: 'VanList' })
+    vanList.vm.$emit('load')
+    await flushPromises()
+    expect(page2Attempts).toBe(1)
+
+    // 错误态期间自动 load 被守卫拦下，不产生失败请求循环
+    vanList.vm.$emit('load')
+    await flushPromises()
+    expect(page2Attempts).toBe(1)
+
+    await wrapper.find('.list-error--more .van-button-stub').trigger('click')
+    await flushPromises()
+
+    expect(page2Attempts).toBe(2)
+    expect(wrapper.find('.list-error--more').exists()).toBe(false)
+    expect(wrapper.find('.finished-flag').text()).toBe('true')
+  })
 })
