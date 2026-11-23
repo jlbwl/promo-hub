@@ -912,7 +912,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, Calendar, Download, InfoFilled } from '@element-plus/icons-vue'
 import { get, post, put } from '@promo/shared/utils/request'
@@ -1272,14 +1272,6 @@ const handleSwipeOpen = (orderId: string, open: boolean) => {
   }
 }
 
-// 点击左滑菜单以外的区域时收起菜单
-const handleDocumentPointerDown = (event: PointerEvent) => {
-  if (!openOrderId.value) return
-  const target = event.target as HTMLElement | null
-  if (target?.closest('[data-swipe-order]')) return
-  openOrderId.value = null
-}
-
 /**
  * 标记/取消标记「已收单」：服务端持久化后即时更新本地状态与已收单计数，
  * 金额口径不变（仅 receivedCount 增减）。
@@ -1410,11 +1402,6 @@ const handleExport = async (scope: DailyOrderExportScope) => {
 
 onMounted(() => {
   fetchData()
-  document.addEventListener('pointerdown', handleDocumentPointerDown)
-})
-
-onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', handleDocumentPointerDown)
 })
 </script>
 
@@ -2014,7 +2001,6 @@ onBeforeUnmount(() => {
 
 .order-swipe {
   border: 1px solid #ebeef5;
-  border-radius: 10px;
 
   & + .order-swipe {
     margin-top: 8px;

@@ -1,12 +1,16 @@
 <template>
   <!-- 订单记录列表（每页 10 条，底部翻页） -->
   <div class="record-list">
-    <div class="record-items">
+    <div
+      class="record-items"
+      :style="swipeVars"
+    >
       <van-swipe-cell
         v-for="record in records"
         :key="record.id"
         :ref="el => onCellRef(record.id, el as SwipeCellInstance | null)"
         :right-width="getSwipeWidth(record)"
+        :threshold="swipeThreshold"
         :class="{ 'is-swipe-active': isSwipeActive(record.id) }"
         @open="handleSwipeOpen(record.id)"
         @close="handleSwipeClose(record.id)"
@@ -276,6 +280,8 @@ const {
   handleTouchStart: handleSwipeTouchStart,
   handleTouchMove: handleSwipeTouchMove,
   handleTouchEnd: handleSwipeTouchEnd,
+  styleVars: swipeVars,
+  threshold: swipeThreshold,
 } = useSwipeRow()
 
 // 行实例注册：既用于资金号输入聚焦，也用于「打开一行时收起其它行」
@@ -484,6 +490,12 @@ const handleDelete = async (record: Order) => {
   background-color: var(--paper);
 }
 
+// Vant 把收起动画时长写死在内联样式上，覆写为三端共用的 SWIPE 时长与曲线
+:deep(.van-swipe-cell__wrapper) {
+  transition-duration: var(--swipe-duration) !important;
+  transition-timing-function: var(--swipe-easing) !important;
+}
+
 // 首屏加载中
 .record-loading {
   padding: 28px 0 12px;
@@ -615,9 +627,9 @@ const handleDelete = async (record: Order) => {
   display: flex;
   align-items: stretch;
   height: 100%;
-  // 约束 4：关闭态且非拖拽时菜单不参与绘制；0.6s 延迟与 Vant 收起动画时长一致
+  // 约束 4：关闭态且非拖拽时菜单不参与绘制；延迟与收起动画时长同源
   visibility: hidden;
-  transition: visibility 0s linear 0.6s;
+  transition: visibility 0s linear var(--swipe-duration);
 }
 
 // 展开或横向拖拽时放行菜单绘制

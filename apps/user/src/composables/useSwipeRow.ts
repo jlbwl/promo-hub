@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { SWIPE, swipeStyleVars } from '@promo/shared/utils/ui-tokens'
 
 /**
  * 左滑行列表的页面级状态与触摸轴判定。
@@ -7,16 +8,15 @@ import { ref } from 'vue'
  * 1. 「哪一行展开」只在这里保存（openId），行内不保存，保证同一时间只有一行展开；
  * 2. 关闭态菜单用 visibility: hidden 不参与绘制，拖拽期间通过 draggingId 放行；
  * 3. 触摸监听只做横/纵轴判定，不改位移；位移仍由 Vant（transform）或行组件完成；
- * 4. 监听以 passive 方式绑定（由模板上的 .passive 修饰符声明），不阻塞原生滚动。
+ * 4. 监听以 passive 方式绑定（由模板上的 .passive 修饰符声明），不阻塞原生滚动；
+ * 5. 轴判定参数取自 SWIPE，与 SwipeActionCell（admin/manager）同一套手感，
+ *    页面不要再写死死区或横轴权重。
  */
 
 /** 行实例只需 close()，真实实例由 Vant SwipeCell 提供（本项目只用右侧菜单） */
 export interface SwipeRowCell {
   close: (side: 'left' | 'right') => void
 }
-
-/** 轴判定的死区：小于该位移视为点击抖动 */
-const AXIS_DEAD_ZONE = 6
 
 export function useSwipeRow () {
   /** 当前展开的行 id，空字符串表示全部收起 */
@@ -74,8 +74,8 @@ export function useSwipeRow () {
     if (!touchId || axis !== 'pending' || event.touches.length !== 1) return
     const dx = event.touches[0].clientX - startX
     const dy = event.touches[0].clientY - startY
-    if (Math.abs(dx) < AXIS_DEAD_ZONE && Math.abs(dy) < AXIS_DEAD_ZONE) return
-    axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+    if (Math.abs(dx) < SWIPE.axisDeadZone && Math.abs(dy) < SWIPE.axisDeadZone) return
+    axis = Math.abs(dx) > Math.abs(dy) * SWIPE.axisRatio ? 'x' : 'y'
     if (axis === 'x') {
       draggingId.value = touchId
     }
@@ -99,6 +99,10 @@ export function useSwipeRow () {
   return {
     openId,
     draggingId,
+    /** 绑定在列表容器上的手势变量，行内样式通过继承取同一组数值 */
+    styleVars: swipeStyleVars(),
+    /** van-swipe-cell 的吸附阈值，与 SwipeActionCell 的 thresholdRatio 同值 */
+    threshold: SWIPE.thresholdRatio,
     registerCell,
     unregisterCell,
     isActive,

@@ -343,7 +343,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
 import { maskPhone, formatTime, statusTagType, statusText, displayProductPrice, auditResultText } from '../utils'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
@@ -400,20 +400,6 @@ const handleAuditAction = (row: Order, action: 'approve' | 'reject') => {
   emit('reject', row)
 }
 
-const closeSwipeActions = () => {
-  openOrderId.value = null
-}
-
-// 点击展开卡片以外的区域时收起
-const handleDocumentPointerDown = (event: PointerEvent) => {
-  if (!openOrderId.value) return
-  const target = event.target as HTMLElement | null
-  const cell = target?.closest('[data-order-id]') as HTMLElement | null
-  if (!cell || cell.dataset.orderId !== openOrderId.value) {
-    openOrderId.value = null
-  }
-}
-
 // 移动端翻页：更新页码后重新拉取，并回到列表顶部
 const listRef = ref<HTMLElement | null>(null)
 
@@ -432,17 +418,6 @@ const scrollListToTop = () => {
   }
   window.scrollTo({ top: 0 })
 }
-
-onUnmounted(() => {
-  window.removeEventListener('scroll', closeSwipeActions, true)
-  window.removeEventListener('pointerdown', handleDocumentPointerDown, true)
-})
-
-onMounted(() => {
-  // 滚动（含列表容器）或点击外部时收起左滑操作
-  window.addEventListener('scroll', closeSwipeActions, true)
-  window.addEventListener('pointerdown', handleDocumentPointerDown, true)
-})
 </script>
 
 <style lang="scss" scoped>
@@ -460,11 +435,7 @@ onMounted(() => {
   min-height: 120px;
 }
 
-// 左滑容器与卡片共用圆角，滑出时操作区按圆角裁剪
-.order-swipe-cell {
-  border-radius: 12px;
-}
-
+// 左滑容器圆角由组件统一裁切，卡片自身描边保留在 .order-card
 .order-card {
   padding: 12px 14px;
   background-color: #ffffff;
