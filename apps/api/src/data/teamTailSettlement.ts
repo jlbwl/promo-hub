@@ -3,10 +3,12 @@ import { query, queryOne, withTransaction } from '../db.js'
 import { formatMySQLDateTime } from './utils.js'
 import { applyMarkPaidTx, deriveStageState } from './commissionSettlement.js'
 import type { SettlementBatchRow, TxConn } from './settlement.js'
-import type {
-  TeamTailPreviewOrder,
-  TeamTailPreviewResult,
-  TeamTailPreviewTeam,
+import {
+  readTeamTailPreview,
+  type TeamTailCarryInSource,
+  type TeamTailPreviewOrder,
+  type TeamTailPreviewResult,
+  type TeamTailPreviewTeam,
 } from './teamTailPreview.js'
 
 /**
@@ -38,6 +40,8 @@ export type TeamTailSettlementStatus =
 
 export const TEAM_TAIL_CARRYOVER_STATUS = {
   PENDING: 'pending',
+  /** 挂账已被下一期结算单抵扣 */
+  USED: 'used',
 } as const
 
 export const TEAM_TAIL_DEFAULT_CARRYOVER_MEMO = '结转至下一期团队尾款结算抵扣'
@@ -80,6 +84,14 @@ export interface TeamTailSettlementRecord {
   netAmountCents: number
   settlementDirection: string
   carryoverCents: number
+  /** 本期抵扣的往期挂账合计（分） */
+  carryInCents: number
+  /** 抵扣来源单号与金额摘要 */
+  carryInSourceSummary: string
+  /** 本单挂账被哪张结算单抵扣 */
+  carryoverUsedBySettlementId: string
+  carryoverUsedBySettlementNo: string
+  carryoverUsedAt: string | null
   /** 累计调整额（分），正数增加应付、负数减少应付 */
   adjustmentCents: number
   recalcCount: number
@@ -164,6 +176,17 @@ export interface TeamTailSettlementAdjustmentRecord {
   createdAt: string
 }
 
+/** 挂账抵扣关联：source 的挂账被 target 抵扣 */
+export interface TeamTailSettlementCarryoverLinkRecord {
+  id: string
+  sourceSettlementId: string
+  sourceSettlementNo: string
+  targetSettlementId: string
+  targetSettlementNo: string
+  amountCents: number
+  createdAt: string
+}
+
 export interface TeamTailSettlementVoucherRecord {
   id: string
   fileName: string
@@ -181,6 +204,10 @@ export interface TeamTailSettlementDetail {
   deductionLogs: TeamTailSettlementDeductionLogRecord[]
   adjustments: TeamTailSettlementAdjustmentRecord[]
   vouchers: TeamTailSettlementVoucherRecord[]
+  /** 本单抵扣的往期挂账来源 */
+  carryInLinks: TeamTailSettlementCarryoverLinkRecord[]
+  /** 本单挂账被哪些下期单抵扣 */
+  carryoverUsedLinks: TeamTailSettlementCarryoverLinkRecord[]
 }
 
 export interface TeamTailSettlementOrderConflict {
@@ -237,7 +264,7 @@ export type PayTeamTailSettlementResult =
 /** 确认后退回 draft：记录操作人与原因，允许重新生成/重算 */
 export type ReopenTeamTailSettlementResult =
   | { ok: true; settlement: TeamTailSettlementRecord }
-  | { ok: false; reason: 'NOT_FOUND' | 'NOT_REOPENABLE' | 'REASON_REQUIRED' }
+  | { ok: false; reason: 'NOT_FOUND' | 'NOT_REOPENABLE' | 'REASON_REQUIRED' | 'ALREADY_CARRIED_IN' }
 
 /** 调整单：仅 draft/confirmed 可调，调整后回 draft 待重新确认 */
 export type AdjustTeamTailSettlementResult =
@@ -248,6 +275,40 @@ export interface GenerateTeamTailSettlementsResult {
   createdCount: number
   existingCount: number
   settlements: TeamTailSettlementRecord[]
+  /** 已存在而跳过生成的团队（含原因），便于补生成时逐团队回报 */
+  skippedTeams: Array<{ teamKey: string; teamName: string; reason: 'existing' }>
+}
+
+/** 历史批次补生成 dry-run：逐团队给出将新建/跳过与异常原因，不写库 */
+export interface TeamTailBackfillTeamPreview {
+  teamKey: string
+  teamName: string
+  orderCount: number
+  qualifiedCount: number
+  exceptionCount: number
+  preCarryNetAmountCents: number
+  carryInCents: number
+  carryInSourceSummary: string
+  netAmountCents: number
+  settlementDirection: 'payable' | 'carryover'
+  carryoverCents: number
+  /** create：将生成 draft；skip_existing：该团队已生成，直接跳过 */
+  action: 'create' | 'skip_existing'
+  existingSettlementId: string
+  existingSettlementNo: string
+  existingStatus: string
+  /** 该团队异常原因（已打款/已退款/已删除/批次成员已释放等），仅提示不阻断 */
+  anomalyLabels: string[]
+}
+
+export interface TeamTailBackfillPreview {
+  batchId: string
+  batchNo: string
+  teams: TeamTailBackfillTeamPreview[]
+  createCount: number
+  skipCount: number
+  anomalyTeamCount: number
+  generatedAt: string
 }
 
 export type RecalculateTeamTailSettlementResult =
@@ -271,6 +332,7 @@ const NUMBER_HEADER_KEYS = [
   'pendingTailCents',
   'netAmountCents',
   'carryoverCents',
+  'carryInCents',
   'adjustmentCents',
   'recalcCount',
 ] as const
@@ -301,6 +363,7 @@ const HEADER_COLUMNS = [
   'calcVersion',
   ...NUMBER_HEADER_KEYS,
   'settlementDirection',
+  'carryInSourceSummary',
   'calculatedBy',
   'calculatedAt',
   'lastRecalculatedBy',
@@ -361,6 +424,10 @@ function mapHeaderRow(row: Record<string, unknown>): TeamTailSettlementRecord {
     payRemark: String(row.payRemark || ''),
     carryoverMemo: String(row.carryoverMemo || ''),
     carryoverStatus: String(row.carryoverStatus || ''),
+    carryInSourceSummary: String(row.carryInSourceSummary || ''),
+    carryoverUsedBySettlementId: String(row.carryoverUsedBySettlementId || ''),
+    carryoverUsedBySettlementNo: String(row.carryoverUsedBySettlementNo || ''),
+    carryoverUsedAt: row.carryoverUsedAt ? toDateTime(row.carryoverUsedAt) : null,
     remark: String(row.remark || ''),
     createdAt: toDateTime(row.createdAt),
     updatedAt: toDateTime(row.updatedAt),
@@ -430,6 +497,18 @@ function mapAdjustmentRow(row: Record<string, unknown>): TeamTailSettlementAdjus
   }
 }
 
+function mapCarryoverLinkRow(row: Record<string, unknown>): TeamTailSettlementCarryoverLinkRecord {
+  return {
+    id: String(row.id || ''),
+    sourceSettlementId: String(row.sourceSettlementId || ''),
+    sourceSettlementNo: String(row.sourceSettlementNo || ''),
+    targetSettlementId: String(row.targetSettlementId || ''),
+    targetSettlementNo: String(row.targetSettlementNo || ''),
+    amountCents: toNumber(row.amountCents),
+    createdAt: toDateTime(row.createdAt),
+  }
+}
+
 function buildSettlementNo(now: Date, index: number): string {
   const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
     now.getDate()
@@ -439,6 +518,15 @@ function buildSettlementNo(now: Date, index: number): string {
   )}${String(now.getSeconds()).padStart(2, '0')}`
   const suffix = Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, '0')
   return `TTS${stamp}${String(index + 1).padStart(2, '0')}${suffix}`
+}
+
+/** 抵扣来源摘要，便于在列表/详情直接展示；完整明细见关联表 */
+export function formatCarryInSummary(sources: TeamTailCarryInSource[] | undefined): string {
+  if (!sources || sources.length === 0) return ''
+  return sources
+    .map((source) => `${source.settlementNo}:${(source.amountCents / 100).toFixed(2)}`)
+    .join('；')
+    .slice(0, 500)
 }
 
 /** 纯映射：把 P0 预览结果转成待写入的单头与明细，便于单测 */
@@ -505,6 +593,11 @@ export function buildTeamTailSettlementDrafts(
         netAmountCents: team.netAmountCents,
         settlementDirection: team.settlementDirection,
         carryoverCents: team.carryoverCents,
+        carryInCents: team.carryInCents ?? 0,
+        carryInSourceSummary: formatCarryInSummary(team.carryInSources),
+        carryoverUsedBySettlementId: '',
+        carryoverUsedBySettlementNo: '',
+        carryoverUsedAt: null,
         adjustmentCents: 0,
         recalcCount: 0,
         calculatedBy: operator.name,
@@ -572,6 +665,10 @@ async function listByBatchTx(conn: TxConn, batchId: string): Promise<TeamTailSet
 /**
  * 生成 draft 快照：同批次同团队重复生成直接返回已有单。
  * 事务内先查后插，并由唯一键兜底并发。
+ *
+ * P4：生成时在同一事务内锁定同团队更早期次的 pending 挂账，
+ * 作为 carryIn 抵扣本期净额，并写入抵扣关联、把来源单标记为「已使用」，
+ * 保证同一笔挂账不会被两张结算单重复抵扣。
  */
 export async function generateTeamTailSettlementDrafts(params: {
   batch: SettlementBatchRow
@@ -579,6 +676,8 @@ export async function generateTeamTailSettlementDrafts(params: {
   operator: TeamTailSettlementOperator
 }): Promise<GenerateTeamTailSettlementsResult> {
   const drafts = buildTeamTailSettlementDrafts(params.preview, params.operator)
+  const periodAt =
+    params.batch.fundingConfirmedAt || params.batch.completedAt || params.batch.createdAt || ''
   const result = await withTransaction(async (conn) => {
     // 锁批次，避免同一批次并发生成时重复计算写入
     await conn.query('SELECT id FROM settlement_batches WHERE id = ? FOR UPDATE', [
@@ -586,6 +685,7 @@ export async function generateTeamTailSettlementDrafts(params: {
     ])
     let createdCount = 0
     let existingCount = 0
+    const skippedTeams: GenerateTeamTailSettlementsResult['skippedTeams'] = []
     for (const draft of drafts) {
       const [existingRows] = await conn.query(
         'SELECT id FROM team_tail_settlements WHERE sourceBatchId = ? AND teamKey = ? LIMIT 1',
@@ -593,20 +693,38 @@ export async function generateTeamTailSettlementDrafts(params: {
       )
       if ((existingRows as unknown[]).length > 0) {
         existingCount += 1
+        skippedTeams.push({
+          teamKey: draft.header.teamKey,
+          teamName: draft.header.teamNameSnapshot,
+          reason: 'existing',
+        })
         continue
       }
       try {
+        // 事务内重新锁定来源，避免并发批次同时抵扣同一笔挂账
+        const sources = await listPendingCarryoverSourcesTx(conn, {
+          batchId: params.batch.id,
+          periodAt,
+          teamKey: draft.header.teamKey,
+        })
+        applyCarryInToHeader(draft.header, sources)
         await insertHeaderTx(conn, draft.header)
         await insertItemsTx(conn, draft.items)
+        await linkCarryoverTx(conn, draft.header, sources)
         createdCount += 1
       } catch (error) {
         // 并发下另一个事务先插入：唯一键兜底，回读后计为已存在
         if ((error as { code?: string }).code !== 'ER_DUP_ENTRY') throw error
         existingCount += 1
+        skippedTeams.push({
+          teamKey: draft.header.teamKey,
+          teamName: draft.header.teamNameSnapshot,
+          reason: 'existing',
+        })
       }
     }
     const settlements = await listByBatchTx(conn, params.batch.id)
-    return { createdCount, existingCount, settlements }
+    return { createdCount, existingCount, settlements, skippedTeams }
   })
   return result
 }
@@ -662,6 +780,26 @@ export async function readTeamTailSettlementDetail(
      ORDER BY createdAt ASC, id ASC`,
     [id]
   )) as Array<Record<string, unknown>>
+  const carryInLinkRows = (await query(
+    `SELECT l.id, l.sourceSettlementId, l.targetSettlementId, l.amountCents, l.createdAt,
+            s.settlementNo AS sourceSettlementNo, t.settlementNo AS targetSettlementNo
+       FROM team_tail_settlement_carryover_links l
+       JOIN team_tail_settlements s ON s.id = l.sourceSettlementId
+       JOIN team_tail_settlements t ON t.id = l.targetSettlementId
+      WHERE l.targetSettlementId = ?
+      ORDER BY l.createdAt ASC, l.id ASC`,
+    [id]
+  )) as Array<Record<string, unknown>>
+  const carryoverUsedLinkRows = (await query(
+    `SELECT l.id, l.sourceSettlementId, l.targetSettlementId, l.amountCents, l.createdAt,
+            s.settlementNo AS sourceSettlementNo, t.settlementNo AS targetSettlementNo
+       FROM team_tail_settlement_carryover_links l
+       JOIN team_tail_settlements s ON s.id = l.sourceSettlementId
+       JOIN team_tail_settlements t ON t.id = l.targetSettlementId
+      WHERE l.sourceSettlementId = ?
+      ORDER BY l.createdAt ASC, l.id ASC`,
+    [id]
+  )) as Array<Record<string, unknown>>
   return {
     settlement,
     items: itemRows.map(mapItemRow),
@@ -669,6 +807,8 @@ export async function readTeamTailSettlementDetail(
     deductionLogs: deductionRows.map(mapDeductionLogRow),
     adjustments: adjustmentRows.map(mapAdjustmentRow),
     vouchers: await readTeamTailSettlementVouchers(id),
+    carryInLinks: carryInLinkRows.map(mapCarryoverLinkRow),
+    carryoverUsedLinks: carryoverUsedLinkRows.map(mapCarryoverLinkRow),
   }
 }
 
@@ -694,6 +834,306 @@ export async function readTeamTailSettlementVouchers(
   }))
 }
 
+interface CarryoverSourceRow {
+  teamKey: string
+  settlementId: string
+  settlementNo: string
+  amountCents: number | string
+}
+
+/** 同团队更早期次、仍 pending 且未被使用的挂账来源 */
+async function listPendingCarryoverSources(params: {
+  batchId: string
+  periodAt: string
+  teamKeys: string[]
+}): Promise<Map<string, TeamTailCarryInSource[]>> {
+  const result = new Map<string, TeamTailCarryInSource[]>()
+  if (params.teamKeys.length === 0) return result
+  const rows = (await query(
+    `SELECT s.teamKey AS teamKey, s.id AS settlementId, s.settlementNo AS settlementNo,
+            s.carryoverCents AS amountCents
+       FROM team_tail_settlements s
+       JOIN settlement_batches b ON b.id = s.sourceBatchId
+      WHERE s.sourceBatchId <> ?
+        AND s.carryoverStatus = 'pending'
+        AND (s.carryoverUsedBySettlementId IS NULL OR s.carryoverUsedBySettlementId = '')
+        AND COALESCE(b.fundingConfirmedAt, b.completedAt, b.createdAt) < ?
+        AND s.teamKey IN (${params.teamKeys.map(() => '?').join(', ')})
+      ORDER BY s.teamKey ASC, COALESCE(b.fundingConfirmedAt, b.completedAt, b.createdAt) ASC,
+               s.id ASC`,
+    [params.batchId, params.periodAt, ...params.teamKeys]
+  )) as CarryoverSourceRow[]
+  for (const row of rows) {
+    const list = result.get(row.teamKey) || []
+    list.push({
+      settlementId: row.settlementId,
+      settlementNo: row.settlementNo,
+      amountCents: toNumber(row.amountCents),
+    })
+    result.set(row.teamKey, list)
+  }
+  return result
+}
+
+/** 本批次已生成的结算单已锁定/抵扣的挂账来源（调整单退回 draft 后仍需保留） */
+async function listCarryoverLinksForBatch(
+  batchId: string
+): Promise<Map<string, TeamTailCarryInSource[]>> {
+  const result = new Map<string, TeamTailCarryInSource[]>()
+  const rows = (await query(
+    `SELECT s.teamKey AS teamKey, l.sourceSettlementId AS settlementId,
+            s.settlementNo AS settlementNo, l.amountCents AS amountCents
+       FROM team_tail_settlement_carryover_links l
+       JOIN team_tail_settlements s ON s.id = l.sourceSettlementId
+       JOIN team_tail_settlements t ON t.id = l.targetSettlementId
+      WHERE t.sourceBatchId = ?
+      ORDER BY s.teamKey ASC, l.createdAt ASC, l.id ASC`,
+    [batchId]
+  )) as CarryoverSourceRow[]
+  for (const row of rows) {
+    const list = result.get(row.teamKey) || []
+    list.push({
+      settlementId: row.settlementId,
+      settlementNo: row.settlementNo,
+      amountCents: toNumber(row.amountCents),
+    })
+    result.set(row.teamKey, list)
+  }
+  return result
+}
+
+/**
+ * 预览 + 往期挂账抵扣（P4）。
+ * 抵扣来源 = 同团队更早期次的 pending 挂账 + 本批次已存在的抵扣关联；
+ * 净额 = 本期基础净额 − carryIn；负净额继续挂账，0 走 no_payment。
+ */
+export async function readTeamTailPreviewWithCarryIn(
+  batch: SettlementBatchRow
+): Promise<TeamTailPreviewResult> {
+  const preview = await readTeamTailPreview(batch)
+  if (preview.teams.length === 0) {
+    return { ...preview, totals: { ...preview.totals, carryInCents: 0 } }
+  }
+
+  const periodAt =
+    batch.fundingConfirmedAt || batch.completedAt || batch.createdAt || ''
+  const teamKeys = preview.teams.map((team) => team.teamKey)
+  const [pending, linked] = await Promise.all([
+    listPendingCarryoverSources({ batchId: batch.id, periodAt, teamKeys }),
+    listCarryoverLinksForBatch(batch.id),
+  ])
+
+  const teams = preview.teams.map((team) => {
+    const merged = new Map<string, TeamTailCarryInSource>()
+    for (const source of pending.get(team.teamKey) || []) {
+      merged.set(source.settlementId, source)
+    }
+    for (const source of linked.get(team.teamKey) || []) {
+      if (!merged.has(source.settlementId)) merged.set(source.settlementId, source)
+    }
+    const carryInSources = [...merged.values()]
+    const carryInCents = carryInSources.reduce((sum, source) => sum + source.amountCents, 0)
+    const netAmountCents = team.preCarryNetAmountCents - carryInCents
+    return {
+      ...team,
+      carryInCents,
+      carryInSources,
+      netAmountCents,
+      settlementDirection: (netAmountCents < 0 ? 'carryover' : 'payable') as
+        | 'carryover'
+        | 'payable',
+      carryoverCents: netAmountCents < 0 ? Math.abs(netAmountCents) : 0,
+    }
+  })
+
+  const totals = {
+    ...preview.totals,
+    carryInCents: teams.reduce((sum, team) => sum + team.carryInCents, 0),
+    netAmountCents: teams.reduce((sum, team) => sum + team.netAmountCents, 0),
+  }
+  return { ...preview, teams, totals }
+}
+
+/**
+ * 历史批次补生成 dry-run：复用预览 + 挂账口径，逐团队给出将新建/跳过与异常原因，不写库。
+ * 已存在的团队返回 skip_existing，异常只提示不阻断其他团队。
+ */
+export async function readTeamTailBackfillPreview(
+  batch: SettlementBatchRow
+): Promise<TeamTailBackfillPreview> {
+  const [preview, existingSettlements] = await Promise.all([
+    readTeamTailPreviewWithCarryIn(batch),
+    listTeamTailSettlementsByBatch(batch.id),
+  ])
+  const existingByTeam = new Map(existingSettlements.map((item) => [item.teamKey, item]))
+  const ordersByTeam = new Map<string, TeamTailPreviewOrder[]>()
+  for (const order of preview.orders) {
+    const list = ordersByTeam.get(order.teamKey) || []
+    list.push(order)
+    ordersByTeam.set(order.teamKey, list)
+  }
+
+  const teams: TeamTailBackfillTeamPreview[] = preview.teams.map((team) => {
+    const existing = existingByTeam.get(team.teamKey)
+    const labels = new Set<string>()
+    for (const order of ordersByTeam.get(team.teamKey) || []) {
+      for (const label of order.exceptionLabels) labels.add(label)
+      if (order.orderStatus === 'refunded') labels.add('订单已退款')
+      if (order.paidTailDeductionCents > 0) labels.add('订单尾款已打款')
+    }
+    return {
+      teamKey: team.teamKey,
+      teamName: team.teamName,
+      orderCount: team.orderCount,
+      qualifiedCount: team.qualifiedCount,
+      exceptionCount: team.exceptionCount,
+      preCarryNetAmountCents: team.preCarryNetAmountCents,
+      carryInCents: team.carryInCents,
+      carryInSourceSummary: formatCarryInSummary(team.carryInSources),
+      netAmountCents: team.netAmountCents,
+      settlementDirection: team.settlementDirection,
+      carryoverCents: team.carryoverCents,
+      action: existing ? 'skip_existing' : 'create',
+      existingSettlementId: existing?.id || '',
+      existingSettlementNo: existing?.settlementNo || '',
+      existingStatus: existing?.status || '',
+      anomalyLabels: [...labels],
+    }
+  })
+
+  return {
+    batchId: batch.id,
+    batchNo: batch.batchNo,
+    teams,
+    createCount: teams.filter((team) => team.action === 'create').length,
+    skipCount: teams.filter((team) => team.action === 'skip_existing').length,
+    anomalyTeamCount: teams.filter(
+      (team) => team.action === 'create' && team.anomalyLabels.length > 0
+    ).length,
+    generatedAt: formatMySQLDateTime(new Date()) || '',
+  }
+}
+
+function preCarryNetOf(header: TeamTailSettlementRecord): number {
+  return (
+    header.qualifiedTailCents - header.paidTailDeductionCents - header.rejectedDeductionCents
+  )
+}
+
+/** 纯计算：把往期挂账抵扣到单头（不改库）：净额 = 本期净额 − carryIn */
+function applyCarryInToHeader(
+  header: TeamTailSettlementRecord,
+  sources: TeamTailCarryInSource[]
+): void {
+  const carryInCents = sources.reduce((sum, source) => sum + source.amountCents, 0)
+  const netAmountCents = preCarryNetOf(header) - carryInCents
+  header.carryInCents = carryInCents
+  header.carryInSourceSummary = formatCarryInSummary(sources)
+  header.netAmountCents = netAmountCents
+  header.settlementDirection = netAmountCents < 0 ? 'carryover' : 'payable'
+  header.carryoverCents = netAmountCents < 0 ? Math.abs(netAmountCents) : 0
+}
+
+/**
+ * 事务内锁定同团队更早期次、仍 pending 且未被使用的挂账来源。
+ * periodAt 用结算批次的业务时间（到账/完成/创建），保证「下期」按时间顺序判定；
+ * FOR UPDATE 让并发生成串行化，避免同一笔挂账被两张单同时抵扣。
+ */
+async function listPendingCarryoverSourcesTx(
+  conn: TxConn,
+  params: { batchId: string; periodAt: string; teamKey: string }
+): Promise<TeamTailCarryInSource[]> {
+  const [rows] = await conn.query(
+    `SELECT s.id AS settlementId, s.settlementNo AS settlementNo,
+            s.carryoverCents AS amountCents
+       FROM team_tail_settlements s
+       JOIN settlement_batches b ON b.id = s.sourceBatchId
+      WHERE s.teamKey = ?
+        AND s.sourceBatchId <> ?
+        AND s.carryoverStatus = 'pending'
+        AND (s.carryoverUsedBySettlementId IS NULL OR s.carryoverUsedBySettlementId = '')
+        AND COALESCE(b.fundingConfirmedAt, b.completedAt, b.createdAt) < ?
+      ORDER BY COALESCE(b.fundingConfirmedAt, b.completedAt, b.createdAt) ASC, s.id ASC
+      FOR UPDATE`,
+    [params.teamKey, params.batchId, params.periodAt]
+  )
+  return (
+    rows as Array<{ settlementId?: unknown; settlementNo?: unknown; amountCents?: unknown }>
+  ).map((row) => ({
+    settlementId: String(row.settlementId || ''),
+    settlementNo: String(row.settlementNo || ''),
+    amountCents: toNumber(row.amountCents),
+  }))
+}
+
+/** 写入抵扣关联，并把来源单标记为已使用（附抵扣单与时间） */
+async function linkCarryoverTx(
+  conn: TxConn,
+  header: TeamTailSettlementRecord,
+  sources: TeamTailCarryInSource[]
+): Promise<void> {
+  if (sources.length === 0) return
+  const sourceIds = sources.map((source) => source.settlementId)
+  const [linkedRows] = await conn.query(
+    `SELECT sourceSettlementId FROM team_tail_settlement_carryover_links
+      WHERE sourceSettlementId IN (${sourceIds.map(() => '?').join(', ')})
+      FOR UPDATE`,
+    sourceIds
+  )
+  if ((linkedRows as unknown[]).length > 0) {
+    throw new Error('CARRYOVER_ALREADY_LINKED')
+  }
+  for (const source of sources) {
+    await conn.query(
+      `INSERT INTO team_tail_settlement_carryover_links
+        (id, sourceSettlementId, targetSettlementId, amountCents, createdAt)
+       VALUES (?, ?, ?, ?, NOW())`,
+      [
+        `ttscl_${randomUUID().replace(/-/g, '')}`,
+        source.settlementId,
+        header.id,
+        source.amountCents,
+      ]
+    )
+    const [updated] = await conn.query(
+      `UPDATE team_tail_settlements
+          SET carryoverStatus = 'used', carryoverUsedBySettlementId = ?,
+              carryoverUsedBySettlementNo = ?, carryoverUsedAt = NOW(), updatedAt = NOW()
+        WHERE id = ? AND carryoverStatus = 'pending'
+          AND (carryoverUsedBySettlementId IS NULL OR carryoverUsedBySettlementId = '')`,
+      [header.id, header.settlementNo, source.settlementId]
+    )
+    if ((updated as { affectedRows?: number })?.affectedRows !== 1) {
+      throw new Error('CARRYOVER_ALREADY_USED')
+    }
+  }
+}
+
+/** 重算 draft 前释放本单已占用的挂账来源，随后按最新数据重新抵扣 */
+async function releaseCarryoverLinksTx(conn: TxConn, targetId: string): Promise<void> {
+  const [rows] = await conn.query(
+    `SELECT sourceSettlementId FROM team_tail_settlement_carryover_links
+      WHERE targetSettlementId = ? FOR UPDATE`,
+    [targetId]
+  )
+  const sourceIds = (rows as Array<{ sourceSettlementId?: string }>)
+    .map((row) => String(row.sourceSettlementId || ''))
+    .filter(Boolean)
+  if (sourceIds.length > 0) {
+    await conn.query(
+      `UPDATE team_tail_settlements
+          SET carryoverStatus = 'pending', carryoverUsedBySettlementId = '',
+              carryoverUsedBySettlementNo = '', carryoverUsedAt = NULL, updatedAt = NOW()
+        WHERE id IN (${sourceIds.map(() => '?').join(', ')})
+          AND carryoverUsedBySettlementId = ?`,
+      [...sourceIds, targetId]
+    )
+  }
+  await conn.query('DELETE FROM team_tail_settlement_carryover_links WHERE targetSettlementId = ?', [
+    targetId,
+  ])
+}
+
 /**
  * 重算 draft 快照：
  * - 仅 draft 可重算，其它状态直接拒绝；
@@ -706,6 +1146,8 @@ export async function recalculateTeamTailSettlementDraft(params: {
   orders: TeamTailPreviewOrder[]
   operator: TeamTailSettlementOperator
   reason: string
+  /** 批次业务时间，用于判定「更早期次」的挂账来源 */
+  periodAt: string
 }): Promise<RecalculateTeamTailSettlementResult> {
   return withTransaction(async (conn) => {
     const [rows] = await conn.query(
@@ -738,12 +1180,23 @@ export async function recalculateTeamTailSettlementDraft(params: {
       netAmountCents: params.team.netAmountCents,
       settlementDirection: params.team.settlementDirection,
       carryoverCents: params.team.carryoverCents,
+      carryInCents: params.team.carryInCents,
+      carryInSourceSummary: formatCarryInSummary(params.team.carryInSources),
       adjustmentCents: 0,
       recalcCount: current.recalcCount + 1,
       lastRecalculatedBy: params.operator.name,
       lastRecalculatedAt: formatMySQLDateTime(new Date()) || '',
       updatedAt: formatMySQLDateTime(new Date()) || '',
     }
+
+    // 先释放本单已占用的挂账，再按最新数据重新抵扣，避免重复占用或漏抵
+    await releaseCarryoverLinksTx(conn, header.id)
+    const carryoverSources = await listPendingCarryoverSourcesTx(conn, {
+      batchId: header.sourceBatchId,
+      periodAt: params.periodAt,
+      teamKey: header.teamKey,
+    })
+    applyCarryInToHeader(header, carryoverSources)
 
     await conn.query(
       `UPDATE team_tail_settlements SET
@@ -752,7 +1205,8 @@ export async function recalculateTeamTailSettlementDraft(params: {
          rejectedPaidPrepayCents = ?, rejectedPaidTailCents = ?, refundedCents = ?,
          reversalCents = ?, offsetRecoveredCents = ?, rejectedDeductionCents = ?,
          pendingTailCents = ?, netAmountCents = ?, settlementDirection = ?,
-         carryoverCents = ?, adjustmentCents = 0, recalcCount = ?, lastRecalculatedBy = ?,
+         carryoverCents = ?, carryInCents = ?, carryInSourceSummary = ?,
+         adjustmentCents = 0, recalcCount = ?, lastRecalculatedBy = ?,
          lastRecalculatedAt = NOW(), updatedAt = NOW()
        WHERE id = ? AND status = ?`,
       [
@@ -773,6 +1227,8 @@ export async function recalculateTeamTailSettlementDraft(params: {
         header.netAmountCents,
         header.settlementDirection,
         header.carryoverCents,
+        header.carryInCents,
+        header.carryInSourceSummary,
         header.recalcCount,
         header.lastRecalculatedBy,
         header.id,
@@ -811,6 +1267,7 @@ export async function recalculateTeamTailSettlementDraft(params: {
         createdAt: formatMySQLDateTime(new Date()) || '',
       }))
     await insertItemsTx(conn, items)
+    await linkCarryoverTx(conn, header, carryoverSources)
 
     await conn.query(
       `INSERT INTO team_tail_settlement_recalc_logs
@@ -1434,6 +1891,10 @@ export async function reopenTeamTailSettlement(params: {
     }
     const reason = params.reason.trim()
     if (!reason) return { ok: false as const, reason: 'REASON_REQUIRED' as const }
+    // 该单的挂账已被下一期抵扣：若退回重算会导致后续单 carryIn 悬空，直接拒绝
+    if (header.carryoverUsedBySettlementId) {
+      return { ok: false as const, reason: 'ALREADY_CARRIED_IN' as const }
+    }
 
     await conn.query(
       `UPDATE team_tail_settlements

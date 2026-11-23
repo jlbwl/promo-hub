@@ -30,6 +30,7 @@ import {
   exportSettlementItems,
   getTeamTailPreview,
   exportTeamTailPreview,
+  getTeamTailBackfillPreview,
   generateTeamTailSettlements,
   listTeamTailSettlements,
   getTeamTailSettlementDetail,
@@ -132,6 +133,12 @@ router.post(
   '/settlement/batches/:id/team-tail-settlements',
   requireAdmin,
   generateTeamTailSettlements
+)
+// 历史批次补生成 dry-run（P4）：只读预览，确认后再调用上面的生成接口
+router.get(
+  '/settlement/batches/:id/team-tail-settlements/backfill-preview',
+  requireAdmin,
+  getTeamTailBackfillPreview
 )
 
 // 团队尾款批量处理（P3）：逐单独立事务，单笔失败不影响其他单

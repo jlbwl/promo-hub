@@ -681,9 +681,22 @@ export interface TeamTailPreviewTeam {
   pendingCount: number
   pendingTailCents: number
   exceptionCount: number
+  /** 抵扣往期挂账前的本期净额 */
+  preCarryNetAmountCents: number
+  /** 本期抵扣的往期挂账合计（正数） */
+  carryInCents: number
+  /** 抵扣来源（来源单号 + 金额），用于追溯 */
+  carryInSources: TeamTailCarryInSource[]
+  /** 抵扣往期挂账后的净额 */
   netAmountCents: number
   settlementDirection: 'payable' | 'carryover'
   carryoverCents: number
+}
+
+export interface TeamTailCarryInSource {
+  settlementId: string
+  settlementNo: string
+  amountCents: number
 }
 
 export interface TeamTailPreviewTotals {
@@ -701,6 +714,7 @@ export interface TeamTailPreviewTotals {
   pendingCount: number
   pendingTailCents: number
   exceptionCount: number
+  carryInCents: number
   netAmountCents: number
 }
 
@@ -749,6 +763,14 @@ export interface TeamTailSettlementRecord {
   netAmountCents: number
   settlementDirection: string
   carryoverCents: number
+  /** 本期抵扣的往期挂账合计（分） */
+  carryInCents: number
+  /** 抵扣来源摘要：来源单号:金额 */
+  carryInSourceSummary: string
+  /** 本单挂账被哪张下一期结算单抵扣 */
+  carryoverUsedBySettlementId: string
+  carryoverUsedBySettlementNo: string
+  carryoverUsedAt: string | null
   /** 累计调整额（分），正数增加应付、负数减少应付 */
   adjustmentCents: number
   recalcCount: number
@@ -843,6 +865,16 @@ export interface TeamTailSettlementVoucherRecord {
   uploadedAt: string
 }
 
+export interface TeamTailSettlementCarryoverLinkRecord {
+  id: string
+  sourceSettlementId: string
+  sourceSettlementNo: string
+  targetSettlementId: string
+  targetSettlementNo: string
+  amountCents: number
+  createdAt: string
+}
+
 export interface TeamTailSettlementDetail {
   settlement: TeamTailSettlementRecord
   items: TeamTailSettlementItemRecord[]
@@ -850,6 +882,10 @@ export interface TeamTailSettlementDetail {
   deductionLogs: TeamTailSettlementDeductionLogRecord[]
   adjustments: TeamTailSettlementAdjustmentRecord[]
   vouchers: TeamTailSettlementVoucherRecord[]
+  /** 本单抵扣的往期挂账来源 */
+  carryInLinks: TeamTailSettlementCarryoverLinkRecord[]
+  /** 本单挂账被下一期抵扣的去向（已使用时非空） */
+  carryoverUsedLinks: TeamTailSettlementCarryoverLinkRecord[]
 }
 
 export interface TeamTailSettlementOrderConflict {
@@ -964,6 +1000,37 @@ export interface GenerateTeamTailSettlementsResult {
   createdCount: number
   existingCount: number
   settlements: TeamTailSettlementRecord[]
+  /** 已存在而跳过的团队及原因 */
+  skippedTeams: Array<{ teamKey: string; teamName: string; reason: 'existing' }>
+}
+
+export interface TeamTailBackfillTeamPreview {
+  teamKey: string
+  teamName: string
+  orderCount: number
+  qualifiedCount: number
+  exceptionCount: number
+  preCarryNetAmountCents: number
+  carryInCents: number
+  carryInSourceSummary: string
+  netAmountCents: number
+  settlementDirection: 'payable' | 'carryover'
+  carryoverCents: number
+  action: 'create' | 'skip_existing'
+  existingSettlementId: string
+  existingSettlementNo: string
+  existingStatus: string
+  anomalyLabels: string[]
+}
+
+export interface TeamTailBackfillPreview {
+  batchId: string
+  batchNo: string
+  teams: TeamTailBackfillTeamPreview[]
+  createCount: number
+  skipCount: number
+  anomalyTeamCount: number
+  generatedAt: string
 }
 
 // ============ 平台应付聚合（预付/尾款已打款，只读虚拟批次） ============

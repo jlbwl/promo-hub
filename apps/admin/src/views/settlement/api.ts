@@ -18,6 +18,7 @@ import type {
   SettlementReconciliation,
   SettlementVoucher,
   TeamTailPreviewResult,
+  TeamTailBackfillPreview,
   GenerateTeamTailSettlementsResult,
   TeamTailSettlementRecord,
   TeamTailSettlementDetail,
@@ -104,6 +105,16 @@ export async function fetchTeamTailPreview(batchId: string): Promise<TeamTailPre
 /** 导出团队尾款预览（团队版，不含渠道/经理/账号信息） */
 export async function exportTeamTailPreviewCsv(batchId: string): Promise<Blob> {
   return getBlob(`/settlement/batches/${batchId}/team-tail-preview/export`)
+}
+
+/** 历史批次补生成 dry-run：逐团队预览将新建/跳过与异常原因，不写库 */
+export async function fetchTeamTailBackfillPreview(
+  batchId: string
+): Promise<TeamTailBackfillPreview> {
+  const res = await get<TeamTailBackfillPreview>(
+    `/settlement/batches/${batchId}/team-tail-settlements/backfill-preview`
+  )
+  return res.data
 }
 
 /** 生成团队尾款 draft 快照（幂等，重复生成返回已有快照） */

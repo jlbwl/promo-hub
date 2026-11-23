@@ -408,6 +408,22 @@ export const exportTeamTailPreview = async (req: Request, res: Response): Promis
   }
 }
 
+/** 历史批次补生成 dry-run（仅管理员；只读预览，不落库） */
+export const getTeamTailBackfillPreview = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const result = await settlementService.getTeamTailBackfillPreview(
+      pathParam(req.params.id),
+      currentOperator(req)
+    )
+    sendSuccess(res, result)
+  } catch (error) {
+    sendSettlementError(res, error, '查询团队尾款补生成预览失败')
+  }
+}
+
 /** 生成团队尾款 draft 快照（仅管理员；重复生成返回已有快照） */
 export const generateTeamTailSettlements = async (
   req: Request,

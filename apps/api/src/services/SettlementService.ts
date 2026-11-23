@@ -30,7 +30,9 @@ import {
   reopenTeamTailSettlement,
   adjustTeamTailSettlement,
   listTeamTailSettlementsByBatch,
-  readTeamTailPreview,
+  readTeamTailPreviewWithCarryIn,
+  readTeamTailBackfillPreview,
+  formatCarryInSummary,
   readTeamTailSettlement,
   readTeamTailSettlementDetail,
   recalculateTeamTailSettlementDraft,
@@ -40,6 +42,7 @@ import {
   type ReopenTeamTailSettlementResult,
   type AdjustTeamTailSettlementResult,
   type TeamTailPreviewResult,
+  type TeamTailBackfillPreview,
   type TeamTailSettlementDetail,
   type TeamTailSettlementRecord,
   type SettlementBatchRow,
@@ -1006,7 +1009,22 @@ export class SettlementService {
     const batch = await readSettlementBatch(batchId)
     if (!batch) throwNotFound('结算批次不存在')
     this.assertTeamTailPreviewable(batch)
-    return readTeamTailPreview(batch)
+    return readTeamTailPreviewWithCarryIn(batch)
+  }
+
+  /**
+   * 历史批次补生成 dry-run：逐团队给出将新建/跳过与异常原因，不写库。
+   * 确认后再调用 generateTeamTailSettlements，已存在团队自动跳过。
+   */
+  async getTeamTailBackfillPreview(
+    batchId: string,
+    operator: SettlementOperator
+  ): Promise<TeamTailBackfillPreview> {
+    assertAdmin(operator)
+    const batch = await readSettlementBatch(batchId)
+    if (!batch) throwNotFound('结算批次不存在')
+    this.assertTeamTailPreviewable(batch)
+    return readTeamTailBackfillPreview(batch)
   }
 
   private assertTeamTailPreviewable(batch: SettlementBatchRow): void {
@@ -1043,6 +1061,8 @@ export class SettlementService {
       '驳回单扣减(元)',
       '未到期笔数',
       '异常笔数',
+      '抵扣挂账(元)',
+      '挂账来源',
       '净额(元)',
       '结算方向',
     ]
@@ -1063,6 +1083,8 @@ export class SettlementService {
         centsToYuan(team.rejectedDeductionCents),
         team.pendingCount,
         team.exceptionCount,
+        centsToYuan(team.carryInCents),
+        formatCarryInSummary(team.carryInSources),
         centsToYuan(team.netAmountCents),
         directionText(team.settlementDirection),
       ]
@@ -1083,6 +1105,8 @@ export class SettlementService {
       centsToYuan(preview.totals.rejectedDeductionCents),
       preview.totals.pendingCount,
       preview.totals.exceptionCount,
+      centsToYuan(preview.totals.carryInCents),
+      '',
       centsToYuan(preview.totals.netAmountCents),
       '',
     ]
@@ -1103,7 +1127,7 @@ export class SettlementService {
     const batch = await readSettlementBatch(batchId)
     if (!batch) throwNotFound('结算批次不存在')
     this.assertTeamTailPreviewable(batch)
-    const preview = await readTeamTailPreview(batch)
+    const preview = await readTeamTailPreviewWithCarryIn(batch)
     return generateTeamTailSettlementDrafts({
       batch,
       preview,
@@ -1148,7 +1172,7 @@ export class SettlementService {
     const batch = await readSettlementBatch(existing.sourceBatchId)
     if (!batch) throwNotFound('结算批次不存在')
     this.assertTeamTailPreviewable(batch)
-    const preview = await readTeamTailPreview(batch)
+    const preview = await readTeamTailPreviewWithCarryIn(batch)
     const team = preview.teams.find((item) => item.teamKey === existing.teamKey)
     if (!team) {
       conflict('TEAM_NOT_FOUND_IN_PREVIEW', '该团队在当前批次中已无成员，无法重算')
@@ -1159,6 +1183,7 @@ export class SettlementService {
       orders: preview.orders,
       operator: { id: operator.id, name: operator.name || operator.id },
       reason: String(reason || '').trim() || '手动重算',
+      periodAt: batch.fundingConfirmedAt || batch.completedAt || batch.createdAt || '',
     })
     if (!result.ok) {
       if (result.reason === 'NOT_FOUND') throwNotFound('团队尾款结算单不存在')
@@ -1188,7 +1213,7 @@ export class SettlementService {
       const batch = await readSettlementBatch(existing.sourceBatchId)
       if (!batch) throwNotFound('结算批次不存在')
       this.assertTeamTailPreviewable(batch)
-      const preview = await readTeamTailPreview(batch)
+      const preview = await readTeamTailPreviewWithCarryIn(batch)
       const team = preview.teams.find((item) => item.teamKey === existing.teamKey)
       if (!team) {
         conflict('TEAM_NOT_FOUND_IN_PREVIEW', '该团队在当前批次中已无成员，无法确认')
@@ -1344,6 +1369,11 @@ export class SettlementService {
           )
         case 'REASON_REQUIRED':
           return throwBadRequest('请填写退回 draft 的原因')
+        case 'ALREADY_CARRIED_IN':
+          return conflict(
+            'TEAM_SETTLEMENT_ALREADY_CARRIED_IN',
+            '该单的挂账已被下一期结算单抵扣，不能退回 draft；请先处理下一期结算单'
+          )
         default:
           return conflict('TEAM_SETTLEMENT_REOPEN_FAILED', '退回 draft 失败，请稍后重试')
       }

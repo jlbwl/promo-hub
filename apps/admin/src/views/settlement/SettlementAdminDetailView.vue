@@ -157,6 +157,13 @@
             </el-button>
             <el-button
               size="small"
+              :loading="backfillLoading"
+              @click="openBackfillPreview"
+            >
+              补生成预览
+            </el-button>
+            <el-button
+              size="small"
               :loading="teamPreviewLoading"
               @click="loadTeamPreview"
             >
@@ -194,6 +201,10 @@
             <div class="summary-item">
               <span class="summary-label">驳回单扣减合计</span>
               <strong class="summary-value">{{ formatCents(teamPreview.totals.rejectedDeductionCents) }}</strong>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">抵扣挂账合计</span>
+              <strong class="summary-value">{{ formatCents(teamPreview.totals.carryInCents) }}</strong>
             </div>
             <div class="summary-item">
               <span class="summary-label">净额合计</span>
@@ -400,6 +411,22 @@
               </template>
             </el-table-column>
             <el-table-column
+              label="抵扣挂账"
+              width="135"
+              align="right"
+            >
+              <template #default="{ row }">
+                <el-tooltip
+                  v-if="row.carryInCents"
+                  :content="carryInSourceText(row)"
+                  placement="top"
+                >
+                  <span>{{ formatCents(row.carryInCents) }}</span>
+                </el-tooltip>
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
+            <el-table-column
               label="净额"
               width="120"
               align="right"
@@ -518,6 +545,14 @@
               >
                 挂账待结转
               </el-tag>
+              <el-tag
+                v-else-if="row.carryoverStatus === 'used'"
+                size="small"
+                type="info"
+                class="carryover-tag"
+              >
+                已被下期抵扣
+              </el-tag>
             </template>
           </el-table-column>
           <el-table-column
@@ -546,6 +581,22 @@
           >
             <template #default="{ row }">
               {{ formatCents(row.rejectedDeductionCents) }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="抵扣挂账"
+            width="140"
+            align="right"
+          >
+            <template #default="{ row }">
+              <el-tooltip
+                v-if="row.carryInCents"
+                :content="row.carryInSourceSummary || '详见明细'"
+                placement="top"
+              >
+                <span>{{ formatCents(row.carryInCents) }}</span>
+              </el-tooltip>
+              <span v-else>—</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -769,6 +820,68 @@
             >
               该结算单净额为 0，确认后已直接结案，无需打款与凭证。
             </el-alert>
+            <template v-if="settlementDetail.carryInLinks.length">
+              <h5 class="preview-note">
+                抵扣往期挂账（carryIn）
+              </h5>
+              <el-table
+                :data="settlementDetail.carryInLinks"
+                size="small"
+                border
+              >
+                <el-table-column
+                  prop="sourceSettlementNo"
+                  label="来源单号"
+                  min-width="160"
+                  show-overflow-tooltip
+                />
+                <el-table-column
+                  label="抵扣金额"
+                  width="120"
+                  align="right"
+                >
+                  <template #default="{ row }">
+                    {{ formatCents(row.amountCents) }}
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  prop="createdAt"
+                  label="抵扣时间"
+                  min-width="150"
+                />
+              </el-table>
+            </template>
+            <template v-if="settlementDetail.carryoverUsedLinks.length">
+              <h5 class="preview-note">
+                本单挂账已被下期抵扣
+              </h5>
+              <el-table
+                :data="settlementDetail.carryoverUsedLinks"
+                size="small"
+                border
+              >
+                <el-table-column
+                  prop="targetSettlementNo"
+                  label="抵扣单号"
+                  min-width="160"
+                  show-overflow-tooltip
+                />
+                <el-table-column
+                  label="抵扣金额"
+                  width="120"
+                  align="right"
+                >
+                  <template #default="{ row }">
+                    {{ formatCents(row.amountCents) }}
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  prop="createdAt"
+                  label="抵扣时间"
+                  min-width="150"
+                />
+              </el-table>
+            </template>
             <el-table
               :data="settlementDetail.items"
               size="small"
@@ -1057,6 +1170,114 @@
         @success="handleAdjustSuccess"
       />
 
+      <el-dialog
+        v-model="backfillVisible"
+        title="补生成团队尾款结算单（dry-run 预览）"
+        width="920px"
+      >
+        <p class="preview-note">
+          只读预览，不写库。确认后按同一口径生成 draft；已存在的团队直接跳过并回报，异常订单逐团队标出、不阻断其他团队。
+        </p>
+        <div
+          v-if="backfillPreview"
+          class="batch-toolbar"
+        >
+          <span class="batch-tip">
+            将新建 {{ backfillPreview.createCount }} 个团队，跳过已存在 {{ backfillPreview.skipCount }} 个，含异常提示 {{ backfillPreview.anomalyTeamCount }} 个
+          </span>
+        </div>
+        <el-table
+          v-loading="backfillLoading"
+          :data="backfillPreview?.teams || []"
+          size="small"
+          border
+          max-height="420"
+        >
+          <el-table-column
+            prop="teamName"
+            label="团队"
+            min-width="130"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            label="处理"
+            width="100"
+          >
+            <template #default="{ row }">
+              <el-tag
+                :type="row.action === 'create' ? 'success' : 'info'"
+                size="small"
+              >
+                {{ row.action === 'create' ? '将生成' : '跳过' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="订单(合格/异常)"
+            width="125"
+          >
+            <template #default="{ row }">
+              {{ row.qualifiedCount }} / {{ row.exceptionCount }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="抵扣挂账"
+            width="120"
+            align="right"
+          >
+            <template #default="{ row }">
+              {{ row.carryInCents ? formatCents(row.carryInCents) : '—' }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="净额"
+            width="120"
+            align="right"
+          >
+            <template #default="{ row }">
+              {{ formatCents(row.netAmountCents) }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="异常提示 / 已存在"
+            min-width="210"
+          >
+            <template #default="{ row }">
+              <el-tag
+                v-for="label in row.anomalyLabels"
+                :key="label"
+                type="warning"
+                size="small"
+                class="carryover-tag"
+              >
+                {{ label }}
+              </el-tag>
+              <span v-if="row.existingSettlementNo">已有 {{ row.existingSettlementNo }}</span>
+              <span v-if="!row.anomalyLabels.length && !row.existingSettlementNo">—</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <template #footer>
+          <el-button @click="backfillVisible = false">
+            取消
+          </el-button>
+          <el-button
+            :loading="backfillLoading"
+            @click="openBackfillPreview"
+          >
+            重新预览
+          </el-button>
+          <el-button
+            type="primary"
+            :loading="backfillGenerating"
+            :disabled="!backfillPreview || backfillPreview.createCount === 0"
+            @click="handleBackfillGenerate"
+          >
+            确认生成
+          </el-button>
+        </template>
+      </el-dialog>
+
       <section class="detail-card">
         <div class="section-head">
           <h4>付款凭证</h4>
@@ -1215,6 +1436,7 @@ import type {
   SettlementBatch,
   SettlementBatchDetail,
   SettlementItem,
+  TeamTailBackfillPreview,
   TeamTailPreviewKind,
   TeamTailPreviewOrder,
   TeamTailPreviewResult,
@@ -1238,6 +1460,7 @@ import {
   exportTeamTailPreviewCsv,
   exportTeamTailSettlementsCsv,
   fetchBatchDetail,
+  fetchTeamTailBackfillPreview,
   fetchTeamTailPreview,
   fetchTeamTailSettlementDetail,
   fetchTeamTailSettlements,
@@ -1299,6 +1522,10 @@ const adjustTarget = ref<TeamTailSettlementRecord | null>(null)
 const settlementDetailVisible = ref(false)
 const settlementDetailLoading = ref(false)
 const settlementDetail = ref<TeamTailSettlementDetail | null>(null)
+const backfillVisible = ref(false)
+const backfillLoading = ref(false)
+const backfillGenerating = ref(false)
+const backfillPreview = ref<TeamTailBackfillPreview | null>(null)
 
 const batch = computed<SettlementBatch>(() => detail.value?.batch as SettlementBatch)
 const items = computed<SettlementItem[]>(() => detail.value?.items || [])
@@ -1435,6 +1662,46 @@ const handleGenerateSettlements = async () => {
     generatingSettlements.value = false
   }
 }
+
+/** 历史批次补生成：先 dry-run 预览，确认后再生成；已存在团队跳过 */
+const openBackfillPreview = async () => {
+  if (!canPreviewTeamTail.value || backfillLoading.value) return
+  backfillVisible.value = true
+  backfillLoading.value = true
+  try {
+    backfillPreview.value = await fetchTeamTailBackfillPreview(batchId)
+  } catch (error) {
+    backfillPreview.value = null
+    showSettlementError(error, '获取补生成预览失败')
+  } finally {
+    backfillLoading.value = false
+  }
+}
+
+const handleBackfillGenerate = async () => {
+  if (backfillGenerating.value || !backfillPreview.value) return
+  backfillGenerating.value = true
+  try {
+    const result = await generateTeamTailSettlements(batchId)
+    ElMessage.success(
+      `补生成完成：新建 ${result.createdCount} 张，跳过已存在 ${result.existingCount} 张`
+    )
+    backfillVisible.value = false
+    await Promise.all([loadTeamTailSettlements(), loadTeamPreview()])
+  } catch (error) {
+    showSettlementError(error, '补生成团队尾款快照失败')
+  } finally {
+    backfillGenerating.value = false
+  }
+}
+
+/** 预览行挂账来源文案：单号（金额） */
+const carryInSourceText = (row: TeamTailPreviewResult['teams'][number]) =>
+  row.carryInSources?.length
+    ? row.carryInSources
+        .map((source) => `${source.settlementNo}（${formatCents(source.amountCents)}）`)
+        .join('；')
+    : '无'
 
 /** 重算 draft 快照，必须填写原因并写重算日志 */
 const handleRecalculateSettlement = async (row: TeamTailSettlementRecord) => {

@@ -84,6 +84,13 @@ export interface TeamTailPreviewOrder {
   exceptionLabels: string[]
 }
 
+/** 本期抵扣的往期挂账来源 */
+export interface TeamTailCarryInSource {
+  settlementId: string
+  settlementNo: string
+  amountCents: number
+}
+
 export interface TeamTailPreviewTeam {
   teamKey: string
   managerId: string
@@ -102,6 +109,13 @@ export interface TeamTailPreviewTeam {
   pendingCount: number
   pendingTailCents: number
   exceptionCount: number
+  /** 抵扣往期挂账前的本期净额 */
+  preCarryNetAmountCents: number
+  /** 本期抵扣的往期挂账合计（正数） */
+  carryInCents: number
+  /** 抵扣来源，便于追溯 */
+  carryInSources: TeamTailCarryInSource[]
+  /** 抵扣往期挂账后的净额 */
   netAmountCents: number
   /** payable：应付团队；carryover：净额为负，挂账结转 */
   settlementDirection: 'payable' | 'carryover'
@@ -123,6 +137,8 @@ export interface TeamTailPreviewTotals {
   pendingCount: number
   pendingTailCents: number
   exceptionCount: number
+  /** 本期抵扣的往期挂账合计 */
+  carryInCents: number
   netAmountCents: number
 }
 
@@ -353,6 +369,9 @@ export function computeTeamTailPreview(params: {
         pendingCount: 0,
         pendingTailCents: 0,
         exceptionCount: 0,
+        preCarryNetAmountCents: 0,
+        carryInCents: 0,
+        carryInSources: [],
         netAmountCents: 0,
         settlementDirection: 'payable',
         carryoverCents: 0,
@@ -383,6 +402,7 @@ export function computeTeamTailPreview(params: {
   const teams = [...teamMap.values()]
     .map((team) => ({
       ...team,
+      preCarryNetAmountCents: team.netAmountCents,
       settlementDirection: (team.netAmountCents < 0 ? 'carryover' : 'payable') as
         | 'payable'
         | 'carryover',
@@ -406,6 +426,7 @@ export function computeTeamTailPreview(params: {
       pendingCount: acc.pendingCount + team.pendingCount,
       pendingTailCents: acc.pendingTailCents + team.pendingTailCents,
       exceptionCount: acc.exceptionCount + team.exceptionCount,
+      carryInCents: acc.carryInCents + team.carryInCents,
       netAmountCents: acc.netAmountCents + team.netAmountCents,
     }),
     {
@@ -423,6 +444,7 @@ export function computeTeamTailPreview(params: {
       pendingCount: 0,
       pendingTailCents: 0,
       exceptionCount: 0,
+      carryInCents: 0,
       netAmountCents: 0,
     }
   )
