@@ -2,6 +2,7 @@ import { reactive, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { del, get, post, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import type { PaginatedResponse } from '@promo/shared/types'
 import {
   buildCustomerExportWorkbook,
   buildCustomerTemplateWorkbook,
@@ -55,7 +56,7 @@ export function useCustomerAdmin() {
         page: pagination.page,
         pageSize: pagination.pageSize,
       }
-      const res = await get<{ list: CustomerItem[]; total: number; page: number; pageSize: number }>(
+      const res = await get<PaginatedResponse<CustomerItem>>(
         '/admin/customers',
         params
       )

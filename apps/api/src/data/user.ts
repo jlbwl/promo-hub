@@ -29,8 +29,14 @@ export interface UserRecord extends UserRow {
   loginMethods: string[]
 }
 
+// 显式列名：避免 SELECT * 随迁移新增列被动改变返回结构
+const USER_COLUMNS =
+  'id, phone, password, nickname, teamName, role, status, alipayUserId, wechatOpenId, ' +
+  'loginMethods, createdAt, lastLoginAt, updatedAt'
+const USER_SELECT = `SELECT ${USER_COLUMNS} FROM users`
+
 export async function readUsers(): Promise<UserRecord[]> {
-  const rows = (await query('SELECT * FROM users ORDER BY createdAt DESC')) as UserRow[]
+  const rows = (await query(`${USER_SELECT} ORDER BY createdAt DESC`)) as UserRow[]
   return rows.map(row => ({
     ...row,
     loginMethods: deserialize<string>(row.loginMethods) || ['sms'],
@@ -44,7 +50,7 @@ export async function readUsersPaged(params?: {
   page?: number
   pageSize?: number
 }): Promise<{ list: UserRecord[]; total: number }> {
-  let queryStr = 'SELECT * FROM users'
+  let queryStr = USER_SELECT
   const values: unknown[] = []
   const conditions: string[] = []
 
@@ -88,14 +94,14 @@ export async function readUsersPaged(params?: {
 }
 
 export async function readUser(id: string): Promise<UserRecord | null> {
-  const row = (await queryOne('SELECT * FROM users WHERE id = ?', [id])) as UserRow | null
+  const row = (await queryOne(`${USER_SELECT} WHERE id = ?`, [id])) as UserRow | null
   if (!row) return null
   return { ...row, loginMethods: deserialize<string>(row.loginMethods) || ['sms'] }
 }
 
 /** 按手机号读取普通用户（用于员工手机号与普通用户手机号的一致性校验） */
 export async function readUserByPhone(phone: string): Promise<UserRecord | null> {
-  const row = (await queryOne('SELECT * FROM users WHERE phone = ? LIMIT 1', [phone])) as UserRow | null
+  const row = (await queryOne(`${USER_SELECT} WHERE phone = ? LIMIT 1`, [phone])) as UserRow | null
   if (!row) return null
   return { ...row, loginMethods: deserialize<string>(row.loginMethods) || ['sms'] }
 }

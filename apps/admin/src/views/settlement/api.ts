@@ -8,6 +8,7 @@ import { get, getBlob, post, put } from '@promo/shared/utils/request'
 import type {
   CommissionPaidBatchItem,
   CommissionPaidBatchListResult,
+  PaginatedResponse,
   PlatformLedgerOverview,
   PlatformReceiptDetail,
   PlatformReceiptListResult,
@@ -34,12 +35,7 @@ import type {
   TeamTailSharedVoucherResult,
 } from '@promo/shared/types'
 
-export interface BatchListResult {
-  list: SettlementBatch[]
-  total: number
-  page: number
-  pageSize: number
-}
+export type BatchListResult = PaginatedResponse<SettlementBatch>
 
 export async function fetchBatches(params: {
   managerId?: string

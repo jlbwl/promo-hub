@@ -4,6 +4,7 @@
  * 反馈提交时的身份信息已落快照，列表直接读 user_feedback，无需联表。
  */
 import { get, put } from '@promo/shared/utils/request'
+import type { PaginatedResponse } from '@promo/shared/types'
 
 export type FeedbackStatus = 'unread' | 'processed'
 export type FeedbackSubmitterRole = 'user' | 'employee' | 'guest'
@@ -24,13 +25,7 @@ export interface AdminFeedback {
   createdAt: string
 }
 
-export interface AdminFeedbackListResult {
-  list: AdminFeedback[]
-  total: number
-  page: number
-  pageSize: number
-  totalPages: number
-}
+export type AdminFeedbackListResult = PaginatedResponse<AdminFeedback>
 
 export async function fetchFeedback(params: {
   status?: string

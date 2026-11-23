@@ -3,6 +3,14 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 // 布局组件
 import ManagerLayout from '@/layouts/ManagerLayout.vue'
 
+// 路由 meta 字段扩展
+declare module 'vue-router' {
+  interface RouteMeta {
+    title?: string
+    requiresAuth?: boolean
+  }
+}
+
 // 页面组件 - 懒加载
 const LoginView = () => import('@/views/LoginView.vue')
 const DashboardView = () => import('@/views/DashboardView.vue')

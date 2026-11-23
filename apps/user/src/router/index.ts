@@ -1,6 +1,17 @@
 import { createRouter, createWebHistory, type NavigationGuardNext, type RouteLocationNormalized, type RouteRecordRaw } from 'vue-router'
 import { showToast } from 'vant'
 
+// 路由 meta 字段扩展
+declare module 'vue-router' {
+  interface RouteMeta {
+    title?: string
+    requiresAuth?: boolean
+    requiresUser?: boolean
+    requiresEmployee?: boolean
+    allowGuest?: boolean
+  }
+}
+
 // 获取当前登录类型
 const getLoginType = (): 'user' | 'employee' | null => {
   const type = localStorage.getItem('login_type')

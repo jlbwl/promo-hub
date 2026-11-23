@@ -5,7 +5,12 @@
  * 因此后台只管「引用关系 + 上下线」，不需要重复维护轮播文案。
  */
 import { del, get, post, put } from '@promo/shared/utils/request'
-import type { PromoBannerLinkType, PromoContentFormat, PromoStatus } from '@promo/shared/types'
+import type {
+  PaginatedResponse,
+  PromoBannerLinkType,
+  PromoContentFormat,
+  PromoStatus,
+} from '@promo/shared/types'
 
 export interface AdminPromoMaterial {
   id: string
@@ -22,12 +27,7 @@ export interface AdminPromoMaterial {
   updatedAt: string
 }
 
-export interface AdminPromoMaterialListResult {
-  list: AdminPromoMaterial[]
-  total: number
-  page: number
-  pageSize: number
-}
+export type AdminPromoMaterialListResult = PaginatedResponse<AdminPromoMaterial>
 
 export interface AdminPromoBanner {
   id: string

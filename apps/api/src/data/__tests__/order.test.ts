@@ -297,11 +297,12 @@ describe('data/order.ts', () => {
 
   describe('重复单合并去重数据访问', () => {
     it('按去重键查询待审核主记录', async () => {
-      mockQueryOne.mockResolvedValue({ id: 'o_master' })
+      mockQueryOne.mockResolvedValue({ id: 'o_master', productPrice: '88.50' })
 
       const master = await findPendingOrderByDedupeKey('key_1')
 
-      expect(master).toEqual({ id: 'o_master' })
+      // DECIMAL 读取后统一归一为 number
+      expect(master).toEqual({ id: 'o_master', productPrice: 88.5 })
       const sql = String(mockQueryOne.mock.calls[0][0])
       expect(sql).toContain('dedupeKey = ?')
       expect(sql).toContain(`status = 'pending'`)

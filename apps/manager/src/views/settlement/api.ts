@@ -5,6 +5,7 @@
  */
 import { get, getBlob, post, put } from '@promo/shared/utils/request'
 import type {
+  PaginatedResponse,
   PlatformReceiptDetail,
   PlatformReceiptListResult,
   PlatformReceiptVoucher,
@@ -20,19 +21,9 @@ export interface CandidateListResult {
   total: number
 }
 
-export interface BatchListResult {
-  list: SettlementBatch[]
-  total: number
-  page: number
-  pageSize: number
-}
+export type BatchListResult = PaginatedResponse<SettlementBatch>
 
-export interface ItemListResult {
-  list: SettlementItem[]
-  total: number
-  page: number
-  pageSize: number
-}
+export type ItemListResult = PaginatedResponse<SettlementItem>
 
 /** 可入批订单 */
 export async function fetchCandidates(params: {

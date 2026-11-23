@@ -8,9 +8,25 @@ import type { OrderRow } from '../data-memory.js'
 
 type TxConn = Parameters<Parameters<typeof withTransaction>[0]>[0]
 
+// 显式列名：避免 SELECT * 随迁移新增列被动改变返回结构；
+// productPrice 为 DECIMAL，mysql2 默认返回字符串，读取时统一归一为 number。
+const ORDER_COLUMNS =
+  'id, productId, userId, managerId, employeeId, productName, productPrice, optionLabel, redirectUrl, ' +
+  'userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, ' +
+  'settledAt, transferredFromManager, transferredAt, managedBy, createdAt, updatedAt, deleted, ' +
+  'deletedAt, dedupeKey, mergedIntoId, mergedAt, mergedCount, payoutBatchId, stockDeducted, completedAt'
+const ORDER_SELECT = `SELECT ${ORDER_COLUMNS} FROM orders`
+
+function normalizeOrderRow(row: OrderRow): OrderRow {
+  return { ...row, productPrice: Number(row.productPrice) || 0 }
+}
+
 export async function readOrders(): Promise<OrderRow[]> {
   // 被合并去重的重复单不参与列表/统计/销量等任何读取路径
-  return (await query("SELECT * FROM orders WHERE deleted = 0 AND status <> 'merged' ORDER BY createdAt DESC")) as OrderRow[]
+  const rows = (await query(
+    `${ORDER_SELECT} WHERE deleted = 0 AND status <> 'merged' ORDER BY createdAt DESC`
+  )) as OrderRow[]
+  return rows.map(normalizeOrderRow)
 }
 
 // 订单中"用户+团队名称"去重组合（用于后台筛选用户下拉选项）
@@ -41,7 +57,8 @@ export async function readOrderUserOptions(): Promise<OrderUserOption[]> {
 }
 
 export async function readOrder(id: string): Promise<OrderRow | null> {
-  return (await queryOne('SELECT * FROM orders WHERE id = ? AND deleted = 0', [id])) as OrderRow | null
+  const row = (await queryOne(`${ORDER_SELECT} WHERE id = ? AND deleted = 0`, [id])) as OrderRow | null
+  return row ? normalizeOrderRow(row) : null
 }
 
 export async function getOrderStats(managerId?: string): Promise<OrderStats> {
@@ -141,12 +158,13 @@ export async function getUserOrderStats(userId: string, employeeId?: string): Pr
 
 export async function readDeletedOrders(userId?: string): Promise<OrderRow[]> {
   const params: string[] = []
-  let sql = 'SELECT * FROM orders WHERE deleted = 1 ORDER BY deletedAt DESC'
+  let sql = `${ORDER_SELECT} WHERE deleted = 1 ORDER BY deletedAt DESC`
   if (userId) {
-    sql = 'SELECT * FROM orders WHERE deleted = 1 AND userId = ? ORDER BY deletedAt DESC'
+    sql = `${ORDER_SELECT} WHERE deleted = 1 AND userId = ? ORDER BY deletedAt DESC`
     params.push(userId)
   }
-  return (await query(sql, params)) as OrderRow[]
+  const rows = (await query(sql, params)) as OrderRow[]
+  return rows.map(normalizeOrderRow)
 }
 
 export async function writeOrders(orders: OrderRow[]): Promise<void> {
@@ -181,10 +199,11 @@ export async function insertOrder(o: OrderRow, conn?: TxConn): Promise<void> {
  */
 export async function findPendingOrderByDedupeKey(dedupeKey: string): Promise<OrderRow | null> {
   if (!dedupeKey) return null
-  return queryOne<OrderRow>(
-    "SELECT * FROM orders WHERE dedupeKey = ? AND status = 'pending' AND deleted = 0 LIMIT 1",
+  const row = await queryOne<OrderRow>(
+    `${ORDER_SELECT} WHERE dedupeKey = ? AND status = 'pending' AND deleted = 0 LIMIT 1`,
     [dedupeKey]
   )
+  return row ? normalizeOrderRow(row) : null
 }
 
 /**
@@ -547,7 +566,7 @@ export async function getOrdersPaginated(params: {
     let orders: OrderRow[] = []
     if (total > 0) {
       orders = (await query(
-        `SELECT * FROM orders WHERE ${whereClause} ORDER BY createdAt DESC LIMIT ? OFFSET ?`,
+        `${ORDER_SELECT} WHERE ${whereClause} ORDER BY createdAt DESC LIMIT ? OFFSET ?`,
         [...values, pageSize, offset]
       )) as OrderRow[]
     }

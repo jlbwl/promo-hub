@@ -232,8 +232,14 @@ const orderIdempotencyStore = new Map<
   { result: Promise<{ order: OrderRow; remainingStock: number }>; expiresAt: number }
 >()
 
-/** 订单业务状态 */
-export type OrderStatus = 'pending' | 'approved' | 'rejected' | 'pending_payment' | 'settled'
+/** 订单业务状态（merged 为重复单合并后的只读底账状态） */
+export type OrderStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'pending_payment'
+  | 'settled'
+  | 'merged'
 
 /** 会改变订单状态的动作 */
 export type OrderTransitionAction = 'approve' | 'reject' | 'pending_payment' | 'paid'

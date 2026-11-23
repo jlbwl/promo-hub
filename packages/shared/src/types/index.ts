@@ -18,6 +18,12 @@ export interface ProductOption {
   redirectUrl?: string
 }
 
+/**
+ * 产品状态：线下枚举（offline / admin_offline）与线上状态共用一套定义，
+ * 避免前端各自声明导致枚举漂移。
+ */
+export type ProductStatus = 'draft' | 'published' | 'offline' | 'admin_offline' | 'archived'
+
 export interface Product {
   id: string
   title: string
@@ -31,7 +37,7 @@ export interface Product {
   category: string
   categoryId?: string
   categoryNameSnapshot?: string
-  status: 'draft' | 'published' | 'archived'
+  status: ProductStatus
   managerId?: string
   stock?: number
   options?: ProductOption[]
@@ -336,13 +342,7 @@ export interface OffsetSettlementResult {
   offsetOrderId: string
 }
 
-export interface CommissionSettlementListResult {
-  list: CommissionSettlementListItem[]
-  total: number
-  page: number
-  pageSize: number
-  totalPages?: number
-}
+export type CommissionSettlementListResult = PaginatedResponse<CommissionSettlementListItem>
 
 // ============ 预付款应退款任务（审核驳回触发） ============
 export interface PrepayRefundTask {
@@ -370,13 +370,7 @@ export interface PrepayRefundTask {
   productName?: string
 }
 
-export interface PrepayRefundTaskListResult {
-  list: PrepayRefundTask[]
-  total: number
-  page: number
-  pageSize: number
-  totalPages?: number
-}
+export type PrepayRefundTaskListResult = PaginatedResponse<PrepayRefundTask>
 
 // ============ 佣金结算净额报表（M6，管理端） ============
 /** 报表筛选：与核销列表共用阶段/关键词/日期，状态由报表自行拆分为各口径金额 */
@@ -1109,12 +1103,7 @@ export interface CommissionPaidBatchItem {
   paidAt: string
 }
 
-export interface CommissionPaidBatchListResult {
-  list: CommissionPaidBatch[]
-  total: number
-  page: number
-  pageSize: number
-}
+export type CommissionPaidBatchListResult = PaginatedResponse<CommissionPaidBatch>
 
 // ============ 平台应收（经理 → 平台，platform_receipts） ============
 /** unregistered：应缴未登记（默认）；registered：已登记待确认；confirmed：已确认到账 */
@@ -1194,12 +1183,7 @@ export interface PlatformReceiptDetail {
   changed?: boolean
 }
 
-export interface PlatformReceiptListResult {
-  list: PlatformReceipt[]
-  total: number
-  page: number
-  pageSize: number
-}
+export type PlatformReceiptListResult = PaginatedResponse<PlatformReceipt>
 
 /** 净额对账 · 应收侧（platform_receipts 聚合，日期为审核期间） */
 export interface PlatformLedgerReceivableSide {
