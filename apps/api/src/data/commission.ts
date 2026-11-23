@@ -2,23 +2,38 @@
 import { query, queryOne } from '../db.js'
 import { buildDynamicUpdateQuery } from './utils.js'
 import type { Commission } from '@promo/shared'
+import { readYuan, toCents } from '../utils/moneyDualWrite.js'
 
 // 写入参数：id 必填，其余字段按代码访问模式均可缺省（写入时兜底为空值/默认状态）
 type CommissionInput = Partial<Commission> & { id: string }
 
+type CommissionRow = Omit<Commission, 'amount'> & {
+  amount?: number | string | null
+  amountCents?: number | string | null
+}
+
+/** 读取以分为准：历史行 amountCents 为 NULL 时回退 amount */
+function mapCommissionRow(row: CommissionRow): Commission {
+  const { amountCents, ...rest } = row
+  return { ...rest, amount: readYuan(amountCents, row.amount) }
+}
+
 export async function readCommissions(): Promise<Commission[]> {
-  return (await query('SELECT * FROM commissions ORDER BY createdAt DESC')) as Commission[]
+  const rows = (await query('SELECT * FROM commissions ORDER BY createdAt DESC')) as CommissionRow[]
+  return rows.map(mapCommissionRow)
 }
 
 export async function readCommission(id: string): Promise<Commission | null> {
-  return (await queryOne('SELECT * FROM commissions WHERE id = ?', [id])) as Commission | null
+  const row = (await queryOne('SELECT * FROM commissions WHERE id = ?', [id])) as CommissionRow | null
+  return row ? mapCommissionRow(row) : null
 }
 
 export async function readCommissionByOrderId(orderId: string): Promise<Commission | null> {
-  return (await queryOne(
+  const row = (await queryOne(
     'SELECT * FROM commissions WHERE orderId = ? ORDER BY createdAt DESC LIMIT 1',
     [orderId]
-  )) as Commission | null
+  )) as CommissionRow | null
+  return row ? mapCommissionRow(row) : null
 }
 
 export async function writeCommissions(commissions: CommissionInput[]): Promise<void> {
@@ -26,13 +41,13 @@ export async function writeCommissions(commissions: CommissionInput[]): Promise<
     const existing = await queryOne('SELECT id FROM commissions WHERE id = ?', [c.id])
     if (existing) {
       await query(
-        `UPDATE commissions SET orderId=?, userId=?, managerId=?, productName=?, amount=?, status=?, approvedAt=?, paidAt=? WHERE id=?`,
-        [c.orderId || '', c.userId || '', c.managerId || '', c.productName || '', c.amount || 0, c.status || 'pending', c.approvedAt || null, c.paidAt || null, c.id]
+        `UPDATE commissions SET orderId=?, userId=?, managerId=?, productName=?, amount=?, amountCents=?, status=?, approvedAt=?, paidAt=? WHERE id=?`,
+        [c.orderId || '', c.userId || '', c.managerId || '', c.productName || '', c.amount || 0, toCents(c.amount || 0), c.status || 'pending', c.approvedAt || null, c.paidAt || null, c.id]
       )
     } else {
       await query(
-        `INSERT INTO commissions (id, orderId, userId, managerId, productName, amount, status, approvedAt, paidAt, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-        [c.id, c.orderId || '', c.userId || '', c.managerId || '', c.productName || '', c.amount || 0, c.status || 'pending', c.approvedAt || null, c.paidAt || null]
+        `INSERT INTO commissions (id, orderId, userId, managerId, productName, amount, amountCents, status, approvedAt, paidAt, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [c.id, c.orderId || '', c.userId || '', c.managerId || '', c.productName || '', c.amount || 0, toCents(c.amount || 0), c.status || 'pending', c.approvedAt || null, c.paidAt || null]
       )
     }
   }
@@ -40,8 +55,8 @@ export async function writeCommissions(commissions: CommissionInput[]): Promise<
 
 export async function insertCommission(c: CommissionInput): Promise<void> {
   await query(
-    `INSERT INTO commissions (id, orderId, userId, managerId, productName, amount, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
-    [c.id, c.orderId || '', c.userId || '', c.managerId || '', c.productName || '', c.amount || 0, c.status || 'pending']
+    `INSERT INTO commissions (id, orderId, userId, managerId, productName, amount, amountCents, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+    [c.id, c.orderId || '', c.userId || '', c.managerId || '', c.productName || '', c.amount || 0, toCents(c.amount || 0), c.status || 'pending']
   )
 }
 

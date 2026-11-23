@@ -176,6 +176,8 @@ describe('settlement data layer', () => {
     )
     expect(updateCall).toBeTruthy()
     expect(updateCall?.[1]).toContain(3000)
+    // 双写：元镜像按累计后的分值换算
+    expect(String(updateCall?.[0])).toContain('paidAmount = (COALESCE(paidAmountCents, 0) + ?) / 100')
   })
 
   it('累计超过应付时拒绝写入，不执行 UPDATE', async () => {

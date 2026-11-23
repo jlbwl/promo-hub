@@ -199,7 +199,8 @@ describe('data/order.ts', () => {
       expect(values[2]).toBe('') // userId 缺省
       expect(values[3]).toBe('') // managerId 缺省
       expect(values[5]).toBe(0) // amount 缺省
-      expect(values[6]).toBe('pending') // status 缺省
+      expect(values[6]).toBe(0) // amountCents 缺省（双写镜像）
+      expect(values[7]).toBe('pending') // status 缺省
     })
 
     it('结算副作用与审核在同一事务内执行', async () => {

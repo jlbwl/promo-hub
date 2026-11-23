@@ -114,8 +114,10 @@ describe('insertCommissionSnapshotTx 快照写入', () => {
     const params = conn.query.mock.calls[0][1] as unknown[]
     expect(String(conn.query.mock.calls[0][0])).toContain('INSERT INTO commission_snapshots')
     expect(params[4]).toBe(19900)
-    expect(params[5]).toBe(30)
-    expect(params[8]).toBe(JSON.stringify({ schemaVersion: 1 }))
+    // 双写：分镜像之后紧跟元镜像
+    expect(params[5]).toBe(199)
+    expect(params[6]).toBe(30)
+    expect(params[11]).toBe(JSON.stringify({ schemaVersion: 1 }))
   })
 })
 

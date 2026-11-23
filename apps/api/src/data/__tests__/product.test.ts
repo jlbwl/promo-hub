@@ -65,8 +65,8 @@ describe('data/product.ts', () => {
       expect(sql).toContain('price = ?')
       expect(sql).toContain('updatedAt = NOW()')
       expect(sql).toContain('WHERE id = ?')
-      // 参数顺序：SET 值在前，id 在最后
-      expect(lastParams()).toEqual(['新产品', 199, 'p_1'])
+      // 参数顺序：SET 值在前（price 后紧跟 priceCents 镜像），id 在最后
+      expect(lastParams()).toEqual(['新产品', 199, 19900, 'p_1'])
     })
 
     it('images/options 字段经 serialize 序列化为 JSON 字符串', async () => {

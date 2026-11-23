@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { query, queryOne, withTransaction } from '../db.js'
 import { formatMySQLDateTime } from './utils.js'
 import { likeContains } from '../utils/like.js'
+import { toYuan } from '../utils/moneyDualWrite.js'
 
 /**
  * 线下结算记账闭环 · 数据访问层
@@ -767,9 +768,9 @@ async function createSettlementBatchTxOnce(input: CreateBatchInput): Promise<Cre
       try {
         await conn.query(
           `INSERT INTO settlement_batches
-            (id, batchNo, managerId, managerNameSnapshot, status, settleMode, totalPayableCents, itemCount,
+            (id, batchNo, managerId, managerNameSnapshot, status, settleMode, totalPayableCents, totalPayable, itemCount,
              idempotencyKey, requestHash, createdBy, remark, createdAt, updatedAt, completedAt)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             input.id,
             no,
@@ -778,6 +779,7 @@ async function createSettlementBatchTxOnce(input: CreateBatchInput): Promise<Cre
             batchStatus,
             input.settleMode,
             input.totalPayableCents,
+            toYuan(input.totalPayableCents),
             input.itemCount,
             input.idempotencyKey,
             input.requestHash,
@@ -820,9 +822,9 @@ async function createSettlementBatchTxOnce(input: CreateBatchInput): Promise<Cre
           await conn.query(
             `INSERT INTO settlement_items
               (id, batchId, orderId, commissionId, userId, payeeNameSnapshot, payeePhoneSnapshot,
-               payeeAccountSnapshot, productNameSnapshot, grossAmountCents, feeCents,
-               payableAmountCents, paidAmountCents, status, active, createdAt, updatedAt)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?)`,
+               payeeAccountSnapshot, productNameSnapshot, grossAmountCents, grossAmount, feeCents, fee,
+               payableAmountCents, payableAmount, paidAmountCents, paidAmount, status, active, createdAt, updatedAt)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 1, ?, ?)`,
             [
               item.id,
               input.id,
@@ -834,8 +836,11 @@ async function createSettlementBatchTxOnce(input: CreateBatchInput): Promise<Cre
               item.payeeAccountSnapshot,
               item.productNameSnapshot,
               item.grossAmountCents,
+              toYuan(item.grossAmountCents),
               item.feeCents,
+              toYuan(item.feeCents),
               item.payableAmountCents,
+              toYuan(item.payableAmountCents),
               itemStatus,
               now,
               now,
@@ -909,12 +914,13 @@ export async function registerSettlementFunding(
 ): Promise<boolean> {
   const result = (await query(
     `UPDATE settlement_batches
-     SET fundingAmountCents = ?, fundingAccount = ?, fundingVoucherNo = ?,
+     SET fundingAmountCents = ?, fundingAmount = ?, fundingAccount = ?, fundingVoucherNo = ?,
          fundingRegisteredBy = ?, fundingRegisteredAt = ?,
          fundingReviewRemark = '', status = 'funded_pending_review', updatedAt = NOW()
      WHERE id = ? AND status = 'pending_funding'`,
     [
       input.amountCents,
+      toYuan(input.amountCents),
       input.fundingAccount,
       input.fundingVoucherNo,
       input.operatorId,
@@ -1114,10 +1120,12 @@ export async function applySettlementItemPayment(
       const affected = await execUpdate(
         conn,
         `UPDATE settlement_items
-         SET paidAmountCents = paidAmountCents + ?, status = ?, paymentMethod = ?,
+         SET paidAmountCents = paidAmountCents + ?, paidAmount = (COALESCE(paidAmountCents, 0) + ?) / 100,
+             status = ?, paymentMethod = ?,
              payoutVoucherNo = ?, paidAt = ?, paidBy = ?, failureReason = '', updatedAt = NOW()
          WHERE id = ? AND status IN ('pending','failed')`,
         [
+          input.amountCents,
           input.amountCents,
           nextStatus,
           input.paymentMethod,

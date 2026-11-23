@@ -1,30 +1,44 @@
 
 import { query, queryOne } from '../db.js'
 import type { CartItem } from '@promo/shared'
+import { readYuan, toCents } from '../utils/moneyDualWrite.js'
+
+type CartRow = Omit<CartItem, 'productPrice'> & {
+  productPrice?: number | string | null
+  productPriceCents?: number | string | null
+}
+
+/** 读取以分为准，历史行分列为 NULL 时回退元 */
+function mapCartRow(row: CartRow): CartItem {
+  return { ...row, productPrice: readYuan(row.productPriceCents, row.productPrice) }
+}
 
 export async function readCartItem(id: string): Promise<CartItem | null> {
-  return (await queryOne('SELECT * FROM cart WHERE id = ?', [id])) as CartItem | null
+  const row = (await queryOne('SELECT * FROM cart WHERE id = ?', [id])) as CartRow | null
+  return row ? mapCartRow(row) : null
 }
 
 export async function readCartItems(userId: string): Promise<CartItem[]> {
-  return (await query(
+  const rows = (await query(
     'SELECT * FROM cart WHERE userId = ? ORDER BY addedAt DESC',
     [userId]
-  )) as CartItem[]
+  )) as CartRow[]
+  return rows.map(mapCartRow)
 }
 
 export async function readCartByManagerId(managerId: string): Promise<CartItem[]> {
-  return (await query(
+  const rows = (await query(
     'SELECT * FROM cart WHERE managerId = ? ORDER BY addedAt DESC',
     [managerId]
-  )) as CartItem[]
+  )) as CartRow[]
+  return rows.map(mapCartRow)
 }
 
 export async function addToCart(item: Omit<CartItem, 'id' | 'addedAt'>): Promise<void> {
   const id = `cart_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
   await query(
-    `INSERT INTO cart (id, userId, managerId, productId, productName, productPrice, coverImage, optionLabel, redirectUrl, addedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-    [id, item.userId, item.managerId || '', item.productId, item.productName || '', item.productPrice || 0, item.coverImage || '', item.optionLabel || '', item.redirectUrl || '']
+    `INSERT INTO cart (id, userId, managerId, productId, productName, productPrice, productPriceCents, coverImage, optionLabel, redirectUrl, addedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+    [id, item.userId, item.managerId || '', item.productId, item.productName || '', item.productPrice || 0, toCents(item.productPrice), item.coverImage || '', item.optionLabel || '', item.redirectUrl || '']
   )
 }
 

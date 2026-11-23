@@ -3,6 +3,7 @@ import { query, queryOne, withTransaction } from '../db.js'
 import { formatMySQLDateTime } from './utils.js'
 import { applyMarkPaidTx, deriveStageState } from './commissionSettlement.js'
 import type { SettlementBatchRow, TxConn } from './settlement.js'
+import { toYuan } from '../utils/moneyDualWrite.js'
 import {
   readTeamTailPreview,
   type TeamTailCarryInSource,
@@ -393,6 +394,7 @@ const HEADER_COLUMNS = [
   'status',
   'calcVersion',
   ...NUMBER_HEADER_KEYS,
+  'netAmount',
   'settlementDirection',
   'carryInSourceSummary',
   'calculatedBy',
@@ -655,7 +657,11 @@ export function buildTeamTailSettlementDrafts(
 }
 
 function headerValues(header: TeamTailSettlementRecord): unknown[] {
-  return HEADER_COLUMNS.map((column) => header[column] ?? null)
+  return HEADER_COLUMNS.map((column) =>
+    column === 'netAmount'
+      ? toYuan(header.netAmountCents)
+      : header[column as keyof TeamTailSettlementRecord] ?? null
+  )
 }
 
 function itemValues(item: TeamTailSettlementItemRecord): unknown[] {
@@ -1361,7 +1367,7 @@ export async function recalculateTeamTailSettlementDraft(params: {
          exceptionCount = ?, qualifiedTailCents = ?, paidTailDeductionCents = ?,
          rejectedPaidPrepayCents = ?, rejectedPaidTailCents = ?, refundedCents = ?,
          reversalCents = ?, offsetRecoveredCents = ?, rejectedDeductionCents = ?,
-         pendingTailCents = ?, netAmountCents = ?, settlementDirection = ?,
+         pendingTailCents = ?, netAmountCents = ?, netAmount = ?, settlementDirection = ?,
          carryoverCents = ?, carryInCents = ?, carryInSourceSummary = ?,
          adjustmentCents = 0, recalcCount = ?, lastRecalculatedBy = ?,
          lastRecalculatedAt = NOW(), updatedAt = NOW()
@@ -1382,6 +1388,7 @@ export async function recalculateTeamTailSettlementDraft(params: {
         header.rejectedDeductionCents,
         header.pendingTailCents,
         header.netAmountCents,
+        toYuan(header.netAmountCents),
         header.settlementDirection,
         header.carryoverCents,
         header.carryInCents,
@@ -1679,15 +1686,16 @@ async function insertTailSettlementTx(
   try {
     await conn.query(
       `INSERT INTO commission_settlements
-        (id, orderId, commissionId, snapshotId, settleStage, amountCents, direction,
+        (id, orderId, commissionId, snapshotId, settleStage, amountCents, amount, direction,
          reversalOfId, offsetOrderId, payeeNameSnapshot, payeePhoneSnapshot,
          payeeAccountSnapshot, productNameSnapshot, idempotencyKey, createdBy, createdAt)
-       VALUES (?, ?, '', ?, 'tail', ?, 1, '', '', ?, ?, ?, ?, ?, ?, NOW())`,
+       VALUES (?, ?, '', ?, 'tail', ?, ?, 1, '', '', ?, ?, ?, ?, ?, ?, NOW())`,
       [
         id,
         item.orderId,
         snapshotId,
         item.qualifiedTailCents,
+        toYuan(item.qualifiedTailCents),
         order.userName || '',
         order.userPhone || '',
         order.fundAccount || '',
@@ -2120,13 +2128,14 @@ export async function adjustTeamTailSettlement(params: {
 
     await conn.query(
       `UPDATE team_tail_settlements
-          SET netAmountCents = ?, adjustmentCents = adjustmentCents + ?,
+          SET netAmountCents = ?, netAmount = ?, adjustmentCents = adjustmentCents + ?,
               settlementDirection = ?, carryoverCents = ?,
               status = 'draft', confirmedBy = '', confirmedAt = NULL,
               carryoverMemo = '', carryoverStatus = '', updatedAt = NOW()
         WHERE id = ? AND status IN ('draft', 'confirmed')`,
       [
         params.netAmountCents,
+        toYuan(params.netAmountCents),
         adjustAmountCents,
         settlementDirection,
         carryoverCents,

@@ -4,21 +4,33 @@ import { getErrorMessage } from '@promo/shared'
 import type { OrderStats } from '@promo/shared'
 import { query, queryOne, withTransaction } from '../db.js'
 import { likeContains } from '../utils/like.js'
+import { readYuan, toCents } from '../utils/moneyDualWrite.js'
 import type { OrderRow } from '../data-memory.js'
 
 type TxConn = Parameters<Parameters<typeof withTransaction>[0]>[0]
 
+/** 数据库原始行：额外携带分镜像列 */
+type OrderDbRow = OrderRow & { productPriceCents?: number | string | null }
+
 // 显式列名：避免 SELECT * 随迁移新增列被动改变返回结构；
 // productPrice 为 DECIMAL，mysql2 默认返回字符串，读取时统一归一为 number。
 const ORDER_COLUMNS =
-  'id, productId, userId, managerId, employeeId, productName, productPrice, optionLabel, redirectUrl, ' +
+  'id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, ' +
   'userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, ' +
   'settledAt, transferredFromManager, transferredAt, managedBy, createdAt, updatedAt, deleted, ' +
   'deletedAt, dedupeKey, mergedIntoId, mergedAt, mergedCount, payoutBatchId, stockDeducted, completedAt'
 const ORDER_SELECT = `SELECT ${ORDER_COLUMNS} FROM orders`
 
-function normalizeOrderRow(row: OrderRow): OrderRow {
-  return { ...row, productPrice: Number(row.productPrice) || 0 }
+function normalizeOrderRow(row: OrderDbRow): OrderRow {
+  const { productPriceCents, ...rest } = row
+  return { ...rest, productPrice: readYuan(productPriceCents, row.productPrice) }
+}
+
+/** 动态 SET 时同步维护分镜像列 */
+function pushMoneyMirror(key: string, val: unknown, sets: string[], values: unknown[]): void {
+  if (key !== 'productPrice') return
+  sets.push('productPriceCents = ?')
+  values.push(toCents(val))
 }
 
 export async function readOrders(): Promise<OrderRow[]> {
@@ -76,7 +88,7 @@ export async function getOrderStats(managerId?: string): Promise<OrderStats> {
     SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as approved,
     SUM(CASE WHEN status = 'pending_payment' THEN 1 ELSE 0 END) as pendingPayment,
     SUM(CASE WHEN status = 'settled' THEN 1 ELSE 0 END) as settled,
-    SUM(CASE WHEN status = 'settled' THEN productPrice ELSE 0 END) as settledAmount,
+    SUM(CASE WHEN status = 'settled' THEN COALESCE(productPriceCents, ROUND(productPrice * 100)) ELSE 0 END) / 100 as settledAmount,
     SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) as rejected
   FROM orders WHERE ${whereClause}`
 
@@ -109,14 +121,15 @@ export async function findDuplicateOrder(
   productId: string,
   excludeOrderId: string
 ): Promise<OrderRow | null> {
-  return queryOne<OrderRow>(
-    `SELECT id, userName, productName, productPrice, status, createdAt
+  const row = await queryOne<OrderDbRow>(
+    `SELECT id, userName, productName, productPrice, productPriceCents, status, createdAt
      FROM orders
      WHERE deleted = 0 AND id <> ? AND userPhone = ? AND productId = ?
        AND status IN ('approved','pending_payment','settled')
      ORDER BY createdAt DESC LIMIT 1`,
     [excludeOrderId, userPhone, productId]
   )
+  return row ? normalizeOrderRow(row) : null
 }
 
 /**
@@ -131,7 +144,7 @@ export async function getUserOrderStats(userId: string, employeeId?: string): Pr
     SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as approved,
     SUM(CASE WHEN status = 'pending_payment' THEN 1 ELSE 0 END) as pendingPayment,
     SUM(CASE WHEN status = 'settled' THEN 1 ELSE 0 END) as settled,
-    SUM(CASE WHEN status = 'settled' THEN productPrice ELSE 0 END) as settledAmount,
+    SUM(CASE WHEN status = 'settled' THEN COALESCE(productPriceCents, ROUND(productPrice * 100)) ELSE 0 END) / 100 as settledAmount,
     SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) as rejected
   FROM orders WHERE deleted = 0 AND status <> 'merged' AND ${where}`
 
@@ -172,21 +185,21 @@ export async function writeOrders(orders: OrderRow[]): Promise<void> {
     const existing = await queryOne('SELECT id FROM orders WHERE id = ?', [o.id])
     if (existing) {
       await query(
-        `UPDATE orders SET productId=?, userId=?, managerId=?, employeeId=?, productName=?, productPrice=?, optionLabel=?, redirectUrl=?, userName=?, userPhone=?, teamName=?, fundAccount=?, status=?, reviewedAt=?, rejectReason=?, addedToPaymentAt=?, settledAt=?, transferredFromManager=?, transferredAt=?, managedBy=?, stockDeducted=? WHERE id=?`,
-        [o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.stockDeducted ?? null, o.id]
+        `UPDATE orders SET productId=?, userId=?, managerId=?, employeeId=?, productName=?, productPrice=?, productPriceCents=?, optionLabel=?, redirectUrl=?, userName=?, userPhone=?, teamName=?, fundAccount=?, status=?, reviewedAt=?, rejectReason=?, addedToPaymentAt=?, settledAt=?, transferredFromManager=?, transferredAt=?, managedBy=?, stockDeducted=? WHERE id=?`,
+        [o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.stockDeducted ?? null, o.id]
       )
     } else {
       await query(
-        `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, optionLabel, redirectUrl, userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, settledAt, transferredFromManager, transferredAt, managedBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-        [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager']
+        `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, settledAt, transferredFromManager, transferredAt, managedBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager']
       )
     }
   }
 }
 
 export async function insertOrder(o: OrderRow, conn?: TxConn): Promise<void> {
-  const sql = `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, optionLabel, redirectUrl, userName, userPhone, teamName, status, dedupeKey, mergedIntoId, mergedAt, mergedCount, stockDeducted, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`
-  const params = [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.status || 'pending', o.dedupeKey || null, o.mergedIntoId || null, o.mergedAt || null, o.mergedCount || 0, o.stockDeducted ?? 0]
+  const sql = `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, status, dedupeKey, mergedIntoId, mergedAt, mergedCount, stockDeducted, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`
+  const params = [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.status || 'pending', o.dedupeKey || null, o.mergedIntoId || null, o.mergedAt || null, o.mergedCount || 0, o.stockDeducted ?? 0]
   if (conn) {
     await conn.query(sql, params)
     return
@@ -245,7 +258,7 @@ export async function readMergedOrders(masterId: string): Promise<MergedOrderRow
   return (await query(
     `SELECT o.id, o.productName, o.optionLabel, o.userName, o.userPhone, o.status,
             o.employeeId, o.createdAt, o.mergedAt,
-            c.amount AS commissionAmount
+            COALESCE(c.amountCents, ROUND(c.amount * 100)) / 100 AS commissionAmount
      FROM orders o
      LEFT JOIN commissions c ON c.orderId = o.id
      WHERE o.mergedIntoId = ? AND o.status = 'merged' AND o.deleted = 0
@@ -272,6 +285,7 @@ export async function updateOrder(id: string, fields: object): Promise<void> {
     if (key === 'id' || !ORDER_MUTABLE_FIELDS.has(key)) continue
     sets.push(`${key} = ?`)
     values.push(val ?? null)
+    pushMoneyMirror(key, val, sets, values)
   }
   if (sets.length === 0) return
   values.push(id)
@@ -293,6 +307,7 @@ export async function updateOrderIfStatus(
     if (key === 'id' || key === 'status' || !ORDER_MUTABLE_FIELDS.has(key)) continue
     sets.push(`${key} = ?`)
     values.push(val ?? null)
+    pushMoneyMirror(key, val, sets, values)
   }
   if (sets.length === 0) return false
   sets.push('status = ?')
@@ -334,6 +349,7 @@ export async function applyOrderReview(
       if (key === 'id' || key === 'status' || !ORDER_MUTABLE_FIELDS.has(key)) continue
       sets.push(`${key} = ?`)
       values.push(val ?? null)
+      pushMoneyMirror(key, val, sets, values)
     }
     values.push(orderId, expectedStatus)
     const [result] = await conn.query(
@@ -344,7 +360,7 @@ export async function applyOrderReview(
 
     if (commissionInsert) {
       await conn.query(
-        `INSERT INTO commissions (id, orderId, userId, managerId, productName, amount, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
+        `INSERT INTO commissions (id, orderId, userId, managerId, productName, amount, amountCents, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
         [
           commissionInsert.id,
           commissionInsert.orderId || '',
@@ -352,6 +368,7 @@ export async function applyOrderReview(
           commissionInsert.managerId || '',
           commissionInsert.productName || '',
           commissionInsert.amount || 0,
+          toCents(commissionInsert.amount || 0),
           commissionInsert.status || 'pending',
         ]
       )
@@ -451,7 +468,7 @@ export async function readOrdersByCreatedDate(date: string): Promise<OrderRow[]>
     const { userTeamName, receivedMarkedAt, receivedMarkedByName, ...rest } = order
     return {
       ...rest,
-      productPrice: Number(order.productPrice) || 0,
+      productPrice: readYuan((order as OrderDbRow).productPriceCents, order.productPrice),
       teamName: order.teamName || userTeamName || '',
       received: !!receivedMarkedAt,
       receivedAt: receivedMarkedAt || undefined,
@@ -589,7 +606,7 @@ export async function getOrdersPaginated(params: {
 
     const normalized = orders.map(order => ({
       ...order,
-      productPrice: Number(order.productPrice) || 0,
+      productPrice: readYuan((order as OrderDbRow).productPriceCents, order.productPrice),
       teamName: order.teamName || usersMap.get(order.userId) || '',
     }))
 

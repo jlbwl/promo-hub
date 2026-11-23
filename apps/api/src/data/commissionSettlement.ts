@@ -4,6 +4,7 @@ import { query, queryOne, withTransaction } from '../db.js'
 import { formatMySQLDateTime } from './utils.js'
 import { TxAbort, type TxConn } from './settlement.js'
 import type { CommissionSnapshotDraft } from '../utils/commissionSnapshot.js'
+import { toYuan } from '../utils/moneyDualWrite.js'
 
 /**
  * 佣金分阶段结算数据层（M2：快照 + 预付）。
@@ -254,18 +255,21 @@ export async function insertCommissionSnapshotTx(
 ): Promise<void> {
   await conn.query(
     `INSERT INTO commission_snapshots
-      (id, orderId, productId, productNameSnapshot, productPriceCents, prepayRatio,
-       prepayAmountCents, tailAmountCents, calcFactors, createdAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+      (id, orderId, productId, productNameSnapshot, productPriceCents, productPrice, prepayRatio,
+       prepayAmountCents, prepayAmount, tailAmountCents, tailAmount, calcFactors, createdAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
     [
       draft.id,
       draft.orderId,
       draft.productId,
       draft.productNameSnapshot,
       draft.productPriceCents,
+      toYuan(draft.productPriceCents),
       draft.prepayRatio,
       draft.prepayAmountCents,
+      toYuan(draft.prepayAmountCents),
       draft.tailAmountCents,
+      toYuan(draft.tailAmountCents),
       JSON.stringify(draft.calcFactors),
     ]
   )
@@ -497,15 +501,16 @@ export async function markOrderReceivedTx(
         try {
           await conn.query(
             `INSERT INTO commission_settlements
-              (id, orderId, commissionId, snapshotId, settleStage, amountCents, direction,
+              (id, orderId, commissionId, snapshotId, settleStage, amountCents, amount, direction,
                reversalOfId, offsetOrderId, payeeNameSnapshot, payeePhoneSnapshot,
                payeeAccountSnapshot, productNameSnapshot, idempotencyKey, createdBy, createdAt)
-             VALUES (?, ?, '', ?, 'prepay', ?, 1, '', '', ?, ?, ?, ?, ?, ?, NOW())`,
+             VALUES (?, ?, '', ?, 'prepay', ?, ?, 1, '', '', ?, ?, ?, ?, ?, ?, NOW())`,
             [
               settlementId,
               input.orderId,
               snapshotId,
               amountCents,
+              toYuan(amountCents),
               order.userName || '',
               order.userPhone || '',
               order.fundAccount || '',
@@ -732,15 +737,16 @@ async function ensurePrepaySettlementTx(
   try {
     await conn.query(
       `INSERT INTO commission_settlements
-        (id, orderId, commissionId, snapshotId, settleStage, amountCents, direction,
+        (id, orderId, commissionId, snapshotId, settleStage, amountCents, amount, direction,
          reversalOfId, offsetOrderId, payeeNameSnapshot, payeePhoneSnapshot,
          payeeAccountSnapshot, productNameSnapshot, idempotencyKey, createdBy, createdAt)
-       VALUES (?, ?, '', ?, 'prepay', ?, 1, '', '', ?, ?, ?, ?, ?, ?, NOW())`,
+       VALUES (?, ?, '', ?, 'prepay', ?, ?, 1, '', '', ?, ?, ?, ?, ?, ?, NOW())`,
       [
         settlementId,
         input.orderId,
         snapshot.id,
         prepayAmountCents,
+        toYuan(prepayAmountCents),
         order.userName || '',
         order.userPhone || '',
         order.fundAccount || '',
@@ -873,15 +879,16 @@ export async function completeOrderTx(
       try {
         await conn.query(
           `INSERT INTO commission_settlements
-            (id, orderId, commissionId, snapshotId, settleStage, amountCents, direction,
+            (id, orderId, commissionId, snapshotId, settleStage, amountCents, amount, direction,
              reversalOfId, offsetOrderId, payeeNameSnapshot, payeePhoneSnapshot,
              payeeAccountSnapshot, productNameSnapshot, idempotencyKey, createdBy, createdAt)
-           VALUES (?, ?, '', ?, 'tail', ?, 1, '', '', ?, ?, ?, ?, ?, ?, NOW())`,
+           VALUES (?, ?, '', ?, 'tail', ?, ?, 1, '', '', ?, ?, ?, ?, ?, ?, NOW())`,
           [
             settlementId,
             input.orderId,
             snapshot?.id || '',
             tailAmountCents,
+            toYuan(tailAmountCents),
             order.userName || '',
             order.userPhone || '',
             order.fundAccount || '',
@@ -2291,16 +2298,17 @@ async function insertReversalSettlementTx(
   const reversalSettlementId = `cs_${randomUUID().replace(/-/g, '')}`
   await conn.query(
     `INSERT INTO commission_settlements
-      (id, orderId, commissionId, snapshotId, settleStage, amountCents, direction,
+      (id, orderId, commissionId, snapshotId, settleStage, amountCents, amount, direction,
        reversalOfId, offsetOrderId, payeeNameSnapshot, payeePhoneSnapshot,
        payeeAccountSnapshot, productNameSnapshot, idempotencyKey, createdBy, createdAt)
-     VALUES (?, ?, ?, ?, 'reversal', ?, -1, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+     VALUES (?, ?, ?, ?, 'reversal', ?, ?, -1, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
     [
       reversalSettlementId,
       original.orderId,
       original.commissionId,
       original.snapshotId,
       -Math.abs(Number(original.amountCents) || 0),
+      toYuan(-Math.abs(Number(original.amountCents) || 0)),
       original.id,
       input.offsetOrderId,
       original.payeeNameSnapshot,

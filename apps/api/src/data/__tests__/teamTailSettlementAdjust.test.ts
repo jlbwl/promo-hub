@@ -79,10 +79,11 @@ function install(state: FakeState): void {
       }
       if (text.startsWith('UPDATE team_tail_settlements')) {
         state.header.netAmountCents = Number(params[0])
+        state.header.netAmount = Number(params[1])
         state.header.adjustmentCents =
-          Number(state.header.adjustmentCents || 0) + Number(params[1] || 0)
-        state.header.settlementDirection = String(params[2] || 'payable')
-        state.header.carryoverCents = Number(params[3] || 0)
+          Number(state.header.adjustmentCents || 0) + Number(params[2] || 0)
+        state.header.settlementDirection = String(params[3] || 'payable')
+        state.header.carryoverCents = Number(params[4] || 0)
         state.header.status = 'draft'
         state.header.confirmedBy = ''
         state.header.confirmedAt = null
