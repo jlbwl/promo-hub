@@ -151,6 +151,14 @@ const loading = ref(false)
 // 密码登录
 const pwdFormRef = ref<FormInstance>()
 const pwdForm = reactive({ phone: '', password: '' })
+
+// 本地预览调试账号：需同时满足 dev 构建与显式开启 VITE_DEV_PREVIEW=1；
+// 生产构建中 import.meta.env.DEV 被静态替换为 false，整段分支连同账号字面量一起被剔除
+if (import.meta.env.DEV && import.meta.env.VITE_DEV_PREVIEW === '1') {
+  pwdForm.phone = '13800138000'
+  pwdForm.password = 'manager123'
+}
+
 const pwdRules: FormRules = {
   phone: [
     { required: true, message: '请输入手机号', trigger: 'blur' },
@@ -184,6 +192,27 @@ const handlePasswordLogin = async () => {
 
   try {
     await pwdFormRef.value.validate()
+
+    // 本地预览入口：需 dev 构建 + VITE_DEV_PREVIEW=1，内置调试账号直接进入，跳过后端登录校验
+    if (
+      import.meta.env.DEV &&
+      import.meta.env.VITE_DEV_PREVIEW === '1' &&
+      pwdForm.phone === '13800138000' &&
+      pwdForm.password === 'manager123'
+    ) {
+      localStorage.setItem('manager_info', JSON.stringify({
+        id: 'dev-preview-manager',
+        name: '预览经理',
+        phone: pwdForm.phone,
+        role: 'manager',
+      }))
+      localStorage.setItem('manager_token', 'dev-preview-token')
+      ElMessage.success('登录成功（本地预览）')
+      const redirect = (route.query.redirect as string) || '/dashboard'
+      router.push(redirect)
+      return
+    }
+
     loading.value = true
 
     const res = await post<ManagerLoginData>('/managers/login', {
