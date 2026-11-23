@@ -1,10 +1,30 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import Components from 'unplugin-vue-components/vite'
+import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import { resolve } from 'path'
 
 export default defineConfig({
   base: '/manager/',
-  plugins: [vue()],
+  plugins: [
+    vue(),
+    // Element Plus 按需引入：仅打包模板中用到的组件及其样式
+    Components({
+      resolvers: [ElementPlusResolver()],
+      dts: 'src/components.d.ts',
+    }),
+  ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          // 第三方 UI 依赖单独成块，改善缓存命中
+          'element-plus': ['element-plus'],
+          'element-plus-icons': ['@element-plus/icons-vue'],
+        },
+      },
+    },
+  },
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),

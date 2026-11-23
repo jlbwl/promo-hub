@@ -1,8 +1,10 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
-import 'element-plus/dist/index.css'
-import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import { ElLoading } from 'element-plus'
+// 按需引入模式下，服务类 API（Message/MessageBox）与 v-loading 指令需手动引入样式
+import 'element-plus/es/components/loading/style/css'
+import 'element-plus/es/components/message/style/css'
+import 'element-plus/es/components/message-box/style/css'
 import App from './App.vue'
 import router from './router'
 import { setSessionExpiredHandler } from '@promo/shared/utils/request'
@@ -16,5 +18,6 @@ app.use(router)
 // 会话彻底失效走路由跳转：不整页刷新（避免丢表单与刷新循环），
 // 登录页据 expired=1 显示过期提示，redirect 保留失效前的页面供登录后回跳
 setSessionExpiredHandler(() => redirectToLoginOnSessionExpired(router))
-app.use(ElementPlus, { locale: zhCn })
+// 全局注册 v-loading 指令
+app.use(ElLoading)
 app.mount('#app')

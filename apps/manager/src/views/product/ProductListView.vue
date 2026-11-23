@@ -571,7 +571,7 @@ const firstLoading = computed(() => loading.value && tableData.value.length === 
 
 // 获取状态标签类型
 const statusTagType = (status: ProductStatus) => {
-  const map: Record<ProductStatus, string> = {
+  const map: Record<ProductStatus, 'info' | 'success' | 'danger'> = {
     draft: 'info',
     published: 'success',
     offline: 'danger',
