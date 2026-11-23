@@ -562,6 +562,8 @@ jobs:
         uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17 # v1.2.0
         # 敏感值只进入本步骤的进程环境，由 ssh-action 的 envs 透传到远端 shell，
         # 不参与脚本正文拼接（避免 secret 被插值进脚本、也避免远端 shell 二次展开）。
+        # DB/JWT/短信/OCR/Redis 等业务密钥不再从 CI 透传：部署脚本从 release 继承线上 .env，
+        # 远端还会主动 unset 这些变量以防 dotenv 覆盖，透传既无用又扩大泄密面。
         env:
           DEPLOY_DIR: ${{ env.DEPLOY_DIR }}
           CERT_DIR: ${{ env.CERT_DIR }}
@@ -571,26 +573,6 @@ jobs:
           ACME_ROOT: ${{ secrets.ACME_ROOT || env.ACME_ROOT }}
           API_URL: ${{ secrets.API_URL || env.API_URL }}
           GIT_SHA: ${{ github.sha }}
-          DB_HOST: ${{ secrets.DB_HOST }}
-          DB_PORT: ${{ secrets.DB_PORT }}
-          DB_USER: ${{ secrets.DB_USER }}
-          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-          DB_NAME: ${{ secrets.DB_NAME }}
-          JWT_SECRET: ${{ secrets.JWT_SECRET }}
-          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
-          ADMIN_PHONE: ${{ secrets.ADMIN_PHONE }}
-          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-          ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_ID }}
-          ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_ACCESS_KEY_SECRET }}
-          ALIBABA_CLOUD_SMS_SIGN_NAME: ${{ secrets.ALIBABA_CLOUD_SMS_SIGN_NAME }}
-          ALIBABA_CLOUD_SMS_TEMPLATE_CODE: ${{ secrets.ALIBABA_CLOUD_SMS_TEMPLATE_CODE }}
-          ALIYUN_OCR_ACCESS_KEY_ID: ${{ secrets.ALIYUN_OCR_ACCESS_KEY_ID }}
-          ALIYUN_OCR_ACCESS_KEY_SECRET: ${{ secrets.ALIYUN_OCR_ACCESS_KEY_SECRET }}
-          ALIYUN_OCR_ENDPOINT: ${{ secrets.ALIYUN_OCR_ENDPOINT }}
-          REDIS_HOST: ${{ secrets.REDIS_HOST }}
-          REDIS_PORT: ${{ secrets.REDIS_PORT }}
-          REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
-          REDIS_DB: ${{ secrets.REDIS_DB }}
           DATA_DIR: ${{ secrets.DATA_DIR }}
           OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
           OSS_INTERNAL_ENDPOINT: ${{ secrets.OSS_INTERNAL_ENDPOINT }}
@@ -601,7 +583,7 @@ jobs:
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: ${{ secrets.SERVER_PORT || 22 }}
-          envs: DB_HOST,DB_PORT,DB_USER,DB_PASSWORD,DB_NAME,JWT_SECRET,SESSION_SECRET,ADMIN_PHONE,ADMIN_PASSWORD,ALIBABA_CLOUD_ACCESS_KEY_ID,ALIBABA_CLOUD_ACCESS_KEY_SECRET,ALIBABA_CLOUD_SMS_SIGN_NAME,ALIBABA_CLOUD_SMS_TEMPLATE_CODE,ALIYUN_OCR_ACCESS_KEY_ID,ALIYUN_OCR_ACCESS_KEY_SECRET,ALIYUN_OCR_ENDPOINT,REDIS_HOST,REDIS_PORT,REDIS_PASSWORD,REDIS_DB,DATA_DIR,DEPLOY_DIR,CERT_DIR,DOMAIN_NAMES,SSL_CERT_PATH,SSL_KEY_PATH,ACME_ROOT,API_URL,GIT_SHA,OSS_BUCKET,OSS_INTERNAL_ENDPOINT,OSS_ECS_RAM_ROLE,OSS_PREFIX
+          envs: DATA_DIR,DEPLOY_DIR,CERT_DIR,DOMAIN_NAMES,SSL_CERT_PATH,SSL_KEY_PATH,ACME_ROOT,API_URL,GIT_SHA,OSS_BUCKET,OSS_INTERNAL_ENDPOINT,OSS_ECS_RAM_ROLE,OSS_PREFIX
           # 上方 checkout 的 scripts/ 已随 meta 包传到 OSS；这里只做引导：
           # 确保 ossutil 存在 -> 内网拉取 meta -> 执行 scripts/deploy-from-oss.sh（下载五端产物、校验、解压、切换、重启）。
           script: |

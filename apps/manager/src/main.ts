@@ -1,5 +1,4 @@
 import { createApp } from 'vue'
-import { createPinia } from 'pinia'
 import { ElLoading } from 'element-plus'
 // 按需引入模式下，服务类 API（Message/MessageBox）与 v-loading 指令需手动引入样式
 import 'element-plus/es/components/loading/style/css'
@@ -12,7 +11,6 @@ import { redirectToLoginOnSessionExpired } from './router/sessionExpired'
 import './styles/global.scss'
 
 const app = createApp(App)
-app.use(createPinia())
 app.use(router)
 
 // 会话彻底失效走路由跳转：不整页刷新（避免丢表单与刷新循环），

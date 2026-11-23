@@ -168,7 +168,7 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox, ElMessage } from 'element-plus'
-import { post, clearAuthStorage, refreshTokens } from '@promo/shared/utils/request'
+import { post, clearAuthStorage, get } from '@promo/shared/utils/request'
 import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
 import type { Manager } from '@promo/shared/types'
 import { applyManagerProfile, managerProfile, resetManagerProfile } from '../composables/useManagerProfile'
@@ -225,7 +225,6 @@ const readManagerSnapshot = (): Record<string, string> => {
 // 轮询间隔：部署为 PM2 单实例 + Nginx 静态站，单条详情查询开销极小；
 // 5s 内即可感知管理端改名，已打开的经理端页面无需刷新
 const PROFILE_POLL_INTERVAL = 5000
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api'
 
 let pollTimer: ReturnType<typeof setInterval> | undefined
 let syncStopped = false
@@ -237,29 +236,22 @@ const stopProfileSync = () => {
   }
 }
 
-/** 原始 fetch：轮询失败（401/500/网络异常）不影响登录态，也不触发登录跳转 */
+/**
+ * 走统一请求层轮询：silentAuth 让 401/续期失败只拒绝本次请求，
+ * 不清理登录态、不跳转；轮询自身在 401 时停止，交由正常请求链路处理登录。
+ */
 const requestLatestManager = async (managerId: string): Promise<{ status: number; data?: Manager }> => {
-  const send = () => {
-    const token = localStorage.getItem('manager_token')
-    return fetch(`${API_BASE_URL}/managers/${managerId}?_t=${Date.now()}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      cache: 'no-store',
-    })
+  try {
+    const res = await get<Manager>(
+      `/managers/${managerId}`,
+      { _t: Date.now() },
+      { silentAuth: true }
+    )
+    return { status: 200, data: res.data }
+  } catch (error) {
+    const code = (error as { code?: number }).code
+    return { status: code === 401 ? 401 : 0 }
   }
-
-  let res = await send()
-  if (res.status === 401) {
-    // access token 过期时静默续期一次；续期失败就停轮询，交由正常请求链路处理登录
-    try {
-      await refreshTokens()
-    } catch {
-      return { status: 401 }
-    }
-    res = await send()
-  }
-  if (!res.ok) return { status: res.status }
-  const payload = await res.json()
-  return { status: res.status, data: payload?.data as Manager | undefined }
 }
 
 const applyLatestProfile = (latest: Manager, snapshot: Record<string, string>) => {

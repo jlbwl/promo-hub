@@ -126,14 +126,46 @@ wait_health() { # $1=port $2=tries $3=ready|live（默认 ready）
   return 1
 }
 
-pm2_start_api() { # $1=release 绝对路径 $2=入口（可选，默认 index.js） $3=探针 ready|live（默认 ready）
+pm2_start_api() { # $1=release 绝对路径（仅校验） $2=入口（可选，默认 index.js） $3=探针 ready|live（默认 ready）
   local rel="$1" entry="${2:-index.js}" probe="${3:-ready}" pm2
   pm2="$(find_pm2)"
-  local script="$rel/api/$entry"
+  [ -d "$rel/api" ] || die "API 目录不存在：$rel/api"
+  # 固定注册 current 符号链接：切换 release 后注册路径不变，才能用 pm2 reload 平滑重启；
+  # 若沿用 release 绝对路径，reload 会重启旧代码，所以这里只把 current 作为执行路径。
+  local stable_api="$DEPLOY_DIR/current/api"
+  local script="$stable_api/$entry"
   [ -f "$script" ] || die "API 入口不存在：$script"
-  "$pm2" delete "$APP_NAME" >/dev/null 2>&1 || true
-  "$pm2" start "$script" --name "$APP_NAME" --cwd "$rel/api" --time --max-memory-restart 600M >/dev/null
-  if ! wait_health "$(api_port "$rel/api/.env")" "$HEALTH_TRIES" "$probe"; then
+
+  # 仅在「已按稳定路径注册」时 reload，否则首次/旧注册（release 绝对路径）走 start 重建注册项
+  local mode
+  mode="$("$pm2" jlist 2>/dev/null | node -e '
+let raw = ""
+process.stdin.on("data", (chunk) => { raw += chunk })
+process.stdin.on("end", () => {
+  try {
+    const app = JSON.parse(raw).find((item) => item.name === process.argv[1])
+    const env = app && app.pm2_env
+    const registered = !!(env && env.pm_cwd === process.argv[2] && env.pm_exec_path === process.argv[3])
+    process.stdout.write(registered ? "reload" : "start")
+  } catch {
+    process.stdout.write("start")
+  }
+})
+' "$APP_NAME" "$stable_api" "$script")"
+
+  if [ "$mode" = "reload" ]; then
+    log "♻️  pm2 reload（沿用稳定注册项，平滑重启）"
+    if ! "$pm2" reload "$APP_NAME" --update-env >/dev/null 2>&1; then
+      log "⚠️  pm2 reload 失败，回退为 start 重建进程"
+      mode="start"
+    fi
+  fi
+  if [ "$mode" != "reload" ]; then
+    "$pm2" delete "$APP_NAME" >/dev/null 2>&1 || true
+    "$pm2" start "$script" --name "$APP_NAME" --cwd "$stable_api" --time --max-memory-restart 600M >/dev/null
+  fi
+
+  if ! wait_health "$(api_port "$stable_api/.env")" "$HEALTH_TRIES" "$probe"; then
     echo "--- pm2 状态 ---" >&2
     "$pm2" list >&2 || true
     echo "--- 最近错误日志 ---" >&2

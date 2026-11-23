@@ -4,6 +4,13 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from 'axios'
 import type { ApiResponse, RefreshTokenResult } from '../types/index.js'
 
+declare module 'axios' {
+  export interface AxiosRequestConfig {
+    /** 401/续期失败时只拒绝本次请求，不清理登录态、不跳转（后台静默轮询用） */
+    silentAuth?: boolean
+  }
+}
+
 const BASE_URL = import.meta.env?.VITE_API_BASE_URL || '/api'
 
 // 当前应用作用域：三端同域部署（/admin、/manager、/user）
@@ -197,14 +204,16 @@ function createRequest(): AxiosInstance {
   /**
    * 统一处理 401（HTTP 状态码 401 或业务 code 401）：
    * 有 refresh token 则刷新后重放原请求；否则清除登录态并引导登录（不整页刷新）。
+   * config.silentAuth 为 true 时（后台轮询等）只拒绝请求，不清理登录态、不跳转。
    */
-  const handleUnauthorized = (config: AxiosRequestConfig): Promise<AxiosResponse<ApiResponse>> => {
+  const handleUnauthorized = (config: AxiosRequestConfig & { silentAuth?: boolean }): Promise<AxiosResponse<ApiResponse>> => {
     const headers = (config.headers ?? {}) as Record<string, string>
     config.headers = headers
+    const silent = config.silentAuth === true
     const canRefresh = !!readRefreshToken() && !isAuthEndpoint(config?.url) && !(config as { _retryAuth?: boolean })?._retryAuth
 
     if (!canRefresh) {
-      handleSessionExpired()
+      if (!silent) handleSessionExpired()
       return Promise.reject(new Error('未登录或会话已过期'))
     }
 
@@ -230,7 +239,7 @@ function createRequest(): AxiosInstance {
       // 只有凭证明确失效才登出；网络/超时/5xx 保留登录态，交给调用方提示重试
       if (isRefreshTokenInvalid(error)) {
         processQueue('', error)
-        handleSessionExpired()
+        if (!silent) handleSessionExpired()
         return Promise.reject(error)
       }
       const retryableError = new Error('网络异常，请稍后重试') as Error & { sessionRetained?: boolean }
@@ -322,7 +331,7 @@ function createRequest(): AxiosInstance {
         return response
       }
       if (code === 401 && !window.location.pathname.includes('/login')) {
-        return handleUnauthorized(response.config)
+        return handleUnauthorized(response.config as AxiosRequestConfig & { silentAuth?: boolean })
       }
       // M1：保留业务码与附加数据（如重单冲突摘要），供页面做二次确认
       const businessError = new Error(message || '请求失败') as Error & { code?: number; data?: unknown }
@@ -333,7 +342,7 @@ function createRequest(): AxiosInstance {
     (error) => {
       // HTTP 层 401（access token 过期）：同样走统一续期流程，避免误清登录态
       if (error.response?.status === 401 && !window.location.pathname.includes('/login')) {
-        const config = error.config as (AxiosRequestConfig & { _retryAuth?: boolean }) | undefined
+        const config = error.config as (AxiosRequestConfig & { _retryAuth?: boolean; silentAuth?: boolean }) | undefined
         if (config) {
           return handleUnauthorized(config)
         }

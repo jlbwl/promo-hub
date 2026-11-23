@@ -1,0 +1,12 @@
+#!/bin/sh
+# 提交前只对暂存区的脚本类文件跑 ESLint（秒级）。
+# 全量质量门（type-check + 全量测试）由 `pnpm pre-commit` 与 CI 负责，避免每次提交等待数分钟。
+# 紧急场景可用 `git commit --no-verify` 跳过，但推送前仍应本地跑一次 `pnpm pre-commit`。
+set -e
+
+cd "$(git rev-parse --show-toplevel)"
+
+FILES=$(git diff --cached --name-only --diff-filter=ACMR -- '*.js' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.vue')
+[ -z "$FILES" ] && exit 0
+
+printf '%s\n' "$FILES" | tr '\n' '\0' | xargs -0 npx --no-install eslint --max-warnings 557
