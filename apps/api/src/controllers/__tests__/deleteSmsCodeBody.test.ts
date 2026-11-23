@@ -48,6 +48,14 @@ vi.mock('../../utils/auditDetail.js', () => ({
   buildAuditDetail: vi.fn(() => ({})),
 }))
 
+vi.mock('../../services/UserService.js', () => ({
+  userService: { disableUserAndPurge: vi.fn() },
+}))
+
+vi.mock('../../services/ManagerService.js', () => ({
+  managerService: { updateManagerStatus: vi.fn() },
+}))
+
 vi.mock('../../services/DeletionGuardService.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/DeletionGuardService.js')>()
   return {

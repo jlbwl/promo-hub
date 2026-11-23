@@ -10,8 +10,6 @@ import {
   readUsersPaged,
   updateUser,
   readManagers,
-  updateManager,
-  withTransaction,
   type UserRecord,
 } from '../data/index.js'
 import { verifySmsCode } from '../utils/sms.js'
@@ -24,9 +22,23 @@ import {
   type DeletionBlocker,
 } from '../services/DeletionGuardService.js'
 import { renameTeamName } from '../services/TeamNameService.js'
+import { userService } from '../services/UserService.js'
+import { managerService } from '../services/ManagerService.js'
 
 /** 状态展示文案 */
 const statusLabel = (status?: string): string => (status === 'active' ? '启用' : status ? '禁用' : '-')
+
+/**
+ * B5：状态白名单。仅接受明确语义的启用/禁用值，其余一律 400，
+ * 避免 'inactive' / '0' 等字符串被 truthiness 反转成启用。
+ */
+function normalizeUserStatus(raw: unknown): 'active' | 'disabled' {
+  if (raw === 'active' || raw === true || raw === 1 || raw === '1') return 'active'
+  if (raw === 'disabled' || raw === 'inactive' || raw === false || raw === 0 || raw === '0') {
+    return 'disabled'
+  }
+  throw new AppError('无效的状态值', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
+}
 
 // ============================================
 // 管理后台用户管理
@@ -186,18 +198,7 @@ export const deleteUser = asyncHandler(
 async function deleteUserById(userId: string): Promise<void> {
   // H6：不再物理删除资金记录。停用账号并清理员工登录凭证，
   // orders / commissions 保留用于对账、审计与纠纷举证
-  await withTransaction(async (conn) => {
-    await conn.execute(
-      "UPDATE users SET status = 'disabled', updatedAt = NOW() WHERE id = ?",
-      [userId]
-    )
-    await conn.execute('DELETE FROM cart WHERE userId = ?', [userId])
-    // 员工账号挂在用户下，必须一并删除，避免孤儿员工仍可登录
-    await conn.execute('DELETE FROM employees WHERE userId = ?', [userId])
-    // 清理该主账户名下员工的授权与设备绑定（审计日志保留）
-    await conn.execute('DELETE FROM employee_devices WHERE userId = ?', [userId])
-    await conn.execute('DELETE FROM employee_authorizations WHERE userId = ?', [userId])
-  })
+  await userService.disableUserAndPurge(userId)
 }
 
 /**
@@ -205,38 +206,25 @@ async function deleteUserById(userId: string): Promise<void> {
  */
 export const updateUserStatus = asyncHandler(
   async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
-    const { status } = req.body
+    const { status: rawStatus } = req.body
     const userId = req.params.id as string
+    const status = normalizeUserStatus(rawStatus)
 
     let managers = await readManagers()
     const mgrIdx = managers.findIndex((m: Manager) => m.id === userId)
     if (mgrIdx !== -1) {
-      if (!status) {
-        // P1-4: 禁用经理时需要同时下架其产品，使用事务保证一致性
-        // updatedAt 由数据库 NOW() 生成，避免 ISO 字符串写入 DATETIME 报错
-        await withTransaction(async (conn) => {
-          await conn.execute(
-            'UPDATE managers SET status = ?, updatedAt = NOW() WHERE id = ?',
-            ['disabled', userId]
-          )
-          await conn.execute(
-            'UPDATE products SET status = ?, updatedAt = NOW() WHERE managerId = ? AND status = ?',
-            ['offline', userId, 'published']
-          )
-        })
-      } else {
-        await updateManager(userId, { status: 'active' })
-      }
+      // P1-4：禁用经理时同时下架其产品；B6 统一交给 service 内的单一事务
+      await managerService.updateManagerStatus(userId, status)
       logger.info('Manager status updated', { managerId: userId, status })
       const oldStatusLabel = statusLabel(managers[mgrIdx].status)
-      const newStatusLabel = status ? '启用' : '禁用'
+      const newStatusLabel = status === 'active' ? '启用' : '禁用'
       await logAdminOperation(req, {
         operationType: 'update',
         targetType: 'manager',
         targetId: userId,
         targetName: managers[mgrIdx].name || managers[mgrIdx].teamName || userId,
         detail: buildAuditDetail({
-          summary: `状态更新：${oldStatusLabel} → ${newStatusLabel}${!status ? '（并下架其已上架产品）' : ''}`,
+          summary: `状态更新：${oldStatusLabel} → ${newStatusLabel}${status === 'disabled' ? '（并下架其已上架产品）' : ''}`,
           changes: [
             { field: 'status', label: '状态', from: oldStatusLabel, to: newStatusLabel },
           ],
@@ -249,14 +237,14 @@ export const updateUserStatus = asyncHandler(
     const usrIdx = users.findIndex((u: UserRecord) => u.id === userId)
     if (usrIdx !== -1) {
       // 定点更新，避免全量读改写
-      await updateUser(userId, { status: status ? 'active' : 'disabled' })
+      await updateUser(userId, { status })
       // 禁用/冻结主账户：立即失效其名下所有员工会话（access + refresh）
-      if (!status) {
+      if (status === 'disabled') {
         await revokeAllEmployeeSessions(userId)
       }
       logger.info('User status updated', { userId, status })
       const oldStatusLabel = statusLabel(users[usrIdx].status)
-      const newStatusLabel = status ? '启用' : '禁用'
+      const newStatusLabel = status === 'active' ? '启用' : '禁用'
       await logAdminOperation(req, {
         operationType: 'update',
         targetType: 'user',

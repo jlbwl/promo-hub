@@ -4,11 +4,10 @@ import { sendSuccess, AppError, ErrorCode, HttpStatus, asyncHandler } from '../u
 import logger from '../utils/logger.js'
 import { maskPhone } from '../utils/phone.js'
 import {
-  readUsers,
+  readUserByPhone,
   queryOne,
   updateUser as updateUserData,
   type UserRow,
-  type UserRecord,
   touchUserLastLogin,
 } from '../data/index.js'
 import { generateTokens, revokeRefreshToken, revokeAllRefreshTokens, blacklistAccessToken, type AuthUser } from '../middleware/auth.js'
@@ -30,10 +29,9 @@ export const userLogin = asyncHandler(
       throw new AppError('手机号和密码不能为空', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
     }
 
-    const users = await readUsers()
-    const user = users.find(
-      (u: UserRecord) => u.phone === phone && u.status === 'active'
-    )
+    // B6：按手机号定点查询，避免登录时全表读取并载入全部密码哈希
+    const found = await readUserByPhone(phone)
+    const user = found && found.status === 'active' ? found : null
     if (!user) {
       throw new AppError(
         '手机号或密码错误，或账号已被禁用',

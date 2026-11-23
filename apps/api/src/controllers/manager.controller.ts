@@ -1,7 +1,7 @@
 import { Request, Response } from 'express'
 import { AppError, getErrorMessage, type Manager } from '@promo/shared'
 import { sendSuccess, sendError } from '../utils/response.js'
-import { withTransaction, query, queryOne } from '../db.js'
+import { withTransaction, queryOne } from '../db.js'
 import {
   readManagers,
   readManager,
@@ -23,6 +23,7 @@ import {
 import logger from '../utils/logger.js'
 import { hashPassword, verifyPassword } from '../utils/password.js'
 import { renameTeamName } from '../services/TeamNameService.js'
+import { managerService } from '../services/ManagerService.js'
 
 /** 经理状态展示文案 */
 const managerStatusLabel = (status?: string): string => (status === 'active' ? '启用' : status ? '禁用' : '-')
@@ -264,15 +265,8 @@ export const updateManagerById = async (req: Request, res: Response): Promise<vo
     updatedAt: now,
   }
 
-  await updateManager(managerId, { status: newStatus })
-
-  if (newStatus === 'inactive') {
-    // 禁用经理时联动下架其上架产品（单条 UPDATE，避免全表回写）
-    await query(
-      "UPDATE products SET status = 'offline', updatedAt = NOW() WHERE managerId = ? AND status = 'published'",
-      [managerId]
-    )
-  }
+  // B6：状态更新与禁用联动下架收敛到 service 的单一事务
+  await managerService.updateManagerStatus(managerId, newStatus)
 
   const { password: _, ...safeManager } = updatedManager
   const oldStatusLabel = managerStatusLabel(oldStatus)

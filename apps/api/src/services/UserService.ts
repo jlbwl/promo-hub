@@ -5,7 +5,8 @@
 import { ErrorCode, throwBadRequest, throwNotFound, throwConflict, throwUnauthorized, throwForbidden, getErrorMessage } from '@promo/shared'
 import { hashPassword, verifyPassword } from '../utils/password.js'
 import { verifySmsCode } from '../utils/sms.js'
-import { readUsers, readUser, type UserRow, queryOne, updateUser as updateUserData, touchUserLastLogin, deserialize } from '../data/index.js'
+import { readUser, readUserByPhone, type UserRow, queryOne, updateUser as updateUserData, touchUserLastLogin, deserialize } from '../data/index.js'
+import { withTransaction } from '../db.js'
 import logger from '../utils/logger.js'
 import { maskPhone } from '../utils/phone.js'
 import {
@@ -67,6 +68,12 @@ export interface UserService {
   updateUser(userId: string, updateData: UserUpdateData): Promise<SafeUser>
 
   /**
+   * 禁用用户并清理购物车/员工登录凭证（资金记录保留）
+   * B6：管理端删除与状态变更共用同一事务边界
+   */
+  disableUserAndPurge(userId: string): Promise<void>
+
+  /**
    * 短信验证码登录/注册
    * 验证短信验证码，新用户自动注册，老用户直接登录
    * @returns 用户信息（不包含密码）和是否为新用户
@@ -116,10 +123,9 @@ export const userService: UserService = {
   },
 
   async login(phone: string, password: string) {
-    const users = await readUsers()
-    const user = users.find(
-      (u) => u.phone === phone && u.status === 'active'
-    )
+    // B6：定点查询，避免全表读取
+    const found = await readUserByPhone(phone)
+    const user = found && found.status === 'active' ? found : null
     if (!user) {
       throwUnauthorized('手机号或密码错误，或账号已被禁用', ErrorCode.INVALID_CREDENTIALS)
     }
@@ -133,9 +139,24 @@ export const userService: UserService = {
     return safeUser
   },
 
+  async disableUserAndPurge(userId: string) {
+    // 停用账号并清理员工登录凭证；orders / commissions 保留用于对账与审计
+    await withTransaction(async (conn) => {
+      await conn.query(
+        "UPDATE users SET status = 'disabled', updatedAt = NOW() WHERE id = ?",
+        [userId]
+      )
+      await conn.query('DELETE FROM cart WHERE userId = ?', [userId])
+      // 员工账号挂在用户下，必须一并删除，避免孤儿员工仍可登录
+      await conn.query('DELETE FROM employees WHERE userId = ?', [userId])
+      await conn.query('DELETE FROM employee_devices WHERE userId = ?', [userId])
+      await conn.query('DELETE FROM employee_authorizations WHERE userId = ?', [userId])
+    })
+  },
+
   async getUserById(userId: string) {
-    const users = await readUsers()
-    const user = users.find((u) => u.id === userId)
+    // B6：定点查询，避免整表读取后 find
+    const user = await readUser(userId)
 
     if (!user) {
       throwNotFound('用户不存在', ErrorCode.USER_NOT_FOUND)

@@ -27,14 +27,14 @@ vi.mock('../../data/index.js', () => ({
 }))
 
 vi.mock('../../db.js', () => {
-  const query = vi.fn().mockResolvedValue({ affectedRows: 1 })
+  const query = vi.fn().mockResolvedValue([{ affectedRows: 1 }, []])
   return {
     query,
     withTransaction: vi.fn(async (fn: (conn: { query: typeof query }) => Promise<unknown>) => fn({ query })),
   }
 })
 
-import { readProducts, insertOrder } from '../../data/index.js'
+import { readProduct, insertOrder } from '../../data/index.js'
 import { query } from '../../db.js'
 
 /**
@@ -59,7 +59,7 @@ describe('OrderService.createOrder 幂等保护', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(readProducts).mockResolvedValue([mockProduct] as never)
+    vi.mocked(readProduct).mockResolvedValue(mockProduct as never)
     vi.mocked(query).mockResolvedValue({ affectedRows: 1 } as never)
     vi.mocked(insertOrder).mockResolvedValue(undefined as never)
   })

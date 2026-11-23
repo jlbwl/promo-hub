@@ -303,6 +303,15 @@ async function loadCurrentIdentity(role: AuthUser['role'], id: string): Promise<
   }
 }
 
+/** 账号状态校验依赖（数据库）不可用：B5 fail-closed，拒绝请求而不是放行 */
+class AccountStatusCheckError extends Error {
+  constructor(cause: unknown) {
+    super('账号状态校验依赖不可用')
+    this.name = 'AccountStatusCheckError'
+    this.cause = cause as Error
+  }
+}
+
 async function isAccountActive(user: AuthUser): Promise<boolean> {
   // 员工会话不做进程内缓存：主账户冻结/禁用、撤销授权、解绑设备必须在下一次请求立即生效
   if (user.role === 'employee') {
@@ -320,11 +329,11 @@ async function isAccountActive(user: AuthUser): Promise<boolean> {
       if (!device) return false
       return true
     } catch (error) {
-      logger.warn('[Auth] 员工账号状态校验失败，暂时放行', {
+      logger.warn('[Auth] 员工账号状态校验失败，按 fail-closed 拒绝请求', {
         employeeId: user.id,
         error: getErrorMessage(error),
       })
-      return true
+      throw new AccountStatusCheckError(error)
     }
   }
 
@@ -347,13 +356,13 @@ async function isAccountActive(user: AuthUser): Promise<boolean> {
       active = !!targetUser && targetUser.status === 'active'
     }
   } catch (error) {
-    // 数据库异常时不因附加校验阻断全部请求，记录告警后放行
-    logger.warn('[Auth] 账号状态校验失败，暂时放行', {
+    // B5：数据库异常时 fail-closed，拒绝请求而不是把已禁用账号放行
+    logger.warn('[Auth] 账号状态校验失败，按 fail-closed 拒绝请求', {
       userId: user.id,
       role: user.role,
       error: getErrorMessage(error),
     })
-    return true
+    throw new AccountStatusCheckError(error)
   }
 
   accountStatusCache.set(key, { active, at: Date.now() })
@@ -518,6 +527,11 @@ export const authMiddleware = (allowedRoles?: Array<'admin' | 'manager' | 'user'
       })
     } catch (error) {
       logger.error('[Auth] Middleware error:', { error: getErrorMessage(error) })
+      if (error instanceof AccountStatusCheckError) {
+        // B5：认证依赖不可用 → 503，调用方可重试；绝不按已登录放行
+        res.status(503).json({ code: 503, message: '认证服务暂时不可用，请稍后重试', data: null })
+        return
+      }
       res.status(500).json({ code: 500, message: '认证服务异常', data: null })
     }
   }
@@ -767,6 +781,11 @@ export const attachUser: RequestHandler = async (req, res, next) => {
     next()
   } catch (error) {
     logger.error('[Auth] attachUser error:', { error: getErrorMessage(error) })
+    if (error instanceof AccountStatusCheckError) {
+      // B5：公开路由同样 fail-closed，避免依赖故障时把已禁用身份当访客放行
+      res.status(503).json({ code: 503, message: '认证服务暂时不可用，请稍后重试', data: null })
+      return
+    }
     next()
   }
 }

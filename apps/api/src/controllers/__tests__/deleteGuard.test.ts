@@ -49,6 +49,14 @@ vi.mock('../../utils/auditDetail.js', () => ({
   maskPhone: vi.fn((phone: string) => phone),
 }))
 
+vi.mock('../../services/UserService.js', () => ({
+  userService: { disableUserAndPurge: vi.fn() },
+}))
+
+vi.mock('../../services/ManagerService.js', () => ({
+  managerService: { updateManagerStatus: vi.fn() },
+}))
+
 vi.mock('../../services/DeletionGuardService.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/DeletionGuardService.js')>()
   return {
@@ -62,6 +70,7 @@ import { readUsers, readUsersPaged, readManagers, readManager, withTransaction }
 import { withTransaction as dbWithTransaction } from '../../db.js'
 import { verifySmsCode } from '../../utils/sms.js'
 import { getManagerDeletionBlockers, getUserDeletionBlockers } from '../../services/DeletionGuardService.js'
+import { userService } from '../../services/UserService.js'
 import { deleteUser, getUsers } from '../user-admin.controller.js'
 import { deleteManagerWithCascade, getManagers } from '../manager.controller.js'
 
@@ -123,7 +132,7 @@ describe('渠道/团队删除受「有效业务数据」约束', () => {
     await deleteUser(adminRequest('u_1'), res, vi.fn())
 
     expect(bodyOf(res).code).toBe(0)
-    expect(withTransaction).toHaveBeenCalledTimes(1)
+    expect(userService.disableUserAndPurge).toHaveBeenCalledWith('u_1')
   })
 
   it('deleteManagerWithCascade：有有效业务数据时拒绝删除并给出可读原因', async () => {

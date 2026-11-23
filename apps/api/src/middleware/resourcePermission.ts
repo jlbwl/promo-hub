@@ -237,7 +237,10 @@ async function checkUserPermission(
     const targetUser = await queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [userId])
     // M21：JWT 中不含 teamName，需按当前经理 ID 实时查团队名再比较
     const manager = await queryOne<TeamNameRow>('SELECT teamName FROM managers WHERE id = ?', [user.id])
-    if (targetUser && manager && targetUser.teamName === manager.teamName) {
+    // B5：空 teamName 不做归属匹配（否则所有无团队用户会互相可见）
+    const targetTeam = (targetUser?.teamName || '').trim()
+    const managerTeam = (manager?.teamName || '').trim()
+    if (targetTeam && managerTeam && targetTeam === managerTeam) {
       return { hasPermission: true, resourceOwnerId: user.id }
     }
     return { hasPermission: false, message: '您没有权限操作此用户' }
@@ -276,9 +279,13 @@ async function checkOrderPermission(
 
   // 经理可以操作自己团队的订单
   if (user.role === 'manager') {
-    // 获取产品信息，检查是否属于该经理
-    const product = await queryOne<ManagerIdRow>('SELECT managerId FROM products WHERE id = ?', [order.productId])
-    if (product && product.managerId === user.id) {
+    // B5：归属统一以 orders.managerId 判定；仅历史缺失值时回退产品归属
+    let ownerId: string | undefined = order.managerId
+    if (!ownerId) {
+      const product = await queryOne<ManagerIdRow>('SELECT managerId FROM products WHERE id = ?', [order.productId])
+      ownerId = product?.managerId
+    }
+    if (ownerId && ownerId === user.id) {
       return { hasPermission: true, resourceOwnerId: user.id }
     }
     return { hasPermission: false, message: '您没有权限操作此订单' }
@@ -353,7 +360,10 @@ export const ResourcePermissionChecker = {
         return { allowed: false, message: '用户不存在' }
       }
       const manager = await queryOne<TeamNameRow>('SELECT teamName FROM managers WHERE id = ?', [userId])
-      if (manager && targetUser.teamName === manager.teamName) {
+      // B5：空 teamName 不做归属匹配
+      const targetTeam = (targetUser.teamName || '').trim()
+      const managerTeam = (manager?.teamName || '').trim()
+      if (targetTeam && managerTeam && targetTeam === managerTeam) {
         return { allowed: true, user: targetUser }
       }
       return { allowed: false, message: '您没有权限操作此用户' }

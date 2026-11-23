@@ -3,12 +3,11 @@
  * 负责处理订单相关的所有业务逻辑，包括创建订单、审核、删除、恢复等
  */
 import { randomUUID } from 'node:crypto'
-import { injectable, inject } from 'tsyringe'
+import type { ResultSetHeader } from 'mysql2/promise'
+import { injectable } from 'tsyringe'
 import { CacheKeys, getCacheService as getGlobalCacheService } from './cache/index.js'
 import logger from '../utils/logger.js'
 import {
-  readProducts,
-  readOrders,
   readEmployeeById,
   readUser,
   readOrder,
@@ -37,11 +36,11 @@ import {
 } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
 import { buildOrderDedupeKey } from '../utils/orderDedupe.js'
+import { maskPhone } from '../utils/phone.js'
 import { buildCommissionSnapshot } from '../utils/commissionSnapshot.js'
 import { isUnlimitedStock, UNLIMITED_STOCK } from '../utils/stock.js'
 import { validatePlainText } from '../utils/textInput.js'
 import { query, withTransaction } from '../db.js'
-import { DatabaseService } from './DatabaseService.js'
 import { AppError, ErrorCode, HttpStatus, throwNotFound, throwBadRequest, throwForbidden, CommissionStatus } from '@promo/shared'
 import type { MergedOrderDetail, MergedOrderDetailResult } from '@promo/shared'
 import { formatMySQLDateTime } from '../data/utils.js'
@@ -287,13 +286,9 @@ function assertTransitionAllowed(
 
 @injectable()
 export class OrderServiceImpl implements OrderService {
-  constructor(
-    @inject(DatabaseService) private db: DatabaseService
-  ) {}
-
   async getOrders(params: OrderListParams) {
     const { page = 1, pageSize = 20, userId, managerId, employeeId, status, userPhone, teamName, keyword, managedBy, onlyDuplicate, reviewedStartDate, reviewedEndDate, createdStartDate, createdEndDate } = params
-    return await getOrdersPaginated({
+    const result = await getOrdersPaginated({
       page, pageSize, userId, managerId, employeeId, status, userPhone, teamName, keyword, managedBy,
       // 仅在开启筛选时传参，保持既有调用方断言对象不变
       ...(reviewedStartDate ? { reviewedStartDate } : {}),
@@ -302,6 +297,14 @@ export class OrderServiceImpl implements OrderService {
       ...(createdEndDate ? { createdEndDate } : {}),
       ...(onlyDuplicate ? { onlyDuplicate: true } : {}),
     })
+    // B5：列表默认脱敏，完整号码只在订单详情按角色提供
+    return {
+      ...result,
+      list: result.list.map((row) => ({
+        ...row,
+        userPhone: row.userPhone ? maskPhone(row.userPhone) : row.userPhone,
+      })),
+    }
   }
 
   async getOrderUserOptions() {
@@ -426,13 +429,11 @@ export class OrderServiceImpl implements OrderService {
   private async performCreateOrder(orderData: OrderCreateData) {
     const { productId, userId, employeeId, optionLabel, redirectUrl, userName, userPhone, sharerId } = orderData
 
-    const products = await this.db.readProducts()
-    const index = products.findIndex((p) => p.id === productId)
-    if (index === -1) {
+    // B6：定点读取单条商品，避免每次下单拉取全量商品（含长文本与图片 JSON）
+    const product = await readProduct(productId)
+    if (!product) {
       throwNotFound('产品不存在', ErrorCode.PRODUCT_NOT_FOUND)
     }
-
-    const product = products[index]
 
     if (product.status !== 'published') {
       throwBadRequest('该产品已下架')
@@ -544,25 +545,14 @@ export class OrderServiceImpl implements OrderService {
       }
 
       // P1-1：库存语义：-1/NULL = 不限量；0 = 售罄；>0 = 剩余数量。
-      // 限量商品先判售罄，再用 WHERE stock > 0 做乐观锁扣减，防止并发超卖。
-      // 注意：db.ts 的 query() 返回 rows 本身（UPDATE 为 ResultSetHeader），不可数组解构
+      // B6：扣减移入订单事务，进程异常退出时由事务回滚自动补偿；WHERE stock > 0 仍做乐观锁。
       let remainingStock: number
-      let stockDeducted = false
       const unlimited = isUnlimitedStock(product.stock)
       const currentStock = unlimited ? UNLIMITED_STOCK : Number(product.stock)
       if (currentStock === 0) {
         throwBadRequest('商品已售罄', ErrorCode.INSUFFICIENT_STOCK)
       }
       if (!unlimited) {
-        const updateResult = (await query(
-          'UPDATE products SET stock = stock - 1, updatedAt = NOW() WHERE id = ? AND stock > 0',
-          [product.id]
-        )) as { affectedRows?: number }
-        if (!updateResult || updateResult.affectedRows === 0) {
-          // 库存已被其他请求抢光
-          throwBadRequest('库存不足，商品已被抢光', ErrorCode.INSUFFICIENT_STOCK)
-        }
-        stockDeducted = true
         remainingStock = currentStock - 1
       } else {
         // 不限量商品不扣减、不因并发被拦截
@@ -570,7 +560,7 @@ export class OrderServiceImpl implements OrderService {
       }
 
       // stockDeducted 决定驳回时是否回补，不能再靠「当前库存 > 0」推断
-      const order: OrderRow = { ...buildOrderBase(), status: 'pending', dedupeKey, stockDeducted: stockDeducted ? 1 : 0 }
+      const order: OrderRow = { ...buildOrderBase(), status: 'pending', dedupeKey, stockDeducted: unlimited ? 0 : 1 }
       try {
         // 订单与佣金快照同事务：快照是后续预付/尾款结算的唯一依据，不能出现无快照订单
         const snapshot = buildCommissionSnapshot({
@@ -581,15 +571,21 @@ export class OrderServiceImpl implements OrderService {
           prepayRatio: product.prepayRatio ?? null,
         })
         await withTransaction(async (conn) => {
+          if (!unlimited) {
+            const [updateResult] = await conn.query<ResultSetHeader>(
+              'UPDATE products SET stock = stock - 1, updatedAt = NOW() WHERE id = ? AND stock > 0',
+              [product.id]
+            )
+            if (!updateResult || updateResult.affectedRows === 0) {
+              // 库存已被其他请求抢光，抛错使整个事务回滚
+              throwBadRequest('库存不足，商品已被抢光', ErrorCode.INSUFFICIENT_STOCK)
+            }
+          }
           await insertOrder(order, conn)
           await insertCommissionSnapshotTx(conn, snapshot)
         })
       } catch (error) {
-        // H11：写订单失败时回补已扣减的库存，避免库存凭空丢失
-        if (stockDeducted) {
-          await query('UPDATE products SET stock = stock + 1, updatedAt = NOW() WHERE id = ?', [product.id])
-        }
-        // 并发下单撞唯一索引：回补库存后并入已产生的主记录，保证只有一条主记录
+        // 并发下单撞唯一索引：事务已回滚库存，直接并入已产生的主记录
         if (isDuplicateOrderKeyError(error)) {
           const racedMaster = await findPendingOrderByDedupeKey(dedupeKey)
           if (racedMaster) {
@@ -923,19 +919,4 @@ export class OrderServiceImpl implements OrderService {
   }
 }
 
-const db: DatabaseService = {
-  readProducts,
-  readOrders,
-  readUsers: async () => [],
-  writeUsers: async () => {},
-  writeProducts: async () => {},
-  readEmployees: async () => [],
-  writeEmployees: async () => {},
-  writeOrders: async () => {},
-  readCommissions: async () => [],
-  writeCommissions: async () => {},
-  readManagers: async () => [],
-  writeManagers: async () => {},
-}
-
-export const orderService: OrderService = new OrderServiceImpl(db)
+export const orderService: OrderService = new OrderServiceImpl()

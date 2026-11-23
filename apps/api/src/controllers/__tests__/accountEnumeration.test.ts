@@ -13,6 +13,7 @@ vi.mock('../../utils/logger.js', () => ({
 
 vi.mock('../../data/index.js', () => ({
   readUsers: vi.fn(),
+  readUserByPhone: vi.fn(),
   readUser: vi.fn(),
   insertUser: vi.fn(),
   updateUser: vi.fn(),
@@ -91,7 +92,7 @@ vi.mock('../../utils/auditLog.js', () => ({
   logAdminOperation: vi.fn(),
 }))
 
-import { readUsers, readManagers, readAdminByPhone, insertUser, insertCustomer, queryOne, withTransaction } from '../../data/index.js'
+import { readUsers, readUserByPhone, readManagers, readAdminByPhone, insertUser, insertCustomer, queryOne, withTransaction } from '../../data/index.js'
 import { verifySmsCode, sendSmsCode } from '../../utils/sms.js'
 import { verifyPassword } from '../../utils/password.js'
 import { registerUser } from '../user-register.controller.js'
@@ -256,23 +257,20 @@ describe('注册与登录接口的手机号枚举防护', () => {
   })
 
   it('用户密码登录：号码不存在与密码错误无法区分', async () => {
-    vi.mocked(readUsers).mockResolvedValueOnce([] as never)
+    vi.mocked(readUserByPhone).mockResolvedValueOnce(null)
     const notFound = await run(userLogin, { phone: '13800138700', password: 'whatever' })
 
-    vi.mocked(readUsers).mockResolvedValueOnce([
-      {
-        id: 'u_1',
-        phone: '13800138700',
-        password: 'hashed',
-        nickname: '张三',
-        teamName: '',
-        role: 'user',
-        status: 'active',
-      },
-    ] as never)
+    vi.mocked(readUserByPhone).mockResolvedValueOnce({
+      id: 'u_1',
+      phone: '13800138700',
+      password: 'hashed',
+      nickname: '张三',
+      teamName: '',
+      role: 'user',
+      status: 'active',
+    } as never)
     vi.mocked(verifyPassword).mockResolvedValueOnce(false)
     const wrongPassword = await run(userLogin, { phone: '13800138700', password: 'whatever' })
-
     expect(notFound.statusCode).toBe(401)
     expect(normalize(notFound.body)).toEqual(normalize(wrongPassword.body))
   })

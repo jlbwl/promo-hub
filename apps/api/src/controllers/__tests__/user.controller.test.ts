@@ -15,6 +15,7 @@ vi.mock('../../utils/logger.js', () => ({
 
 vi.mock('../../data/index.js', () => ({
   readUsers: vi.fn(),
+  readUserByPhone: vi.fn(),
   writeUsers: vi.fn(),
   readUsersPaged: vi.fn(),
   readUser: vi.fn(),
@@ -87,6 +88,7 @@ vi.mock('../../utils/password.js', () => ({
 
 import {
   readUsers,
+  readUserByPhone,
   readManagers,
   queryOne,
   deserialize,
@@ -254,7 +256,7 @@ describe('user.controller 认证流程', () => {
 
   describe('userLogin 密码登录', () => {
     it('应成功登录并返回 token 与 refreshToken', async () => {
-      vi.mocked(readUsers).mockResolvedValue([mockUser])
+      vi.mocked(readUserByPhone).mockResolvedValue(mockUser)
       vi.mocked(verifyPassword).mockResolvedValue(true)
       const req = makeReq({ body: { phone: '13800000001', password: '123456' } })
       const res = makeRes()
@@ -270,9 +272,7 @@ describe('user.controller 认证流程', () => {
     })
 
     it('用户不存在或被禁用应返回 401', async () => {
-      vi.mocked(readUsers).mockResolvedValue([
-        { ...mockUser, status: 'disabled' },
-      ])
+      vi.mocked(readUserByPhone).mockResolvedValue({ ...mockUser, status: 'disabled' } as never)
       const next = makeNext()
 
       await userLogin(
@@ -286,7 +286,7 @@ describe('user.controller 认证流程', () => {
     })
 
     it('密码错误应返回 401', async () => {
-      vi.mocked(readUsers).mockResolvedValue([mockUser])
+      vi.mocked(readUserByPhone).mockResolvedValue(mockUser)
       vi.mocked(verifyPassword).mockResolvedValue(false)
       const next = makeNext()
 

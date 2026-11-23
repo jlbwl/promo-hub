@@ -11,6 +11,7 @@ import {
   readOrders,
 } from '../data/index.js'
 import { throwNotFound, throwBadRequest, throwUnauthorized, type OrderStats, type Product } from '@promo/shared'
+import { withTransaction } from '../db.js'
 import { hashPassword, verifyPassword } from '../utils/password.js'
 import {
   assertTeamNameAvailable,
@@ -81,6 +82,12 @@ export interface ManagerService {
    * 更新经理信息
    */
   updateManager(managerId: string, updateData: ManagerUpdateData): Promise<SafeManager>
+
+  /**
+   * 更新经理状态并联动下架其产品（同一事务）
+   * B6：管理端两个入口共用同一事务边界
+   */
+  updateManagerStatus(managerId: string, status: string): Promise<void>
 
   /**
    * 删除经理
@@ -237,6 +244,26 @@ export const managerService: ManagerService = {
 
     const updated = await this.getManagerById(managerId)
     return updated
+  },
+
+  /**
+   * 更新经理状态并联动下架其产品（同一事务）
+   * @param managerId - 经理ID
+   * @param status - 目标状态（active 以外的值都会触发产品下架）
+   */
+  async updateManagerStatus(managerId, status) {
+    await withTransaction(async (conn) => {
+      await conn.query(
+        'UPDATE managers SET status = ?, updatedAt = NOW() WHERE id = ?',
+        [status, managerId]
+      )
+      if (status !== 'active') {
+        await conn.query(
+          "UPDATE products SET status = 'offline', updatedAt = NOW() WHERE managerId = ? AND status = 'published'",
+          [managerId]
+        )
+      }
+    })
   },
 
   /**

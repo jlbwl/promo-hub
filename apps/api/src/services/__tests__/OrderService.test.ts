@@ -33,7 +33,7 @@ vi.mock('../../data/index.js', () => ({
 
 // Mock 数据库连接（订单创建的库存扣减 SQL + 订单/快照事务）
 vi.mock('../../db.js', () => {
-  const query = vi.fn().mockResolvedValue([{ affectedRows: 1 }])
+  const query = vi.fn().mockResolvedValue([{ affectedRows: 1 }, []])
   return {
     query,
     withTransaction: vi.fn(async (fn: (conn: { query: typeof query }) => Promise<unknown>) => fn({ query })),
@@ -41,7 +41,7 @@ vi.mock('../../db.js', () => {
 })
 
 import {
-  readProducts,
+  readProduct,
   readOrders,
   readOrder,
   getOrdersPaginated,
@@ -118,7 +118,7 @@ describe('OrderService', () => {
     const baseOrder = { productId: 'p1', userId: 'u1' }
 
     beforeEach(() => {
-      vi.mocked(readProducts).mockResolvedValue([mockProduct] as never)
+      vi.mocked(readProduct).mockResolvedValue(mockProduct as never)
     })
 
     it('缺少姓名时拒绝创建，且不扣减库存', async () => {
@@ -184,7 +184,7 @@ describe('OrderService', () => {
     }
 
     beforeEach(() => {
-      vi.mocked(readProducts).mockResolvedValue([mockProduct] as never)
+      vi.mocked(readProduct).mockResolvedValue(mockProduct as never)
       vi.mocked(readUser).mockResolvedValue({ teamName: '测试团队' } as never)
       vi.mocked(findPendingOrderByDedupeKey).mockResolvedValue(null)
       vi.mocked(insertOrder).mockResolvedValue(undefined)

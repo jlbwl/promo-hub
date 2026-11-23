@@ -25,14 +25,14 @@ vi.mock('../../data/index.js', () => ({
 }))
 
 vi.mock('../../db.js', () => {
-  const query = vi.fn().mockResolvedValue([{ affectedRows: 1 }])
+  const query = vi.fn().mockResolvedValue([{ affectedRows: 1 }, []])
   return {
     query,
     withTransaction: vi.fn(async (fn: (conn: { query: typeof query }) => Promise<unknown>) => fn({ query })),
   }
 })
 
-import { readProducts, insertOrder } from '../../data/index.js'
+import { readProduct, insertOrder } from '../../data/index.js'
 import { query } from '../../db.js'
 
 const mockProduct = {
@@ -54,8 +54,8 @@ const baseOrder = {
 describe('OrderService 价格一致性校验', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(readProducts).mockResolvedValue([mockProduct] as never)
-    vi.mocked(query).mockResolvedValue({ affectedRows: 1 } as never)
+    vi.mocked(readProduct).mockResolvedValue(mockProduct as never)
+    vi.mocked(query).mockResolvedValue([{ affectedRows: 1 }, []] as never)
   })
 
   it('前端价格与服务端不一致时拒绝下单，不扣库存也不写订单', async () => {
@@ -108,7 +108,7 @@ describe('OrderService 价格一致性校验', () => {
   })
 
   it('金额为小数时按现有浮点约定比对，允许等值浮点误差', async () => {
-    vi.mocked(readProducts).mockResolvedValue([{ ...mockProduct, price: 9.9 }] as never)
+    vi.mocked(readProduct).mockResolvedValue({ ...mockProduct, price: 9.9 } as never)
 
     await orderService.createOrder({ ...baseOrder, expectedPrice: 9.9 })
 
@@ -128,7 +128,7 @@ describe('OrderService 价格一致性校验', () => {
   })
 
   it('stock=0 表示售罄：拒绝下单，不扣库存也不写订单', async () => {
-    vi.mocked(readProducts).mockResolvedValue([{ ...mockProduct, stock: 0 }] as never)
+    vi.mocked(readProduct).mockResolvedValue({ ...mockProduct, stock: 0 } as never)
 
     await expect(
       orderService.createOrder({ ...baseOrder, expectedPrice: 199 })
@@ -139,7 +139,7 @@ describe('OrderService 价格一致性校验', () => {
   })
 
   it('stock=-1 表示不限量：不扣库存也能下单，并标记 stockDeducted=0', async () => {
-    vi.mocked(readProducts).mockResolvedValue([{ ...mockProduct, stock: -1 }] as never)
+    vi.mocked(readProduct).mockResolvedValue({ ...mockProduct, stock: -1 } as never)
 
     await orderService.createOrder({ ...baseOrder, expectedPrice: 199 })
 
@@ -151,7 +151,7 @@ describe('OrderService 价格一致性校验', () => {
   })
 
   it('stock=null 兼容为不限量：不扣库存也能下单', async () => {
-    vi.mocked(readProducts).mockResolvedValue([{ ...mockProduct, stock: null }] as never)
+    vi.mocked(readProduct).mockResolvedValue({ ...mockProduct, stock: null } as never)
 
     await orderService.createOrder({ ...baseOrder, expectedPrice: 199 })
 
@@ -163,8 +163,8 @@ describe('OrderService 价格一致性校验', () => {
   })
 
   it('限量商品下单扣减 1 件，并标记 stockDeducted=1', async () => {
-    vi.mocked(readProducts).mockResolvedValue([{ ...mockProduct, stock: 1 }] as never)
-    vi.mocked(query).mockResolvedValue({ affectedRows: 1 } as never)
+    vi.mocked(readProduct).mockResolvedValue({ ...mockProduct, stock: 1 } as never)
+    vi.mocked(query).mockResolvedValue([{ affectedRows: 1 }, []] as never)
 
     const result = await orderService.createOrder({ ...baseOrder, expectedPrice: 199 })
 
@@ -176,8 +176,8 @@ describe('OrderService 价格一致性校验', () => {
   })
 
   it('并发抢最后一件：条件更新影响 0 行时拒绝下单，不写订单', async () => {
-    vi.mocked(readProducts).mockResolvedValue([{ ...mockProduct, stock: 1 }] as never)
-    vi.mocked(query).mockResolvedValue({ affectedRows: 0 } as never)
+    vi.mocked(readProduct).mockResolvedValue({ ...mockProduct, stock: 1 } as never)
+    vi.mocked(query).mockResolvedValue([{ affectedRows: 0 }, []] as never)
 
     await expect(
       orderService.createOrder({ ...baseOrder, expectedPrice: 199 })
