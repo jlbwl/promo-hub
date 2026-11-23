@@ -445,13 +445,47 @@
           </div>
         </div>
 
+        <div class="batch-toolbar">
+          <span class="batch-tip">已选 {{ selectedSettlements.length }} 张</span>
+          <el-button
+            size="small"
+            type="primary"
+            :disabled="selectedSettlements.length === 0"
+            :loading="batchConfirming"
+            @click="handleBatchConfirm"
+          >
+            批量确认
+          </el-button>
+          <el-button
+            size="small"
+            type="success"
+            :disabled="payableSelectedSettlements.length === 0"
+            @click="openBatchPay"
+          >
+            批量打款
+          </el-button>
+          <el-button
+            size="small"
+            :loading="exportingTeamSettlements"
+            @click="handleExportTeamSettlements"
+          >
+            批量导出
+          </el-button>
+        </div>
+
         <el-table
+          ref="teamSettlementTableRef"
           v-loading="teamSettlementsLoading"
           :data="teamSettlements"
           border
           stripe
           style="width: 100%;"
+          @selection-change="handleSettlementSelectionChange"
         >
+          <el-table-column
+            type="selection"
+            width="46"
+          />
           <el-table-column
             prop="settlementNo"
             label="快照单号"
@@ -585,7 +619,7 @@
           </el-table-column>
           <el-table-column
             label="操作"
-            width="330"
+            width="380"
             fixed="right"
           >
             <template #default="{ row }">
@@ -615,6 +649,15 @@
                 @click="openTeamTailPay(row)"
               >
                 打款
+              </el-button>
+              <el-button
+                v-if="canAdjustSettlement(row)"
+                link
+                type="warning"
+                size="small"
+                @click="openAdjustSettlement(row)"
+              >
+                调整
               </el-button>
               <el-button
                 v-if="canReopenSettlement(row)"
@@ -919,6 +962,53 @@
               </el-table>
             </template>
 
+            <template v-if="settlementDetail.adjustments.length">
+              <h5 class="preview-note">
+                金额调整记录
+              </h5>
+              <el-table
+                :data="settlementDetail.adjustments"
+                size="small"
+                border
+              >
+                <el-table-column
+                  prop="createdAt"
+                  label="时间"
+                  min-width="150"
+                />
+                <el-table-column
+                  prop="operatorName"
+                  label="操作人"
+                  width="100"
+                />
+                <el-table-column
+                  prop="reason"
+                  label="原因"
+                  min-width="200"
+                  show-overflow-tooltip
+                />
+                <el-table-column
+                  label="净额变化"
+                  width="200"
+                  align="right"
+                >
+                  <template #default="{ row }">
+                    {{ formatCents(row.beforeNetAmountCents) }} →
+                    {{ formatCents(row.afterNetAmountCents) }}
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  label="调整额"
+                  width="110"
+                  align="right"
+                >
+                  <template #default="{ row }">
+                    {{ formatCents(row.adjustAmountCents) }}
+                  </template>
+                </el-table-column>
+              </el-table>
+            </template>
+
             <template v-if="settlementDetail.vouchers.length">
               <h5 class="preview-note">
                 打款凭证
@@ -952,6 +1042,19 @@
         v-model="teamTailPayVisible"
         :settlement="teamTailPayTarget"
         @success="handleTeamTailPaySuccess"
+      />
+
+      <TeamTailBatchPayDialog
+        v-model="batchPayVisible"
+        :batch-id="batch.id"
+        :settlements="batchPayTargets"
+        @success="handleBatchPaySuccess"
+      />
+
+      <TeamTailAdjustDialog
+        v-model="adjustVisible"
+        :settlement="adjustTarget"
+        @success="handleAdjustSuccess"
       />
 
       <section class="detail-card">
@@ -1124,12 +1227,16 @@ import VoucherList from './components/VoucherList.vue'
 import FundingDialog from './components/FundingDialog.vue'
 import PayItemDialog from './components/PayItemDialog.vue'
 import TeamTailPayDialog from './components/TeamTailPayDialog.vue'
+import TeamTailBatchPayDialog from './components/TeamTailBatchPayDialog.vue'
+import TeamTailAdjustDialog from './components/TeamTailAdjustDialog.vue'
 import {
+  batchConfirmTeamTailSettlements,
   confirmItem,
   confirmTeamTailSettlement,
   downloadVoucher,
   exportBatchCsv,
   exportTeamTailPreviewCsv,
+  exportTeamTailSettlementsCsv,
   fetchBatchDetail,
   fetchTeamTailPreview,
   fetchTeamTailSettlementDetail,
@@ -1181,6 +1288,14 @@ const reopeningId = ref('')
 const teamTailPayVisible = ref(false)
 const teamTailPayTarget = ref<TeamTailSettlementRecord | null>(null)
 const teamVoucherDownloadingId = ref('')
+const teamSettlementTableRef = ref()
+const selectedSettlements = ref<TeamTailSettlementRecord[]>([])
+const batchConfirming = ref(false)
+const exportingTeamSettlements = ref(false)
+const batchPayVisible = ref(false)
+const batchPayTargets = ref<TeamTailSettlementRecord[]>([])
+const adjustVisible = ref(false)
+const adjustTarget = ref<TeamTailSettlementRecord | null>(null)
 const settlementDetailVisible = ref(false)
 const settlementDetailLoading = ref(false)
 const settlementDetail = ref<TeamTailSettlementDetail | null>(null)
@@ -1459,6 +1574,112 @@ const handleTeamTailPaySuccess = async () => {
   }
 }
 
+/** 选中项中可打款的部分（已确认、正净额、非挂账） */
+const payableSelectedSettlements = computed<TeamTailSettlementRecord[]>(() =>
+  selectedSettlements.value.filter((row) => canPayTeamSettlement(row))
+)
+
+const handleSettlementSelectionChange = (rows: TeamTailSettlementRecord[]) => {
+  selectedSettlements.value = rows
+}
+
+/** 批量确认：已确认/已结案/已打款由后端跳过并回报原因；逐单失败不影响其他单 */
+const handleBatchConfirm = async () => {
+  if (batchConfirming.value) return
+  const targets = selectedSettlements.value
+  if (targets.length === 0) {
+    ElMessage.warning('请先选择需要确认的结算单')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `将批量确认 ${targets.length} 张结算单：普通单冻结快照，净额 0 直接结案，净额负走挂账。已确认/已结案/已打款的会自动跳过。是否继续？`,
+      '批量确认',
+      { type: 'warning', confirmButtonText: '批量确认', cancelButtonText: '取消' }
+    )
+    batchConfirming.value = true
+    const result = await batchConfirmTeamTailSettlements(batchId, {
+      ids: targets.map((row) => row.id),
+    })
+    const { summary, results } = result
+    const failedItems = results.filter((row) => row.outcome === 'failed')
+    if (failedItems.length > 0) {
+      ElMessage.warning(
+        `批量确认完成：成功 ${summary.confirmed + summary.closed}，跳过 ${summary.skipped}，失败 ${summary.failed}（${failedItems
+          .map((item) => `${item.settlementNo || item.id}：${item.message || item.reason || '未知原因'}`)
+          .join('；')}）`
+      )
+    } else {
+      ElMessage.success(
+        `批量确认完成：成功 ${summary.confirmed + summary.closed}，跳过 ${summary.skipped}`
+      )
+    }
+    await loadTeamTailSettlements()
+    if (settlementDetailVisible.value && settlementDetail.value) {
+      settlementDetail.value = await fetchTeamTailSettlementDetail(
+        settlementDetail.value.settlement.id
+      )
+    }
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      showSettlementError(error, '批量确认团队尾款结算单失败')
+    }
+  } finally {
+    batchConfirming.value = false
+  }
+}
+
+const openBatchPay = () => {
+  const targets = payableSelectedSettlements.value
+  if (targets.length === 0) {
+    ElMessage.warning('请选择已确认且净额为正的结算单')
+    return
+  }
+  batchPayTargets.value = targets
+  batchPayVisible.value = true
+}
+
+const handleBatchPaySuccess = async () => {
+  await loadTeamTailSettlements()
+  if (settlementDetailVisible.value && settlementDetail.value) {
+    settlementDetail.value = await fetchTeamTailSettlementDetail(
+      settlementDetail.value.settlement.id
+    )
+  }
+}
+
+/** 批量导出：沿用团队明细字段，不含渠道/经理/账号信息 */
+const handleExportTeamSettlements = async () => {
+  if (exportingTeamSettlements.value) return
+  exportingTeamSettlements.value = true
+  try {
+    const blob = await exportTeamTailSettlementsCsv(batchId)
+    saveBlob(blob, `${batch.value.batchNo || '结算批次'}_团队尾款结算明细.csv`)
+  } catch (error) {
+    showSettlementError(error, '导出团队尾款结算明细失败')
+  } finally {
+    exportingTeamSettlements.value = false
+  }
+}
+
+/** 仅 draft/confirmed 可调整金额；已打款/已结案禁止 */
+const canAdjustSettlement = (row: TeamTailSettlementRecord): boolean =>
+  row.status === 'draft' || row.status === 'confirmed'
+
+const openAdjustSettlement = (row: TeamTailSettlementRecord) => {
+  adjustTarget.value = row
+  adjustVisible.value = true
+}
+
+const handleAdjustSuccess = async () => {
+  await loadTeamTailSettlements()
+  if (settlementDetailVisible.value && settlementDetail.value) {
+    settlementDetail.value = await fetchTeamTailSettlementDetail(
+      settlementDetail.value.settlement.id
+    )
+  }
+}
+
 const handleTeamVoucherDownload = async (voucher: TeamTailSettlementVoucherRecord) => {
   if (teamVoucherDownloadingId.value) return
   teamVoucherDownloadingId.value = voucher.id
@@ -1727,6 +1948,23 @@ onMounted(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.batch-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  background: #f5f7fa;
+  border-radius: 8px;
+}
+
+.batch-tip {
+  margin-right: 4px;
+  font-size: 12px;
+  color: #606266;
 }
 
 .preview-summary {

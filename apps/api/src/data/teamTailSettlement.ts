@@ -80,6 +80,8 @@ export interface TeamTailSettlementRecord {
   netAmountCents: number
   settlementDirection: string
   carryoverCents: number
+  /** 累计调整额（分），正数增加应付、负数减少应付 */
+  adjustmentCents: number
   recalcCount: number
   calculatedBy: string
   calculatedAt: string
@@ -150,6 +152,18 @@ export interface TeamTailSettlementDeductionLogRecord {
   createdAt: string
 }
 
+export interface TeamTailSettlementAdjustmentRecord {
+  id: string
+  teamSettlementId: string
+  beforeNetAmountCents: number
+  afterNetAmountCents: number
+  adjustAmountCents: number
+  reason: string
+  operatorId: string
+  operatorName: string
+  createdAt: string
+}
+
 export interface TeamTailSettlementVoucherRecord {
   id: string
   fileName: string
@@ -165,6 +179,7 @@ export interface TeamTailSettlementDetail {
   items: TeamTailSettlementItemRecord[]
   recalcLogs: TeamTailSettlementRecalcLogRecord[]
   deductionLogs: TeamTailSettlementDeductionLogRecord[]
+  adjustments: TeamTailSettlementAdjustmentRecord[]
   vouchers: TeamTailSettlementVoucherRecord[]
 }
 
@@ -224,6 +239,11 @@ export type ReopenTeamTailSettlementResult =
   | { ok: true; settlement: TeamTailSettlementRecord }
   | { ok: false; reason: 'NOT_FOUND' | 'NOT_REOPENABLE' | 'REASON_REQUIRED' }
 
+/** 调整单：仅 draft/confirmed 可调，调整后回 draft 待重新确认 */
+export type AdjustTeamTailSettlementResult =
+  | { ok: true; settlement: TeamTailSettlementRecord; adjustment: TeamTailSettlementAdjustmentRecord }
+  | { ok: false; reason: 'NOT_FOUND' | 'NOT_ADJUSTABLE' | 'REASON_REQUIRED' | 'NO_CHANGE' }
+
 export interface GenerateTeamTailSettlementsResult {
   createdCount: number
   existingCount: number
@@ -251,6 +271,7 @@ const NUMBER_HEADER_KEYS = [
   'pendingTailCents',
   'netAmountCents',
   'carryoverCents',
+  'adjustmentCents',
   'recalcCount',
 ] as const
 
@@ -395,6 +416,20 @@ function mapDeductionLogRow(row: Record<string, unknown>): TeamTailSettlementDed
   }
 }
 
+function mapAdjustmentRow(row: Record<string, unknown>): TeamTailSettlementAdjustmentRecord {
+  return {
+    id: String(row.id || ''),
+    teamSettlementId: String(row.teamSettlementId || ''),
+    beforeNetAmountCents: toNumber(row.beforeNetAmountCents),
+    afterNetAmountCents: toNumber(row.afterNetAmountCents),
+    adjustAmountCents: toNumber(row.adjustAmountCents),
+    reason: String(row.reason || ''),
+    operatorId: String(row.operatorId || ''),
+    operatorName: String(row.operatorName || ''),
+    createdAt: toDateTime(row.createdAt),
+  }
+}
+
 function buildSettlementNo(now: Date, index: number): string {
   const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
     now.getDate()
@@ -470,6 +505,7 @@ export function buildTeamTailSettlementDrafts(
         netAmountCents: team.netAmountCents,
         settlementDirection: team.settlementDirection,
         carryoverCents: team.carryoverCents,
+        adjustmentCents: 0,
         recalcCount: 0,
         calculatedBy: operator.name,
         calculatedAt,
@@ -620,11 +656,18 @@ export async function readTeamTailSettlementDetail(
      ORDER BY createdAt ASC, id ASC`,
     [id]
   )) as Array<Record<string, unknown>>
+  const adjustmentRows = (await query(
+    `SELECT * FROM team_tail_settlement_adjustments
+     WHERE teamSettlementId = ?
+     ORDER BY createdAt ASC, id ASC`,
+    [id]
+  )) as Array<Record<string, unknown>>
   return {
     settlement,
     items: itemRows.map(mapItemRow),
     recalcLogs: logRows.map(mapRecalcLogRow),
     deductionLogs: deductionRows.map(mapDeductionLogRow),
+    adjustments: adjustmentRows.map(mapAdjustmentRow),
     vouchers: await readTeamTailSettlementVouchers(id),
   }
 }
@@ -695,6 +738,7 @@ export async function recalculateTeamTailSettlementDraft(params: {
       netAmountCents: params.team.netAmountCents,
       settlementDirection: params.team.settlementDirection,
       carryoverCents: params.team.carryoverCents,
+      adjustmentCents: 0,
       recalcCount: current.recalcCount + 1,
       lastRecalculatedBy: params.operator.name,
       lastRecalculatedAt: formatMySQLDateTime(new Date()) || '',
@@ -708,7 +752,7 @@ export async function recalculateTeamTailSettlementDraft(params: {
          rejectedPaidPrepayCents = ?, rejectedPaidTailCents = ?, refundedCents = ?,
          reversalCents = ?, offsetRecoveredCents = ?, rejectedDeductionCents = ?,
          pendingTailCents = ?, netAmountCents = ?, settlementDirection = ?,
-         carryoverCents = ?, recalcCount = ?, lastRecalculatedBy = ?,
+         carryoverCents = ?, adjustmentCents = 0, recalcCount = ?, lastRecalculatedBy = ?,
          lastRecalculatedAt = NOW(), updatedAt = NOW()
        WHERE id = ? AND status = ?`,
       [
@@ -1419,6 +1463,91 @@ export async function reopenTeamTailSettlement(params: {
     return {
       ok: true as const,
       settlement: updated || { ...header, status: TEAM_TAIL_SETTLEMENT_STATUS.DRAFT },
+    }
+  })
+}
+
+/**
+ * 调整单：
+ * - 仅 draft/confirmed 可调，已打款/已结案拒绝；
+ * - 调整净额并累计 adjustmentCents，记录前后金额与原因；
+ * - confirmed 调整后回到 draft，必须重新确认；
+ * - 挂账方向与 carryoverCents 随调整后净额重算。
+ */
+export async function adjustTeamTailSettlement(params: {
+  id: string
+  netAmountCents: number
+  reason: string
+  operator: TeamTailSettlementOperator
+}): Promise<AdjustTeamTailSettlementResult> {
+  return withTransaction(async (conn) => {
+    const header = await readHeaderTx(conn, params.id)
+    if (!header) return { ok: false as const, reason: 'NOT_FOUND' as const }
+    if (
+      header.status !== TEAM_TAIL_SETTLEMENT_STATUS.DRAFT &&
+      header.status !== TEAM_TAIL_SETTLEMENT_STATUS.CONFIRMED
+    ) {
+      return { ok: false as const, reason: 'NOT_ADJUSTABLE' as const }
+    }
+    const reason = params.reason.trim()
+    if (!reason) return { ok: false as const, reason: 'REASON_REQUIRED' as const }
+    if (params.netAmountCents === header.netAmountCents) {
+      return { ok: false as const, reason: 'NO_CHANGE' as const }
+    }
+
+    const adjustAmountCents = params.netAmountCents - header.netAmountCents
+    const carryoverCents = params.netAmountCents < 0 ? -params.netAmountCents : 0
+    const settlementDirection = params.netAmountCents < 0 ? 'carryover' : 'payable'
+    const adjustmentId = `ttsa_${randomUUID().replace(/-/g, '')}`
+
+    await conn.query(
+      `UPDATE team_tail_settlements
+          SET netAmountCents = ?, adjustmentCents = adjustmentCents + ?,
+              settlementDirection = ?, carryoverCents = ?,
+              status = 'draft', confirmedBy = '', confirmedAt = NULL,
+              carryoverMemo = '', carryoverStatus = '', updatedAt = NOW()
+        WHERE id = ? AND status IN ('draft', 'confirmed')`,
+      [
+        params.netAmountCents,
+        adjustAmountCents,
+        settlementDirection,
+        carryoverCents,
+        header.id,
+      ]
+    )
+
+    await conn.query(
+      `INSERT INTO team_tail_settlement_adjustments
+        (id, teamSettlementId, beforeNetAmountCents, afterNetAmountCents,
+         adjustAmountCents, reason, operatorId, operatorName, createdAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+      [
+        adjustmentId,
+        header.id,
+        header.netAmountCents,
+        params.netAmountCents,
+        adjustAmountCents,
+        reason,
+        params.operator.id,
+        params.operator.name,
+      ]
+    )
+
+    const updated = await readHeaderTx(conn, header.id)
+    return {
+      ok: true as const,
+      settlement: updated || header,
+      adjustment: {
+        id: adjustmentId,
+        teamSettlementId: header.id,
+        beforeNetAmountCents: header.netAmountCents,
+        afterNetAmountCents: params.netAmountCents,
+        adjustAmountCents,
+        reason,
+        operatorId: params.operator.id,
+        operatorName: params.operator.name,
+        createdAt: '',
+      },
     }
   })
 }

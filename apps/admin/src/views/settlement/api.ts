@@ -25,6 +25,11 @@ import type {
   PayTeamTailSettlementInput,
   PayTeamTailSettlementResult,
   ReopenTeamTailSettlementResult,
+  AdjustTeamTailSettlementResult,
+  TeamTailBatchConfirmResult,
+  TeamTailBatchPayResult,
+  TeamTailBatchPayInput,
+  TeamTailSharedVoucherResult,
 } from '@promo/shared/types'
 
 export interface BatchListResult {
@@ -176,6 +181,63 @@ export async function reopenTeamTailSettlement(
     { reason }
   )
   return res.data
+}
+
+/** 调整团队尾款净额（仅 draft/confirmed，调整后回 draft 待重新确认） */
+export async function adjustTeamTailSettlement(
+  id: string,
+  payload: { netAmountCents: number; reason: string }
+): Promise<AdjustTeamTailSettlementResult> {
+  const res = await post<AdjustTeamTailSettlementResult>(
+    `/settlement/team-tail-settlements/${id}/adjust`,
+    payload
+  )
+  return res.data
+}
+
+/** 批量确认同一批次下的团队尾款结算单（逐单结果） */
+export async function batchConfirmTeamTailSettlements(
+  batchId: string,
+  payload: { ids: string[]; remark?: string; carryoverMemo?: string }
+): Promise<TeamTailBatchConfirmResult> {
+  const res = await post<TeamTailBatchConfirmResult>(
+    `/settlement/batches/${batchId}/team-tail-settlements/batch-confirm`,
+    payload
+  )
+  return res.data
+}
+
+/** 批量打款（每单金额等于各自净额；支持每单独立或共用凭证） */
+export async function batchPayTeamTailSettlements(
+  batchId: string,
+  payload: TeamTailBatchPayInput
+): Promise<TeamTailBatchPayResult> {
+  const res = await post<TeamTailBatchPayResult>(
+    `/settlement/batches/${batchId}/team-tail-settlements/batch-pay`,
+    payload
+  )
+  return res.data
+}
+
+/** 上传批量打款共用凭证：一次上传，为该批多张结算单各写一条记录 */
+export async function uploadTeamTailSharedVoucher(
+  batchId: string,
+  ids: string[],
+  file: File
+): Promise<TeamTailSharedVoucherResult> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('ids', JSON.stringify(ids))
+  const res = await post<TeamTailSharedVoucherResult>(
+    `/settlement/batches/${batchId}/team-tail-settlements/shared-voucher`,
+    form
+  )
+  return res.data
+}
+
+/** 导出批次团队尾款结算明细（沿用预览字段） */
+export async function exportTeamTailSettlementsCsv(batchId: string): Promise<Blob> {
+  return getBlob(`/settlement/batches/${batchId}/team-tail-settlements/export`)
 }
 
 /** 上传团队尾款打款凭证（复用 settlement_vouchers） */

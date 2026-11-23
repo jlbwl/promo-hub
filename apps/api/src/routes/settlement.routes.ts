@@ -37,6 +37,11 @@ import {
   confirmTeamTailSettlement,
   payTeamTailSettlement,
   reopenTeamTailSettlement,
+  adjustTeamTailSettlement,
+  batchConfirmTeamTailSettlements,
+  batchPayTeamTailSettlements,
+  uploadTeamTailSharedVoucher,
+  exportTeamTailSettlements,
   uploadTeamTailSettlementVoucher,
   listSettlementItems,
   getSettlementReconciliation,
@@ -128,6 +133,29 @@ router.post(
   requireAdmin,
   generateTeamTailSettlements
 )
+
+// 团队尾款批量处理（P3）：逐单独立事务，单笔失败不影响其他单
+router.post(
+  '/settlement/batches/:id/team-tail-settlements/batch-confirm',
+  requireAdmin,
+  batchConfirmTeamTailSettlements
+)
+router.post(
+  '/settlement/batches/:id/team-tail-settlements/batch-pay',
+  requireAdmin,
+  batchPayTeamTailSettlements
+)
+router.post(
+  '/settlement/batches/:id/team-tail-settlements/shared-voucher',
+  requireAdmin,
+  settlementVoucherUpload,
+  uploadTeamTailSharedVoucher
+)
+router.get(
+  '/settlement/batches/:id/team-tail-settlements/export',
+  requireAdmin,
+  exportTeamTailSettlements
+)
 router.get(
   '/settlement/team-tail-settlements/:id',
   requireAdmin,
@@ -154,6 +182,11 @@ router.post(
   '/settlement/team-tail-settlements/:id/pay',
   requireAdmin,
   payTeamTailSettlement
+)
+router.post(
+  '/settlement/team-tail-settlements/:id/adjust',
+  requireAdmin,
+  adjustTeamTailSettlement
 )
 router.post(
   '/settlement/team-tail-settlements/:id/vouchers',

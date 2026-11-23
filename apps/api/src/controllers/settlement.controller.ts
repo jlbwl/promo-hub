@@ -607,6 +607,206 @@ export const uploadTeamTailSettlementVoucher = async (
   }
 }
 
+/** 解析批量提交的 id 列表（数组、JSON 字符串或逗号分隔） */
+function parseStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item || '').trim()).filter(Boolean)
+  }
+  if (typeof value !== 'string') return []
+  const text = value.trim()
+  if (!text) return []
+  if (text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text) as unknown
+      if (Array.isArray(parsed)) {
+        return parsed.map((item) => String(item || '').trim()).filter(Boolean)
+      }
+    } catch {
+      return []
+    }
+  }
+  return text
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+/** 批量确认团队尾款结算单（仅管理员；逐单独立事务） */
+export const batchConfirmTeamTailSettlements = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const body = req.body as { ids?: unknown; remark?: unknown; carryoverMemo?: unknown }
+    const result = await settlementService.batchConfirmTeamTailSettlements(
+      pathParam(req.params.id),
+      {
+        ids: parseStringArray(body.ids),
+        remark: optionalString(body.remark),
+        carryoverMemo: optionalString(body.carryoverMemo),
+      },
+      currentOperator(req)
+    )
+    const summary = (result.summary as Record<string, number>) || {}
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'settlement',
+      targetId: pathParam(req.params.id),
+      targetName: '团队尾款批量确认',
+      detail: `批量确认 ${summary.total || 0} 张：成功 ${(summary.confirmed || 0) + (summary.closed || 0)}、跳过 ${summary.skipped || 0}、失败 ${summary.failed || 0}`,
+    })
+    sendSuccess(res, result, '批量确认完成')
+  } catch (error) {
+    sendSettlementError(res, error, '批量确认团队尾款结算单失败')
+  }
+}
+
+/** 批量打款团队尾款结算单（仅管理员；逐单独立事务） */
+export const batchPayTeamTailSettlements = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const body = req.body as {
+      items?: unknown
+      sharedVoucher?: { voucherId?: unknown; voucherNo?: unknown }
+      remark?: unknown
+    }
+    const items = Array.isArray(body.items)
+      ? (body.items as Array<Record<string, unknown>>).map((item) => ({
+          id: String(item?.id || '').trim(),
+          amountCents: Number(item?.amountCents),
+          voucherId: optionalString(item?.voucherId),
+          voucherNo: optionalString(item?.voucherNo),
+          remark: optionalString(item?.remark),
+        }))
+      : []
+    const result = await settlementService.batchPayTeamTailSettlements(
+      pathParam(req.params.id),
+      {
+        items,
+        sharedVoucher: body.sharedVoucher
+          ? {
+              voucherId: optionalString(body.sharedVoucher.voucherId),
+              voucherNo: optionalString(body.sharedVoucher.voucherNo),
+            }
+          : undefined,
+        remark: optionalString(body.remark),
+      },
+      currentOperator(req)
+    )
+    const summary = (result.summary as Record<string, number>) || {}
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'settlement',
+      targetId: pathParam(req.params.id),
+      targetName: '团队尾款批量打款',
+      detail: `批量打款 ${summary.total || 0} 张：成功 ${summary.paid || 0}、已处理 ${summary.alreadyPaid || 0}、失败 ${summary.failed || 0}`,
+    })
+    sendSuccess(res, result, '批量打款完成')
+  } catch (error) {
+    sendSettlementError(res, error, '批量打款团队尾款结算单失败')
+  }
+}
+
+/** 调整团队尾款结算单金额（仅 draft/confirmed） */
+export const adjustTeamTailSettlement = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const body = req.body as { netAmountCents?: unknown; reason?: unknown }
+    const result = await settlementService.adjustTeamTailSettlement(
+      pathParam(req.params.id),
+      {
+        netAmountCents: Number(body.netAmountCents),
+        reason: String(body.reason ?? ''),
+      },
+      currentOperator(req)
+    )
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'settlement',
+      targetId: result.settlement.id,
+      targetName: result.settlement.settlementNo,
+      detail: `调整净额：${(result.adjustment.beforeNetAmountCents / 100).toFixed(2)} → ${(result.adjustment.afterNetAmountCents / 100).toFixed(2)} 元，原因：${result.adjustment.reason}`,
+    })
+    sendSuccess(res, result, '调整成功，结算单已回到 draft，需重新确认')
+  } catch (error) {
+    sendSettlementError(res, error, '调整团队尾款结算单失败')
+  }
+}
+
+/** 上传批量打款共用凭证（一次上传，为该批多张结算单各写一条记录） */
+export const uploadTeamTailSharedVoucher = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const file = req.file
+  if (!file) {
+    sendError(res, '请上传凭证文件（支持 JPG/PNG/WebP/PDF）', 400, 400, {
+      reason: 'UNSUPPORTED_TYPE',
+    })
+    return
+  }
+  try {
+    const fileHash = await sha256File(file.path)
+    const body = req.body as { ids?: unknown }
+    const result = await settlementService.uploadTeamTailSharedVoucher(
+      pathParam(req.params.id),
+      parseStringArray(body.ids),
+      {
+        storageKey: basename(file.filename),
+        fileName: file.originalname,
+        mime: file.mimetype,
+        size: file.size,
+        fileHash,
+      },
+      currentOperator(req)
+    )
+    if (result.insertedCount === 0) {
+      await removeFileQuietly(file.path)
+    }
+    await logAdminOperation(req, {
+      operationType: 'create',
+      targetType: 'settlement',
+      targetId: pathParam(req.params.id),
+      targetName: '团队尾款批量共用凭证',
+      detail: `共用凭证上传：新增 ${result.insertedCount} 张、复用 ${result.items.length - result.insertedCount} 张`,
+    })
+    sendSuccess(
+      res,
+      result,
+      result.insertedCount > 0 ? '共用凭证上传成功' : '凭证已存在，返回已有记录'
+    )
+  } catch (error) {
+    await removeFileQuietly(file.path)
+    sendSettlementError(res, error, '共用凭证上传失败')
+  }
+}
+
+/** 导出批次团队尾款结算明细（仅管理员；不含渠道信息） */
+export const exportTeamTailSettlements = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const csv = await settlementService.exportTeamTailSettlementsCsv(
+      pathParam(req.params.id),
+      currentOperator(req)
+    )
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="team-tail-settlements.csv"'
+    )
+    res.send(csv)
+  } catch (error) {
+    sendSettlementError(res, error, '导出团队尾款结算明细失败')
+  }
+}
+
+
 /** 两段账汇总（仅管理员） */
 export const getSettlementReconciliation = async (req: Request, res: Response): Promise<void> => {
   try {

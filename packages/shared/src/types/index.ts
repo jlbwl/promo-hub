@@ -749,6 +749,8 @@ export interface TeamTailSettlementRecord {
   netAmountCents: number
   settlementDirection: string
   carryoverCents: number
+  /** 累计调整额（分），正数增加应付、负数减少应付 */
+  adjustmentCents: number
   recalcCount: number
   calculatedBy: string
   calculatedAt: string
@@ -819,6 +821,18 @@ export interface TeamTailSettlementDeductionLogRecord {
   createdAt: string
 }
 
+export interface TeamTailSettlementAdjustmentRecord {
+  id: string
+  teamSettlementId: string
+  beforeNetAmountCents: number
+  afterNetAmountCents: number
+  adjustAmountCents: number
+  reason: string
+  operatorId: string
+  operatorName: string
+  createdAt: string
+}
+
 export interface TeamTailSettlementVoucherRecord {
   id: string
   fileName: string
@@ -834,6 +848,7 @@ export interface TeamTailSettlementDetail {
   items: TeamTailSettlementItemRecord[]
   recalcLogs: TeamTailSettlementRecalcLogRecord[]
   deductionLogs: TeamTailSettlementDeductionLogRecord[]
+  adjustments: TeamTailSettlementAdjustmentRecord[]
   vouchers: TeamTailSettlementVoucherRecord[]
 }
 
@@ -867,6 +882,82 @@ export interface PayTeamTailSettlementResult {
 
 export interface ReopenTeamTailSettlementResult {
   settlement: TeamTailSettlementRecord
+}
+
+export interface AdjustTeamTailSettlementResult {
+  settlement: TeamTailSettlementRecord
+  adjustment: TeamTailSettlementAdjustmentRecord
+}
+
+export type TeamTailBatchOutcome =
+  | 'confirmed'
+  | 'closed_no_payment'
+  | 'paid'
+  | 'already_paid'
+  | 'skipped'
+  | 'failed'
+
+export interface TeamTailBatchItemResult {
+  id: string
+  settlementNo: string
+  ok: boolean
+  outcome: TeamTailBatchOutcome
+  reason?: string
+  message?: string
+  alreadyPaid?: boolean
+  idempotent?: boolean
+  closedDeductionCount?: number
+  paidOrderCount?: number
+  paidTailCents?: number
+}
+
+export interface TeamTailBatchSummary {
+  total: number
+  confirmed: number
+  closed: number
+  paid: number
+  alreadyPaid: number
+  skipped: number
+  failed: number
+}
+
+export interface TeamTailBatchConfirmResult {
+  batchId: string
+  results: TeamTailBatchItemResult[]
+  summary: TeamTailBatchSummary
+}
+
+export interface TeamTailBatchPayItemInput {
+  id: string
+  amountCents: number
+  voucherId?: string
+  voucherNo?: string
+  remark?: string
+}
+
+export interface TeamTailBatchPayInput {
+  items: TeamTailBatchPayItemInput[]
+  sharedVoucher?: { voucherId?: string; voucherNo?: string }
+  remark?: string
+}
+
+export interface TeamTailBatchPayResult {
+  batchId: string
+  results: TeamTailBatchItemResult[]
+  summary: TeamTailBatchSummary
+}
+
+export interface TeamTailSharedVoucherItem {
+  id: string
+  ok: boolean
+  voucherId: string
+  reused: boolean
+  message?: string
+}
+
+export interface TeamTailSharedVoucherResult {
+  items: TeamTailSharedVoucherItem[]
+  insertedCount: number
 }
 
 export interface GenerateTeamTailSettlementsResult {
