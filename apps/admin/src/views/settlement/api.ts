@@ -17,6 +17,7 @@ import type {
   SettlementItem,
   SettlementReconciliation,
   SettlementVoucher,
+  TeamTailPreviewResult,
 } from '@promo/shared/types'
 
 export interface BatchListResult {
@@ -78,6 +79,19 @@ export async function exportCommissionPaidBatchCsv(params: {
 export async function fetchBatchDetail(id: string): Promise<SettlementBatchDetail> {
   const res = await get<SettlementBatchDetail>(`/settlement/batches/${id}`)
   return res.data
+}
+
+/** 团队尾款预览：复核通过批次的只读聚合，不生成结算单 */
+export async function fetchTeamTailPreview(batchId: string): Promise<TeamTailPreviewResult> {
+  const res = await get<TeamTailPreviewResult>(
+    `/settlement/batches/${batchId}/team-tail-preview`
+  )
+  return res.data
+}
+
+/** 导出团队尾款预览（团队版，不含渠道/经理/账号信息） */
+export async function exportTeamTailPreviewCsv(batchId: string): Promise<Blob> {
+  return getBlob(`/settlement/batches/${batchId}/team-tail-preview/export`)
 }
 
 /** 上传凭证（可代经理补录；也可作为打款凭证） */

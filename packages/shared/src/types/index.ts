@@ -622,6 +622,101 @@ export interface SettlementBatchDetail {
   vouchers: SettlementVoucher[]
 }
 
+// ============ 团队尾款预览（复核通过批次，只读，不落库） ============
+export type TeamTailPreviewKind = 'qualified' | 'rejected' | 'pending' | 'exception'
+
+export interface TeamTailPreviewOrder {
+  orderId: string
+  teamKey: string
+  managerId: string
+  teamName: string
+  productName: string
+  orderStatus: string
+  completedAt: string | null
+  kind: TeamTailPreviewKind
+  /** 快照尾款（应付基准） */
+  snapshotTailCents: number
+  /** 合格单已付尾款（从应付中扣除） */
+  paidTailDeductionCents: number
+  /** 合格单本次应结尾款 */
+  qualifiedTailCents: number
+  /** 驳回单已付预付 */
+  paidPrepayCents: number
+  /** 驳回单已付尾款 */
+  rejectedPaidTailCents: number
+  /** 已实际退款 */
+  refundedCents: number
+  /** 冲正金额（无退款记录时参与扣减） */
+  reversalCents: number
+  /** 抵扣回收（已封顶） */
+  offsetRecoveredCents: number
+  /** 驳回单扣减合计 */
+  deductionCents: number
+  /** 本单对团队净额的影响 */
+  netCents: number
+  /** 未到期订单的潜在尾款（不计入净额） */
+  pendingTailCents: number
+  exceptionLabels: string[]
+}
+
+export interface TeamTailPreviewTeam {
+  teamKey: string
+  managerId: string
+  teamName: string
+  orderCount: number
+  qualifiedCount: number
+  qualifiedTailCents: number
+  paidTailDeductionCents: number
+  rejectedCount: number
+  rejectedPaidPrepayCents: number
+  rejectedPaidTailCents: number
+  refundedCents: number
+  reversalCents: number
+  offsetRecoveredCents: number
+  rejectedDeductionCents: number
+  pendingCount: number
+  pendingTailCents: number
+  exceptionCount: number
+  netAmountCents: number
+  settlementDirection: 'payable' | 'carryover'
+  carryoverCents: number
+}
+
+export interface TeamTailPreviewTotals {
+  teamCount: number
+  orderCount: number
+  qualifiedCount: number
+  qualifiedTailCents: number
+  paidTailDeductionCents: number
+  rejectedCount: number
+  rejectedPaidPrepayCents: number
+  rejectedPaidTailCents: number
+  refundedCents: number
+  offsetRecoveredCents: number
+  rejectedDeductionCents: number
+  pendingCount: number
+  pendingTailCents: number
+  exceptionCount: number
+  netAmountCents: number
+}
+
+export interface TeamTailPreviewResult {
+  batch: {
+    id: string
+    batchNo: string
+    status: string
+    settleMode: string
+    managerId: string
+    managerNameSnapshot: string
+    completedAt: string | null
+    fundingConfirmedAt: string | null
+  }
+  teams: TeamTailPreviewTeam[]
+  orders: TeamTailPreviewOrder[]
+  totals: TeamTailPreviewTotals
+  generatedAt: string
+}
+
 // ============ 平台应付聚合（预付/尾款已打款，只读虚拟批次） ============
 export type CommissionPaidStage = 'prepay' | 'tail'
 

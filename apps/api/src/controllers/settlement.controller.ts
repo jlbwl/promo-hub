@@ -380,6 +380,34 @@ export const exportSettlementItems = async (req: Request, res: Response): Promis
   }
 }
 
+/** 团队尾款预览（仅管理员，只读，不落库） */
+export const getTeamTailPreview = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await settlementService.getTeamTailPreview(
+      pathParam(req.params.id),
+      currentOperator(req)
+    )
+    sendSuccess(res, result)
+  } catch (error) {
+    sendSettlementError(res, error, '查询团队尾款预览失败')
+  }
+}
+
+/** 导出团队尾款预览（仅管理员；不含渠道/经理/账号等内部信息） */
+export const exportTeamTailPreview = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const csv = await settlementService.exportTeamTailPreviewCsv(
+      pathParam(req.params.id),
+      currentOperator(req)
+    )
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+    res.setHeader('Content-Disposition', 'attachment; filename="team-tail-preview.csv"')
+    res.send(csv)
+  } catch (error) {
+    sendSettlementError(res, error, '导出团队尾款预览失败')
+  }
+}
+
 /** 两段账汇总（仅管理员） */
 export const getSettlementReconciliation = async (req: Request, res: Response): Promise<void> => {
   try {

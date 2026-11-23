@@ -28,6 +28,8 @@ import {
   confirmSettlementItem,
   exportSettlementBatch,
   exportSettlementItems,
+  getTeamTailPreview,
+  exportTeamTailPreview,
   listSettlementItems,
   getSettlementReconciliation,
   uploadSettlementVoucher,
@@ -98,6 +100,14 @@ router.get('/settlement/batches', requireManager, listSettlementBatches)
 router.get('/settlement/commission-batches', requireAdmin, listCommissionPaidBatches)
 router.get('/settlement/commission-batches/items', requireAdmin, listCommissionPaidBatchItems)
 router.get('/settlement/commission-batches/export', requireAdmin, exportCommissionPaidBatch)
+
+// 团队尾款预览：复核通过批次的管理端只读聚合，不生成结算单、不改任何状态
+router.get('/settlement/batches/:id/team-tail-preview', requireAdmin, getTeamTailPreview)
+router.get(
+  '/settlement/batches/:id/team-tail-preview/export',
+  requireAdmin,
+  exportTeamTailPreview
+)
 
 router.get('/settlement/batches/:id/export', requireManager, exportSettlementBatch)
 router.get('/settlement/batches/:id', requireManager, getSettlementBatch)

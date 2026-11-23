@@ -139,6 +139,286 @@
         </div>
       </section>
 
+      <section
+        v-if="canPreviewTeamTail"
+        class="detail-card"
+      >
+        <div class="section-head">
+          <h4>团队尾款预览</h4>
+          <div class="section-actions">
+            <span class="section-tip">只读计算，不生成结算单；实时取自批次成员与佣金流水</span>
+            <el-button
+              size="small"
+              :loading="teamPreviewLoading"
+              @click="loadTeamPreview"
+            >
+              刷新
+            </el-button>
+            <el-button
+              size="small"
+              :loading="exportingTeamPreview"
+              :disabled="!teamPreview"
+              @click="handleExportTeamPreview"
+            >
+              导出团队明细
+            </el-button>
+          </div>
+        </div>
+
+        <el-alert
+          v-if="teamPreviewError"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="teamPreviewError"
+        />
+
+        <template v-else-if="teamPreview">
+          <div class="summary-grid preview-summary">
+            <div class="summary-item">
+              <span class="summary-label">团队数</span>
+              <strong class="summary-value">{{ teamPreview.totals.teamCount }}</strong>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">合格单尾款合计</span>
+              <strong class="summary-value">{{ formatCents(teamPreview.totals.qualifiedTailCents) }}</strong>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">驳回单扣减合计</span>
+              <strong class="summary-value">{{ formatCents(teamPreview.totals.rejectedDeductionCents) }}</strong>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">净额合计</span>
+              <strong
+                class="summary-value"
+                :class="{ 'net-negative': teamPreview.totals.netAmountCents < 0 }"
+              >
+                {{ formatCents(teamPreview.totals.netAmountCents) }}
+              </strong>
+            </div>
+          </div>
+
+          <el-table
+            :data="teamPreview.teams"
+            border
+            stripe
+            style="width: 100%;"
+          >
+            <el-table-column type="expand">
+              <template #default="{ row }">
+                <div class="preview-expand">
+                  <el-table
+                    :data="ordersByTeam(row.teamKey)"
+                    size="small"
+                    border
+                  >
+                    <el-table-column
+                      prop="orderId"
+                      label="订单号"
+                      min-width="150"
+                      show-overflow-tooltip
+                    />
+                    <el-table-column
+                      prop="productName"
+                      label="商品"
+                      min-width="140"
+                      show-overflow-tooltip
+                    />
+                    <el-table-column
+                      label="类型"
+                      width="80"
+                      align="center"
+                    >
+                      <template #default="{ row: order }">
+                        <el-tag
+                          size="small"
+                          :type="orderKindTag(order.kind)"
+                        >
+                          {{ orderKindText(order.kind) }}
+                        </el-tag>
+                      </template>
+                    </el-table-column>
+                    <el-table-column
+                      label="尾款"
+                      width="90"
+                      align="right"
+                    >
+                      <template #default="{ row: order }">
+                        {{ formatCents(order.snapshotTailCents) }}
+                      </template>
+                    </el-table-column>
+                    <el-table-column
+                      label="已付尾款"
+                      width="90"
+                      align="right"
+                    >
+                      <template #default="{ row: order }">
+                        {{ formatCents(order.paidTailDeductionCents) }}
+                      </template>
+                    </el-table-column>
+                    <el-table-column
+                      label="已付预付"
+                      width="90"
+                      align="right"
+                    >
+                      <template #default="{ row: order }">
+                        {{ formatCents(order.paidPrepayCents) }}
+                      </template>
+                    </el-table-column>
+                    <el-table-column
+                      label="已退款"
+                      width="90"
+                      align="right"
+                    >
+                      <template #default="{ row: order }">
+                        {{ formatCents(order.refundedCents) }}
+                      </template>
+                    </el-table-column>
+                    <el-table-column
+                      label="抵扣回收"
+                      width="95"
+                      align="right"
+                    >
+                      <template #default="{ row: order }">
+                        {{ formatCents(order.offsetRecoveredCents) }}
+                      </template>
+                    </el-table-column>
+                    <el-table-column
+                      label="扣减"
+                      width="90"
+                      align="right"
+                    >
+                      <template #default="{ row: order }">
+                        {{ formatCents(order.deductionCents) }}
+                      </template>
+                    </el-table-column>
+                    <el-table-column
+                      label="净额"
+                      width="95"
+                      align="right"
+                    >
+                      <template #default="{ row: order }">
+                        <span :class="{ 'net-negative': order.netCents < 0 }">
+                          {{ formatCents(order.netCents) }}
+                        </span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column
+                      label="备注"
+                      min-width="130"
+                      show-overflow-tooltip
+                    >
+                      <template #default="{ row: order }">
+                        {{ order.exceptionLabels.length ? order.exceptionLabels.join('、') : '—' }}
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column
+              prop="teamName"
+              label="团队"
+              min-width="120"
+              show-overflow-tooltip
+            />
+            <el-table-column
+              prop="orderCount"
+              label="订单"
+              width="70"
+              align="right"
+            />
+            <el-table-column
+              label="合格单"
+              width="80"
+              align="right"
+            >
+              <template #default="{ row }">
+                {{ row.qualifiedCount }} / {{ formatCents(row.qualifiedTailCents) }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="已付尾款扣减"
+              width="120"
+              align="right"
+            >
+              <template #default="{ row }">
+                {{ formatCents(row.paidTailDeductionCents) }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="驳回单"
+              width="80"
+              align="right"
+            >
+              <template #default="{ row }">
+                {{ row.rejectedCount }} / {{ formatCents(row.rejectedPaidPrepayCents) }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="已退款"
+              width="95"
+              align="right"
+            >
+              <template #default="{ row }">
+                {{ formatCents(row.refundedCents) }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="抵扣回收"
+              width="100"
+              align="right"
+            >
+              <template #default="{ row }">
+                {{ formatCents(row.offsetRecoveredCents) }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="驳回扣减"
+              width="100"
+              align="right"
+            >
+              <template #default="{ row }">
+                {{ formatCents(row.rejectedDeductionCents) }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="未到期 / 异常"
+              width="115"
+              align="center"
+            >
+              <template #default="{ row }">
+                {{ row.pendingCount }} / {{ row.exceptionCount }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="净额"
+              width="120"
+              align="right"
+              fixed="right"
+            >
+              <template #default="{ row }">
+                <div class="net-cell">
+                  <span :class="{ 'net-negative': row.netAmountCents < 0 }">
+                    {{ formatCents(row.netAmountCents) }}
+                  </span>
+                  <el-tag
+                    v-if="row.settlementDirection === 'carryover'"
+                    size="small"
+                    type="danger"
+                  >
+                    挂账结转
+                  </el-tag>
+                </div>
+              </template>
+            </el-table-column>
+          </el-table>
+          <p class="preview-note">
+            净额为负时不截断，按「挂账结转」显示；未到期订单的尾款不计入净额，需订单完成后重新预览。
+          </p>
+        </template>
+      </section>
+
       <section class="detail-card">
         <div class="section-head">
           <h4>付款凭证</h4>
@@ -297,6 +577,9 @@ import type {
   SettlementBatch,
   SettlementBatchDetail,
   SettlementItem,
+  TeamTailPreviewKind,
+  TeamTailPreviewOrder,
+  TeamTailPreviewResult,
 } from '@promo/shared/types'
 import VoucherField from './components/VoucherField.vue'
 import VoucherList from './components/VoucherList.vue'
@@ -305,7 +588,9 @@ import PayItemDialog from './components/PayItemDialog.vue'
 import {
   confirmItem,
   exportBatchCsv,
+  exportTeamTailPreviewCsv,
   fetchBatchDetail,
+  fetchTeamTailPreview,
   reviewFunding,
   saveBlob,
 } from './api'
@@ -319,6 +604,7 @@ import {
   itemStatusText,
   maskPhoneText,
   remainingCents,
+  resolveSettlementError,
   showSettlementError,
 } from './utils'
 
@@ -335,20 +621,76 @@ const fundingVisible = ref(false)
 const payVisible = ref(false)
 const payingItem = ref<SettlementItem | null>(null)
 
+const teamPreview = ref<TeamTailPreviewResult | null>(null)
+const teamPreviewLoading = ref(false)
+const teamPreviewError = ref('')
+const exportingTeamPreview = ref(false)
+
 const batch = computed<SettlementBatch>(() => detail.value?.batch as SettlementBatch)
 const items = computed<SettlementItem[]>(() => detail.value?.items || [])
 const vouchers = computed(() => detail.value?.vouchers || [])
 const isManagerOnly = computed(() => batch.value?.settleMode === 'manager_only')
+/** 仅复核通过（completed）的经理结算批次可预览团队尾款 */
+const canPreviewTeamTail = computed(
+  () => batch.value?.status === 'completed' && batch.value?.settleMode === 'manager_only'
+)
 
 const fetchDetail = async () => {
   loading.value = true
   try {
     detail.value = await fetchBatchDetail(batchId)
     loadError.value = ''
+    if (canPreviewTeamTail.value) void loadTeamPreview()
   } catch (error) {
     loadError.value = showSettlementError(error, '获取批次详情失败')
   } finally {
     loading.value = false
+  }
+}
+
+/** 只读预览：纯查询，不落库、不生成结算单 */
+const loadTeamPreview = async () => {
+  if (teamPreviewLoading.value || !canPreviewTeamTail.value) return
+  teamPreviewLoading.value = true
+  teamPreviewError.value = ''
+  try {
+    teamPreview.value = await fetchTeamTailPreview(batchId)
+  } catch (error) {
+    teamPreview.value = null
+    teamPreviewError.value = resolveSettlementError(error, '获取团队尾款预览失败')
+  } finally {
+    teamPreviewLoading.value = false
+  }
+}
+
+const ordersByTeam = (teamKey: string): TeamTailPreviewOrder[] =>
+  (teamPreview.value?.orders || []).filter((order) => order.teamKey === teamKey)
+
+const ORDER_KIND_TEXT: Record<TeamTailPreviewKind, string> = {
+  qualified: '合格',
+  rejected: '驳回',
+  pending: '未到期',
+  exception: '异常',
+}
+const ORDER_KIND_TAG: Record<TeamTailPreviewKind, 'success' | 'danger' | 'warning' | 'info'> = {
+  qualified: 'success',
+  rejected: 'danger',
+  pending: 'warning',
+  exception: 'info',
+}
+const orderKindText = (kind: TeamTailPreviewKind): string => ORDER_KIND_TEXT[kind] || kind
+const orderKindTag = (kind: TeamTailPreviewKind) => ORDER_KIND_TAG[kind] || 'info'
+
+const handleExportTeamPreview = async () => {
+  if (exportingTeamPreview.value) return
+  exportingTeamPreview.value = true
+  try {
+    const blob = await exportTeamTailPreviewCsv(batchId)
+    saveBlob(blob, `${batch.value.batchNo || '结算批次'}_团队尾款预览.csv`)
+  } catch (error) {
+    showSettlementError(error, '导出团队尾款预览失败')
+  } finally {
+    exportingTeamPreview.value = false
   }
 }
 
@@ -587,5 +929,40 @@ onMounted(() => {
 
 .table-empty {
   color: #c0c4cc;
+}
+
+.section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.preview-summary {
+  margin-bottom: 12px;
+}
+
+.net-negative {
+  color: #f56c6c;
+}
+
+.net-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.preview-expand {
+  padding: 8px 12px;
+  background: #fafafa;
+}
+
+.preview-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #909399;
 }
 </style>

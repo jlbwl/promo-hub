@@ -24,6 +24,8 @@ import {
   confirmSettlementItem,
   insertSettlementVoucher,
   getSettlementReconciliation,
+  readTeamTailPreview,
+  type TeamTailPreviewResult,
   type SettlementBatchRow,
   type SettlementItemRow,
   type SettlementVoucherRow,
@@ -918,6 +920,103 @@ export class SettlementService {
         .join(',')
     )
     return `\uFEFF${header.map(escapeCsv).join(',')}\n${lines.join('\n')}\n`
+  }
+
+  /**
+   * 团队尾款预览（P0）：只读聚合，不落库。
+   * 仅复核通过（completed）的经理结算批次可用；历史 legacy 批次不参与。
+   */
+  async getTeamTailPreview(
+    batchId: string,
+    operator: SettlementOperator
+  ): Promise<TeamTailPreviewResult> {
+    assertAdmin(operator)
+    const batch = await readSettlementBatch(batchId)
+    if (!batch) throwNotFound('结算批次不存在')
+    this.assertTeamTailPreviewable(batch)
+    return readTeamTailPreview(batch)
+  }
+
+  private assertTeamTailPreviewable(batch: SettlementBatchRow): void {
+    if (batch.status !== BATCH_STATUS.COMPLETED) {
+      conflict('BATCH_NOT_COMPLETED', '仅复核通过的批次可查看团队尾款预览', {
+        status: batch.status,
+      })
+    }
+    if (batch.settleMode !== 'manager_only') {
+      conflict('LEGACY_BATCH_READONLY', '历史团队结算批次仅作归档，不参与团队尾款预览')
+    }
+  }
+
+  /**
+   * 导出团队尾款预览 CSV：字段与预览一致，不含渠道、经理、手机号、收款账号等内部信息。
+   * 负数净额按「挂账结转」输出金额，不截断为 0。
+   */
+  async exportTeamTailPreviewCsv(
+    batchId: string,
+    operator: SettlementOperator
+  ): Promise<string> {
+    const preview = await this.getTeamTailPreview(batchId, operator)
+    const header = [
+      '批次号',
+      '团队',
+      '订单数',
+      '合格单数',
+      '合格单尾款(元)',
+      '已付尾款扣减(元)',
+      '驳回单数',
+      '驳回单已付预付(元)',
+      '已退款(元)',
+      '抵扣回收(元)',
+      '驳回单扣减(元)',
+      '未到期笔数',
+      '异常笔数',
+      '净额(元)',
+      '结算方向',
+    ]
+    const directionText = (value: 'payable' | 'carryover'): string =>
+      value === 'carryover' ? '挂账结转' : '应付团队'
+    const lines = preview.teams.map((team) =>
+      [
+        preview.batch.batchNo,
+        team.teamName,
+        team.orderCount,
+        team.qualifiedCount,
+        centsToYuan(team.qualifiedTailCents),
+        centsToYuan(team.paidTailDeductionCents),
+        team.rejectedCount,
+        centsToYuan(team.rejectedPaidPrepayCents),
+        centsToYuan(team.refundedCents),
+        centsToYuan(team.offsetRecoveredCents),
+        centsToYuan(team.rejectedDeductionCents),
+        team.pendingCount,
+        team.exceptionCount,
+        centsToYuan(team.netAmountCents),
+        directionText(team.settlementDirection),
+      ]
+        .map(escapeCsv)
+        .join(',')
+    )
+    const totalLine = [
+      preview.batch.batchNo,
+      '合计',
+      preview.totals.orderCount,
+      preview.totals.qualifiedCount,
+      centsToYuan(preview.totals.qualifiedTailCents),
+      centsToYuan(preview.totals.paidTailDeductionCents),
+      preview.totals.rejectedCount,
+      centsToYuan(preview.totals.rejectedPaidPrepayCents),
+      centsToYuan(preview.totals.refundedCents),
+      centsToYuan(preview.totals.offsetRecoveredCents),
+      centsToYuan(preview.totals.rejectedDeductionCents),
+      preview.totals.pendingCount,
+      preview.totals.exceptionCount,
+      centsToYuan(preview.totals.netAmountCents),
+      '',
+    ]
+      .map(escapeCsv)
+      .join(',')
+    return `\uFEFF${header.map(escapeCsv).join(',')}\n${[...lines, totalLine].join('\n')}\n`
   }
 
   /**
