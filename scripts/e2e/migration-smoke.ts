@@ -21,10 +21,10 @@ const SMOKE_DB_NAME = 'promo_hub_migration_smoke'
 const apiRequire = createRequire(pathToFileURL(join(API_DIR, 'package.json')))
 
 const DB_ENV: Record<string, string> = {
-  DB_HOST: '127.0.0.1',
-  DB_PORT: '3306',
-  DB_USER: 'root',
-  DB_PASSWORD: '',
+  DB_HOST: process.env.TEST_DB_HOST || '127.0.0.1',
+  DB_PORT: process.env.TEST_DB_PORT || '3306',
+  DB_USER: process.env.TEST_DB_USER || 'root',
+  DB_PASSWORD: process.env.TEST_DB_PASSWORD ?? '',
   DB_NAME: SMOKE_DB_NAME,
 }
 
@@ -51,6 +51,14 @@ const JOIN_CHECKS: Array<{ name: string; sql: string }> = [
   {
     name: 'orders ↔ team_tail_settlement_items',
     sql: 'SELECT o.id FROM orders o JOIN team_tail_settlement_items ti ON ti.orderId = o.id LIMIT 1',
+  },
+  {
+    name: 'settlement_batches ↔ settlement_items',
+    sql: 'SELECT b.id FROM settlement_batches b JOIN settlement_items si ON si.batchId = b.id LIMIT 1',
+  },
+  {
+    name: 'team_tail_settlements ↔ carryover_links',
+    sql: 'SELECT s.id FROM team_tail_settlements s JOIN team_tail_settlement_carryover_links l ON l.targetSettlementId = s.id LIMIT 1',
   },
 ]
 

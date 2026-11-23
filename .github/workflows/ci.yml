@@ -58,6 +58,136 @@ jobs:
       - name: Test & Coverage
         run: pnpm test:coverage
 
+  # 真实 MySQL 集成测试：先把 B1 的财务域用例与空库迁移冒烟接入，
+  # 以非阻塞方式观察稳定性；稳定后再讨论是否转为阻塞门禁。
+  db-integration:
+    name: 真实库集成测试（非阻塞）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      TEST_DB_HOST: 127.0.0.1
+      TEST_DB_PORT: '3306'
+      TEST_DB_USER: root
+      TEST_DB_PASSWORD: ''
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: 财务域真实库集成测试
+        env:
+          RUN_DB_INTEGRATION: '1'
+        run: pnpm exec vitest run apps/api/src/__tests__/integration
+
+      - name: 空库全量迁移冒烟
+        run: pnpm test:migration-smoke
+
+  # 结算前端核心用例：复用 tests/settlement 的 Mock 路由，起本地 dev server 即可运行。
+  e2e-settlement:
+    name: 结算前端核心用例（非阻塞）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: 启动管理端 / 经理端 dev server
+        run: |
+          nohup pnpm --filter @promo/admin dev > /tmp/admin-dev.log 2>&1 &
+          nohup pnpm --filter @promo/manager dev > /tmp/manager-dev.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:3001/admin/ >/dev/null && curl -sf http://localhost:3002/manager/ >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo '--- admin dev log ---'; tail -40 /tmp/admin-dev.log
+          echo '--- manager dev log ---'; tail -40 /tmp/manager-dev.log
+          exit 1
+
+      - name: 结算核心用例
+        run: |
+          # 6 条与当前产品行为一致的核心用例：批次复核/驳回、登记打款与到账确认、
+          # 重复入批中文提示、移动端勾选与底部操作区、生成批次弹层滚动。
+          pnpm exec playwright test -c playwright.settlement.config.ts \
+            --grep "批次列表/筛选与复核通过|驳回付款必须填写原因|登记打款 → 到账确认|ORDER_ALREADY_IN_BATCH|卡片勾选|生成批次弹层内部可滚动"
+
+  # 线上只读冒烟：三端页面可达 + 登录表单渲染 + API 健康，不登录、不写数据。
+  e2e-smoke:
+    name: 线上只读冒烟（非阻塞）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: 线上冒烟
+        env:
+          E2E_BASE_URL: https://www.jlbtg.cn
+        run: pnpm exec playwright test -c playwright.config.ts
+
   security-scan:
     name: 安全扫描
     runs-on: ubuntu-latest
