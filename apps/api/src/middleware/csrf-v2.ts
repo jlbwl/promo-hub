@@ -27,21 +27,33 @@ const CSRF_COOKIE_MAX_AGE_MS = (() => {
   return Number.isFinite(parsed) && parsed > 0 ? parsed * 1000 : 24 * 60 * 60 * 1000
 })()
 
+/**
+ * CSRF Cookie 名称
+ * - 生产：`__Host-` 前缀，强制 Secure + Path=/ + 无 Domain，防止子域覆盖同域 cookie
+ * - 非生产：沿用 csrfToken，避免本地 http 下 Secure cookie 被浏览器直接丢弃
+ */
+const CSRF_COOKIE_NAME = process.env.NODE_ENV === 'production' ? '__Host-csrfToken' : 'csrfToken'
+
+function setCsrfCookie(res: Response, token: string): void {
+  res.cookie(CSRF_COOKIE_NAME, token, {
+    httpOnly: false, // 前端 JS 需要读取这个 token
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    path: '/', // __Host- 前缀要求 Path=/
+    maxAge: CSRF_COOKIE_MAX_AGE_MS,
+  })
+}
+
 // CSRF 中间件 - 生成 token 并设置到 cookie
 export function csrfGenerate(req: Request, res: Response, next: NextFunction) {
   try {
     // O1：已有 cookie 时复用原 token，避免并发请求/静态资源导致 token 频繁轮换
-    const existing = req.cookies?.csrfToken
+    const existing = req.cookies?.[CSRF_COOKIE_NAME]
     const token = typeof existing === 'string' && existing ? existing : generateCsrfToken()
 
     if (!existing) {
       // 仅在首次无 token 时下发 cookie
-      res.cookie('csrfToken', token, {
-        httpOnly: false, // 前端 JS 需要读取这个 token
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'strict',
-        maxAge: CSRF_COOKIE_MAX_AGE_MS // 默认 24 小时
-      })
+      setCsrfCookie(res, token)
     }
 
     // 同时设置到响应本地变量，供视图使用
@@ -122,7 +134,7 @@ export function csrfVerify(req: Request, res: Response, next: NextFunction) {
   // 获取请求中的 token
   const bodyToken = req.body?._csrf || req.body?.csrfToken
   const headerToken = req.headers['x-csrf-token'] as string
-  const cookieToken = req.cookies?.csrfToken
+  const cookieToken = req.cookies?.[CSRF_COOKIE_NAME]
 
   const requestToken = bodyToken || headerToken
 
@@ -162,16 +174,11 @@ export function csrfVerify(req: Request, res: Response, next: NextFunction) {
 // 获取 CSRF token 的接口
 export function getCsrfToken(req: Request, res: Response) {
   // O1：复用已有 cookie token，避免每次获取都轮换导致并发请求 403
-  const existing = req.cookies?.csrfToken
+  const existing = req.cookies?.[CSRF_COOKIE_NAME]
   const token = typeof existing === 'string' && existing ? existing : generateCsrfToken()
 
   if (!existing) {
-    res.cookie('csrfToken', token, {
-      httpOnly: false,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: CSRF_COOKIE_MAX_AGE_MS
-    })
+    setCsrfCookie(res, token)
   }
 
   sendSuccess(res, { csrfToken: token }, '获取成功')

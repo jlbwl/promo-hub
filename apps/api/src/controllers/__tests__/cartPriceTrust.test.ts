@@ -22,9 +22,10 @@ vi.mock('../../data/index.js', () => ({
   removeFromCart: vi.fn(),
   removeCartItems: vi.fn(),
   isInCart: vi.fn().mockResolvedValue(false),
+  countCartItems: vi.fn().mockResolvedValue(0),
 }))
 
-import { readProduct, isInCart, addToCart } from '../../data/index.js'
+import { readProduct, isInCart, addToCart, countCartItems } from '../../data/index.js'
 import { addItemToCart } from '../cart.controller.js'
 
 const makeReq = (body: Record<string, unknown>): Request =>
@@ -71,6 +72,7 @@ describe('cart.controller 不信任前端价格与产品信息', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(isInCart).mockResolvedValue(false)
+    vi.mocked(countCartItems).mockResolvedValue(0)
   })
 
   it('前端篡改价格与名称时，入库取数据库产品信息', async () => {
@@ -112,5 +114,17 @@ describe('cart.controller 不信任前端价格与产品信息', () => {
     expect(addToCart).not.toHaveBeenCalled()
     expect(res.status).toHaveBeenCalledWith(400)
     expect(jsonPayload(res).message).toContain('下架')
+  })
+
+  it('收藏数量达到上限时拒绝加入，不写购物车', async () => {
+    vi.mocked(readProduct).mockResolvedValue(dbProduct as never)
+    vi.mocked(countCartItems).mockResolvedValue(200)
+
+    const res = makeRes()
+    await addItemToCart(makeReq(tamperedBody), res)
+
+    expect(addToCart).not.toHaveBeenCalled()
+    expect(res.status).toHaveBeenCalledWith(400)
+    expect(jsonPayload(res).message).toContain('上限')
   })
 })

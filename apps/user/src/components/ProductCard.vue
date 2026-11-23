@@ -1,7 +1,12 @@
 <template>
   <div
     class="product-card"
+    role="button"
+    tabindex="0"
+    :aria-label="product.title"
     @click="handleCardClick"
+    @keydown.enter="handleCardClick"
+    @keydown.space.prevent="handleCardClick"
   >
     <!-- 产品封面图 -->
     <div class="product-image">
@@ -151,6 +156,11 @@ const handleAddToCart = () => {
 
   &:active {
     transform: scale(0.98);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
   }
 }
 

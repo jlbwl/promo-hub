@@ -121,9 +121,9 @@ router.onError((error: unknown) => {
 
 // 全局前置守卫（导出供单测直接验证）
 export const authGuard = (to: RouteLocationNormalized, _from: RouteLocationNormalized, next: NavigationGuardNext) => {
-  // 设置页面标题
+  // 设置页面标题（追加产品名后缀，与后台两端口径一致）
   if (to.meta.title) {
-    document.title = to.meta.title as string
+    document.title = `${to.meta.title} - 产品展示平台`
   }
 
   const loginType = getLoginType()

@@ -277,11 +277,15 @@ function createRequest(): AxiosInstance {
       }
 
       // 自动携带 CSRF token（从 cookie 中读取）
+      // 生产使用 __Host-csrfToken，开发使用 csrfToken；两种都读，优先 __Host- 前缀
       if (typeof document !== 'undefined') {
-        const csrfToken = document.cookie
-          .split('; ')
-          .find(row => row.startsWith('csrfToken='))
-          ?.split('=')[1]
+        const cookies = document.cookie.split('; ')
+        const csrfToken = cookies
+          .find(row => row.startsWith('__Host-csrfToken='))
+          ?.slice('__Host-csrfToken='.length)
+          || cookies
+            .find(row => row.startsWith('csrfToken='))
+            ?.slice('csrfToken='.length)
         if (csrfToken) {
           config.headers['X-CSRF-Token'] = csrfToken
         }

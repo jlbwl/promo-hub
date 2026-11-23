@@ -55,3 +55,9 @@ export async function isInCart(userId: string, productId: string): Promise<boole
   const cart = await readFileData<CartItem>('cart')
   return cart.some((item) => item.userId === userId && item.productId === productId)
 }
+
+/** 收藏数量（用于收藏上限校验） */
+export async function countCartItems(userId: string): Promise<number> {
+  const cart = await readFileData<CartItem>('cart')
+  return cart.filter((item) => item.userId === userId).length
+}

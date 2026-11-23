@@ -5,13 +5,14 @@
       <div class="mast-inner">
         <div class="mast-row">
           <span class="mast-brand">COLLECTION</span>
-          <span
+          <button
             v-if="canManage"
+            type="button"
             class="manage-toggle"
             @click="toggleManage"
           >
             {{ manageMode ? '完成' : '管理' }}
-          </span>
+          </button>
         </div>
         <div class="title-row">
           <h1>收藏</h1>
@@ -69,11 +70,10 @@
           </van-swipe-cell>
         </div>
 
-        <!-- 空状态 -->
+        <!-- 空状态：使用 Vant 内置内联 SVG，避免依赖境外 CDN -->
         <van-empty
           v-else
           description="收藏是空的"
-          image="https://fastly.jsdelivr.net/npm/@vant/assets/custom-empty-image.png"
           image-size="100"
         >
           <template #bottom>
@@ -150,7 +150,7 @@ const router = useRouter()
 const { getUserId, isEmployee: checkIsEmployee } = useUser()
 
 /**
- * 购物车数据
+ * 收藏数据（接口沿用 /cart）
  */
 const cartItems = ref<CartItemEntity[]>([])
 
@@ -236,8 +236,8 @@ const toggleAll = () => {
 }
 
 /**
- * 加载购物车数据
- * 主账户读取自己的购物车；员工读取其主账户的购物车（user_info.id 即主账户 id）。
+ * 加载收藏数据
+ * 主账户读取自己的收藏；员工读取其主账户的收藏（user_info.id 即主账户 id）。
  * 统一走 /cart 接口，与 Tabbar 收藏徽标计数口径保持一致。
  * @returns 请求是否成功
  */
@@ -254,7 +254,7 @@ const loadCart = async (): Promise<boolean> => {
     }
     return true
   } catch (error) {
-    logger.error('[CartView] 获取购物车失败:', error)
+    logger.error('[CartView] 获取收藏失败:', error)
     // 失败时不修改已有列表，保留当前已展示的数据
     return false
   }
@@ -303,7 +303,7 @@ const handleRemove = async (item: CartItemEntity) => {
         cartItems.value.splice(index, 1)
       }
       // 通知 Tabbar 刷新收藏徽标计数
-      window.dispatchEvent(new CustomEvent('cart-changed'))
+      window.dispatchEvent(new CustomEvent('favorites-changed'))
     } else {
       showToast(res.message || '取消收藏失败')
     }
@@ -336,7 +336,7 @@ const handleBatchRemove = async () => {
       selectedIds.value = []
       showToast('已取消收藏')
       // 通知 Tabbar 刷新收藏徽标计数
-      window.dispatchEvent(new CustomEvent('cart-changed'))
+      window.dispatchEvent(new CustomEvent('favorites-changed'))
       if (cartItems.value.length === 0) {
         manageMode.value = false
       }
@@ -483,9 +483,14 @@ onMounted(() => {
 }
 
 .manage-toggle {
-  padding-left: 6px;
+  padding: 4px 6px;
+  border: none;
+  background: transparent;
+  font: inherit;
   font-size: 13px;
+  line-height: 1.2;
   color: var(--mast-accent);
+  cursor: pointer;
 }
 
 .batch-bar {

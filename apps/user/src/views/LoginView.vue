@@ -25,7 +25,11 @@
       >
         <div
           class="option-item"
+          role="button"
+          tabindex="0"
           @click="selectLoginType('normal')"
+          @keydown.enter="selectLoginType('normal')"
+          @keydown.space.prevent="selectLoginType('normal')"
         >
           <div class="option-icon">
             <van-icon
@@ -46,7 +50,11 @@
 
         <div
           class="option-item"
+          role="button"
+          tabindex="0"
           @click="handleGuestLogin"
+          @keydown.enter="handleGuestLogin"
+          @keydown.space.prevent="handleGuestLogin"
         >
           <div class="option-icon">
             <van-icon
@@ -461,13 +469,22 @@ const handleGuestLogin = () => {
 .option-item {
   display: flex;
   align-items: center;
+  width: 100%;
+  box-sizing: border-box;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   padding: 16px;
+  color: inherit;
+  text-align: left;
   cursor: pointer;
   box-shadow: var(--shadow-card);
   transition: background-color var(--duration) var(--ease), transform var(--duration) var(--ease);
+
+  &:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
 
   &:active {
     background: var(--surface-2);

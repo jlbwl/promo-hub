@@ -523,7 +523,7 @@ const addToCart = async (product: HomeProduct) => {
       showToast('已收藏')
       product.inCart = true
       // 通知 Tabbar 刷新收藏徽标计数
-      window.dispatchEvent(new CustomEvent('cart-changed'))
+      window.dispatchEvent(new CustomEvent('favorites-changed'))
     } else {
       showToast(res.message || '加入失败')
     }

@@ -13,10 +13,14 @@ import {
   removeFromCart,
   removeCartItems,
   isInCart,
+  countCartItems,
 } from '../data/index.js'
 
 // H15：生产环境禁止把数据库失败静默降级为内存/本地文件
 const allowMemoryFallback = process.env.NODE_ENV !== 'production'
+
+/** 单个账户的收藏数量上限（防止无限收藏拖慢列表与徽标计数） */
+const CART_ITEM_LIMIT = 200
 
 /**
  * 购物车身份解析：
@@ -153,14 +157,22 @@ export const addItemToCart = async (req: Request, res: Response): Promise<void> 
       if (exists) {
         return sendError(res, '该产品已在购物车中', 400)
       }
+      const count = await countCartItems(userId)
+      if (count >= CART_ITEM_LIMIT) {
+        return sendError(res, `收藏数量已达上限（${CART_ITEM_LIMIT} 件），请先取消部分收藏`, 400)
+      }
       await addToCart(cartItem)
     } catch (dbError) {
       if (!allowMemoryFallback) throw dbError
       logger.warn('[添加购物车] 数据库失败，尝试降级到内存:', { error: getErrorMessage(dbError) })
-      const { isInCart: memIsInCart, addToCart: memAddToCart } = await import('../data-memory.js')
+      const { countCartItems: memCountCartItems, isInCart: memIsInCart, addToCart: memAddToCart } = await import('../data-memory.js')
       const exists = await memIsInCart(userId, productId)
       if (exists) {
         return sendError(res, '该产品已在购物车中', 400)
+      }
+      const count = await memCountCartItems(userId)
+      if (count >= CART_ITEM_LIMIT) {
+        return sendError(res, `收藏数量已达上限（${CART_ITEM_LIMIT} 件），请先取消部分收藏`, 400)
       }
       await memAddToCart(cartItem)
     }

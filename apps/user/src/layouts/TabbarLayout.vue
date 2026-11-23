@@ -17,8 +17,8 @@
           <van-icon :name="item.icon" />
           <span>{{ item.label }}</span>
           <van-badge
-            v-if="item.name === 'cart' && cartCount > 0"
-            :content="cartCount"
+            v-if="item.name === 'cart' && favoriteCount > 0"
+            :content="favoriteCount"
             class="desktop-nav__badge"
           />
         </button>
@@ -42,6 +42,7 @@
       route
       fixed
       placeholder
+      safe-area-inset-bottom
       :before-change="onBeforeTabChange"
     >
       <van-tabbar-item
@@ -57,7 +58,7 @@
         to="/cart"
         icon="star-o"
         name="cart"
-        :badge="cartCount > 0 ? cartCount : ''"
+        :badge="favoriteCount > 0 ? favoriteCount : ''"
       >
         收藏
       </van-tabbar-item>
@@ -98,8 +99,8 @@ const icpNumber = import.meta.env.VITE_ICP_NUMBER || DEFAULT_ICP_NUMBER
 // 当前激活的 Tab
 const activeTab = ref('home')
 
-// 购物车数量
-const cartCount = ref(0)
+// 收藏数量（接口仍沿用 /cart，UI 文案统一为「收藏」）
+const favoriteCount = ref(0)
 
 // 获取当前用户ID（支持员工账户）
 const getUserId = () => {
@@ -114,27 +115,27 @@ const getUserId = () => {
   } catch { return '' }
 }
 
-// 获取购物车数量
-const fetchCartCount = async () => {
+// 获取收藏数量（/cart 即收藏列表）
+const fetchFavoriteCount = async () => {
   const userId = getUserId()
   if (!userId) return
   try {
     const res = await get<CartItem[]>('/cart', { userId })
     if (res.code === 0) {
-      cartCount.value = res.data?.length || 0
+      favoriteCount.value = res.data?.length || 0
     }
   } catch (error) {
-    logger.error('获取购物车数量失败:', error)
+    logger.error('获取收藏数量失败:', error)
   }
 }
 
 onMounted(() => {
-  fetchCartCount()
-  window.addEventListener('cart-changed', fetchCartCount)
+  fetchFavoriteCount()
+  window.addEventListener('favorites-changed', fetchFavoriteCount)
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('cart-changed', fetchCartCount)
+  window.removeEventListener('favorites-changed', fetchFavoriteCount)
 })
 
 // 获取当前路由

@@ -40,7 +40,7 @@
         <el-icon :size="20">
           <component :is="item.icon" />
         </el-icon>
-        <span class="mobile-tab-label">{{ item.label }}</span>
+        <span class="mobile-tab-label">{{ item.shortLabel || item.label }}</span>
       </router-link>
     </nav>
 
@@ -130,7 +130,12 @@
         <div class="header-left">
           <el-icon
             class="collapse-btn"
+            role="button"
+            tabindex="0"
+            aria-label="折叠或展开侧边栏"
             @click="isCollapse = !isCollapse"
+            @keydown.enter="isCollapse = !isCollapse"
+            @keydown.space.prevent="isCollapse = !isCollapse"
           >
             <Fold v-if="!isCollapse" />
             <Expand v-else />
@@ -197,12 +202,13 @@ const drawerVisible = ref(false)
 useSwipeBack(() => !drawerVisible.value)
 
 // 菜单配置：桌面侧栏、移动端抽屉与 Tabbar 共用
+// shortLabel 仅用于移动端底部 Tab（5 项并排，避免 4 字文案挤压换行）
 const menuItems = [
-  { path: '/dashboard', label: '仪表盘', icon: Odometer },
-  { path: '/products', label: '产品管理', icon: Goods },
-  { path: '/commissions', label: '佣金管理', icon: Money },
-  { path: '/settlements', label: '结算管理', icon: Wallet },
-  { path: '/profile', label: '个人中心', icon: User },
+  { path: '/dashboard', label: '仪表盘', shortLabel: '仪表', icon: Odometer },
+  { path: '/products', label: '产品管理', shortLabel: '产品', icon: Goods },
+  { path: '/commissions', label: '佣金管理', shortLabel: '佣金', icon: Money },
+  { path: '/settlements', label: '结算管理', shortLabel: '结算', icon: Wallet },
+  { path: '/profile', label: '个人中心', shortLabel: '我的', icon: User },
 ]
 
 // 顶栏渠道名称：桌面/移动共用 managerProfile，管理端改名后由轮询在 5s 内同步

@@ -49,3 +49,12 @@ export async function isInCart(userId: string, productId: string): Promise<boole
   )) as { id: string }[]
   return rows.length > 0
 }
+
+/** 收藏数量（用于收藏上限校验） */
+export async function countCartItems(userId: string): Promise<number> {
+  const row = (await queryOne(
+    'SELECT COUNT(1) as count FROM cart WHERE userId = ?',
+    [userId]
+  )) as { count?: number | string } | null
+  return Number(row?.count) || 0
+}
