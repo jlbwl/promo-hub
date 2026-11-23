@@ -919,9 +919,9 @@ import { get, post, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { Order } from '@promo/shared/types'
 import LoadFailed from '../../components/LoadFailed.vue'
-import SwipeActionCell from '../../components/SwipeActionCell.vue'
+import SwipeActionCell from '@promo/shared/components/SwipeActionCell.vue'
 import TeamPaymentSummary from './components/TeamPaymentSummary.vue'
-import { useIsMobile } from '../../composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import { PULL_THRESHOLD, usePullRefresh } from '../promo/composables/usePullRefresh'
 import {
   auditResultText,

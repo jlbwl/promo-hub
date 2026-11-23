@@ -3,7 +3,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
-import IcpFooter from '../IcpFooter.vue'
+import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 
 describe('IcpFooter', () => {
   it('配置备案号时渲染指向备案系统的链接', () => {

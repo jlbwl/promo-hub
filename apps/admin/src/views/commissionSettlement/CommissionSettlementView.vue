@@ -1049,12 +1049,12 @@
               {{ payForm.voucherId ? '重新上传' : '上传凭证' }}
             </el-button>
             <span class="sub">
-              {{ voucherName || '可选，支持 JPG / PNG / WEBP / PDF，8MB 以内' }}
+              {{ voucherName || '可选，支持 JPG / PNG / WEBP / PDF，10MB 以内' }}
             </span>
             <input
               ref="fileInputRef"
               type="file"
-              accept="image/jpeg,image/png,image/webp,application/pdf"
+              :accept="VOUCHER_UPLOAD.accept"
               class="hidden-input"
               @change="handleVoucherChange"
             >
@@ -1480,7 +1480,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MobileFilterDrawer from '../../components/MobileFilterDrawer.vue'
-import { useIsMobile } from '../../composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import type {
   CommissionSettlementDetail,
   CommissionSettlementListItem,
@@ -1489,6 +1489,7 @@ import type {
   PrepayRefundTask,
 } from '@promo/shared/types'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { VOUCHER_UPLOAD } from '@promo/shared/utils/constants'
 import {
   cancelPrepay,
   downloadCommissionVoucher,
@@ -1505,9 +1506,8 @@ import {
   uploadSettlementVoucher,
 } from './api'
 
-const ACCEPTED_VOUCHER_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
-// nginx client_max_body_size 为 10m，multipart 有额外开销，前端留余量
-const MAX_VOUCHER_SIZE = 8 * 1024 * 1024
+const ACCEPTED_VOUCHER_TYPES: readonly string[] = VOUCHER_UPLOAD.mimeTypes
+const MAX_VOUCHER_SIZE = VOUCHER_UPLOAD.maxSize
 
 const STATUS_MAP: Record<string, { label: string; type: 'warning' | 'success' | 'info' | 'danger' }> = {
   pending: { label: '待打款', type: 'warning' },
@@ -1789,7 +1789,7 @@ async function handleVoucherChange(event: Event): Promise<void> {
     return
   }
   if (file.size > MAX_VOUCHER_SIZE) {
-    ElMessage.warning('凭证文件不能超过 8MB')
+    ElMessage.warning(`凭证文件不能超过 ${MAX_VOUCHER_SIZE / 1024 / 1024}MB`)
     return
   }
 

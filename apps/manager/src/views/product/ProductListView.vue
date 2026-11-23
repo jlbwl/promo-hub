@@ -466,12 +466,13 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Picture } from '@element-plus/icons-vue'
 import { get, put, del } from '@promo/shared/utils/request'
+import { getManagerId } from '@promo/shared/utils/helpers'
 import type { PaginatedResponse, ProductCategory } from '@promo/shared/types'
-import { useIsMobile } from '../../composables/useIsMobile'
-import { usePullToRefresh } from '../../composables/usePullToRefresh'
-import SkeletonList from '../../components/SkeletonList.vue'
-import PullRefreshHint from '../../components/PullRefreshHint.vue'
-import SwipeActionCell from '../../components/SwipeActionCell.vue'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
+import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
+import SkeletonList from '@promo/shared/components/SkeletonList.vue'
+import PullRefreshHint from '@promo/shared/components/PullRefreshHint.vue'
+import SwipeActionCell from '@promo/shared/components/SwipeActionCell.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -591,26 +592,7 @@ const statusText = (status: ProductStatus) => {
   return map[status]
 }
 
-// 获取当前经理 ID
-const getManagerId = () => {
-  try {
-    const infoStr = localStorage.getItem('manager_info')
-    if (!infoStr) {
-      logger.error('[getManagerId] 未找到 manager_info，请重新登录')
-      return ''
-    }
-    const info = JSON.parse(infoStr)
-    if (!info.id) {
-      logger.error('[getManagerId] manager_info 中缺少 id 字段:', info)
-      return ''
-    }
-    logger.debug('[getManagerId] 获取到经理 ID:', info.id)
-    return info.id
-  } catch (e) {
-    logger.error('[getManagerId] 获取经理 ID 失败:', e)
-    return ''
-  }
-}
+// 当前经理 ID 统一使用 shared 实现
 
 // 获取分类列表
 const fetchCategories = async () => {

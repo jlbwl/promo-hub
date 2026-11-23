@@ -153,7 +153,7 @@ import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { get } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { useIsMobile } from '../../../composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import type { CustomerItem } from '../../customer/utils'
 import type { DailyOrderTeamPayment } from '../types'
 

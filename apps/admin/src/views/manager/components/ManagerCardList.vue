@@ -99,8 +99,8 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { formatTime as formatTimeBase } from '@promo/shared/utils/helpers'
 import type { ManagerItem } from '../../../composables/useManagerList'
-import SkeletonList from '../../../components/SkeletonList.vue'
-import SwipeActionCell from '../../../components/SwipeActionCell.vue'
+import SkeletonList from '@promo/shared/components/SkeletonList.vue'
+import SwipeActionCell from '@promo/shared/components/SwipeActionCell.vue'
 
 defineProps<{
   data: ManagerItem[]

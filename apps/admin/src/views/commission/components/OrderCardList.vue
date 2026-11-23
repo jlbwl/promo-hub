@@ -158,8 +158,8 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
 import { maskPhone, formatTime, statusTagType, statusText, getManagerTeamName, displayProductPrice, auditResultText } from '../utils'
 import type { Manager, Order } from '@promo/shared/types'
-import SkeletonList from '../../../components/SkeletonList.vue'
-import SwipeActionCell from '../../../components/SwipeActionCell.vue'
+import SkeletonList from '@promo/shared/components/SkeletonList.vue'
+import SwipeActionCell from '@promo/shared/components/SwipeActionCell.vue'
 
 const props = defineProps<{
   loading: boolean

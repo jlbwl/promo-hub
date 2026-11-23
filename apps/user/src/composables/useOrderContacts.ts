@@ -1,3 +1,5 @@
+import { isEmployee } from '@promo/shared/utils/helpers'
+import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 import { useLocalStorage } from './useLocalStorage'
 
 /**
@@ -16,7 +18,7 @@ export const ORDER_CONTACTS_TTL_MS = 12 * 60 * 60 * 1000
 /** 存储键前缀，完整键形如 order_contacts:user:<id> / order_contacts:employee:<id> */
 export const ORDER_CONTACTS_STORAGE_PREFIX = 'order_contacts:'
 
-const MOBILE_PATTERN = /^1[3-9]\d{9}$/
+const MOBILE_PATTERN = PHONE_PATTERN
 
 export interface OrderContact {
   name: string
@@ -45,7 +47,7 @@ const readStoredId = (storageKey: string): string => {
  */
 export const resolveOrderContactAccountKey = (): string => {
   try {
-    if (localStorage.getItem('login_type') === 'employee') {
+    if (isEmployee()) {
       const employeeId = readStoredId('employee_info')
       return employeeId ? `employee_${employeeId}` : ''
     }

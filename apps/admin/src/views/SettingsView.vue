@@ -109,7 +109,8 @@ import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormItemRule, type FormRules } from 'element-plus'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { useIsMobile } from '../composables/useIsMobile'
+import { PHONE_PATTERN } from '@promo/shared/utils/constants'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 
 const router = useRouter()
 const { isMobile } = useIsMobile()
@@ -161,7 +162,7 @@ const handleSendPhoneCode = async () => {
   // 倒计时期间或请求未返回时重复点击会叠加 interval
   if (phoneCooldown.value > 0 || phoneTimer) return
   if (!currentPhone.value) return ElMessage.warning('获取当前手机号失败')
-  if (!/^1[3-9]\d{9}$/.test(currentPhone.value)) return ElMessage.warning('当前手机号格式不正确')
+  if (!PHONE_PATTERN.test(currentPhone.value)) return ElMessage.warning('当前手机号格式不正确')
 
   try {
     await post('/admin/sms/send', { phone: currentPhone.value })

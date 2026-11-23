@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
   logs: [] as unknown[],
 }))
 
-vi.mock('../../composables/useIsMobile', async () => {
+vi.mock('@promo/shared/composables/useIsMobile', async () => {
   const { ref } = await import('vue')
   return { useIsMobile: () => ({ isMobile: ref(state.mobile) }) }
 })

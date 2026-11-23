@@ -28,7 +28,7 @@ vi.mock('element-plus', () => ({
   ElMessageBox: { confirm: vi.fn() },
 }))
 
-vi.mock('../../composables/useIsMobile', () => ({
+vi.mock('@promo/shared/composables/useIsMobile', () => ({
   useIsMobile: () => ({ isMobile: { value: false } }),
 }))
 

@@ -138,7 +138,7 @@ import {
   formatMergedOrderSummary,
 } from '@promo/shared/utils/constants'
 import { formatTime, maskPhone, statusTagType, statusText } from '../utils'
-import { useIsMobile } from '@/composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import type { MergedOrderDetail, MergedOrderDetailResult, Order } from '@promo/shared/types'
 
 const props = defineProps<{

@@ -1610,7 +1610,7 @@ import { computed, nextTick, onMounted, reactive, ref, type ComponentPublicInsta
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { get } from '@promo/shared/utils/request'
-import { formatCents, formatCentsWithSymbol, formatDate } from '@promo/shared/utils/helpers'
+import { formatCents, formatCentsWithSymbol, formatDate, yuanToCents } from '@promo/shared/utils/helpers'
 import { SETTLEMENT_BATCH_STATUS_OPTIONS } from '@promo/shared/utils/constants'
 import type {
   CommissionPaidBatch,
@@ -1653,7 +1653,7 @@ import {
   showSettlementError,
   toDateRange,
 } from './utils'
-import { useIsMobile } from '../../composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import MobileFilterDrawer from '../../components/MobileFilterDrawer.vue'
 
 const router = useRouter()
@@ -1750,13 +1750,7 @@ const receiptVoucherFile = ref<File | null>(null)
 const rejectFormVisible = ref(false)
 const rejectForm = reactive({ remark: '' })
 
-/** 元 → 整数分；格式非法返回 null（与后端 toCents 一致，最多两位小数） */
-function yuanToCents(value: string): number | null {
-  const trimmed = String(value || '').trim()
-  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null
-  const [whole, fraction = ''] = trimmed.split('.')
-  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
-}
+// 元 → 整数分统一使用 shared 实现
 
 const resetReceiptForms = () => {
   adjustFormVisible.value = false

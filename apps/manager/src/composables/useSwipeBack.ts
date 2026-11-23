@@ -1,6 +1,6 @@
 import { onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { useIsMobile } from './useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 
 // 左缘起手宽度与触发距离：只在屏幕边缘起手，避免与页面内滑动冲突
 const EDGE_WIDTH = 24

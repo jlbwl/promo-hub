@@ -158,6 +158,7 @@ import { reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Goods, CircleCheck, Clock, Money, Plus } from '@element-plus/icons-vue'
 import { get } from '@promo/shared/utils/request'
+import { getManagerId } from '@promo/shared/utils/helpers'
 
 const router = useRouter()
 
@@ -177,13 +178,7 @@ const goToStats = (key: StatKey) => {
   router.push({ path: target.path, query: { ...target.query } })
 }
 
-// 获取当前经理 ID
-const getManagerId = () => {
-  try {
-    const info = JSON.parse(localStorage.getItem('manager_info') || '{}')
-    return info.id || ''
-  } catch { return '' }
-}
+// 当前经理 ID 统一使用 shared 实现
 
 // 统计数据
 const stats = reactive({

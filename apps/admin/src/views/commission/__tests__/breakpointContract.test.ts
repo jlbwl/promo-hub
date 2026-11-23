@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import useIsMobileSource from '../../../composables/useIsMobile.ts?raw'
+import useIsMobileSource from '@promo/shared/composables/useIsMobile.ts?raw'
 import statCardsSource from '../components/StatCards.vue?raw'
 
 // 断点契约：JS 判定（useIsMobile）与 CSS 媒体查询必须落在同一宽度，

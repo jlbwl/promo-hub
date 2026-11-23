@@ -64,15 +64,10 @@ declare module 'vue' {
     ElTimelineItem: typeof import('element-plus/es')['ElTimelineItem']
     ElTooltip: typeof import('element-plus/es')['ElTooltip']
     ElUpload: typeof import('element-plus/es')['ElUpload']
-    IcpFooter: typeof import('./components/IcpFooter.vue')['default']
     LoadFailed: typeof import('./components/LoadFailed.vue')['default']
     MobileFilterDrawer: typeof import('./components/MobileFilterDrawer.vue')['default']
-    PullRefreshHint: typeof import('./components/PullRefreshHint.vue')['default']
-    RichTextEditor: typeof import('./components/RichTextEditor.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
-    SkeletonList: typeof import('./components/SkeletonList.vue')['default']
-    SwipeActionCell: typeof import('./components/SwipeActionCell.vue')['default']
   }
   export interface GlobalDirectives {
     vLoading: typeof import('element-plus/es')['ElLoadingDirective']

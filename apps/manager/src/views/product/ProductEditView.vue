@@ -182,11 +182,11 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { ArrowLeft } from '@element-plus/icons-vue'
-import RichTextEditor from '@/components/RichTextEditor.vue'
+import RichTextEditor from '@promo/shared/components/RichTextEditor.vue'
 import OptionGroupEditor from './components/OptionGroupEditor.vue'
 import AutoCoverPreview from './components/AutoCoverPreview.vue'
 import { useProductEdit } from './composables/useProductEdit'
-import { useIsMobile } from '../../composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 
 const { isMobile } = useIsMobile()
 

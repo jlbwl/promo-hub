@@ -1,7 +1,7 @@
 /**
  * 佣金管理页共享纯函数：脱敏、时间格式化、状态映射、经理身份读取、全量订单拉取
  */
-import { orderStatusTagType, orderStatusText } from '@promo/shared/utils/helpers'
+import { getManagerId as getManagerIdFromStorage, orderStatusTagType, orderStatusText } from '@promo/shared/utils/helpers'
 import { get } from '@promo/shared/utils/request'
 import type { Order, PaginatedResponse } from '@promo/shared/types'
 
@@ -24,16 +24,8 @@ export const toOrderListStatusParam = (status: string): string | undefined => {
 // 脱敏与时间格式化统一使用 shared 实现（北京时区，分钟级）
 export { formatTime, maskPhone, maskName } from '@promo/shared/utils/helpers'
 
-// 获取当前经理 ID
-export const getManagerId = () => {
-  try {
-    const info = JSON.parse(localStorage.getItem('manager_info') || '{}')
-    return info.id || ''
-  } catch (error) {
-    console.warn('Failed to parse manager_info from localStorage', error)
-    return ''
-  }
-}
+// 获取当前经理 ID（shared 统一读取 manager_info.id）
+export const getManagerId = (): string => getManagerIdFromStorage()
 
 // 后端单页上限（与 apps/api 的 MAX_PAGE_SIZE 保持一致）
 export const ORDER_PAGE_SIZE = 100

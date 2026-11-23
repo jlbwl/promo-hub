@@ -65,7 +65,7 @@
 
 <script setup lang="ts">
 import { PictureFilled, InfoFilled, Loading } from '@element-plus/icons-vue'
-import { useRichEditor } from '../composables/useRichEditor'
+import { useRichEditor } from '../composables/useRichEditor.js'
 
 const props = withDefaults(defineProps<{
   modelValue: string

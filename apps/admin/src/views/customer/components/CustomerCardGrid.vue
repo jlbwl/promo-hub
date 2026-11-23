@@ -183,7 +183,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { CustomerItem } from '../utils'
-import SkeletonList from '../../../components/SkeletonList.vue'
+import SkeletonList from '@promo/shared/components/SkeletonList.vue'
 
 defineProps<{
   data: CustomerItem[]

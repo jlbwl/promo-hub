@@ -177,8 +177,8 @@ import {
   Expand,
   SwitchButton
 } from '@element-plus/icons-vue'
-import IcpFooter from '../components/IcpFooter.vue'
-import { useIsMobile } from '../composables/useIsMobile'
+import IcpFooter from '@promo/shared/components/IcpFooter.vue'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import { useSwipeBack } from '../composables/useSwipeBack'
 
 const route = useRoute()

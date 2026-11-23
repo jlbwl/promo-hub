@@ -24,7 +24,7 @@
     <input
       ref="inputRef"
       type="file"
-      accept="image/jpeg,image/png,image/webp,application/pdf"
+      :accept="VOUCHER_UPLOAD.accept"
       class="voucher-field-input"
       @change="handleFileChange"
     >
@@ -34,6 +34,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { VOUCHER_UPLOAD } from '@promo/shared/utils/constants'
 import { uploadVoucher } from '../api'
 import { showSettlementError } from '../utils'
 
@@ -57,9 +58,8 @@ const emit = defineEmits<{
   'update:modelValue': [value: string]
 }>()
 
-const ACCEPTED = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
-// nginx client_max_body_size 为 10m，multipart 有边界与头部开销，10MB 整文件会被网关拒绝，前端留余量
-const MAX_SIZE = 8 * 1024 * 1024
+const ACCEPTED: readonly string[] = VOUCHER_UPLOAD.mimeTypes
+const MAX_SIZE = VOUCHER_UPLOAD.maxSize
 
 const inputRef = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
@@ -80,7 +80,7 @@ const handleFileChange = async (event: Event) => {
     return
   }
   if (file.size > MAX_SIZE) {
-    ElMessage.warning('凭证文件不能超过 8MB')
+    ElMessage.warning(`凭证文件不能超过 ${MAX_SIZE / 1024 / 1024}MB`)
     return
   }
   uploading.value = true

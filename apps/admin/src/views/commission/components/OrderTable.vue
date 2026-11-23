@@ -258,7 +258,7 @@ import {
   commissionStageText,
   formatCents,
 } from '../utils'
-import { useIsMobile } from '../../../composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import type { Manager, Order } from '@promo/shared/types'
 
 const { isMobile } = useIsMobile()

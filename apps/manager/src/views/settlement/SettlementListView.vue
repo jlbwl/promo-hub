@@ -170,7 +170,7 @@ import CreateBatchDialog from './components/CreateBatchDialog.vue'
 import ReceiptList from './components/ReceiptList.vue'
 import { fetchBatches as fetchBatchesApi, fetchCandidates as fetchCandidatesApi } from './api'
 import { showSettlementError } from './utils'
-import { useIsMobile } from '@/composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 
 const route = useRoute()
 const router = useRouter()

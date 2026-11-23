@@ -81,6 +81,7 @@ import { reactive, ref, onBeforeUnmount } from 'vue'
 import { showToast } from 'vant'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 
 const props = defineProps<{
   phone: string
@@ -111,7 +112,7 @@ const open = () => {
 // 发送验证码（用于设置密码）
 const handleSendPasswordSms = async () => {
   if (!props.phone) return showToast('获取手机号失败')
-  if (!/^1[3-9]\d{9}$/.test(props.phone)) return showToast('手机号格式不正确')
+  if (!PHONE_PATTERN.test(props.phone)) return showToast('手机号格式不正确')
 
   try {
     await post('/users/sms/send', { phone: props.phone })

@@ -41,7 +41,7 @@ vi.mock('../composables/useProductEdit', () => ({
   }),
 }))
 
-vi.mock('../../../composables/useIsMobile', () => ({
+vi.mock('@promo/shared/composables/useIsMobile', () => ({
   useIsMobile: () => ({ isMobile: ref(false) }),
 }))
 

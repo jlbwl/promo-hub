@@ -346,10 +346,10 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
 import { maskPhone, formatTime, statusTagType, statusText, displayProductPrice, auditResultText } from '../utils'
-import { useIsMobile } from '@/composables/useIsMobile'
-import SkeletonList from '@/components/SkeletonList.vue'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
+import SkeletonList from '@promo/shared/components/SkeletonList.vue'
 import BottomActionBar from '@/components/BottomActionBar.vue'
-import SwipeActionCell from '@/components/SwipeActionCell.vue'
+import SwipeActionCell from '@promo/shared/components/SwipeActionCell.vue'
 import type { Order } from '@promo/shared/types'
 
 const props = defineProps<{

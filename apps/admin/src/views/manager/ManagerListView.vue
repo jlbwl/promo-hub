@@ -346,7 +346,7 @@
 import { onMounted } from 'vue'
 import { formatTime as formatTimeBase } from '@promo/shared/utils/helpers'
 import { useManagerList } from '../../composables/useManagerList'
-import { useIsMobile } from '../../composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import ManagerCardList from './components/ManagerCardList.vue'
 
 const { isMobile } = useIsMobile()

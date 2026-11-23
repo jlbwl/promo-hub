@@ -124,7 +124,7 @@
 </template>
 
 <script setup lang="ts">
-import { useIsMobile } from '../../../composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 
 const keyword = defineModel<string>('keyword', { default: '' })
 

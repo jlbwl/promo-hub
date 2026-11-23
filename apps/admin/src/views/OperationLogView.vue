@@ -542,7 +542,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { get, getBlob } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { useIsMobile } from '../composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import MobileFilterDrawer from '../components/MobileFilterDrawer.vue'
 import OperationLogCardList from './OperationLogCardList.vue'
 import {

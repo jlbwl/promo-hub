@@ -13,7 +13,8 @@
     "./utils/constants": "./src/utils/constants.ts",
     "./utils/errors": "./src/utils/errors.ts",
     "./types": "./src/types/index.ts",
-    "./stores/*": "./src/stores/*.ts"
+    "./components/*": "./src/components/*",
+    "./composables/*": "./src/composables/*"
   },
   "scripts": {
     "build": "tsc",
@@ -26,6 +27,8 @@
     "vue-router": "^4.4.0"
   },
   "devDependencies": {
+    "@element-plus/icons-vue": "^2.3.0",
+    "element-plus": "^2.9.0",
     "typescript": "^5.6.0",
     "vue-tsc": "^2.1.0"
   }

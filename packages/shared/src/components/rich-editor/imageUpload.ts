@@ -98,12 +98,20 @@ export const compressImage = async (file: File, config: CompressConfig = compres
   })
 }
 
-/** 上传图片到服务器，返回可访问 URL（宣传资料专用端点：最大宽 1200，不裁剪不放大） */
+/**
+ * 上传接口按应用部署路径区分（两端权限与落盘策略不同，不能统一）：
+ * - admin（BASE_URL 以 /admin 开头）：宣传资料专用端点，最大宽 1200，不裁剪不放大
+ * - manager：通用图片上传端点，仅经理/员工可用
+ */
+export const resolveUploadEndpoint = (): string =>
+  import.meta.env.BASE_URL.startsWith('/admin') ? '/upload/promo-image' : '/upload'
+
+/** 上传图片到服务器，返回可访问 URL */
 export const uploadToServer = async (file: File): Promise<string> => {
   const formData = new FormData()
   formData.append('file', file)
 
-  const res = await post<{ url: string }>('/upload/promo-image', formData, {
+  const res = await post<{ url: string }>(resolveUploadEndpoint(), formData, {
     headers: {
       'Content-Type': 'multipart/form-data'
     }

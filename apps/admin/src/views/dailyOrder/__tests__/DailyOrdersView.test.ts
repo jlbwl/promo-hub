@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
   shouldFail: false,
 }))
 
-vi.mock('../../../composables/useIsMobile', () => ({
+vi.mock('@promo/shared/composables/useIsMobile', () => ({
   useIsMobile: () => ({ isMobile: ref(state.mobile) }),
 }))
 

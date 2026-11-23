@@ -343,10 +343,11 @@ import {
   Service
 } from '@element-plus/icons-vue'
 import { get, post, clearAuthStorage } from '@promo/shared/utils/request'
-import { formatDate } from '@promo/shared/utils/helpers'
+import { formatDate, getManagerId } from '@promo/shared/utils/helpers'
+import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 import type { Manager } from '@promo/shared/types'
 import { version as appVersion } from '../../package.json'
-import { useIsMobile } from '../composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import { applyManagerProfile, managerProfile } from '../composables/useManagerProfile'
 
 const { isMobile } = useIsMobile()
@@ -503,19 +504,13 @@ watch(
 // 格式化时间（shared 统一北京时区实现，秒级）
 const formatTime = (iso: string) => (iso ? formatDate(iso) : '--')
 
-// 获取当前经理 ID
-const getManagerId = () => {
-  try {
-    const info = JSON.parse(localStorage.getItem('manager_info') || '{}')
-    return info.id || ''
-  } catch { return '' }
-}
+// 当前经理 ID 统一使用 shared 实现
 
 // 发送短信验证码
 const handleSendSms = async () => {
   // 手机号只来自登录态/详情接口，缺失时明确提示且不发请求
   if (!managerInfo.phone) return ElMessage.error('未获取到手机号，无法发送验证码，请重新登录后重试')
-  if (!/^1[3-9]\d{9}$/.test(managerInfo.phone)) return ElMessage.error('手机号格式不正确')
+  if (!PHONE_PATTERN.test(managerInfo.phone)) return ElMessage.error('手机号格式不正确')
 
   try {
     await post('/managers/sms/send', { phone: managerInfo.phone })

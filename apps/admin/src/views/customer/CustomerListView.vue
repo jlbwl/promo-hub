@@ -80,7 +80,7 @@ import CustomerFormDialog from './components/CustomerFormDialog.vue'
 import CustomerImportDialog from './components/CustomerImportDialog.vue'
 import CustomerQrcodeUploadDialog from './components/CustomerQrcodeUploadDialog.vue'
 import { useCustomerAdmin } from './composables/useCustomerAdmin'
-import { useIsMobile } from '../../composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import type { CustomerItem } from './utils'
 
 const {

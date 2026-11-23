@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import useIsMobileSource from '../useIsMobile.ts?raw'
+import useIsMobileSource from '@promo/shared/composables/useIsMobile.ts?raw'
 import dashboardSource from '../../views/DashboardView.vue?raw'
 import profileSource from '../../views/ProfileView.vue?raw'
 import productListSource from '../../views/product/ProductListView.vue?raw'

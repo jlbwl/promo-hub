@@ -13,6 +13,29 @@ export const MAX_UPLOAD_SIZE = 5
 export const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 
 /**
+ * 结算凭证上传限制（与后端结算凭证 10MB 口径一致）
+ * admin / manager 共用，避免两端限制漂移
+ */
+export const VOUCHER_UPLOAD = {
+  maxSize: 10 * 1024 * 1024,
+  accept: 'image/jpeg,image/png,image/webp,application/pdf',
+  mimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
+} as const
+
+/**
+ * 收款码图片上传限制（与后端收款码 5MB 口径一致）
+ * user 端上传收款码使用
+ */
+export const PAYMENT_IMAGE_UPLOAD = {
+  maxSize: 5 * 1024 * 1024,
+  accept: 'image/png,image/jpeg,image/webp',
+  mimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+} as const
+
+/** 大陆手机号校验：三端统一口径 */
+export const PHONE_PATTERN = /^1[3-9]\d{9}$/
+
+/**
  * 订单自动合并去重：三端（用户端 / 经理端 / 管理端）统一标记
  * - 判定：主记录 mergedCount > 0 即表示该订单合并过重复单
  * - 文案：统一为「已合并去重」/「已合并去重 · N 条」

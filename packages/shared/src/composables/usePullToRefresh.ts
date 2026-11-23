@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
-import { useIsMobile } from './useIsMobile'
+import { useIsMobile } from './useIsMobile.js'
 
 // 阻尼系数与最大下拉距离：拉到 2 倍阈值即触发
 const DAMPING = 0.5
@@ -20,7 +20,7 @@ function isInsideHorizontalScroll(target: HTMLElement | null): boolean {
 
 /**
  * 移动端列表下拉刷新：桌面端不注册任何手势。
- * 纵向滚动由布局中的 .mobile-main 承担，会向上查找真正的滚动容器。
+ * 纵向滚动由 .admin-main 承担，会向上查找真正的滚动容器。
  * @param refresh 刷新回调，返回 Promise 时等结束后再收起指示器
  * @param rootRef 列表页根元素
  * @param threshold 触发刷新的下拉距离（px）

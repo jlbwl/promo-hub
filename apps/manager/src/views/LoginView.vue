@@ -124,9 +124,9 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
+import { DEFAULT_ICP_NUMBER, PHONE_PATTERN } from '@promo/shared/utils/constants'
 import type { Manager } from '@promo/shared/types'
-import IcpFooter from '../components/IcpFooter.vue'
+import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -154,7 +154,7 @@ const pwdForm = reactive({ phone: '', password: '' })
 const pwdRules: FormRules = {
   phone: [
     { required: true, message: '请输入手机号', trigger: 'blur' },
-    { pattern: /^1[3-9]\d{9}$/, message: '请输入正确的手机号', trigger: 'blur' }
+    { pattern: PHONE_PATTERN, message: '请输入正确的手机号', trigger: 'blur' }
   ],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
@@ -168,7 +168,7 @@ const smsForm = reactive({ phone: '', code: '' })
 const smsRules: FormRules = {
   phone: [
     { required: true, message: '请输入手机号', trigger: 'blur' },
-    { pattern: /^1[3-9]\d{9}$/, message: '请输入正确的手机号', trigger: 'blur' }
+    { pattern: PHONE_PATTERN, message: '请输入正确的手机号', trigger: 'blur' }
   ],
   code: [
     { required: true, message: '请输入验证码', trigger: 'blur' },
@@ -217,7 +217,7 @@ const handlePasswordLogin = async () => {
 
 const handleSendSms = async () => {
   if (!smsForm.phone) return ElMessage.warning('请输入手机号')
-  if (!/^1[3-9]\d{9}$/.test(smsForm.phone)) return ElMessage.warning('请输入正确的手机号')
+  if (!PHONE_PATTERN.test(smsForm.phone)) return ElMessage.warning('请输入正确的手机号')
 
   try {
     await post('/managers/sms/send', { phone: smsForm.phone })

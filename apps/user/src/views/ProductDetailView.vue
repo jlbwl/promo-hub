@@ -226,7 +226,7 @@
               placeholder="请输入手机号"
               :rules="[
                 { required: true, message: '请填写手机号' },
-                { pattern: /^1[3-9]\d{9}$/, message: '请输入正确的手机号' }
+                { pattern: PHONE_PATTERN, message: '请输入正确的手机号' }
               ]"
             />
           </van-cell-group>
@@ -299,6 +299,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { showToast, showDialog, showImagePreview } from 'vant'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 import {
   beginShareVisit,
   buildOrderIdempotencySignature,

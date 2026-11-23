@@ -75,7 +75,7 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { useIsMobile } from '../../../composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import type { DispatchDateOption } from '../utils'
 
 const props = withDefaults(defineProps<{

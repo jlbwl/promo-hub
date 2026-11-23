@@ -174,8 +174,8 @@
 import { computed } from 'vue'
 import { formatCents, formatCentsWithSymbol } from '@promo/shared/utils/helpers'
 import type { SettlementBatch } from '@promo/shared/types'
-import SkeletonList from '@/components/SkeletonList.vue'
-import { useIsMobile } from '@/composables/useIsMobile'
+import SkeletonList from '@promo/shared/components/SkeletonList.vue'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import { batchStatusTag, batchStatusText } from '../utils'
 
 const props = defineProps<{

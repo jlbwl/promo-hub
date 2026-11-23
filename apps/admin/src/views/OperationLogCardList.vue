@@ -167,7 +167,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import SkeletonList from '../components/SkeletonList.vue'
+import SkeletonList from '@promo/shared/components/SkeletonList.vue'
 import {
   buildDetailView,
   buildFallbackSummary,

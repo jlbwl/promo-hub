@@ -4,6 +4,9 @@ import {
   PAGE_SIZE_OPTIONS,
   MAX_UPLOAD_SIZE,
   ACCEPTED_IMAGE_TYPES,
+  VOUCHER_UPLOAD,
+  PAYMENT_IMAGE_UPLOAD,
+  PHONE_PATTERN,
   MERGED_ORDER_TAG_TEXT,
   MERGED_ORDER_ONLY_MASTER_TEXT,
   isMergedOrder,
@@ -54,6 +57,27 @@ describe('constants', () => {
     it('should not contain duplicate MIME types', () => {
       const uniqueTypes = new Set(ACCEPTED_IMAGE_TYPES)
       expect(uniqueTypes.size).toBe(ACCEPTED_IMAGE_TYPES.length)
+    })
+
+    it('结算凭证上传限制与后端 10MB 口径一致，支持 PDF', () => {
+      expect(VOUCHER_UPLOAD.maxSize).toBe(10 * 1024 * 1024)
+      expect(VOUCHER_UPLOAD.accept).toBe('image/jpeg,image/png,image/webp,application/pdf')
+      expect(VOUCHER_UPLOAD.mimeTypes).toContain('application/pdf')
+      expect(VOUCHER_UPLOAD.accept.split(',')).toEqual([...VOUCHER_UPLOAD.mimeTypes])
+    })
+
+    it('收款码上传限制与后端 5MB 口径一致，仅图片', () => {
+      expect(PAYMENT_IMAGE_UPLOAD.maxSize).toBe(5 * 1024 * 1024)
+      expect(PAYMENT_IMAGE_UPLOAD.accept).toBe('image/png,image/jpeg,image/webp')
+      expect(PAYMENT_IMAGE_UPLOAD.mimeTypes).not.toContain('application/pdf')
+      expect(PAYMENT_IMAGE_UPLOAD.accept.split(',')).toEqual([...PAYMENT_IMAGE_UPLOAD.mimeTypes])
+    })
+
+    it('手机号正则与现有三端口径一致', () => {
+      expect(PHONE_PATTERN.source).toBe('^1[3-9]\\d{9}$')
+      expect(PHONE_PATTERN.test('13800138000')).toBe(true)
+      expect(PHONE_PATTERN.test('12800138000')).toBe(false)
+      expect(PHONE_PATTERN.test('1380013800')).toBe(false)
     })
   })
 

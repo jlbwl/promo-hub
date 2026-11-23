@@ -2,8 +2,8 @@ import { logger } from '@promo/shared/utils/logger'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
-import { sanitizeHtml, stripFormatting } from '../components/rich-editor/sanitizeHtml'
-import { isMobile, compressConfig, compressImage, uploadToServer } from '../components/rich-editor/imageUpload'
+import { sanitizeHtml, stripFormatting } from '../components/rich-editor/sanitizeHtml.js'
+import { isMobile, compressConfig, compressImage, uploadToServer } from '../components/rich-editor/imageUpload.js'
 
 interface RichEditorProps {
   readonly modelValue: string

@@ -119,7 +119,7 @@
                 :after-read="(list) => handleSelect(list, item.type)"
                 :max-count="1"
                 :preview-image="false"
-                accept="image/png,image/jpeg,image/webp"
+                :accept="PAYMENT_IMAGE_UPLOAD.accept"
                 class="qr-uploader"
               >
                 <div class="qr-placeholder">
@@ -138,7 +138,7 @@
                 :after-read="(list) => handleSelect(list, item.type)"
                 :max-count="1"
                 :preview-image="false"
-                accept="image/png,image/jpeg,image/webp"
+                :accept="PAYMENT_IMAGE_UPLOAD.accept"
               >
                 <span class="qr-action">更换</span>
               </van-uploader>
@@ -241,6 +241,7 @@ import { showConfirmDialog, showImagePreview, showToast, type UploaderFileListIt
 import { get, post, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { logger } from '@promo/shared/utils/logger'
+import { PAYMENT_IMAGE_UPLOAD } from '@promo/shared/utils/constants'
 
 type QrType = 'alipay' | 'wechat'
 
@@ -269,8 +270,8 @@ interface PendingQr {
 
 const QR_TYPES: QrType[] = ['alipay', 'wechat']
 const QR_LABELS: Record<QrType, string> = { alipay: '支付宝', wechat: '微信' }
-const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
-const MAX_IMAGE_SIZE = 5 * 1024 * 1024
+const ALLOWED_IMAGE_TYPES: readonly string[] = PAYMENT_IMAGE_UPLOAD.mimeTypes
+const MAX_IMAGE_SIZE = PAYMENT_IMAGE_UPLOAD.maxSize
 /** 键盘高度超过该阈值才认为弹出了原生键盘 */
 const KEYBOARD_MIN_OFFSET = 80
 

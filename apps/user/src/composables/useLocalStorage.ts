@@ -1,4 +1,5 @@
 import { logger } from '@promo/shared/utils/logger'
+import { isEmployee as isEmployeeLogin } from '@promo/shared/utils/helpers'
 
 /**
  * 本地存储操作的通用 composable
@@ -68,10 +69,8 @@ export function useUser() {
 
   const getUserInfo = () => storage.get
 
-  // login_type 全项目以原始字符串写入/比较（见 LoginView/EmployeeLoginView），不走 JSON 序列化
-  const isEmployee = (): boolean => {
-    return localStorage.getItem('login_type') === 'employee'
-  }
+  // login_type 全项目以原始字符串写入/比较（见 LoginView/EmployeeLoginView），统一走 shared 判定
+  const isEmployee = (): boolean => isEmployeeLogin()
 
   return {
     getUserId,

@@ -92,7 +92,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { formatTime } from '../utils'
-import SkeletonList from '../../../components/SkeletonList.vue'
+import SkeletonList from '@promo/shared/components/SkeletonList.vue'
 import type { ProductCategory } from '@promo/shared/types'
 
 defineProps<{

@@ -129,7 +129,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules, UploadRequestOptions } from 'element-plus'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import RichTextEditor from '../../../components/RichTextEditor.vue'
+import RichTextEditor from '@promo/shared/components/RichTextEditor.vue'
 import {
   createMaterial,
   fetchMaterial,

@@ -69,7 +69,7 @@
                 label="手机号"
                 placeholder="请输入手机号"
                 maxlength="11"
-                :rules="[{ required: true, message: '请输入手机号' }, { pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确' }]"
+                :rules="[{ required: true, message: '请输入手机号' }, { pattern: PHONE_PATTERN, message: '手机号格式不正确' }]"
               />
               <van-field
                 v-model="passwordForm.password"
@@ -116,6 +116,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { showToast } from 'vant'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 import type { Employee, User } from '@promo/shared/types'
 
 /**

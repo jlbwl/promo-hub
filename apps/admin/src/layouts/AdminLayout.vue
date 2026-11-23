@@ -140,8 +140,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { Odometer, User, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin, Promotion, ChatDotRound, Menu as MenuIcon, Close, List } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
-import IcpFooter from '../components/IcpFooter.vue'
-import { useIsMobile } from '../composables/useIsMobile'
+import IcpFooter from '@promo/shared/components/IcpFooter.vue'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import { feedbackUnreadCount, refreshFeedbackUnread } from '../views/feedback/useFeedbackUnread'
 
 const route = useRoute()

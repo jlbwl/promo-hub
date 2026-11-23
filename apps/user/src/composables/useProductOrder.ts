@@ -3,6 +3,7 @@
  * 纯逻辑与 DOM 跳转策略独立于视图，便于复用与测试
  */
 import { logger } from '@promo/shared/utils/logger'
+import { isEmployee } from '@promo/shared/utils/helpers'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import type { ProductOption } from '@promo/shared/types'
 
@@ -188,7 +189,7 @@ export const rotateOrderIdempotencyKey = (signature: string): void => {
 /**
  * 是否员工账户登录
  */
-export const isEmployeeAccount = (): boolean => localStorage.getItem('login_type') === 'employee'
+export const isEmployeeAccount = (): boolean => isEmployee()
 
 /**
  * 获取员工子账户 ID（非员工登录返回 undefined）

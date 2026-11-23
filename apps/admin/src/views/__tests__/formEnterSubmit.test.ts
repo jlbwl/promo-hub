@@ -19,7 +19,7 @@ const handlers = vi.hoisted(() => ({
   add: vi.fn(),
 }))
 
-vi.mock('../../composables/useIsMobile', async () => {
+vi.mock('@promo/shared/composables/useIsMobile', async () => {
   const { ref: toRef } = await import('vue')
   return { useIsMobile: () => ({ isMobile: toRef(false) }) }
 })

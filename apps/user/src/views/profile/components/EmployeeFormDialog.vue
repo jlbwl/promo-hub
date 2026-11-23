@@ -141,6 +141,7 @@ import { reactive, ref } from 'vue'
 import { showToast } from 'vant'
 import { post, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 import type { ApiResponse, Employee } from '@promo/shared/types'
 
 const props = defineProps<{
@@ -192,7 +193,7 @@ const handleCreateEmployee = async () => {
   if (submitting.value) return
   // 创建时验证手机号
   if (!editingEmployee.value) {
-    if (!employeeForm.phone || !/^1[3-9]\d{9}$/.test(employeeForm.phone)) {
+    if (!employeeForm.phone || !PHONE_PATTERN.test(employeeForm.phone)) {
       return showToast('请输入正确的手机号')
     }
     if (!employeeForm.password || employeeForm.password.length < 6) {

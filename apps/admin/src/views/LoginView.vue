@@ -123,6 +123,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 
 const router = useRouter()
 const route = useRoute()
@@ -158,7 +159,7 @@ const pwdForm = reactive({ phone: '', password: '' })
 const pwdRules: FormRules = {
   phone: [
     { required: true, message: '请输入手机号', trigger: 'blur' },
-    { pattern: /^1[3-9]\d{9}$/, message: '请输入正确的手机号', trigger: 'blur' }
+    { pattern: PHONE_PATTERN, message: '请输入正确的手机号', trigger: 'blur' }
   ],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
@@ -171,7 +172,7 @@ const smsForm = reactive({ phone: '', code: '' })
 const smsRules: FormRules = {
   phone: [
     { required: true, message: '请输入手机号', trigger: 'blur' },
-    { pattern: /^1[3-9]\d{9}$/, message: '请输入正确的手机号', trigger: 'blur' }
+    { pattern: PHONE_PATTERN, message: '请输入正确的手机号', trigger: 'blur' }
   ],
   code: [
     { required: true, message: '请输入验证码', trigger: 'blur' },
@@ -227,7 +228,7 @@ const handleSendSms = async () => {
   // 倒计时期间或请求未返回时重复点击，会叠加 interval 导致倒计时双倍递减
   if (smsCooldown.value > 0 || smsTimer) return
   if (!smsForm.phone) return ElMessage.warning('请输入手机号')
-  if (!/^1[3-9]\d{9}$/.test(smsForm.phone)) return ElMessage.warning('请输入正确的手机号')
+  if (!PHONE_PATTERN.test(smsForm.phone)) return ElMessage.warning('请输入正确的手机号')
 
   try {
     await post('/admin/sms/send', { phone: smsForm.phone })

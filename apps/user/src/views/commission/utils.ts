@@ -2,7 +2,7 @@
  * 佣金页共享纯函数：身份读取、脱敏、时间格式化、状态映射
  */
 import type { TagType } from 'vant'
-import { formatMoney, orderStatusText } from '@promo/shared/utils/helpers'
+import { formatMoney, isEmployee as isEmployeeLogin, orderStatusText } from '@promo/shared/utils/helpers'
 import type { OrderCommissionSummary } from '@promo/shared/types'
 
 // 获取当前用户 ID
@@ -27,10 +27,8 @@ export const getEmployeeId = () => {
   }
 }
 
-// 是否为员工账户
-export const isEmployee = () => {
-  return localStorage.getItem('login_type') === 'employee'
-}
+// 是否为员工账户（shared 统一判定）
+export const isEmployee = () => isEmployeeLogin()
 
 // 状态映射
 export const statusType = (status: string): TagType => {

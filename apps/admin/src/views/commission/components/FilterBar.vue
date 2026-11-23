@@ -217,7 +217,7 @@
 import { ref } from 'vue'
 import type { Manager } from '@promo/shared/types'
 import MobileFilterDrawer from '../../../components/MobileFilterDrawer.vue'
-import { useIsMobile } from '../../../composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 
 const props = defineProps<{
   keyword: string

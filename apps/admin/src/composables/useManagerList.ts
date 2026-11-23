@@ -2,6 +2,7 @@ import { computed, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { get, post, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 import type { Manager } from '@promo/shared/types'
 import { useSmsConfirm } from './useSmsConfirm'
 import { useTeamNameEdit } from './useTeamNameEdit'
@@ -56,7 +57,7 @@ export function useManagerList() {
     ],
     phone: [
       { required: true, message: '请输入手机号', trigger: 'blur' },
-      { pattern: /^1[3-9]\d{9}$/, message: '请输入正确的手机号', trigger: 'blur' }
+      { pattern: PHONE_PATTERN, message: '请输入正确的手机号', trigger: 'blur' }
     ]
   }
 

@@ -29,7 +29,10 @@
     <div class="tabbar-content">
       <router-view />
       <!-- ICP 备案信息（产品详情页也显示） -->
-      <IcpFooter :icp-number="icpNumber" />
+      <IcpFooter
+        :icp-number="icpNumber"
+        plain
+      />
     </div>
 
     <!-- 底部 Tab 导航（产品详情页隐藏） -->
@@ -85,8 +88,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog } from 'vant'
 import { get } from '@promo/shared/utils/request'
 import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
+import { isEmployee as isEmployeeLogin } from '@promo/shared/utils/helpers'
 import type { CartItem } from '@promo/shared/types'
-import IcpFooter from '../components/IcpFooter.vue'
+import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 
 // 从环境变量读取 ICP 备案号（未配置时使用三端统一兜底值）
 const icpNumber = import.meta.env.VITE_ICP_NUMBER || DEFAULT_ICP_NUMBER
@@ -140,9 +144,9 @@ const router = useRouter()
 // 是否为产品详情页
 const isProductDetail = computed(() => route.path.startsWith('/product'))
 
-// 是否为员工账户
+// 是否为员工账户（shared 统一判定）
 const isEmployee = computed(() => {
-  return localStorage.getItem('login_type') === 'employee'
+  return isEmployeeLogin()
 })
 
 // 是否已登录（主账户或员工账户）

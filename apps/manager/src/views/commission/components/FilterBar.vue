@@ -273,7 +273,7 @@
 // 筛选栏：关键词、订单状态（移动端收进底部抽屉）
 import { computed, ref } from 'vue'
 import { Filter, Close, Search } from '@element-plus/icons-vue'
-import { useIsMobile } from '@/composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import BottomActionBar from '@/components/BottomActionBar.vue'
 
 const props = defineProps<{

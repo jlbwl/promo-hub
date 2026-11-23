@@ -91,7 +91,7 @@ import DeleteOrderDialog from './components/DeleteOrderDialog.vue'
 import StatDetailDialog from './components/StatDetailDialog.vue'
 import MergedOrdersDialog from './components/MergedOrdersDialog.vue'
 import { useCommissionAdmin } from './composables/useCommissionAdmin'
-import { useIsMobile } from '../../composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import type { Order } from '@promo/shared/types'
 
 // 移动端切换为卡片形态，桌面端保持表格

@@ -212,6 +212,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { showToast } from 'vant'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 import type { User } from '@promo/shared/types'
 
 const router = useRouter()
@@ -279,7 +280,7 @@ const onLoginSuccess = (data: UserLoginResult) => {
 // 密码登录
 const handlePasswordLogin = async () => {
   if (!pwdForm.phone) return showToast('请输入手机号')
-  if (!/^1[3-9]\d{9}$/.test(pwdForm.phone)) return showToast('手机号格式不正确')
+  if (!PHONE_PATTERN.test(pwdForm.phone)) return showToast('手机号格式不正确')
   if (!pwdForm.password) return showToast('请输入密码')
 
   loading.value = true
@@ -303,7 +304,7 @@ const goRegister = () => {
 const handleSendSms = async () => {
   if (sendingSms.value) return
   if (!smsForm.phone) return showToast('请输入手机号')
-  if (!/^1[3-9]\d{9}$/.test(smsForm.phone)) return showToast('手机号格式不正确')
+  if (!PHONE_PATTERN.test(smsForm.phone)) return showToast('手机号格式不正确')
 
   sendingSms.value = true
   try {
@@ -324,7 +325,7 @@ const handleSendSms = async () => {
 // 短信验证码登录
 const handleSmsLogin = async () => {
   if (!smsForm.phone) return showToast('请输入手机号')
-  if (!/^1[3-9]\d{9}$/.test(smsForm.phone)) return showToast('手机号格式不正确')
+  if (!PHONE_PATTERN.test(smsForm.phone)) return showToast('手机号格式不正确')
   if (!smsForm.code) return showToast('请输入验证码')
 
   loading.value = true

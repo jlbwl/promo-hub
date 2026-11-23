@@ -4,7 +4,7 @@ import { mount } from '@vue/test-utils'
 
 const state = vi.hoisted(() => ({ mobile: false }))
 
-vi.mock('../../composables/useIsMobile', () => ({
+vi.mock('@promo/shared/composables/useIsMobile', () => ({
   useIsMobile: () => ({ isMobile: ref(state.mobile) }),
 }))
 

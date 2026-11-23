@@ -212,7 +212,7 @@
 import { ref, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { maskPhone, formatTime, statusTagType, statusText, getManagerId, fetchAllOrders, displayProductPrice, sumDisplayProductPrice, auditResultText } from '../utils'
-import { useIsMobile } from '@/composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import BottomActionBar from '@/components/BottomActionBar.vue'
 import type { Order } from '@promo/shared/types'
 

@@ -379,7 +379,7 @@ import {
   remainingCents,
   showSettlementError,
 } from './utils'
-import { useIsMobile } from '@/composables/useIsMobile'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 
 const route = useRoute()
 const router = useRouter()
