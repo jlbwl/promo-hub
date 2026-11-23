@@ -123,11 +123,10 @@
       </article>
 
       <!-- 待审核订单的左滑审核入口（44px 以上触控高度） -->
-      <template #actions="{ open }">
+      <template #actions>
         <button
           type="button"
           class="swipe-action is-success"
-          :tabindex="open ? 0 : -1"
           @click="handleAuditAction(row, 'approve')"
         >
           审核通过
@@ -135,7 +134,6 @@
         <button
           type="button"
           class="swipe-action is-danger"
-          :tabindex="open ? 0 : -1"
           @click="handleAuditAction(row, 'reject')"
         >
           驳回

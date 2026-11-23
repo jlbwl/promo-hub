@@ -888,12 +888,11 @@
                       <span class="card-value">{{ order.receivedByName }}</span>
                     </div>
                   </article>
-                  <template #actions="{ open }">
+                  <template #actions>
                     <button
                       type="button"
                       class="swipe-action"
                       :class="order.received ? 'is-offline is-unmarked' : 'is-success is-received'"
-                      :tabindex="open ? 0 : -1"
                       :data-order-id="order.id"
                       :disabled="togglingId === order.id"
                       @click="handleToggleReceived(order, block.team, block.group)"

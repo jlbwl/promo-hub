@@ -234,11 +234,10 @@
           </div>
         </article>
         <!-- 操作菜单：按当前状态给出可执行项，宽度由组件按按钮实际宽度测量 -->
-        <template #actions="{ open }">
+        <template #actions>
           <button
             type="button"
             class="swipe-action is-edit"
-            :tabindex="open ? 0 : -1"
             @click="editFromSwipe(row)"
           >
             编辑
@@ -247,7 +246,6 @@
             v-if="row.status === 'published'"
             type="button"
             class="swipe-action is-offline"
-            :tabindex="open ? 0 : -1"
             @click="toggleFromSwipe(row, 'draft')"
           >
             下线
@@ -256,7 +254,6 @@
             v-else-if="row.status === 'draft'"
             type="button"
             class="swipe-action is-publish"
-            :tabindex="open ? 0 : -1"
             @click="toggleFromSwipe(row, 'published')"
           >
             上线
@@ -265,7 +262,6 @@
             v-if="row.status !== 'archived'"
             type="button"
             class="swipe-action is-danger"
-            :tabindex="open ? 0 : -1"
             @click="archiveFromSwipe(row)"
           >
             归档

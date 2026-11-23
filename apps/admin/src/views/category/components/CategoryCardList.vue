@@ -60,11 +60,10 @@
             </div>
           </div>
         </div>
-        <template #actions="{ open }">
+        <template #actions>
           <button
             type="button"
             class="swipe-action is-edit"
-            :tabindex="open ? 0 : -1"
             @click="handleEdit(row)"
           >
             编辑
@@ -72,7 +71,6 @@
           <button
             type="button"
             class="swipe-action is-offline"
-            :tabindex="open ? 0 : -1"
             @click="handleToggle(row)"
           >
             {{ row.status === 'active' ? '归档' : '启用' }}

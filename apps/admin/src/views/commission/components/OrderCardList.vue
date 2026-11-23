@@ -119,11 +119,10 @@
         </div>
 
         <!-- 左滑菜单只承载本页真实可执行的操作：删除 -->
-        <template #actions="{ open }">
+        <template #actions>
           <button
             type="button"
             class="swipe-action is-danger"
-            :tabindex="open ? 0 : -1"
             @click="handleDelete(row)"
           >
             删除

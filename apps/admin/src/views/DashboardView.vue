@@ -348,11 +348,10 @@
                 </div>
               </div>
             </article>
-            <template #actions="{ open }">
+            <template #actions>
               <button
                 type="button"
                 class="swipe-action is-payment"
-                :tabindex="open ? 0 : -1"
                 @click="openPrepayDialog(row)"
               >
                 预付
@@ -360,7 +359,6 @@
               <button
                 type="button"
                 class="swipe-action is-offline"
-                :tabindex="open ? 0 : -1"
                 @click="handleOffline(row)"
               >
                 下架

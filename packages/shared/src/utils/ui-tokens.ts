@@ -20,8 +20,10 @@ export const SWIPE = {
   duration: 0.25,
   /** 吸附/回弹缓动曲线 */
   easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
-  /** 单个操作按钮宽度（px） */
+  /** 单个操作按钮宽度（px）：三端统一基准值 */
   actionWidth: 72,
+  /** 长文案操作按钮宽度（px）：在基准值上增加 16px，保证 5 字标签不换行 */
+  actionWidthLong: 88,
   /** 拖拽结束后吞掉误点击的时间窗口（ms） */
   clickSuppressMs: 300,
   /**
@@ -42,5 +44,6 @@ export const swipeStyleVars = (): Record<string, string> => ({
   '--swipe-duration': `${SWIPE.duration}s`,
   '--swipe-easing': SWIPE.easing,
   '--swipe-action-width': `${SWIPE.actionWidth}px`,
+  '--swipe-action-width-long': `${SWIPE.actionWidthLong}px`,
   '--swipe-radius': SWIPE.cardRadius
 })

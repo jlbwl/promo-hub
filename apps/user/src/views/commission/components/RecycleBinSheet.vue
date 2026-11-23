@@ -25,14 +25,17 @@
         v-else
         class="deleted-list"
         :style="swipeVars"
+        @touchstart.capture="handleEdgeTouchCapture"
       >
         <van-swipe-cell
           v-for="(order, idx) in orders"
           :key="order.id"
           :ref="el => onCellRef(order.id, el as SwipeCellInstance | null, idx)"
-          right-width="200"
+          v-bind="swipeRowAttrs(`${order.productName || '回收站记录'} 左滑操作`)"
+          :right-width="recycleSwipeWidth"
           :threshold="swipeThreshold"
           :class="{ 'is-swipe-active': isSwipeActive(order.id) }"
+          @keydown="handleRowKeydown(order.id, $event)"
           @open="handleSwipeOpen(order.id)"
           @close="handleSwipeClose(order.id)"
           @touchstart.passive="handleSwipeTouchStart(order.id, $event)"
@@ -40,6 +43,12 @@
           @touchend="handleSwipeTouchEnd"
           @touchcancel="handleSwipeTouchEnd"
         >
+          <!-- 视觉隐藏的展开控件：承载 aria-expanded / aria-controls，不进 Tab 序列 -->
+          <button
+            v-bind="swipeToggleAttrs(order.id)"
+            class="swipe-a11y-toggle"
+            @click.stop="toggleRow(order.id)"
+          />
           <div class="deleted-item">
             <div class="deleted-info">
               <div class="deleted-title-row">
@@ -84,7 +93,12 @@
             </div>
           </div>
           <template #right>
-            <div class="recycle-swipe-actions">
+            <div
+              :id="rowActionsId(order.id)"
+              class="recycle-swipe-actions"
+              role="group"
+              aria-label="操作"
+            >
               <van-button
                 type="primary"
                 square
@@ -113,6 +127,7 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { formatTime, maskPhone } from '../utils'
 import { formatMoney } from '@promo/shared/utils/helpers'
 import { canPurgeOrder, purgeDisabledReason } from '../orderActions'
@@ -148,9 +163,20 @@ const {
   handleTouchStart: handleSwipeTouchStart,
   handleTouchMove: handleSwipeTouchMove,
   handleTouchEnd: handleSwipeTouchEnd,
+  handleRowKeydown,
+  handleEdgeTouchCapture,
+  swipeRowAttrs,
+  swipeToggleAttrs,
+  rowActionsId,
+  toggleRow,
+  actionWidth: swipeActionWidth,
+  actionWidthLong: swipeActionWidthLong,
   styleVars: swipeVars,
   threshold: swipeThreshold,
 } = useSwipeRow()
+
+// 右侧操作区宽度与按钮实际宽度对齐：恢复 72 + 永久删除 88 + 取消 72
+const recycleSwipeWidth = computed(() => swipeActionWidth * 2 + swipeActionWidthLong)
 
 const onCellRef = (id: string, el: SwipeCellInstance | null, idx: number) => {
   setSwipeRef(el, idx)
@@ -202,6 +228,12 @@ const closeSwipe = (idx: number) => {
   clip-path: inset(0);
   // 约束 8：行容器不透明底色，避免合成时透出下层
   background-color: var(--surface);
+
+  // 行可聚焦：键盘进入时给出焦点环（outline 会被本行的 clip-path 裁掉，故内缩 2px）
+  &:focus-visible {
+    outline: 2px solid #07c160;
+    outline-offset: -2px;
+  }
 }
 
 // Vant 把收起动画时长写死在内联样式上，覆写为三端共用的 SWIPE 时长与曲线
@@ -308,22 +340,11 @@ const closeSwipe = (idx: number) => {
   height: 100%;
   width: 100%;
 
-  // 永久删除按钮：橙色警示，区别于恢复（金棕）与取消（红）；
-  // 文字较长，分配更大宽度并禁止换行，保证三个按钮完整显示
-  .purge-btn {
-    flex: 1.4;
-    background-color: var(--warn);
-    color: var(--surface);
-
-    &.van-button--disabled {
-      opacity: 0.5;
-      background-color: var(--muted);
-    }
-  }
-
   :deep(.van-button) {
-    flex: 1;
+    flex: 0 0 var(--swipe-action-width);
+    width: var(--swipe-action-width);
     height: 100%;
+    padding: 0 4px;
     border-radius: 0;
     margin: 0;
     display: flex;
@@ -333,6 +354,19 @@ const closeSwipe = (idx: number) => {
     font-size: 12px;
     font-weight: 500;
     white-space: nowrap;
+
+    // 永久删除按钮：橙色警示，文字较长，按长文案按钮宽度展示
+    &.purge-btn {
+      flex-basis: var(--swipe-action-width-long);
+      width: var(--swipe-action-width-long);
+      background-color: var(--warn);
+      color: var(--surface);
+
+      &.van-button--disabled {
+        opacity: 0.5;
+        background-color: var(--muted);
+      }
+    }
 
     &.van-button--danger {
       background-color: var(--danger);

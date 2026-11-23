@@ -54,11 +54,10 @@
         </div>
 
         <!-- 按当前状态只显示可执行的那一项 -->
-        <template #actions="{ open }">
+        <template #actions>
           <button
             type="button"
             class="swipe-action is-payment"
-            :tabindex="open ? 0 : -1"
             @click="handleAction(row, 'payment')"
           >
             收款方式
@@ -67,7 +66,6 @@
             v-if="row.status !== 1"
             type="button"
             class="swipe-action is-success"
-            :tabindex="open ? 0 : -1"
             @click="handleAction(row, 'enable')"
           >
             启用
@@ -76,7 +74,6 @@
             v-else
             type="button"
             class="swipe-action is-offline"
-            :tabindex="open ? 0 : -1"
             @click="handleAction(row, 'disable')"
           >
             禁用
@@ -87,7 +84,6 @@
             :class="{ 'is-disabled': row.deleteBlocked }"
             :aria-disabled="row.deleteBlocked ? 'true' : 'false'"
             :title="row.deleteBlocked ? row.deleteBlockedReason : ''"
-            :tabindex="open ? 0 : -1"
             @click="handleAction(row, 'delete')"
           >
             删除

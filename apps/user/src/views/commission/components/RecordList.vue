@@ -4,14 +4,17 @@
     <div
       class="record-items"
       :style="swipeVars"
+      @touchstart.capture="handleEdgeTouchCapture"
     >
       <van-swipe-cell
         v-for="record in records"
         :key="record.id"
         :ref="el => onCellRef(record.id, el as SwipeCellInstance | null)"
+        v-bind="swipeRowAttrs(`${record.productName || '佣金记录'} 左滑操作`, getSwipeWidth(record) === 0)"
         :right-width="getSwipeWidth(record)"
         :threshold="swipeThreshold"
         :class="{ 'is-swipe-active': isSwipeActive(record.id) }"
+        @keydown="handleRowKeydown(record.id, $event)"
         @open="handleSwipeOpen(record.id)"
         @close="handleSwipeClose(record.id)"
         @touchstart.passive="handleSwipeTouchStart(record.id, $event)"
@@ -19,6 +22,13 @@
         @touchend="handleSwipeTouchEnd"
         @touchcancel="handleSwipeTouchEnd"
       >
+        <!-- 视觉隐藏的展开控件：承载 aria-expanded / aria-controls，不进 Tab 序列 -->
+        <button
+          v-if="getSwipeWidth(record) > 0"
+          v-bind="swipeToggleAttrs(record.id)"
+          class="swipe-a11y-toggle"
+          @click.stop="toggleRow(record.id)"
+        />
         <div class="record-card">
           <div class="record-left">
             <h4 class="record-title">
@@ -112,7 +122,12 @@
           </div>
         </div>
         <template #right>
-          <div class="swipe-actions">
+          <div
+            :id="rowActionsId(record.id)"
+            class="swipe-actions"
+            role="group"
+            aria-label="操作"
+          >
             <!-- 确认删除状态：只显示删除确认按钮 -->
             <template v-if="confirmingIds.includes(record.id)">
               <van-button
@@ -280,6 +295,13 @@ const {
   handleTouchStart: handleSwipeTouchStart,
   handleTouchMove: handleSwipeTouchMove,
   handleTouchEnd: handleSwipeTouchEnd,
+  handleRowKeydown,
+  handleEdgeTouchCapture,
+  swipeRowAttrs,
+  swipeToggleAttrs,
+  rowActionsId,
+  toggleRow,
+  actionWidth: swipeActionWidth,
   styleVars: swipeVars,
   threshold: swipeThreshold,
 } = useSwipeRow()
@@ -340,7 +362,9 @@ const getSwipeWidth = (record: Order): number => {
   if (fundInputIds.value.includes(record.id)) {
     return 240
   }
-  return 140
+  const actionCount =
+    Number(canSubmitFundAccount(record.status)) + Number(canDeleteOrder(record.status))
+  return actionCount * swipeActionWidth
 }
 
 // 显示资金号输入框
@@ -488,6 +512,12 @@ const handleDelete = async (record: Order) => {
   clip-path: inset(0);
   // 约束 8：行容器给不透明底色，避免合成时透出下层
   background-color: var(--paper);
+
+  // 行可聚焦：键盘进入时给出焦点环（outline 会被本行的 clip-path 裁掉，故内缩 2px）
+  &:focus-visible {
+    outline: 2px solid #07c160;
+    outline-offset: -2px;
+  }
 }
 
 // Vant 把收起动画时长写死在内联样式上，覆写为三端共用的 SWIPE 时长与曲线
@@ -655,6 +685,8 @@ const handleDelete = async (record: Order) => {
     border: none;
     font-size: 12px;
     font-weight: 500;
+    padding: 0 4px;
+    white-space: nowrap;
 
     &.van-button--danger {
       background-color: var(--danger);

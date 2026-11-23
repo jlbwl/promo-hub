@@ -5,7 +5,24 @@
     class="swipe-cell"
     :class="{ 'is-open': open, 'is-revealing': revealing }"
     :style="cellVars"
+    role="group"
+    :tabindex="disabled ? -1 : 0"
+    :aria-label="ariaLabel"
+    @keydown="handleKeydown"
+    @focusin="handleFocusIn"
   >
+    <!-- 展开控件：唯一承载 aria-expanded 的元素，视觉隐藏且不进 Tab 序列；
+         读屏浏览到它时可读出「已展开 / 已折叠」，键盘仍由行根统一接管 -->
+    <button
+      v-if="!disabled"
+      type="button"
+      class="swipe-a11y-toggle"
+      tabindex="-1"
+      :aria-expanded="open"
+      :aria-controls="actionsId"
+      :aria-label="open ? '收起操作菜单' : '展开操作菜单'"
+      @click="emit('update:open', !open)"
+    />
     <div
       ref="contentRef"
       class="swipe-cell-content"
@@ -22,8 +39,12 @@
       <slot />
     </div>
     <div
+      :id="actionsId"
       ref="actionsRef"
       class="swipe-cell-actions"
+      role="group"
+      aria-label="操作"
+      :inert="!(open || dragging)"
     >
       <slot
         name="actions"
@@ -34,7 +55,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { SWIPE, swipeStyleVars } from '@promo/shared/utils/ui-tokens'
 
 const props = withDefaults(defineProps<{
@@ -42,14 +63,20 @@ const props = withDefaults(defineProps<{
   open?: boolean
   /** 禁用滑动 */
   disabled?: boolean
+  /** 无障碍名称；不传时读取行内容首段文本 */
+  label?: string
 }>(), {
   open: false,
-  disabled: false
+  disabled: false,
+  label: ''
 })
 
 const emit = defineEmits<{
   (event: 'update:open', value: boolean): void
 }>()
+
+// 操作区容器的稳定唯一 id：供隐藏展开控件的 aria-controls 引用
+const actionsId = `swipe-actions-${useId()}`
 
 // 左缘起手交给系统/页面返回手势，卡片滑动不从边缘起手
 const EDGE_GUARD = SWIPE.edgeGuard
@@ -64,6 +91,43 @@ const actionsRef = ref<HTMLElement | null>(null)
 const actionsWidth = ref(0)
 const offset = ref(0)
 const dragging = ref(false)
+
+// 无障碍名称：优先用调用方传入的 label，否则在行获得焦点时读取内容首段文本
+const focusedLabel = ref('')
+const ariaLabel = computed(() => props.label || focusedLabel.value || '左滑操作')
+
+const handleFocusIn = () => {
+  if (props.label) return
+  const text = contentRef.value?.innerText?.replace(/\s+/g, ' ').trim() || ''
+  if (text && text !== focusedLabel.value) focusedLabel.value = text.slice(0, 40)
+}
+
+/**
+ * 键盘开合：← 展开、→ 收起、Enter/Space 切换、Esc 收起。
+ * 只在行本身获得焦点时接管方向键，内部按钮/输入框的按键不受影响。
+ */
+const handleKeydown = (event: KeyboardEvent) => {
+  if (props.disabled) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('input, textarea, [contenteditable="true"]')) return
+  if (event.key === 'Escape' && props.open) {
+    event.preventDefault()
+    emit('update:open', false)
+    cellRef.value?.focus()
+    return
+  }
+  if (event.target !== cellRef.value) return
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    if (!props.open) emit('update:open', true)
+  } else if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    if (props.open) emit('update:open', false)
+  } else if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    emit('update:open', !props.open)
+  }
+}
 
 let startX = 0
 let startY = 0
@@ -265,6 +329,25 @@ onBeforeUnmount(() => {
   /* 硬裁切操作层：滚动/回弹时合成层不会越过圆角裁切区露出来 */
   contain: paint;
   isolation: isolate;
+
+  /* 键盘聚焦时给出可见焦点环，避免行进入 Tab 序列后无反馈 */
+  &:focus-visible {
+    outline: 2px solid var(--el-color-primary, #409eff);
+    outline-offset: -2px;
+  }
+
+  /* 视觉隐藏的展开控件：保留在可访问性树中，不参与布局，也不进入 Tab 序列 */
+  .swipe-a11y-toggle {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    border: 0;
+    clip-path: inset(50%);
+  }
 }
 
 .swipe-cell-content {
@@ -344,7 +427,7 @@ onBeforeUnmount(() => {
   /* 每日收单：标记/取消文案较长，加宽保证可读 */
   &.is-received,
   &.is-unmarked {
-    width: calc(var(--swipe-action-width) + 16px);
+    width: var(--swipe-action-width-long);
   }
 
   /* 不可用操作：保留在菜单中但置灰，点击时由列表说明原因

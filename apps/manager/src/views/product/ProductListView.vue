@@ -385,11 +385,10 @@
           </div>
 
           <!-- 左滑露出的操作项：44px 以上触控高度 -->
-          <template #actions="{ open }">
+          <template #actions>
             <button
               type="button"
               class="swipe-action is-edit"
-              :tabindex="open ? 0 : -1"
               @click="handleSwipeAction(row, 'edit')"
             >
               编辑
@@ -398,7 +397,6 @@
               v-if="row.status === 'draft' || row.status === 'offline'"
               type="button"
               class="swipe-action is-publish"
-              :tabindex="open ? 0 : -1"
               @click="handleSwipeAction(row, 'toggle')"
             >
               发布
@@ -407,7 +405,6 @@
               v-else-if="row.status === 'published'"
               type="button"
               class="swipe-action is-offline"
-              :tabindex="open ? 0 : -1"
               @click="handleSwipeAction(row, 'toggle')"
             >
               下架
@@ -415,7 +412,6 @@
             <button
               type="button"
               class="swipe-action is-danger"
-              :tabindex="open ? 0 : -1"
               @click="handleSwipeAction(row, 'delete')"
             >
               删除

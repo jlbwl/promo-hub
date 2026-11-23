@@ -34,15 +34,18 @@
           v-if="cartItems.length > 0"
           class="cart-list"
           :style="swipeVars"
+          @touchstart.capture="handleEdgeTouchCapture"
         >
           <van-swipe-cell
             v-for="item in cartItems"
             :key="`${item.id}-${manageMode}`"
             :ref="el => onCellRef(item.id, el as SwipeCellInstance | null)"
+            v-bind="swipeRowAttrs(`${item.productName || '收藏项'} 左滑操作`, !swipeEnabled)"
             class="cart-swipe"
             :class="{ 'is-swipe-active': isSwipeActive(item.id) }"
             :threshold="swipeThreshold"
             :disabled="!swipeEnabled"
+            @keydown="handleRowKeydown(item.id, $event)"
             @open="handleSwipeOpen(item.id)"
             @close="handleSwipeClose(item.id)"
             @touchstart.passive="handleSwipeTouchStart(item.id, $event)"
@@ -50,6 +53,13 @@
             @touchend="handleSwipeTouchEnd"
             @touchcancel="handleSwipeTouchEnd"
           >
+            <!-- 视觉隐藏的展开控件：承载 aria-expanded / aria-controls，不进 Tab 序列 -->
+            <button
+              v-if="swipeEnabled"
+              v-bind="swipeToggleAttrs(item.id)"
+              class="swipe-a11y-toggle"
+              @click.stop="toggleRow(item.id)"
+            />
             <CartItem
               :item="item"
               :is-employee="isEmployee"
@@ -63,6 +73,7 @@
               #right
             >
               <van-button
+                :id="rowActionsId(item.id)"
                 class="swipe-delete"
                 square
                 text="取消收藏"
@@ -192,6 +203,12 @@ const {
   handleTouchStart: handleSwipeTouchStart,
   handleTouchMove: handleSwipeTouchMove,
   handleTouchEnd: handleSwipeTouchEnd,
+  handleRowKeydown,
+  handleEdgeTouchCapture,
+  swipeRowAttrs,
+  swipeToggleAttrs,
+  rowActionsId,
+  toggleRow,
   reset: resetSwipeRow,
   styleVars: swipeVars,
   threshold: swipeThreshold,
@@ -462,9 +479,15 @@ onMounted(() => {
     transition-delay: 0s;
   }
 
+  // 行可聚焦：键盘进入时给出焦点环（outline 会被本行的 clip-path 裁掉，故内缩 2px）
+  :deep(.van-swipe-cell:focus-visible) {
+    outline: 2px solid #07c160;
+    outline-offset: -2px;
+  }
+
   .swipe-delete {
     height: 100%;
-    width: 76px;
+    width: var(--swipe-action-width, 72px);
     padding: 0 6px;
     border: none;
     border-radius: 0 var(--r-md) var(--r-md) 0;

@@ -50,11 +50,10 @@
         </div>
 
         <!-- 按当前状态只显示可执行的那一项 -->
-        <template #actions="{ open }">
+        <template #actions>
           <button
             type="button"
             class="swipe-action is-edit"
-            :tabindex="open ? 0 : -1"
             @click="handleEditName(row)"
           >
             改名
@@ -63,7 +62,6 @@
             v-if="row.status !== 'active'"
             type="button"
             class="swipe-action is-success"
-            :tabindex="open ? 0 : -1"
             @click="handleAction(row, 'active')"
           >
             启用
@@ -72,7 +70,6 @@
             v-else
             type="button"
             class="swipe-action is-offline"
-            :tabindex="open ? 0 : -1"
             @click="handleAction(row, 'inactive')"
           >
             禁用
@@ -83,7 +80,6 @@
             :class="{ 'is-disabled': row.deleteBlocked }"
             :aria-disabled="row.deleteBlocked ? 'true' : 'false'"
             :title="row.deleteBlocked ? row.deleteBlockedReason : ''"
-            :tabindex="open ? 0 : -1"
             @click="handleAction(row, 'delete')"
           >
             删除
