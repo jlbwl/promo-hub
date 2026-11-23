@@ -124,6 +124,7 @@
         <template #right>
           <div
             :id="rowActionsId(record.id)"
+            :ref="el => setActionsRef(record.id, el as Element | null)"
             class="swipe-actions"
             role="group"
             aria-label="操作"
@@ -233,7 +234,7 @@
 
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
-import { reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { showToast } from 'vant'
 import { post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -350,8 +351,54 @@ const handleSwipeClose = (recordId: string) => {
   }
 }
 
-// 获取侧拉菜单宽度
-const getSwipeWidth = (record: Order): number => {
+// 操作区实际宽度：按真实渲染的按钮测量，保证 right-width 与内容一致
+const actionWidths = ref<Record<string, number>>({})
+const actionsEls = new Map<string, HTMLElement>()
+let resizeObserver: ResizeObserver | null = null
+
+// 行内操作区 ref：挂载后交给 ResizeObserver 观察，按钮增减/文案变化时自动更新宽度
+const setActionsRef = (id: string, el: Element | null) => {
+  const prev = actionsEls.get(id)
+  if (el instanceof HTMLElement) {
+    actionsEls.set(id, el)
+    el.dataset.swipeRowId = id
+    resizeObserver?.observe(el)
+    return
+  }
+  if (prev) {
+    resizeObserver?.unobserve(prev)
+    actionsEls.delete(id)
+  }
+}
+
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined') return
+  resizeObserver = new ResizeObserver((entries) => {
+    let changed = false
+    const next = { ...actionWidths.value }
+    entries.forEach((entry) => {
+      const el = entry.target as HTMLElement
+      const id = el.dataset.swipeRowId
+      const width = Math.round(el.offsetWidth)
+      // 忽略不可测量（0）的环境与空操作区，保留兜底宽度
+      if (id && width > 0 && next[id] !== width) {
+        next[id] = width
+        changed = true
+      }
+    })
+    if (changed) actionWidths.value = next
+  })
+  actionsEls.forEach(el => resizeObserver?.observe(el))
+})
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  actionsEls.clear()
+})
+
+// 兜底宽度：首帧或尚未测量时使用，测量到真实宽度后以真实值为准
+const getBaseSwipeWidth = (record: Order): number => {
   // 无可用操作的订单不提供侧拉，避免点出必然失败的按钮
   if (!canSubmitFundAccount(record.status) && !canDeleteOrder(record.status)) {
     return 0
@@ -366,6 +413,10 @@ const getSwipeWidth = (record: Order): number => {
     Number(canSubmitFundAccount(record.status)) + Number(canDeleteOrder(record.status))
   return actionCount * swipeActionWidth
 }
+
+// 侧拉菜单宽度 = 操作区真实宽度（含确认删除/资金号输入/长文案按钮等所有状态）
+const getSwipeWidth = (record: Order): number =>
+  actionWidths.value[record.id] ?? getBaseSwipeWidth(record)
 
 // 显示资金号输入框
 const handleShowFundInput = (record: Order) => {
@@ -672,10 +723,11 @@ const handleDelete = async (record: Order) => {
   display: flex;
   align-items: stretch;
   height: 100%;
-  width: 100%;
 
   :deep(.van-button) {
-    flex: 1;
+    // 宽度由内容决定：操作区实际宽度即按钮合计宽度，right-width 按此测量值下发
+    flex: 0 0 auto;
+    min-width: var(--swipe-action-width);
     height: 100%;
     border-radius: 0;
     margin: 0;
@@ -705,9 +757,10 @@ const handleDelete = async (record: Order) => {
   }
 }
 
-// 资金号输入框区域
+// 资金号输入框区域：固定 240px，测量值即实际宽度
 .fund-action {
-  flex: 1;
+  flex: 0 0 240px;
+  width: 240px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -717,6 +770,7 @@ const handleDelete = async (record: Order) => {
 
 .fund-input {
   flex: 1;
+  min-width: 0;
   height: 32px;
   padding: 0 12px;
   border: none;
