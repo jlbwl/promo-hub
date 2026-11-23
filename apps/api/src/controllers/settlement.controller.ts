@@ -424,6 +424,22 @@ export const getTeamTailBackfillPreview = async (
   }
 }
 
+/** 团队尾款只读体检（仅管理员；不写库，不自动回填已确认/已打款单据） */
+export const getTeamTailCarryoverHealth = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const result = await settlementService.getTeamTailCarryoverHealth(
+      pathParam(req.params.id),
+      currentOperator(req)
+    )
+    sendSuccess(res, result)
+  } catch (error) {
+    sendSettlementError(res, error, '查询团队尾款挂账体检结果失败')
+  }
+}
+
 /** 生成团队尾款 draft 快照（仅管理员；重复生成返回已有快照） */
 export const generateTeamTailSettlements = async (
   req: Request,

@@ -32,6 +32,7 @@ import {
   listTeamTailSettlementsByBatch,
   readTeamTailPreviewWithCarryIn,
   readTeamTailBackfillPreview,
+  readTeamTailCarryoverHealth,
   formatCarryInSummary,
   readTeamTailSettlement,
   readTeamTailSettlementDetail,
@@ -43,6 +44,7 @@ import {
   type AdjustTeamTailSettlementResult,
   type TeamTailPreviewResult,
   type TeamTailBackfillPreview,
+  type TeamTailCarryoverHealthResult,
   type TeamTailSettlementDetail,
   type TeamTailSettlementRecord,
   type SettlementBatchRow,
@@ -1025,6 +1027,21 @@ export class SettlementService {
     if (!batch) throwNotFound('结算批次不存在')
     this.assertTeamTailPreviewable(batch)
     return readTeamTailBackfillPreview(batch)
+  }
+
+  /**
+   * 团队尾款只读体检：批次内结算单若存在同团队更早 pending 挂账但 carryInCents=0，
+   * 返回告警供人工判断。不写库、不自动回填已确认/已打款单据。
+   */
+  async getTeamTailCarryoverHealth(
+    batchId: string,
+    operator: SettlementOperator
+  ): Promise<TeamTailCarryoverHealthResult> {
+    assertAdmin(operator)
+    const batch = await readSettlementBatch(batchId)
+    if (!batch) throwNotFound('结算批次不存在')
+    this.assertTeamTailPreviewable(batch)
+    return readTeamTailCarryoverHealth(batch)
   }
 
   private assertTeamTailPreviewable(batch: SettlementBatchRow): void {

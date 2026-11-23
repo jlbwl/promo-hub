@@ -472,6 +472,28 @@
           </div>
         </div>
 
+        <el-alert
+          v-if="carryoverHealth && carryoverHealth.anomalyCount > 0"
+          class="carryover-health-alert"
+          type="warning"
+          :closable="false"
+          show-icon
+        >
+          <template #title>
+            只读体检：{{ carryoverHealth.anomalyCount }} 张结算单疑似漏抵扣历史挂账（不会自动修改已确认/已打款单据）
+          </template>
+          <div
+            v-for="item in carryoverHealth.anomalies"
+            :key="item.settlementId"
+            class="carryover-health-item"
+          >
+            <strong>{{ item.settlementNo }}</strong>
+            （{{ item.teamName }}，{{ teamSettlementStatusText(item.status) }}）未抵扣更早挂账：
+            {{ carryoverAnomalySourcesText(item) }}
+            <span class="preview-note">（{{ carryoverHealthActionText(item.status) }}）</span>
+          </div>
+        </el-alert>
+
         <div class="batch-toolbar">
           <span class="batch-tip">已选 {{ selectedSettlements.length }} 张</span>
           <el-button
@@ -553,6 +575,27 @@
               >
                 已被下期抵扣
               </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="体检"
+            width="120"
+            align="center"
+          >
+            <template #default="{ row }">
+              <el-tooltip
+                v-if="carryoverAnomalyOf(row.id)"
+                :content="carryoverAnomalyTooltip(row.id)"
+                placement="top"
+              >
+                <el-tag
+                  size="small"
+                  type="warning"
+                >
+                  历史漏抵扣
+                </el-tag>
+              </el-tooltip>
+              <span v-else>—</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -1437,6 +1480,8 @@ import type {
   SettlementBatchDetail,
   SettlementItem,
   TeamTailBackfillPreview,
+  TeamTailCarryoverHealthAnomaly,
+  TeamTailCarryoverHealthResult,
   TeamTailPreviewKind,
   TeamTailPreviewOrder,
   TeamTailPreviewResult,
@@ -1461,6 +1506,7 @@ import {
   exportTeamTailSettlementsCsv,
   fetchBatchDetail,
   fetchTeamTailBackfillPreview,
+  fetchTeamTailCarryoverHealth,
   fetchTeamTailPreview,
   fetchTeamTailSettlementDetail,
   fetchTeamTailSettlements,
@@ -1526,6 +1572,8 @@ const backfillVisible = ref(false)
 const backfillLoading = ref(false)
 const backfillGenerating = ref(false)
 const backfillPreview = ref<TeamTailBackfillPreview | null>(null)
+const carryoverHealth = ref<TeamTailCarryoverHealthResult | null>(null)
+const carryoverHealthLoading = ref(false)
 
 const batch = computed<SettlementBatch>(() => detail.value?.batch as SettlementBatch)
 const items = computed<SettlementItem[]>(() => detail.value?.items || [])
@@ -1602,6 +1650,30 @@ const teamSettlementStatusTag = (
   return 'info'
 }
 
+/** 只读体检结果索引：用于在快照列表中定位具体单 */
+const carryoverAnomalyMap = computed(() => {
+  const map = new Map<string, TeamTailCarryoverHealthAnomaly>()
+  for (const item of carryoverHealth.value?.anomalies || []) {
+    map.set(item.settlementId, item)
+  }
+  return map
+})
+const carryoverAnomalyOf = (id: string): TeamTailCarryoverHealthAnomaly | undefined =>
+  carryoverAnomalyMap.value.get(id)
+const carryoverAnomalySourcesText = (item: TeamTailCarryoverHealthAnomaly): string =>
+  item.sources
+    .map((source) => `${source.settlementNo} ${formatCents(source.amountCents)}`)
+    .join('、')
+const carryoverAnomalyTooltip = (id: string): string => {
+  const item = carryoverAnomalyMap.value.get(id)
+  return item ? `更早挂账未抵扣：${carryoverAnomalySourcesText(item)}` : ''
+}
+/** 文案区分草稿与已确认/已打款，强调只提示不自动回填 */
+const carryoverHealthActionText = (status: string): string =>
+  status === 'draft'
+    ? '草稿可重算自动抵扣'
+    : '已确认/已打款不会自动修改，请人工判断是否用调整单处理'
+
 const parseExceptionLabels = (value: string): string => {
   if (!value) return '—'
   try {
@@ -1625,12 +1697,26 @@ const handleExportTeamPreview = async () => {
   }
 }
 
+/** 只读体检：刷新历史漏抵扣告警（失败不打断主流程） */
+const loadCarryoverHealth = async () => {
+  if (!canPreviewTeamTail.value || carryoverHealthLoading.value) return
+  carryoverHealthLoading.value = true
+  try {
+    carryoverHealth.value = await fetchTeamTailCarryoverHealth(batchId)
+  } catch {
+    carryoverHealth.value = null
+  } finally {
+    carryoverHealthLoading.value = false
+  }
+}
+
 /** 已生成的 draft 快照列表 */
 const loadTeamTailSettlements = async () => {
   if (teamSettlementsLoading.value) return
   teamSettlementsLoading.value = true
   try {
     teamSettlements.value = await fetchTeamTailSettlements(batchId)
+    void loadCarryoverHealth()
   } catch (error) {
     teamSettlements.value = []
     showSettlementError(error, '获取团队尾款快照失败')
@@ -2268,6 +2354,16 @@ onMounted(() => {
 
 .carryover-alert {
   margin-bottom: 12px;
+}
+
+.carryover-health-alert {
+  margin-bottom: 12px;
+}
+
+.carryover-health-item {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .voucher-list {

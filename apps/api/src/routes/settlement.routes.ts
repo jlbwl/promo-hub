@@ -31,6 +31,7 @@ import {
   getTeamTailPreview,
   exportTeamTailPreview,
   getTeamTailBackfillPreview,
+  getTeamTailCarryoverHealth,
   generateTeamTailSettlements,
   listTeamTailSettlements,
   getTeamTailSettlementDetail,
@@ -139,6 +140,12 @@ router.get(
   '/settlement/batches/:id/team-tail-settlements/backfill-preview',
   requireAdmin,
   getTeamTailBackfillPreview
+)
+// 团队尾款只读体检：提示历史漏抵扣挂账，不写库、不自动回填
+router.get(
+  '/settlement/batches/:id/team-tail-settlements/carryover-health',
+  requireAdmin,
+  getTeamTailCarryoverHealth
 )
 
 // 团队尾款批量处理（P3）：逐单独立事务，单笔失败不影响其他单

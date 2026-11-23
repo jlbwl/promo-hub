@@ -19,6 +19,7 @@ import type {
   SettlementVoucher,
   TeamTailPreviewResult,
   TeamTailBackfillPreview,
+  TeamTailCarryoverHealthResult,
   GenerateTeamTailSettlementsResult,
   TeamTailSettlementRecord,
   TeamTailSettlementDetail,
@@ -113,6 +114,16 @@ export async function fetchTeamTailBackfillPreview(
 ): Promise<TeamTailBackfillPreview> {
   const res = await get<TeamTailBackfillPreview>(
     `/settlement/batches/${batchId}/team-tail-settlements/backfill-preview`
+  )
+  return res.data
+}
+
+/** 团队尾款只读体检：历史漏抵扣告警，不写库 */
+export async function fetchTeamTailCarryoverHealth(
+  batchId: string
+): Promise<TeamTailCarryoverHealthResult> {
+  const res = await get<TeamTailCarryoverHealthResult>(
+    `/settlement/batches/${batchId}/team-tail-settlements/carryover-health`
   )
   return res.data
 }

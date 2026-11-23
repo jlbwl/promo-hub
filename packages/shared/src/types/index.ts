@@ -1033,6 +1033,38 @@ export interface TeamTailBackfillPreview {
   generatedAt: string
 }
 
+/** 只读体检命中的更早期次挂账来源 */
+export interface TeamTailCarryoverHealthSource {
+  settlementId: string
+  settlementNo: string
+  sourceBatchNo: string
+  /** 来源单所属批次的业务时间（到账/完成/创建） */
+  periodAt: string
+  amountCents: number
+  status: string
+}
+
+/** 疑似漏抵扣历史挂账的结算单（仅提示，不自动回填） */
+export interface TeamTailCarryoverHealthAnomaly {
+  settlementId: string
+  settlementNo: string
+  teamKey: string
+  teamName: string
+  status: string
+  carryInCents: number
+  netAmountCents: number
+  sources: TeamTailCarryoverHealthSource[]
+}
+
+export interface TeamTailCarryoverHealthResult {
+  batchId: string
+  batchNo: string
+  checkedCount: number
+  anomalyCount: number
+  anomalies: TeamTailCarryoverHealthAnomaly[]
+  generatedAt: string
+}
+
 // ============ 平台应付聚合（预付/尾款已打款，只读虚拟批次） ============
 export type CommissionPaidStage = 'prepay' | 'tail'
 

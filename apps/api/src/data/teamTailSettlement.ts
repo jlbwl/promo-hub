@@ -311,6 +311,37 @@ export interface TeamTailBackfillPreview {
   generatedAt: string
 }
 
+/** 只读体检命中的更早期次挂账来源 */
+export interface TeamTailCarryoverHealthSource {
+  settlementId: string
+  settlementNo: string
+  sourceBatchNo: string
+  periodAt: string
+  amountCents: number
+  status: string
+}
+
+/** 疑似漏抵扣历史挂账的结算单：仅提示，不自动回填 */
+export interface TeamTailCarryoverHealthAnomaly {
+  settlementId: string
+  settlementNo: string
+  teamKey: string
+  teamName: string
+  status: string
+  carryInCents: number
+  netAmountCents: number
+  sources: TeamTailCarryoverHealthSource[]
+}
+
+export interface TeamTailCarryoverHealthResult {
+  batchId: string
+  batchNo: string
+  checkedCount: number
+  anomalyCount: number
+  anomalies: TeamTailCarryoverHealthAnomaly[]
+  generatedAt: string
+}
+
 export type RecalculateTeamTailSettlementResult =
   | { ok: true; settlement: TeamTailSettlementRecord }
   | { ok: false; reason: 'NOT_FOUND' | 'NOT_DRAFT' | 'TEAM_NOT_FOUND' }
@@ -1011,6 +1042,132 @@ export async function readTeamTailBackfillPreview(
       (team) => team.action === 'create' && team.anomalyLabels.length > 0
     ).length,
     generatedAt: formatMySQLDateTime(new Date()) || '',
+  }
+}
+
+/**
+ * 纯计算（只读体检）：找出 carryInCents=0、但同团队存在更早期次 pending 挂账的结算单。
+ *
+ * 防误报：
+ * - carryInCents > 0 视为已正常抵扣，直接跳过；
+ * - 已有抵扣关联（links）的单跳过，避免 carryInCents 与关联不一致时误报；
+ * - 来源必须同团队且业务时间严格早于本批次；
+ * - 来源金额 <= 0 忽略。
+ */
+export function computeTeamTailCarryoverAnomalies(params: {
+  settlements: TeamTailSettlementRecord[]
+  sources: Array<TeamTailCarryoverHealthSource & { teamKey: string }>
+  linkedTargetIds: Iterable<string>
+  periodAt: string
+}): TeamTailCarryoverHealthAnomaly[] {
+  const linked = new Set(params.linkedTargetIds)
+  const sourcesByTeam = new Map<string, TeamTailCarryoverHealthSource[]>()
+  for (const source of params.sources) {
+    if (source.amountCents <= 0) continue
+    // periodAt 为空时不去比较，保持与生成逻辑一致（生成时同样按空值处理）
+    if (params.periodAt && !(source.periodAt < params.periodAt)) continue
+    const list = sourcesByTeam.get(source.teamKey) || []
+    list.push({
+      settlementId: source.settlementId,
+      settlementNo: source.settlementNo,
+      sourceBatchNo: source.sourceBatchNo,
+      periodAt: source.periodAt,
+      amountCents: source.amountCents,
+      status: source.status,
+    })
+    sourcesByTeam.set(source.teamKey, list)
+  }
+
+  const anomalies: TeamTailCarryoverHealthAnomaly[] = []
+  for (const settlement of params.settlements) {
+    if (settlement.carryInCents !== 0) continue
+    if (linked.has(settlement.id)) continue
+    const sources = sourcesByTeam.get(settlement.teamKey)
+    if (!sources || sources.length === 0) continue
+    anomalies.push({
+      settlementId: settlement.id,
+      settlementNo: settlement.settlementNo,
+      teamKey: settlement.teamKey,
+      teamName: settlement.teamNameSnapshot,
+      status: settlement.status,
+      carryInCents: settlement.carryInCents,
+      netAmountCents: settlement.netAmountCents,
+      sources,
+    })
+  }
+  return anomalies
+}
+
+/**
+ * 只读体检（不写库、不改单）：批次内结算单是否存在历史漏抵扣。
+ * 查询口径与生成时 listPendingCarryoverSources 一致，只是不锁行、不标记 used。
+ */
+export async function readTeamTailCarryoverHealth(
+  batch: SettlementBatchRow
+): Promise<TeamTailCarryoverHealthResult> {
+  const settlements = await listTeamTailSettlementsByBatch(batch.id)
+  const periodAt = batch.fundingConfirmedAt || batch.completedAt || batch.createdAt || ''
+  const generatedAt = formatMySQLDateTime(new Date()) || ''
+  if (settlements.length === 0) {
+    return {
+      batchId: batch.id,
+      batchNo: batch.batchNo,
+      checkedCount: 0,
+      anomalyCount: 0,
+      anomalies: [],
+      generatedAt,
+    }
+  }
+
+  const teamKeys = [...new Set(settlements.map((item) => item.teamKey))]
+  const [sourceRows, linkRows] = await Promise.all([
+    query(
+      `SELECT s.teamKey AS teamKey, s.id AS settlementId, s.settlementNo AS settlementNo,
+              s.carryoverCents AS amountCents, s.status AS status,
+              b.batchNo AS sourceBatchNo,
+              COALESCE(b.fundingConfirmedAt, b.completedAt, b.createdAt) AS periodAt
+         FROM team_tail_settlements s
+         JOIN settlement_batches b ON b.id = s.sourceBatchId
+        WHERE s.sourceBatchId <> ?
+          AND s.carryoverStatus = 'pending'
+          AND (s.carryoverUsedBySettlementId IS NULL OR s.carryoverUsedBySettlementId = '')
+          AND COALESCE(b.fundingConfirmedAt, b.completedAt, b.createdAt) < ?
+          AND s.teamKey IN (${teamKeys.map(() => '?').join(', ')})
+        ORDER BY s.teamKey ASC, COALESCE(b.fundingConfirmedAt, b.completedAt, b.createdAt) ASC,
+                 s.id ASC`,
+      [batch.id, periodAt, ...teamKeys]
+    ) as Promise<Array<Record<string, unknown>>>,
+    query(
+      `SELECT DISTINCT targetSettlementId
+         FROM team_tail_settlement_carryover_links
+        WHERE targetSettlementId IN (${settlements.map(() => '?').join(', ')})`,
+      settlements.map((item) => item.id)
+    ) as Promise<Array<Record<string, unknown>>>,
+  ])
+
+  const sources = sourceRows.map((row) => ({
+    teamKey: String(row.teamKey || ''),
+    settlementId: String(row.settlementId || ''),
+    settlementNo: String(row.settlementNo || ''),
+    sourceBatchNo: String(row.sourceBatchNo || ''),
+    periodAt: toDateTime(row.periodAt),
+    amountCents: toNumber(row.amountCents),
+    status: String(row.status || ''),
+  }))
+  const anomalies = computeTeamTailCarryoverAnomalies({
+    settlements,
+    sources,
+    linkedTargetIds: linkRows.map((row) => String(row.targetSettlementId || '')),
+    periodAt,
+  })
+
+  return {
+    batchId: batch.id,
+    batchNo: batch.batchNo,
+    checkedCount: settlements.length,
+    anomalyCount: anomalies.length,
+    anomalies,
+    generatedAt,
   }
 }
 
