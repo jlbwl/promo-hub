@@ -811,7 +811,7 @@ add_header X-Content-Type-Options "nosniff";
 add_header X-XSS-Protection "1; mode=block";
 
 # 限制请求大小
-client_max_body_size 10M;
+client_max_body_size 15M;
 ```
 
 ### 10.4 数据库安全
