@@ -373,6 +373,15 @@ export class ProductServiceImpl implements ProductService {
       throwForbidden('无权操作此产品')
     }
 
+    // C3：佣金快照持有 productId 外键，有快照的产品必须改为下架，不能物理删除
+    const snapshotRef = await queryOne<{ count: number | string }>(
+      'SELECT COUNT(1) AS count FROM commission_snapshots WHERE productId = ?',
+      [id]
+    )
+    if (Number(snapshotRef?.count ?? 0) > 0) {
+      throwBadRequest('该产品存在佣金快照记录，不能删除；请改为下架')
+    }
+
     await deleteProduct(id)
 
     await this.cache.delete(CacheKeys.PRODUCT_DETAIL(id))

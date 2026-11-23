@@ -721,6 +721,12 @@ export class OrderServiceImpl implements OrderService {
       throwBadRequest('该订单已进入结算流程，不可永久删除')
     }
 
+    // C3：pending 等状态也可能存在佣金快照/结算引用，外键会拦截物理删除，提前给出可读提示
+    const references = await findOrderFinancialReferences(orderId)
+    if (references.length > 0) {
+      throwBadRequest(`该订单已存在结算/佣金关联（${references.join('、')}），不可永久删除`)
+    }
+
     await purgeOrder(orderId)
   }
 

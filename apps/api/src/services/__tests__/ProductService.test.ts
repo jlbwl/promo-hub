@@ -314,5 +314,25 @@ describe('ProductService', () => {
 
       await expect(productService.deleteProduct('p1', 'm1')).rejects.toThrow('无权操作此产品')
     })
+
+    it('存在佣金快照引用时拒绝删除', async () => {
+      vi.mocked(readProducts).mockResolvedValue([{ id: 'p1', managerId: 'm1' }])
+      vi.mocked(queryOne).mockResolvedValue({ count: 2 })
+
+      await expect(productService.deleteProduct('p1', 'm1')).rejects.toThrow('存在佣金快照记录')
+      expect(deleteProduct).not.toHaveBeenCalled()
+    })
+
+    it('无佣金快照引用时正常删除并清理缓存', async () => {
+      vi.mocked(readProducts).mockResolvedValue([{ id: 'p1', managerId: 'm1' }])
+      vi.mocked(queryOne).mockResolvedValue({ count: 0 })
+      vi.mocked(deleteProduct).mockResolvedValue(undefined)
+
+      await productService.deleteProduct('p1', 'm1')
+
+      expect(deleteProduct).toHaveBeenCalledWith('p1')
+      expect(cacheMock.delete).toHaveBeenCalledWith('product:p1')
+      expect(cacheMock.deletePattern).toHaveBeenCalledWith('product:list:*')
+    })
   })
 })
