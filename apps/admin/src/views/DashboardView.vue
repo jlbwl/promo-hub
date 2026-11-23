@@ -300,25 +300,15 @@
           v-loading="productLoading"
           class="mobile-list product-cards"
         >
-          <article
+          <SwipeActionCell
             v-for="(row, index) in publishedProducts"
             :key="row.id"
-            class="product-card"
-            :class="{
-              'is-open': openProductId === row.id,
-              'is-dragging': dragState.tracking && dragState.id === row.id,
-            }"
+            class="product-swipe"
+            :open="openProductId === row.id"
+            @update:open="handleSwipeOpen(row.id, $event)"
           >
-            <!-- 左滑露出操作区；纵向滚动交给页面，横向手势才接管 -->
-            <div
-              class="swipe-content"
-              :style="{ transform: `translateX(${cardOffset(row.id)}px)` }"
-              @touchstart="onTouchStart(row.id, $event)"
-              @touchmove="onTouchMove(row.id, $event)"
-              @touchend="onTouchEnd(row.id)"
-              @touchcancel="onTouchEnd(row.id)"
-              @click="closeOpenCard"
-            >
+            <!-- 左滑露出操作区，手势与吸附参数由共享组件统一 -->
+            <article class="product-card">
               <div class="product-cover">
                 <el-image
                   v-if="row.coverImage"
@@ -357,30 +347,26 @@
                   上架时间：{{ formatTime(row.publishedAt || row.createdAt) }}
                 </div>
               </div>
-            </div>
-            <!-- 操作区：纵向按钮列，后续同类操作直接追加 -->
-            <div
-              class="swipe-actions"
-              @click.stop
-            >
-              <el-button
-                type="primary"
-                size="small"
-                class="swipe-action"
+            </article>
+            <template #actions="{ open }">
+              <button
+                type="button"
+                class="swipe-action is-payment"
+                :tabindex="open ? 0 : -1"
                 @click="openPrepayDialog(row)"
               >
                 预付
-              </el-button>
-              <el-button
-                type="danger"
-                size="small"
-                class="swipe-action"
+              </button>
+              <button
+                type="button"
+                class="swipe-action is-offline"
+                :tabindex="open ? 0 : -1"
                 @click="handleOffline(row)"
               >
                 下架
-              </el-button>
-            </div>
-          </article>
+              </button>
+            </template>
+          </SwipeActionCell>
           <div
             v-if="!productLoading && publishedProducts.length === 0"
             class="muted"
@@ -511,6 +497,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { get, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { Manager, PaginatedResponse, Product } from '@promo/shared/types'
+import SwipeActionCell from '@promo/shared/components/SwipeActionCell.vue'
 
 // /admin/stats 响应结构
 interface AdminStats {
@@ -545,64 +532,15 @@ const productDialogVisible = ref(false)
 const productLoading = ref(false)
 const publishedProducts = ref<Product[]>([])
 
-// 上架产品移动端卡片：左滑操作（同时只展开一张）
-const ACTION_WIDTH = 70
+// 上架产品移动端卡片：左滑操作（同时只展开一张），手势由 SwipeActionCell 统一承载
 const openProductId = ref<string | null>(null)
-const dragState = reactive({ id: '', startX: 0, startY: 0, dx: 0, tracking: false })
 
-/** 卡片位移：已展开为 -ACTION_WIDTH，拖动时叠加实时位移并夹在有效区间 */
-const cardOffset = (id: string): number => {
-  const base = openProductId.value === id ? -ACTION_WIDTH : 0
-  const drag = dragState.tracking && dragState.id === id ? dragState.dx : 0
-  return Math.min(0, Math.max(-ACTION_WIDTH, base + drag))
-}
-
-const onTouchStart = (id: string, event: TouchEvent) => {
-  // 互斥：开始操作另一张时先收起已展开的卡片
-  if (openProductId.value && openProductId.value !== id) openProductId.value = null
-  const touch = event.touches[0]
-  dragState.id = id
-  dragState.startX = touch.clientX
-  dragState.startY = touch.clientY
-  dragState.dx = 0
-  dragState.tracking = false
-}
-
-const onTouchMove = (id: string, event: TouchEvent) => {
-  if (dragState.id !== id) return
-  const touch = event.touches[0]
-  const dx = touch.clientX - dragState.startX
-  const dy = touch.clientY - dragState.startY
-  if (!dragState.tracking) {
-    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return
-    // 纵向意图优先：交还页面滚动，不劫持
-    if (Math.abs(dy) >= Math.abs(dx)) {
-      dragState.id = ''
-      return
-    }
-    dragState.tracking = true
+const handleSwipeOpen = (id: string, open: boolean) => {
+  if (open) {
+    openProductId.value = id
+  } else if (openProductId.value === id) {
+    openProductId.value = null
   }
-  dragState.dx = dx
-  if (event.cancelable) event.preventDefault()
-}
-
-const onTouchEnd = (id: string) => {
-  if (dragState.id !== id) return
-  const dx = dragState.dx
-  const tracked = dragState.tracking
-  dragState.id = ''
-  dragState.tracking = false
-  dragState.dx = 0
-  if (!tracked) return
-  const base = openProductId.value === id ? -ACTION_WIDTH : 0
-  const finalOffset = Math.min(0, Math.max(-ACTION_WIDTH, base + dx))
-  // 超过一半宽度展开，否则收起
-  openProductId.value = finalOffset <= -ACTION_WIDTH / 2 ? id : null
-}
-
-/** 点击卡片正文收起当前展开项 */
-const closeOpenCard = () => {
-  if (openProductId.value) openProductId.value = null
 }
 
 // 下架结果弹窗
@@ -998,55 +936,19 @@ onMounted(() => {
     display: block;
   }
 
-  .product-card {
-    position: relative;
-    overflow: hidden;
-    background: #fff;
+  // 左滑卡片外框挂在组件根节点，与每日订单/渠道列表同一套结构；圆角由组件统一裁切
+  .product-swipe {
     border: 1px solid var(--el-border-color-lighter);
-    border-radius: 8px;
 
-    & + .product-card {
+    & + .product-swipe {
       margin-top: 10px;
     }
   }
 
-  // 卡片正文：压住右侧操作菜单，左滑时才露出；transform 会生成层叠上下文，需显式提层
-  .swipe-content {
-    position: relative;
-    z-index: 1;
+  .product-card {
     display: flex;
     gap: 10px;
     padding: 10px;
-    background: #fff;
-    transition: transform 0.22s ease;
-    touch-action: pan-y;
-    will-change: transform;
-  }
-
-  // 拖动中关闭过渡，跟手
-  .product-card.is-dragging .swipe-content {
-    transition: none;
-  }
-
-  // 操作区：纵向满高按钮条，后续同类操作直接追加
-  .swipe-actions {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    display: flex;
-    flex-direction: column;
-    box-sizing: border-box;
-    width: 70px;
-    background: #fef0f0;
-  }
-
-  .swipe-action {
-    flex: 1;
-    width: 100%;
-    height: auto !important;
-    margin: 0 !important;
-    border-radius: 0 !important;
   }
 
   // 封面用固定容器 + contain：原图比例变化时留白，不裁切、不撑塌卡片

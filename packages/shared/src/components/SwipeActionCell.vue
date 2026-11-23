@@ -1,8 +1,10 @@
 <template>
   <!-- 左滑露出操作：受控展开，同一列表由父级保证只展开一个 -->
   <div
+    ref="cellRef"
     class="swipe-cell"
     :class="{ 'is-open': open, 'is-revealing': revealing }"
+    :style="cellVars"
   >
     <div
       ref="contentRef"
@@ -33,6 +35,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { SWIPE, swipeStyleVars } from '@promo/shared/utils/ui-tokens'
 
 const props = withDefaults(defineProps<{
   /** 是否展开（受控） */
@@ -48,10 +51,14 @@ const emit = defineEmits<{
   (event: 'update:open', value: boolean): void
 }>()
 
-// 左缘 24px 留给系统/页面返回手势，卡片滑动不从边缘起手
-const EDGE_GUARD = 24
-const AXIS_LOCK_DISTANCE = 6
+// 左缘起手交给系统/页面返回手势，卡片滑动不从边缘起手
+const EDGE_GUARD = SWIPE.edgeGuard
+const AXIS_LOCK_DISTANCE = SWIPE.axisDeadZone
 
+// 手势参数下发给样式，避免同一数值在脚本与 SCSS 各写一份
+const cellVars = swipeStyleVars()
+
+const cellRef = ref<HTMLElement | null>(null)
 const contentRef = ref<HTMLElement | null>(null)
 const actionsRef = ref<HTMLElement | null>(null)
 const actionsWidth = ref(0)
@@ -77,7 +84,7 @@ const contentStyle = computed(() => {
   const hasTransform = dragging.value || offset.value !== 0 || !settled.value
   return {
     transform: hasTransform ? `translate3d(${offset.value}px, 0, 0)` : 'none',
-    transition: shouldAnimate ? 'transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1)' : 'none'
+    transition: shouldAnimate ? `transform ${SWIPE.duration}s ${SWIPE.easing}` : 'none'
   }
 })
 
@@ -108,7 +115,7 @@ const suppressNextClick = () => {
   suppressTimer = setTimeout(() => {
     suppressClick = false
     suppressTimer = null
-  }, 300)
+  }, SWIPE.clickSuppressMs)
 }
 
 const handleClickCapture = (event: MouseEvent) => {
@@ -150,7 +157,7 @@ const handlePointerMove = (event: PointerEvent) => {
 
   if (!axis) {
     if (Math.abs(dx) < AXIS_LOCK_DISTANCE && Math.abs(dy) < AXIS_LOCK_DISTANCE) return
-    if (Math.abs(dx) > Math.abs(dy) * 1.2) {
+    if (Math.abs(dx) > Math.abs(dy) * SWIPE.axisRatio) {
       // 关闭态右滑：不拦截，交给左缘返回或页面自身
       if (dx > 0 && startOffset === 0) {
         axis = 'y'
@@ -173,16 +180,16 @@ const handlePointerMove = (event: PointerEvent) => {
 
   // 两侧轻微阻尼，避免硬边界
   let next = startOffset + dx
-  if (next > 0) next *= 0.3
+  if (next > 0) next *= SWIPE.damping
   const min = -actionsWidth.value
-  if (next < min) next = min + (next - min) * 0.3
+  if (next < min) next = min + (next - min) * SWIPE.damping
   offset.value = next
 }
 
 const handlePointerUp = () => {
   if (pointerId === null) return
   if (axis === 'x') {
-    const shouldOpen = offset.value < -actionsWidth.value / 2
+    const shouldOpen = offset.value < -actionsWidth.value * SWIPE.thresholdRatio
     offset.value = shouldOpen ? -actionsWidth.value : 0
     emit('update:open', shouldOpen)
     if (moved) suppressNextClick()
@@ -200,6 +207,35 @@ watch(() => props.open, (open) => {
   offset.value = open ? -actionsWidth.value : 0
 })
 
+// 展开态的统一收起：落到本卡片以外的按下，或任意滚动容器发生滚动，都收回。
+// 各端原先每个列表各写一份 window pointerdown/scroll 监听，这里收敛为组件行为。
+const handleOutsidePointerDown = (event: PointerEvent) => {
+  const root = cellRef.value
+  if (!root || root.contains(event.target as Node | null)) return
+  emit('update:open', false)
+}
+
+const handleScrollClose = () => {
+  emit('update:open', false)
+}
+
+let outsideCloseBound = false
+
+const bindOutsideClose = (bind: boolean) => {
+  if (typeof window === 'undefined' || outsideCloseBound === bind) return
+  // 捕获阶段：滚动容器不是 window 时也要收到，点击被内部元素 stopPropagation 时也要收到
+  if (bind) {
+    window.addEventListener('pointerdown', handleOutsidePointerDown, true)
+    window.addEventListener('scroll', handleScrollClose, true)
+  } else {
+    window.removeEventListener('pointerdown', handleOutsidePointerDown, true)
+    window.removeEventListener('scroll', handleScrollClose, true)
+  }
+  outsideCloseBound = bind
+}
+
+watch(() => props.open, bindOutsideClose, { immediate: true })
+
 onMounted(() => {
   measure()
   if (typeof ResizeObserver !== 'undefined' && actionsRef.value) {
@@ -212,6 +248,7 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   resizeObserver = null
   if (suppressTimer) clearTimeout(suppressTimer)
+  bindOutsideClose(false)
   resetDrag()
 })
 </script>
@@ -219,8 +256,12 @@ onBeforeUnmount(() => {
 <style lang="scss" scoped>
 .swipe-cell {
   position: relative;
+  /* 卡片外观的唯一出口：圆角写在根节点，内容层与操作层一起被硬裁切，
+     页面不要再各写一份 border-radius / clip-path */
   overflow: hidden;
-  background-color: #ffffff;
+  border-radius: var(--swipe-radius);
+  /* 底色可被宿主覆写：admin/manager 走 Element Plus 白底，user 端可换成自己的纸色 */
+  background-color: var(--swipe-cell-bg, #ffffff);
   /* 硬裁切操作层：滚动/回弹时合成层不会越过圆角裁切区露出来 */
   contain: paint;
   isolation: isolate;
@@ -229,8 +270,8 @@ onBeforeUnmount(() => {
 .swipe-cell-content {
   position: relative;
   z-index: 1;
-  /* 内容层自身铺白，圆角卡片的四个角不会透出下方操作色块 */
-  background-color: #ffffff;
+  /* 内容层自身不透底，圆角卡片的四个角不会透出下方操作色块 */
+  background-color: var(--swipe-cell-bg, #ffffff);
   touch-action: pan-y;
 }
 
@@ -249,7 +290,7 @@ onBeforeUnmount(() => {
   align-items: stretch;
   /* 收起后不绘制操作层，滚动/回弹/合成时不可能露出；展开时立即可见 */
   visibility: hidden;
-  transition: visibility 0s linear 0.25s;
+  transition: visibility 0s linear var(--swipe-duration);
 }
 
 .swipe-cell.is-revealing .swipe-cell-actions {
@@ -261,7 +302,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 72px;
+  width: var(--swipe-action-width);
   min-height: 44px;
   height: 100%;
   padding: 0 8px;
@@ -279,37 +320,38 @@ onBeforeUnmount(() => {
   }
 
   &.is-edit {
-    background-color: #409eff;
+    background-color: var(--el-color-primary, #409eff);
   }
 
   /* 只读查看类操作：与编辑同为主色蓝 */
   &.is-payment {
-    background-color: #409eff;
+    background-color: var(--el-color-primary, #409eff);
   }
 
   &.is-publish,
   &.is-success {
-    background-color: #67c23a;
+    background-color: var(--el-color-success, #67c23a);
   }
 
   &.is-offline {
-    background-color: #e6a23c;
+    background-color: var(--el-color-warning, #e6a23c);
   }
 
   &.is-danger {
-    background-color: #f56c6c;
+    background-color: var(--el-color-danger, #f56c6c);
   }
 
   /* 每日收单：标记/取消文案较长，加宽保证可读 */
   &.is-received,
   &.is-unmarked {
-    width: 88px;
+    width: calc(var(--swipe-action-width) + 16px);
   }
 
-  /* 不可用操作：保留在菜单中但置灰，点击时由列表说明原因 */
+  /* 不可用操作：保留在菜单中但置灰，点击时由列表说明原因
+     user 端没有 Element Plus，fallback 保证同一灰阶在三端成立 */
   &.is-disabled {
-    background-color: var(--el-fill-color-dark);
-    color: var(--el-text-color-placeholder);
+    background-color: var(--el-fill-color-dark, #f5f7fa);
+    color: var(--el-text-color-placeholder, #c0c4cc);
     cursor: not-allowed;
 
     &:active {

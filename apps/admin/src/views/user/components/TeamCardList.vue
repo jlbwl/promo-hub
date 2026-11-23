@@ -99,7 +99,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { formatTime as formatTimeBase } from '@promo/shared/utils/helpers'
 import type { UserItem } from '../../../composables/useUserList'
@@ -149,29 +149,6 @@ const handleAction = (row: UserItem, action: 'payment' | 'enable' | 'disable' | 
   emit('toggle-status', row, action === 'enable' ? 1 : 0)
 }
 
-const closeSwipeActions = () => {
-  openId.value = null
-}
-
-// 点击展开卡片以外的区域时收起
-const handleDocumentPointerDown = (event: PointerEvent) => {
-  if (!openId.value) return
-  const target = event.target as HTMLElement | null
-  const cell = target?.closest('[data-team-id]') as HTMLElement | null
-  if (!cell || cell.dataset.teamId !== openId.value) {
-    openId.value = null
-  }
-}
-
-onMounted(() => {
-  window.addEventListener('scroll', closeSwipeActions, true)
-  window.addEventListener('pointerdown', handleDocumentPointerDown, true)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('scroll', closeSwipeActions, true)
-  window.removeEventListener('pointerdown', handleDocumentPointerDown, true)
-})
 </script>
 
 <style lang="scss" scoped>
@@ -183,10 +160,6 @@ onUnmounted(() => {
   display: grid;
   grid-template-columns: 1fr;
   gap: 12px;
-}
-
-.team-swipe-cell {
-  border-radius: 12px;
 }
 
 .team-card {

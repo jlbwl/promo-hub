@@ -18,39 +18,15 @@
       v-else
       class="category-grid"
     >
-      <div
+      <SwipeActionCell
         v-for="row in data"
         :key="row.id"
-        class="swipe-item"
-        :class="{ 'is-open': openId === row.id, 'is-dragging': draggingId === row.id }"
+        class="category-swipe"
+        :open="openId === row.id"
+        @update:open="handleSwipeOpen(row.id, $event)"
       >
         <!-- 左滑露出：编辑 / 归档（已归档则为启用） -->
-        <div class="swipe-actions">
-          <button
-            type="button"
-            class="swipe-action swipe-action--edit"
-            @click="handleEdit(row)"
-          >
-            编辑
-          </button>
-          <button
-            type="button"
-            class="swipe-action swipe-action--toggle"
-            @click="handleToggle(row)"
-          >
-            {{ row.status === 'active' ? '归档' : '启用' }}
-          </button>
-        </div>
-
-        <div
-          class="category-card"
-          :class="{ 'is-dragging': draggingId === row.id }"
-          :style="cardStyle(row)"
-          @pointerdown="onPointerDown($event, row.id)"
-          @pointermove="onPointerMove($event)"
-          @pointerup="onPointerUp($event)"
-          @pointercancel="onPointerCancel"
-        >
+        <div class="category-card">
           <div class="card-header">
             <div class="card-title">
               <span class="category-name">{{ row.name }}</span>
@@ -84,7 +60,25 @@
             </div>
           </div>
         </div>
-      </div>
+        <template #actions="{ open }">
+          <button
+            type="button"
+            class="swipe-action is-edit"
+            :tabindex="open ? 0 : -1"
+            @click="handleEdit(row)"
+          >
+            编辑
+          </button>
+          <button
+            type="button"
+            class="swipe-action is-offline"
+            :tabindex="open ? 0 : -1"
+            @click="handleToggle(row)"
+          >
+            {{ row.status === 'active' ? '归档' : '启用' }}
+          </button>
+        </template>
+      </SwipeActionCell>
     </div>
   </el-card>
 </template>
@@ -93,6 +87,7 @@
 import { ref } from 'vue'
 import { formatTime } from '../utils'
 import SkeletonList from '@promo/shared/components/SkeletonList.vue'
+import SwipeActionCell from '@promo/shared/components/SwipeActionCell.vue'
 import type { ProductCategory } from '@promo/shared/types'
 
 defineProps<{
@@ -105,88 +100,15 @@ const emit = defineEmits<{
   'toggle-status': [row: ProductCategory]
 }>()
 
-// 左滑露出的操作区宽度（两个 72px 按钮）
-const ACTION_WIDTH = 144
-
-// 当前展开的卡片：同一时间只允许一张展开
+// 当前展开的卡片：同一时间只允许一张展开，手势由 SwipeActionCell 统一承载
 const openId = ref<string | null>(null)
-// 正在拖动的卡片与位移
-const draggingId = ref('')
-const dragX = ref(0)
 
-let dragRowId = ''
-let startX = 0
-let startY = 0
-let startOffset = 0
-let axis: 'pending' | 'x' | 'y' = 'pending'
-let moved = false
-let activeCard: HTMLElement | null = null
-
-const cardStyle = (row: ProductCategory) => {
-  const offset = openId.value === row.id
-    ? (draggingId.value === row.id ? dragX.value : -ACTION_WIDTH)
-    : 0
-  return { transform: `translateX(${offset}px)` }
-}
-
-const resetDrag = () => {
-  dragRowId = ''
-  axis = 'pending'
-  moved = false
-  draggingId.value = ''
-  activeCard = null
-}
-
-const onPointerDown = (event: PointerEvent, id: string) => {
-  if (event.pointerType === 'mouse' && event.button !== 0) return
-  if (dragRowId) return
-  dragRowId = id
-  startX = event.clientX
-  startY = event.clientY
-  startOffset = openId.value === id ? -ACTION_WIDTH : 0
-  dragX.value = startOffset
-  axis = 'pending'
-  moved = false
-  activeCard = event.currentTarget as HTMLElement
-  activeCard.setPointerCapture?.(event.pointerId)
-}
-
-const onPointerMove = (event: PointerEvent) => {
-  if (!dragRowId) return
-  const dx = event.clientX - startX
-  const dy = event.clientY - startY
-  // 主方向判定：竖向滑动交还给页面滚动，不拦截
-  if (axis === 'pending') {
-    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return
-    axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
-    if (axis === 'y') {
-      activeCard?.releasePointerCapture?.(event.pointerId)
-      resetDrag()
-      return
-    }
-    draggingId.value = dragRowId
-  }
-  if (axis !== 'x') return
-  moved = true
-  dragX.value = Math.min(0, Math.max(-ACTION_WIDTH, startOffset + dx))
-}
-
-const onPointerUp = (event: PointerEvent) => {
-  if (!dragRowId) return
-  const id = dragRowId
-  if (axis === 'x' && moved) {
-    // 超过一半展开宽度则吸附展开，否则回弹关闭
-    openId.value = dragX.value <= -ACTION_WIDTH / 2 ? id : null
-  } else if (!moved && openId.value === id) {
-    // 轻点已展开的卡片：收起
+const handleSwipeOpen = (id: string, open: boolean) => {
+  if (open) {
+    openId.value = id
+  } else if (openId.value === id) {
     openId.value = null
   }
-  activeCard?.releasePointerCapture?.(event.pointerId)
-  resetDrag()
-}
-
-const onPointerCancel = () => {
-  resetDrag()
 }
 
 const handleEdit = (row: ProductCategory) => {
@@ -212,72 +134,15 @@ const handleToggle = (row: ProductCategory) => {
   gap: 12px;
 }
 
-.swipe-item {
-  position: relative;
-  // 约束 1：裁剪同时落到绘制与合成阶段，卡片是合成层时也不会把菜单画到行外
-  overflow: hidden;
-  contain: paint;
-  clip-path: inset(0 round 12px);
-  // 约束 8：行容器与卡片都必须不透明
-  background: #fff;
-  border-radius: 12px;
-  touch-action: pan-y;
-}
-
-// 操作区固定在卡片右侧，随卡片左滑露出
-.swipe-actions {
-  position: absolute;
-  inset: 0 0 0 auto;
-  display: flex;
-  width: 144px;
-  // 约束 4：关闭态且非拖拽时不参与绘制；0.22s 延迟与卡片回位动画一致
-  visibility: hidden;
-  transition: visibility 0s linear 0.22s;
-}
-
-// 展开或拖拽期间放行菜单绘制
-.swipe-item.is-open .swipe-actions,
-.swipe-item.is-dragging .swipe-actions {
-  visibility: visible;
-  transition-delay: 0s;
-}
-
-.swipe-action {
-  flex: 1;
-  min-width: 44px;
-  border: 0;
-  color: #fff;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-
-  &--edit {
-    background: var(--el-color-primary);
-  }
-
-  &--toggle {
-    background: var(--el-color-warning);
-  }
+// 圆角与硬裁切由左滑组件根节点统一承接，页面只声明外框与投影
+.category-swipe {
+  border: 1px solid var(--el-border-color-light);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
 }
 
 .category-card {
-  position: relative;
-  z-index: 1;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  background: #fff;
-  border: 1px solid var(--el-border-color-light);
-  border-radius: 12px;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
-  transition: transform 0.22s ease;
-  touch-action: pan-y;
-
-  // 约束 3：仅在拖拽期间提升为合成层，松手后自动回落为 auto
-  &.is-dragging {
-    will-change: transform;
-    transition: none;
-  }
 }
 
 .card-header {

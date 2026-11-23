@@ -189,21 +189,14 @@
       v-loading="loading"
       class="mobile-list"
     >
-      <article
+      <SwipeActionCell
         v-for="row in list"
         :key="row.id"
-        class="promo-card material-card"
-        :class="{ 'is-dragging': dragState.tracking && dragState.id === row.id }"
+        class="promo-swipe"
+        :open="openId === row.id"
+        @update:open="handleSwipeOpen(row.id, $event)"
       >
-        <div
-          class="swipe-content"
-          :style="{ transform: `translateX(${offsetOf(row.id, panelWidthOf(row))}px)` }"
-          @touchstart="onSwipeStart(row.id, $event, panelWidthOf(row))"
-          @touchmove="onSwipeMove(row.id, $event)"
-          @touchend="onSwipeEnd(row.id)"
-          @touchcancel="onSwipeEnd(row.id)"
-          @click="closeSwipe"
-        >
+        <article class="promo-card material-card">
           <div
             v-if="row.coverImage"
             class="card-cover"
@@ -239,50 +232,46 @@
               更新 {{ formatTime(row.updatedAt) }}
             </div>
           </div>
-        </div>
-        <!-- 操作菜单：单行多列，与卡片等高，随左滑露出 -->
-        <div
-          class="swipe-actions"
-          :style="{ width: `${panelWidthOf(row)}px` }"
-          @click.stop
-        >
-          <el-button
-            type="primary"
-            size="small"
-            class="swipe-btn"
+        </article>
+        <!-- 操作菜单：按当前状态给出可执行项，宽度由组件按按钮实际宽度测量 -->
+        <template #actions="{ open }">
+          <button
+            type="button"
+            class="swipe-action is-edit"
+            :tabindex="open ? 0 : -1"
             @click="editFromSwipe(row)"
           >
             编辑
-          </el-button>
-          <el-button
+          </button>
+          <button
             v-if="row.status === 'published'"
-            type="warning"
-            size="small"
-            class="swipe-btn"
+            type="button"
+            class="swipe-action is-offline"
+            :tabindex="open ? 0 : -1"
             @click="toggleFromSwipe(row, 'draft')"
           >
             下线
-          </el-button>
-          <el-button
+          </button>
+          <button
             v-else-if="row.status === 'draft'"
-            type="success"
-            size="small"
-            class="swipe-btn"
+            type="button"
+            class="swipe-action is-publish"
+            :tabindex="open ? 0 : -1"
             @click="toggleFromSwipe(row, 'published')"
           >
             上线
-          </el-button>
-          <el-button
+          </button>
+          <button
             v-if="row.status !== 'archived'"
-            type="danger"
-            size="small"
-            class="swipe-btn"
+            type="button"
+            class="swipe-action is-danger"
+            :tabindex="open ? 0 : -1"
             @click="archiveFromSwipe(row)"
           >
             归档
-          </el-button>
-        </div>
-      </article>
+          </button>
+        </template>
+      </SwipeActionCell>
       <div
         v-if="!loading && list.length === 0"
         class="empty"
@@ -317,7 +306,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { formatDate } from '@promo/shared/utils/helpers'
 import MaterialEditDialog from './MaterialEditDialog.vue'
-import { actionPanelWidth, useSwipeActions } from '../composables/useSwipeActions'
+import SwipeActionCell from '@promo/shared/components/SwipeActionCell.vue'
 import { PULL_THRESHOLD, usePullRefresh } from '../composables/usePullRefresh'
 import {
   archiveMaterial,
@@ -338,18 +327,20 @@ const dialogVisible = ref(false)
 const editing = ref<AdminPromoMaterial | null>(null)
 
 // 移动端卡片左滑与下拉刷新
-const {
-  dragState,
-  offsetOf,
-  onTouchStart: onSwipeStart,
-  onTouchMove: onSwipeMove,
-  onTouchEnd: onSwipeEnd,
-  close: closeSwipe,
-} = useSwipeActions()
+const openId = ref<string | null>(null)
 
-// 卡片操作数：已归档只剩编辑，其余为编辑 + 上下线 + 归档
-const actionCountOf = (row: AdminPromoMaterial): number => (row.status === 'archived' ? 1 : 3)
-const panelWidthOf = (row: AdminPromoMaterial): number => actionPanelWidth(actionCountOf(row))
+const handleSwipeOpen = (id: string, open: boolean) => {
+  if (open) {
+    openId.value = id
+  } else if (openId.value === id) {
+    openId.value = null
+  }
+}
+
+/** 列表重载或发起操作前复位展开态，避免弹窗背后留着已滑走的卡片 */
+const closeSwipe = () => {
+  openId.value = null
+}
 
 const statusLabel = (value: string): string =>
   ({ draft: '草稿', published: '已发布', archived: '已归档' })[value] || value
@@ -540,55 +531,14 @@ onMounted(() => {
     transition: height 0.2s ease;
   }
 
-  /* 纵向卡片：一列多行、宽度占满 */
-  .promo-card {
-    position: relative;
-    overflow: hidden;
-    background: #fff;
+  /* 纵向卡片：一列多行、宽度占满；外框挂在组件根节点，圆角由组件统一裁切 */
+  .promo-swipe {
     border: 1px solid var(--el-border-color-lighter);
-    border-radius: 8px;
     box-shadow: 0 1px 4px rgb(0 0 0 / 4%);
   }
 
-  .promo-card + .promo-card {
+  .promo-swipe + .promo-swipe {
     margin-top: 10px;
-  }
-
-  /* 卡片正文：压住右侧操作菜单，左滑时才露出；transform 会生成层叠上下文，需显式提层 */
-  .swipe-content {
-    position: relative;
-    z-index: 1;
-    background: #fff;
-    transition: transform 0.22s ease;
-    touch-action: pan-y;
-    will-change: transform;
-  }
-
-  .promo-card.is-dragging .swipe-content {
-    transition: none;
-  }
-
-  /* 操作菜单：单行多列铺满卡片高度，按钮宽度由 useSwipeActions 的 SWIPE_ACTION_ITEM_WIDTH 决定 */
-  .swipe-actions {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    display: flex;
-    box-sizing: border-box;
-    background: #fef0f0;
-  }
-
-  .swipe-btn {
-    flex: 1;
-    min-width: 0;
-    height: auto !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    border: 0 !important;
-    border-radius: 0 !important;
-    font-size: 14px;
-    font-weight: 600;
   }
 
   .card-cover {

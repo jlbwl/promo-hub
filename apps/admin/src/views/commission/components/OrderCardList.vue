@@ -154,7 +154,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { ref } from 'vue'
 import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
 import { maskPhone, formatTime, statusTagType, statusText, getManagerTeamName, displayProductPrice, auditResultText } from '../utils'
 import type { Manager, Order } from '@promo/shared/types'
@@ -197,31 +197,6 @@ const handleDelete = (row: Order) => {
   openOrderId.value = null
   emit('delete', row)
 }
-
-const closeSwipeActions = () => {
-  openOrderId.value = null
-}
-
-// 点击展开卡片以外的区域时收起
-const handleDocumentPointerDown = (event: PointerEvent) => {
-  if (!openOrderId.value) return
-  const target = event.target as HTMLElement | null
-  const cell = target?.closest('[data-order-id]') as HTMLElement | null
-  if (!cell || cell.dataset.orderId !== openOrderId.value) {
-    openOrderId.value = null
-  }
-}
-
-onMounted(() => {
-  // 滚动（含列表容器）或点击外部时收起左滑操作
-  window.addEventListener('scroll', closeSwipeActions, true)
-  window.addEventListener('pointerdown', handleDocumentPointerDown, true)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('scroll', closeSwipeActions, true)
-  window.removeEventListener('pointerdown', handleDocumentPointerDown, true)
-})
 </script>
 
 <style lang="scss" scoped>
@@ -236,10 +211,6 @@ onUnmounted(() => {
 }
 
 // 左滑容器与卡片共用圆角，滑出时操作区按圆角裁剪
-.order-swipe-cell {
-  border-radius: 12px;
-}
-
 .order-card {
   display: flex;
   flex-direction: column;

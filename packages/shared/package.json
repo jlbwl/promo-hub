@@ -11,6 +11,7 @@
     "./utils/logger": "./src/utils/logger.ts",
     "./utils/helpers": "./src/utils/helpers.ts",
     "./utils/constants": "./src/utils/constants.ts",
+    "./utils/ui-tokens": "./src/utils/ui-tokens.ts",
     "./utils/errors": "./src/utils/errors.ts",
     "./types": "./src/types/index.ts",
     "./components/*": "./src/components/*",

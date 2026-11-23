@@ -461,7 +461,7 @@
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Picture } from '@element-plus/icons-vue'
@@ -790,34 +790,12 @@ const handleSwipeAction = (row: Product, action: 'edit' | 'toggle' | 'delete') =
   handleToggleStatus(row, row.status === 'published' ? 'offline' : 'published')
 }
 
-const closeSwipeActions = () => {
-  openProductId.value = null
-}
-
-// 点击展开卡片以外的区域时收起
-const handleDocumentPointerDown = (event: PointerEvent) => {
-  if (!openProductId.value) return
-  const target = event.target as HTMLElement | null
-  const cell = target?.closest('[data-product-id]') as HTMLElement | null
-  if (!cell || cell.dataset.productId !== openProductId.value) {
-    openProductId.value = null
-  }
-}
-
 onMounted(() => {
   logger.debug('[ProductListView] onMounted 触发')
   // 先应用路由带入的状态筛选，再拉取列表，避免先用默认条件请求一次
   applyRouteStatusFilter()
   fetchCategories()
   fetchData()
-  // 滚动（含列表容器）时收起，避免展开态与下拉刷新/滚动打架
-  window.addEventListener('scroll', closeSwipeActions, true)
-  window.addEventListener('pointerdown', handleDocumentPointerDown, true)
-})
-
-onBeforeUnmount(() => {
-  window.removeEventListener('scroll', closeSwipeActions, true)
-  window.removeEventListener('pointerdown', handleDocumentPointerDown, true)
 })
 
 // 监听路由变化，确保每次进入页面都重新获取数据
@@ -956,10 +934,8 @@ watch(searchStatus, (status) => {
       gap: 10px;
     }
 
-    // 左滑操作容器：圆角与阴影放在外层，避免滑动时被内容裁剪
+    // 左滑卡片的圆角与裁切由组件统一承接，页面只保留投影
     .product-swipe-cell {
-      background: #ffffff;
-      border-radius: 12px;
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
     }
 

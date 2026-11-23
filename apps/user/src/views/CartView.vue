@@ -33,6 +33,7 @@
         <div
           v-if="cartItems.length > 0"
           class="cart-list"
+          :style="swipeVars"
         >
           <van-swipe-cell
             v-for="item in cartItems"
@@ -40,6 +41,7 @@
             :ref="el => onCellRef(item.id, el as SwipeCellInstance | null)"
             class="cart-swipe"
             :class="{ 'is-swipe-active': isSwipeActive(item.id) }"
+            :threshold="swipeThreshold"
             :disabled="!swipeEnabled"
             @open="handleSwipeOpen(item.id)"
             @close="handleSwipeClose(item.id)"
@@ -191,6 +193,8 @@ const {
   handleTouchMove: handleSwipeTouchMove,
   handleTouchEnd: handleSwipeTouchEnd,
   reset: resetSwipeRow,
+  styleVars: swipeVars,
+  threshold: swipeThreshold,
 } = useSwipeRow()
 
 // 行实例注册：用于「打开一行时收起其它行」；卸载时移除
@@ -442,12 +446,15 @@ onMounted(() => {
 
   :deep(.van-swipe-cell__wrapper) {
     border-radius: var(--r-md);
+    // Vant 把动画时长写死在内联样式上，这里覆写为三端共用的 SWIPE 时长与曲线
+    transition-duration: var(--swipe-duration) !important;
+    transition-timing-function: var(--swipe-easing) !important;
   }
 
-  // 约束 4：关闭态且非拖拽时菜单不参与绘制；0.6s 延迟与 Vant 收起动画一致
+  // 约束 4：关闭态且非拖拽时菜单不参与绘制；延迟与收起动画时长同源
   :deep(.van-swipe-cell__right) {
     visibility: hidden;
-    transition: visibility 0s linear 0.6s;
+    transition: visibility 0s linear var(--swipe-duration);
   }
 
   &.is-swipe-active :deep(.van-swipe-cell__right) {
