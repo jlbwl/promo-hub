@@ -17,7 +17,7 @@
     "build:api": "pnpm --filter @promo/api build",
     "build:shared": "pnpm --filter @promo/shared build",
     "build": "pnpm build:shared && pnpm build:admin && pnpm build:manager && pnpm build:user && pnpm build:api",
-    "lint": "eslint . --ext .vue,.js,.ts,.tsx --max-warnings 558",
+    "lint": "eslint . --ext .vue,.js,.ts,.tsx --max-warnings 557",
     "lint:fix": "eslint . --ext .vue,.js,.ts,.tsx --fix",
     "type-check": "pnpm --filter @promo/admin exec vue-tsc --noEmit && pnpm --filter @promo/manager exec vue-tsc --noEmit && pnpm --filter @promo/user exec vue-tsc --noEmit && pnpm --filter @promo/shared exec tsc --noEmit && pnpm --filter @promo/api exec tsc --noEmit",
     "test": "pnpm build:shared && vitest run",
