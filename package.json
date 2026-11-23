@@ -17,7 +17,7 @@
     "build:api": "pnpm --filter @promo/api build",
     "build:shared": "pnpm --filter @promo/shared build",
     "build": "pnpm build:shared && pnpm build:admin && pnpm build:manager && pnpm build:user && pnpm build:api",
-    "lint": "eslint . --ext .vue,.js,.ts,.tsx",
+    "lint": "eslint . --ext .vue,.js,.ts,.tsx --max-warnings 558",
     "lint:fix": "eslint . --ext .vue,.js,.ts,.tsx --fix",
     "type-check": "pnpm --filter @promo/admin exec vue-tsc --noEmit && pnpm --filter @promo/manager exec vue-tsc --noEmit && pnpm --filter @promo/user exec vue-tsc --noEmit && pnpm --filter @promo/shared exec tsc --noEmit && pnpm --filter @promo/api exec tsc --noEmit",
     "test": "pnpm build:shared && vitest run",
@@ -25,7 +25,7 @@
     "test:e2e:full": "tsx scripts/e2e/setup-db.ts && tsx scripts/e2e/seed.ts && playwright test -c playwright.full.config.ts",
     "test:migration-smoke": "tsx scripts/e2e/migration-smoke.ts",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage",
+    "test:coverage": "pnpm build:shared && vitest run --coverage",
     "test:ui": "vitest --ui",
     "pre-commit": "pnpm lint && pnpm type-check && pnpm test"
   },

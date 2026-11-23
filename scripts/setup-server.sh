@@ -1,106 +1,147 @@
 #!/bin/bash
 # ============================================================
-# 服务器初始化脚本 — 在阿里云服务器上首次运行
-# 用法: bash setup-server.sh
+# 生产服务器首次初始化脚本（与 DEPLOY.md 的真实发布架构对齐）
+#
+# 用途：全新机器上执行一次，准备 Nginx / Node 22 / PM2 / 目录基线 / 备份定时任务。
+# 不做的事：不拉代码、不构建、不直接覆盖线上 Nginx 配置（除非 FORCE_NGINX=1）。
+#
+# 用法：
+#   bash scripts/setup-server.sh
+#   FORCE_NGINX=1 DOMAIN_NAMES="www.example.com example.com" bash scripts/setup-server.sh
+#
+# 前置：以 root 执行；服务器可访问外网（安装软件与 NodeSource）。
 # ============================================================
 
-set -e
+set -euo pipefail
 
-DEPLOY_DIR="/www/wwwroot/promo-hub"
+DEPLOY_DIR="${DEPLOY_DIR:-/www/wwwroot/promo-hub}"
+CERT_DIR="${CERT_DIR:-/etc/nginx/ssl}"
 NGINX_CONF="/etc/nginx/conf.d/promo-hub.conf"
+VOUCHER_DIR="/www/wwwroot/promo-settlement-data/vouchers"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NGINX_TEMPLATE="${SCRIPT_DIR}/../config/nginx.conf.template"
 
-echo "🚀 开始初始化服务器环境..."
+DOMAIN_NAMES="${DOMAIN_NAMES:-www.jlbtg.cn jlbtg.cn}"
+SSL_CERT_PATH="${SSL_CERT_PATH:-${CERT_DIR}/www.jlbtg.cn.pem}"
+SSL_KEY_PATH="${SSL_KEY_PATH:-${CERT_DIR}/www.jlbtg.cn.key}"
+ACME_ROOT="${ACME_ROOT:-/var/www/html}"
+API_URL="${API_URL:-http://127.0.0.1:3000/}"
 
-# 1. 安装 Nginx
-if ! command -v nginx &> /dev/null; then
-    echo "📦 安装 Nginx..."
-    yum install -y nginx 2>/dev/null || apt-get install -y nginx 2>/dev/null
-    systemctl enable nginx
-    systemctl start nginx
-    echo "✅ Nginx 安装完成"
-else
-    echo "✅ Nginx 已安装"
-fi
+log()  { printf '[setup] %s\n' "$*"; }
+warn() { printf '[setup][warn] %s\n' "$*" >&2; }
+die()  { printf '[setup][error] %s\n' "$*" >&2; exit 1; }
 
-# 2. 创建部署目录
-echo "📁 创建部署目录..."
-mkdir -p "${DEPLOY_DIR}/admin"
-mkdir -p "${DEPLOY_DIR}/manager"
-mkdir -p "${DEPLOY_DIR}/user"
+[ "$(id -u)" -eq 0 ] || die "请以 root 执行（sudo bash scripts/setup-server.sh）"
 
-# 3. 配置 Nginx
-echo "⚙️  配置 Nginx..."
-cat > "${NGINX_CONF}" << 'EOF'
-server {
-    listen 80;
-    server_name _;  # 替换为你的域名，如 promo.example.com
-
-    # Gzip 压缩
-    gzip on;
-    gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript image/svg+xml;
-    gzip_min_length 1024;
-
-    # 根路径跳转到用户端
-    location = / {
-        return 302 /user/;
-    }
-
-    # 管理员后台
-    location /admin/ {
-        alias /www/wwwroot/promo-hub/admin/;
-        index index.html;
-        try_files $uri $uri/ /admin/index.html;
-    }
-
-    # 渠道经理后台
-    location /manager/ {
-        alias /www/wwwroot/promo-hub/manager/;
-        index index.html;
-        try_files $uri $uri/ /manager/index.html;
-    }
-
-    # 用户端
-    location /user/ {
-        alias /www/wwwroot/promo-hub/user/;
-        index index.html;
-        try_files $uri $uri/ /user/index.html;
-    }
-
-    # API 反向代理（根据后端地址调整）
-    location /api/ {
-        proxy_pass http://127.0.0.1:8080/;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
+# ---------------------------------------------------------------- 1. 基础软件
+install_pkg() {
+  if command -v dnf >/dev/null 2>&1; then
+    dnf install -y "$@"
+  elif command -v yum >/dev/null 2>&1; then
+    yum install -y "$@"
+  elif command -v apt-get >/dev/null 2>&1; then
+    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"
+  else
+    die "未识别的包管理器（需要 dnf/yum/apt-get）"
+  fi
 }
-EOF
 
-# 4. 测试并重载 Nginx
-echo "🔄 测试 Nginx 配置..."
-nginx -t && systemctl reload nginx
+log "安装基础工具与 Nginx"
+install_pkg curl git tar gzip cron nginx mysql
 
-# 5. 配置防火墙
-if command -v firewall-cmd &> /dev/null; then
-    echo "🔥 配置防火墙..."
-    firewall-cmd --permanent --add-service=http
-    firewall-cmd --permanent --add-service=https
-    firewall-cmd --reload
-elif command -v ufw &> /dev/null; then
-    echo "🔥 配置防火墙..."
-    ufw allow 'Nginx Full'
+# ---------------------------------------------------------------- 2. Node 22
+NODE_MAJOR="$(node -v 2>/dev/null | sed 's/^v//; s/\..*//' || true)"
+if [ -z "${NODE_MAJOR}" ] || [ "${NODE_MAJOR}" -lt 22 ]; then
+  log "安装 Node.js 22（当前：${NODE_MAJOR:-未安装}）"
+  if command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then
+    curl -fsSL https://rpm.nodesource.com/setup_22.x | bash -
+    install_pkg nodejs
+  else
+    curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+    install_pkg nodejs
+  fi
+else
+  log "Node.js 已满足要求：$(node -v)"
+fi
+[ "$(node -v | sed 's/^v//; s/\..*//')" -ge 22 ] || die "Node.js 主版本必须 ≥ 22"
+
+# ---------------------------------------------------------------- 3. PM2
+if ! command -v pm2 >/dev/null 2>&1; then
+  log "安装 PM2"
+  npm install -g pm2
+fi
+pm2 install pm2-logrotate >/dev/null 2>&1 || warn "pm2-logrotate 安装失败（可稍后手动执行 pm2 install pm2-logrotate）"
+pm2 set pm2-logrotate:max_size 10M >/dev/null
+pm2 set pm2-logrotate:retain 7 >/dev/null
+pm2 set pm2-logrotate:compress false >/dev/null
+pm2 set pm2-logrotate:rotateInterval '0 0 * * *' >/dev/null
+
+# ---------------------------------------------------------------- 4. 目录基线
+log "创建发布目录基线：${DEPLOY_DIR}"
+mkdir -p \
+  "${DEPLOY_DIR}/releases" \
+  "${DEPLOY_DIR}/incoming" \
+  "${DEPLOY_DIR}/deploy" \
+  "${DEPLOY_DIR}/config" \
+  "${DEPLOY_DIR}/backups/db" \
+  "${DEPLOY_DIR}/data/uploads" \
+  "${CERT_DIR}" \
+  "${VOUCHER_DIR}"
+chmod 700 "${DEPLOY_DIR}/backups"
+
+# ---------------------------------------------------------------- 5. Nginx
+systemctl enable nginx >/dev/null 2>&1 || true
+systemctl start nginx >/dev/null 2>&1 || true
+
+if [ -f "${NGINX_TEMPLATE}" ]; then
+  if [ -f "${NGINX_CONF}" ] && [ "${FORCE_NGINX:-0}" != "1" ]; then
+    warn "已存在 ${NGINX_CONF}，跳过生成（如需按模板覆盖请设置 FORCE_NGINX=1）"
+  else
+    log "按模板生成 ${NGINX_CONF}"
+    [ -f "${NGINX_CONF}" ] && cp -a "${NGINX_CONF}" "${NGINX_CONF}.bak.$(date +%Y%m%d_%H%M%S)"
+    sed -e "s|\${DOMAIN_NAMES}|${DOMAIN_NAMES}|g" \
+        -e "s|\${SSL_CERT_PATH}|${SSL_CERT_PATH}|g" \
+        -e "s|\${SSL_KEY_PATH}|${SSL_KEY_PATH}|g" \
+        -e "s|\${ACME_ROOT}|${ACME_ROOT}|g" \
+        -e "s|\${API_URL}|${API_URL}|g" \
+        -e "s|\${PROJECT_ROOT}|${DEPLOY_DIR}|g" \
+        "${NGINX_TEMPLATE}" > "${NGINX_CONF}"
+  fi
+  nginx -t && systemctl reload nginx
+else
+  warn "未找到 Nginx 模板 ${NGINX_TEMPLATE}"
+  warn "请从仓库 config/nginx.conf.template 生成 ${NGINX_CONF} 后再 nginx -t && systemctl reload nginx"
 fi
 
-echo ""
-echo "🎉 服务器初始化完成！"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "  管理员后台:  http://$(hostname -I | awk '{print $1}')/"
-echo "  渠道经理端:  http://$(hostname -I | awk '{print $1}')/manager/"
-echo "  用户端:      http://$(hostname -I | awk '{print $1}')/user/"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo ""
-echo "⚠️  后续步骤:"
-echo "  1. 如果有域名，修改 ${NGINX_CONF} 中的 server_name"
-echo "  2. 配置 SSL 证书（推荐使用 certbot）"
-echo "  3. 调整 API 代理地址（proxy_pass）指向实际后端"
+# ---------------------------------------------------------------- 6. 数据库备份定时任务
+log "配置数据库每日备份 cron（03:30）"
+cat > /etc/cron.d/promo-db-backup <<EOF
+SHELL=/bin/bash
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
+30 3 * * * root bash ${DEPLOY_DIR}/deploy/db-backup.sh daily >> /var/log/promo-db-backup.log 2>&1
+EOF
+chmod 644 /etc/cron.d/promo-db-backup
+
+# ---------------------------------------------------------------- 7. 防火墙
+if command -v firewall-cmd >/dev/null 2>&1; then
+  log "放行 http/https"
+  firewall-cmd --permanent --add-service=http >/dev/null
+  firewall-cmd --permanent --add-service=https >/dev/null
+  firewall-cmd --reload >/dev/null
+elif command -v ufw >/dev/null 2>&1; then
+  log "放行 Nginx Full"
+  ufw allow 'Nginx Full' >/dev/null
+fi
+
+# ---------------------------------------------------------------- 8. 后续步骤
+cat <<EOF
+
+服务器初始化完成。接下来的动作（详见 DEPLOY.md）：
+  1. 准备 SSL 证书：${SSL_CERT_PATH} / ${SSL_KEY_PATH}
+  2. 在 GitHub 仓库 Settings → Secrets and variables → Actions 配置
+     DB_* / JWT_SECRET / OSS_* / SERVER_HOST / SERVER_USER / SERVER_SSH_KEY 等
+  3. 首次发布由部署工作流完成：构建 → OSS → ECS 拉取 → releases/ + current 原子切换
+  4. 发布后验收：
+       curl -fsS https://${DOMAIN_NAMES%% *}/api/health
+       pm2 list | grep promo-api
+EOF

@@ -40,7 +40,14 @@ export default defineConfig({
         '**/dist/**',
         '**/*.test.{js,ts,tsx}',
         '**/__tests__/**'
-      ]
+      ],
+      // 覆盖率门禁从 50% 起步；随真实库集成测试补齐后逐步上调
+      thresholds: {
+        statements: 50,
+        branches: 50,
+        functions: 50,
+        lines: 50
+      }
     }
   }
 })

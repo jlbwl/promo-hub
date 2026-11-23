@@ -44,14 +44,19 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # 与部署门禁一致：只审计生产依赖，high 及以上失败。
+      # 构建期 devDependency 链中的已知不可修复项不应阻断 PR。
+      - name: Audit production dependencies (fail on high severity)
+        run: pnpm audit --prod --audit-level=high
+
       - name: Type Check
         run: pnpm type-check
 
       - name: Lint
         run: pnpm lint
 
-      - name: Test
-        run: pnpm test
+      - name: Test & Coverage
+        run: pnpm test:coverage
 
   security-scan:
     name: 安全扫描

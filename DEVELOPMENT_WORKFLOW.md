@@ -277,4 +277,5 @@ cp config/environments/.env.test.template apps/api/.env
 
 - [README.md](./README.md) - 项目概述
 - [CODE_ORGANIZATION.md](./CODE_ORGANIZATION.md) - 代码组织规范
-- [DEPLOYMENT_GUIDE.md](./DEPLOYMENT_GUIDE.md) - 部署指南
+- [DEPLOY.md](./DEPLOY.md) - 部署指南（当前事实源）
+- [docs/archive/DEPLOYMENT_GUIDE.md](./docs/archive/DEPLOYMENT_GUIDE.md) - 历史部署文档（已归档，不代表当前架构）

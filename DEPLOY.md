@@ -306,6 +306,17 @@ firewall-cmd --reload
 
 ## 九、CI/CD 部署流程
 
+### 首次初始化服务器
+
+全新机器上以 root 执行一次（幂等）：
+
+```bash
+scp scripts/setup-server.sh root@你的服务器IP:/tmp/
+ssh root@你的服务器IP "bash /tmp/setup-server.sh"
+```
+
+脚本负责安装 Nginx / Node 22 / PM2 / pm2-logrotate / cron，创建 `releases/`、`incoming/`、`deploy/`、`config/`、`backups/db/`、`data/uploads/` 目录基线，并在能读到 `config/nginx.conf.template` 时生成站点配置（已有配置默认不覆盖，需 `FORCE_NGINX=1`）。脚本**不**拉代码、不构建、不发布；首次发布仍由部署工作流完成。
+
 ### 部署流程概述
 
 代码推送到 `main` 后由 GitHub Actions 执行，**服务器上不做 `git pull` / `pnpm build`**，只接收构建产物并按「原子发布」切换：
