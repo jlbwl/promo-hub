@@ -165,16 +165,49 @@ async function execUpdate(conn: TxConn, sql: string, params: unknown[]): Promise
   return Number((result as { affectedRows?: number }).affectedRows || 0)
 }
 
+function isDeadlockError(error: unknown): boolean {
+  const err = error as { code?: string; errno?: number }
+  return err?.code === 'ER_LOCK_DEADLOCK' || err?.errno === 1213
+}
+
+/**
+ * 按日发号：序列表单行自增。
+ *
+ * 不再对 settlement_batches 做 `LIKE ... FOR UPDATE`（会形成间隙锁，并发建批互相等待后死锁），
+ * 改为只锁 settlement_batch_seq 中当天那一行（PK 等值），发号顺序稳定、锁范围固定。
+ * 首次使用某天时用只读快照回填当天最大序号（不加锁），再在事务内自增。
+ */
 async function nextBatchNo(conn: TxConn): Promise<string> {
   const now = formatMySQLDateTime(new Date()) || ''
-  const prefix = `ST${now.slice(0, 10).replace(/-/g, '')}`
-  const [rows] = await conn.query(
-    'SELECT batchNo FROM settlement_batches WHERE batchNo LIKE ? ORDER BY batchNo DESC LIMIT 1 FOR UPDATE',
+  const seqDate = now.slice(0, 10).replace(/-/g, '')
+  const prefix = `ST${seqDate}`
+
+  // 只读快照：当天已有批次的最大序号；普通 SELECT 不加锁，避免重新引入范围锁
+  const [maxRows] = await conn.query(
+    'SELECT COALESCE(MAX(CAST(SUBSTRING(batchNo, 11) AS UNSIGNED)), 0) AS maxSeq FROM settlement_batches WHERE batchNo LIKE ?',
     [`${prefix}%`]
   )
-  const last = (rows as Array<{ batchNo?: string }>)[0]?.batchNo
-  const seq = last ? Number(last.slice(prefix.length)) + 1 : 1
-  return `${prefix}${String(Number.isFinite(seq) ? seq : 1).padStart(6, '0')}`
+  const initialSeq = Number((maxRows as Array<{ maxSeq?: number | string }>)[0]?.maxSeq) || 0
+
+  // 行不存在时初始化；已存在保持原值（不回退已发出的序号）
+  await conn.query(
+    'INSERT INTO settlement_batch_seq (seqDate, lastSeq) VALUES (?, ?) ON DUPLICATE KEY UPDATE lastSeq = lastSeq',
+    [seqDate, initialSeq]
+  )
+
+  // 单行：先锁后取再自增，同一事务内序号唯一且有序
+  const [seqRows] = await conn.query(
+    'SELECT lastSeq FROM settlement_batch_seq WHERE seqDate = ? FOR UPDATE',
+    [seqDate]
+  )
+  const currentSeq = Number((seqRows as Array<{ lastSeq?: number | string }>)[0]?.lastSeq) || 0
+  const nextSeq = currentSeq + 1
+  await conn.query(
+    'UPDATE settlement_batch_seq SET lastSeq = ?, updatedAt = NOW() WHERE seqDate = ?',
+    [nextSeq, seqDate]
+  )
+
+  return `${prefix}${String(nextSeq).padStart(6, '0')}`
 }
 
 async function readBatchForUpdate(conn: TxConn, batchId: string): Promise<SettlementBatchRow | null> {
@@ -707,6 +740,7 @@ export type CreateBatchTxResult =
       reason:
         | 'IDEMPOTENCY_CONFLICT'
         | 'BATCH_NO_CONFLICT'
+        | 'BATCH_RETRY_EXHAUSTED'
         | 'ORDER_STATE_CONFLICT'
         | 'ORDER_ALREADY_IN_BATCH'
       orderId?: string
@@ -718,8 +752,11 @@ export type CreateBatchTxResult =
  * 2. 订单只写 payoutBatchId（不改订单状态，便于已结算/驳回订单入批）
  * 3. 写明细快照；唯一索引 (orderId, active) 兜底并发重复入批
  * 4. 总额为 0 时批次直接进入终态 no_payment，不留在待付款
+ *
+ * 事务本体；死锁重试由外层 createSettlementBatchTx 负责，
+ * 每次重试都会重新开启事务，失败事务的写入已回滚。
  */
-export async function createSettlementBatchTx(input: CreateBatchInput): Promise<CreateBatchTxResult> {
+async function createSettlementBatchTxOnce(input: CreateBatchInput): Promise<CreateBatchTxResult> {
   const now = formatMySQLDateTime(new Date()) || ''
   // 全 0 批次（全部为驳回单）没有交款动作，创建即终态
   const batchStatus = input.totalPayableCents > 0 ? 'pending_funding' : 'no_payment'
@@ -824,12 +861,36 @@ export async function createSettlementBatchTx(input: CreateBatchInput): Promise<
         reason: error.reason as
           | 'IDEMPOTENCY_CONFLICT'
           | 'BATCH_NO_CONFLICT'
+          | 'BATCH_RETRY_EXHAUSTED'
           | 'ORDER_STATE_CONFLICT'
           | 'ORDER_ALREADY_IN_BATCH',
         orderId: error.orderId,
       }
     }
     throw error
+  }
+}
+
+/**
+ * 创建批次（含死锁重试）。
+ *
+ * 发号已改为序列表单行锁，正常情况下不应再出现 ER_LOCK_DEADLOCK；
+ * 仍保留一次重试兜底（例如订单行锁与发号行的交叉等待），
+ * 两次都失败时返回可映射为 409 的结果，不让 500 冒泡到客户端。
+ */
+export async function createSettlementBatchTx(input: CreateBatchInput): Promise<CreateBatchTxResult> {
+  try {
+    return await createSettlementBatchTxOnce(input)
+  } catch (error) {
+    if (!isDeadlockError(error)) throw error
+    try {
+      return await createSettlementBatchTxOnce(input)
+    } catch (retryError) {
+      if (isDeadlockError(retryError)) {
+        return { ok: false, reason: 'BATCH_RETRY_EXHAUSTED' }
+      }
+      throw retryError
+    }
   }
 }
 

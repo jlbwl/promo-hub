@@ -361,33 +361,52 @@ describeDb('财务域真实库集成测试', () => {
       message?: string
       details?: { reason?: string }
     }
-    if (reason.statusCode === 409) {
-      expect([
-        'ORDER_ALREADY_IN_BATCH',
-        'ORDER_NOT_ELIGIBLE',
-        'BATCH_NO_CONFLICT',
-        'IDEMPOTENCY_KEY_REUSED',
-      ]).toContain(reason.details?.reason)
-    } else {
-      // 已知缺陷（待拍板是否修复）：nextBatchNo 使用 LIKE + FOR UPDATE 形成间隙锁，
-      // 两个并发建批事务可能被 MySQL 判定死锁（ER_LOCK_DEADLOCK），当前会冒泡为 500。
-      // 这里锁定现状：客户端重试后应稳定命中「订单已入批」的 409。
-      expect(reason.code).toBe('ER_LOCK_DEADLOCK')
-      await expectRejected(
-        ctx.service.createBatch(
-          { orderIds: ['ord-concurrent-1'], idempotencyKey: 'concurrent-key-retry' },
-          manager
-        ),
-        409,
-        'ORDER_ALREADY_IN_BATCH'
-      )
-    }
+    // 并发冲突必须是业务 409，不允许死锁等基础设施错误冒泡为 500
+    expect(reason.statusCode).toBe(409)
+    expect([
+      'ORDER_ALREADY_IN_BATCH',
+      'ORDER_NOT_ELIGIBLE',
+      'BATCH_NO_CONFLICT',
+      'BATCH_RETRY_EXHAUSTED',
+      'IDEMPOTENCY_KEY_REUSED',
+    ]).toContain(reason.details?.reason)
 
     const [activeRows] = await ctx.pool.query(
       'SELECT COUNT(*) AS cnt FROM settlement_items WHERE orderId = ? AND active = 1',
       ['ord-concurrent-1']
     )
     expect(Number((activeRows as Array<{ cnt: number }>)[0].cnt)).toBe(1)
+  })
+
+  it('并发建批：多个不同订单同时入批全部成功，批次号唯一且无 500', async () => {
+    const orderIds = Array.from({ length: 8 }, (_, i) => `ord-parallel-${i + 1}`)
+    await Promise.all(orderIds.map((id) => insertOrder(id)))
+
+    const results = await Promise.allSettled(
+      orderIds.map((orderId, index) =>
+        ctx.service.createBatch(
+          { orderIds: [orderId], idempotencyKey: `parallel-key-${index + 1}` },
+          manager
+        )
+      )
+    )
+
+    const rejected = results.filter(
+      (result): result is PromiseRejectedResult => result.status === 'rejected'
+    )
+    // 发号改为序列表单行锁后，并发建批不应再出现死锁/500
+    expect(
+      rejected.map((item) => {
+        const err = item.reason as { statusCode?: number; code?: string; message?: string }
+        return { statusCode: err.statusCode, code: err.code, message: err.message }
+      })
+    ).toHaveLength(0)
+
+    const batchNos = results.map((result) =>
+      String((result as PromiseFulfilledResult<{ batchNo?: string }>).value.batchNo || '')
+    )
+    expect(batchNos.every((no) => /^ST\d{14}$/.test(no))).toBe(true)
+    expect(new Set(batchNos).size).toBe(orderIds.length)
   })
 
   it('往期挂账在下期生成时被抵扣并写入关联', async () => {

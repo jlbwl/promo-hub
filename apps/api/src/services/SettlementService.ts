@@ -454,6 +454,9 @@ export class SettlementService {
       if (txResult.reason === 'BATCH_NO_CONFLICT') {
         conflict('BATCH_NO_CONFLICT', '批次号生成冲突，请重试')
       }
+      if (txResult.reason === 'BATCH_RETRY_EXHAUSTED') {
+        conflict('BATCH_RETRY_EXHAUSTED', '批次创建繁忙，请稍后重试')
+      }
       if (txResult.reason === 'ORDER_ALREADY_IN_BATCH') {
         conflict('ORDER_ALREADY_IN_BATCH', '订单已被其他批次占用', {
           ...(txResult.orderId ? { orderIds: [txResult.orderId] } : {}),

@@ -45,6 +45,49 @@ const itemRow = {
   commissionId: 'c1',
 }
 
+function makeCreateInput(): Parameters<typeof createSettlementBatchTx>[0] {
+  return {
+    id: 'b1',
+    managerId: 'm1',
+    managerNameSnapshot: '一队',
+    settleMode: 'manager_only',
+    totalPayableCents: 0,
+    itemCount: 1,
+    idempotencyKey: 'k1',
+    requestHash: 'h1',
+    createdBy: 'm1',
+    remark: '',
+    items: [
+      {
+        id: 'i1',
+        orderId: 'o1',
+        commissionId: '',
+        userId: 'u1',
+        payeeNameSnapshot: '张三',
+        payeePhoneSnapshot: '',
+        payeeAccountSnapshot: '',
+        productNameSnapshot: '产品A',
+        grossAmountCents: 0,
+        feeCents: 0,
+        payableAmountCents: 0,
+      },
+    ],
+  }
+}
+
+/** 按建批事务的查询顺序铺好 mock：发号 4 条 → 批次 INSERT → 锁订单 → 更新订单 → 明细 INSERT */
+function mockSuccessfulBatchTx(conn: FakeConn): void {
+  conn.query
+    .mockResolvedValueOnce([[{ maxSeq: 0 }]])
+    .mockResolvedValueOnce([{ affectedRows: 1 }])
+    .mockResolvedValueOnce([[{ lastSeq: 0 }]])
+    .mockResolvedValueOnce([{ affectedRows: 1 }])
+    .mockResolvedValueOnce([{ affectedRows: 1 }])
+    .mockResolvedValueOnce([[]])
+    .mockResolvedValueOnce([{ affectedRows: 1 }])
+    .mockResolvedValueOnce([{ affectedRows: 1 }])
+}
+
 describe('settlement data layer', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -52,43 +95,14 @@ describe('settlement data layer', () => {
 
   it('全部 0 元的经理结算批次创建即落 no_payment，明细标记 zero_due', async () => {
     const conn: FakeConn = { query: vi.fn() }
-    conn.query
-      .mockResolvedValueOnce([[]])
-      .mockResolvedValueOnce([{ affectedRows: 1 }])
-      .mockResolvedValueOnce([[]])
-      .mockResolvedValueOnce([{ affectedRows: 1 }])
-      .mockResolvedValueOnce([{ affectedRows: 1 }])
+    mockSuccessfulBatchTx(conn)
     setupTransaction(conn)
 
-    const result = await createSettlementBatchTx({
-      id: 'b1',
-      managerId: 'm1',
-      managerNameSnapshot: '一队',
-      settleMode: 'manager_only',
-      totalPayableCents: 0,
-      itemCount: 1,
-      idempotencyKey: 'k1',
-      requestHash: 'h1',
-      createdBy: 'm1',
-      remark: '',
-      items: [
-        {
-          id: 'i1',
-          orderId: 'o1',
-          commissionId: '',
-          userId: 'u1',
-          payeeNameSnapshot: '张三',
-          payeePhoneSnapshot: '',
-          payeeAccountSnapshot: '',
-          productNameSnapshot: '产品A',
-          grossAmountCents: 0,
-          feeCents: 0,
-          payableAmountCents: 0,
-        },
-      ],
-    })
+    const result = await createSettlementBatchTx(makeCreateInput())
 
     expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error('批次创建失败')
+    expect(result.batchNo).toMatch(/^ST\d{14}$/)
     const batchInsert = conn.query.mock.calls.find((call) =>
       String(call[0]).includes('INSERT INTO settlement_batches')
     )
@@ -97,6 +111,42 @@ describe('settlement data layer', () => {
       String(call[0]).includes('INSERT INTO settlement_items')
     )
     expect(itemInsert?.[1]).toEqual(expect.arrayContaining(['zero_due']))
+  })
+
+  it('建批遇到死锁时自动重试一次，第二次成功', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    mockSuccessfulBatchTx(conn)
+    let attempts = 0
+    dbMocks.withTransaction.mockImplementation(
+      async (fn: (connection: FakeConn) => Promise<unknown>) => {
+        attempts += 1
+        if (attempts === 1) {
+          throw Object.assign(new Error('Deadlock found when trying to get lock'), {
+            code: 'ER_LOCK_DEADLOCK',
+            errno: 1213,
+          })
+        }
+        return fn(conn)
+      }
+    )
+
+    const result = await createSettlementBatchTx(makeCreateInput())
+
+    expect(attempts).toBe(2)
+    expect(result.ok).toBe(true)
+  })
+
+  it('连续两次死锁时返回可映射 409 的结果，不抛 500', async () => {
+    dbMocks.withTransaction.mockRejectedValue(
+      Object.assign(new Error('Deadlock found when trying to get lock'), {
+        code: 'ER_LOCK_DEADLOCK',
+        errno: 1213,
+      })
+    )
+
+    const result = await createSettlementBatchTx(makeCreateInput())
+
+    expect(result).toEqual({ ok: false, reason: 'BATCH_RETRY_EXHAUSTED' })
   })
 
   it('部分打款按累计值写入，累计不超过应付', async () => {
