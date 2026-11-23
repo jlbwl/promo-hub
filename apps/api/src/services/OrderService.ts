@@ -179,6 +179,43 @@ function assertOperatorCanHandle(order: OrderRow, operator?: OrderOperator): voi
 // H6：已进入资金流程的订单禁止用户自行删除/永久删除，保留财务凭证
 const FINANCIAL_ORDER_STATUSES = new Set(['approved', 'pending_payment', 'settled'])
 
+// R1：管理员删单前必须确认没有任何结算/佣金引用，避免删除后明细、快照、对账悬空。
+// 表名与列名均来自本文件常量，不接受外部输入。
+const ORDER_FINANCIAL_REFERENCES: ReadonlyArray<{ table: string; label: string }> = [
+  { table: 'settlement_items', label: '结算明细' },
+  { table: 'commission_settlements', label: '佣金结算' },
+  { table: 'commission_settlement_operations', label: '佣金结算操作' },
+  { table: 'commission_settlement_vouchers', label: '佣金结算凭证' },
+  { table: 'commission_snapshots', label: '佣金快照' },
+  { table: 'commissions', label: '佣金记录' },
+  { table: 'order_refunds', label: '退款记录' },
+  { table: 'prepay_refund_tasks', label: '预付退款任务' },
+  { table: 'team_tail_settlement_items', label: '团队尾款明细' },
+]
+
+interface OrderReferenceCountRow {
+  label: string
+  count: number | string
+}
+
+/**
+ * 统计订单在结算/佣金域的引用。返回非空数组即表示存在有效引用，不允许删除。
+ * 已撤销的结算明细同样计入：它仍是历史凭证，删单会让审计链断裂。
+ */
+async function findOrderFinancialReferences(orderId: string): Promise<string[]> {
+  const sql = ORDER_FINANCIAL_REFERENCES
+    .map(({ table, label }) => `SELECT '${label}' AS label, COUNT(1) AS count FROM ${table} WHERE orderId = ?`)
+    .join(' UNION ALL ')
+  const rows = (await query(
+    sql,
+    ORDER_FINANCIAL_REFERENCES.map(() => orderId)
+  )) as OrderReferenceCountRow[]
+
+  return rows
+    .filter((row) => Number(row?.count) > 0)
+    .map((row) => `${row.label} ${Number(row.count)} 条`)
+}
+
 // P3-2：对账字段长度上限（orders.fundAccount/teamName 列均为 varchar(200)，
 // 资金账号按业务实际形态收得更紧，避免异常超长内容进入对账导出）
 const FUND_ACCOUNT_MAX_LENGTH = 64
@@ -573,6 +610,17 @@ export class OrderServiceImpl implements OrderService {
     const order = await readOrder(orderId)
     if (!order) {
       throwNotFound('订单不存在')
+    }
+
+    // R1：已进入资金流程的订单禁止管理员删除，避免结算明细/佣金/对账断链
+    if (FINANCIAL_ORDER_STATUSES.has(order.status)) {
+      throwBadRequest('该订单已进入结算流程，不可删除')
+    }
+
+    // R1：即使状态可删，只要存在任何结算/佣金引用也拒绝删除
+    const references = await findOrderFinancialReferences(orderId)
+    if (references.length > 0) {
+      throwBadRequest(`该订单已存在结算/佣金关联（${references.join('、')}），不可删除`)
     }
 
     await deleteOrder(orderId)

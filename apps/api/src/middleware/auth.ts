@@ -92,12 +92,21 @@ const ACCESS_TOKEN_BLACKLIST_PREFIX = 'access_token_blacklist:'
 /**
  * 将 Access Token 加入黑名单（登出时调用）
  * 使未过期的 Access Token 立即失效，防止登出后仍可访问受保护接口
+ * 登出是 best-effort：缓存不可用时只记录告警，不向上抛，避免一次 Redis 抖动导致登出失败
  */
-export async function blacklistAccessToken(token: string): Promise<void> {
+export async function blacklistAccessToken(token: string): Promise<boolean> {
   const cacheService = getTokenStore()
   if (cacheService) {
-    await cacheService.set(ACCESS_TOKEN_BLACKLIST_PREFIX + token, '1', ACCESS_TOKEN_TTL)
+    try {
+      await cacheService.set(ACCESS_TOKEN_BLACKLIST_PREFIX + token, '1', ACCESS_TOKEN_TTL)
+      return true
+    } catch (error) {
+      logger.warn('[Auth] Access Token 加入黑名单失败（本地登出仍成功）:', {
+        error: getErrorMessage(error),
+      })
+    }
   }
+  return false
 }
 
 /**
@@ -522,9 +531,15 @@ export const authMiddleware = (allowedRoles?: Array<'admin' | 'manager' | 'user'
 //   3. 删除主存储中的旧 token
 //   4. 并发请求中的后续请求可从宽限期读取，使用相同的新 token
 export async function refreshAuthToken(refreshToken: string): Promise<{ token: string; refreshToken: string } | null> {
+  // 令牌本身无效/过期属于 401 语义：返回 null 由调用方区分，不视为依赖故障
+  let decoded: JwtPayload
   try {
-    const decoded = jwt.verify(refreshToken, JWT_SECRET) as JwtPayload
-    
+    decoded = jwt.verify(refreshToken, JWT_SECRET) as JwtPayload
+  } catch {
+    return null
+  }
+
+  try {
     if (decoded.type !== 'refresh') {
       return null
     }
@@ -669,18 +684,28 @@ export async function refreshAuthToken(refreshToken: string): Promise<{ token: s
     }
     
     return newTokens
-  } catch {
-    return null
+  } catch (error) {
+    // 令牌本身的问题已在上方返回 null；走到这里说明缓存/数据库等认证依赖异常，
+    // 向上抛出，由调用方返回 503，避免把依赖故障伪装成登录过期
+    logger.error('[Auth] 刷新令牌失败：认证依赖不可用', { error: getErrorMessage(error) })
+    throw error
   }
 }
 
 // 使 Refresh Token 失效（用于登出）
 // P0-7: 同时清理主存储和宽限期，防止登出后仍可通过宽限期刷新
+// 登出是 best-effort：缓存不可用时只记录告警并返回 false，不向上抛
 export async function revokeRefreshToken(refreshToken: string): Promise<boolean> {
   const cacheService = getTokenStore()
   if (cacheService) {
-    await clearRefreshTokenKeys(cacheService, refreshToken)
-    return true
+    try {
+      await clearRefreshTokenKeys(cacheService, refreshToken)
+      return true
+    } catch (error) {
+      logger.warn('[Auth] Refresh Token 吊销失败（本地登出仍成功）:', {
+        error: getErrorMessage(error),
+      })
+    }
   }
   return false
 }

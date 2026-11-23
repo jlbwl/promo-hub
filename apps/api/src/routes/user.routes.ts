@@ -5,7 +5,7 @@ import { smsLimiter, loginLimiter, registerLimiter, paymentUploadLimiter } from 
 import { smsSendLimiter } from '../middleware/smsSendLimiter.js'
 import { requireAdmin, requireAuth, refreshAuthToken } from '../middleware/auth.js'
 import { resourcePermission } from '../middleware/resourcePermission.js'
-import { sendSuccess, sendError, sendUploadError } from '../utils/response.js'
+import { sendSuccess, sendError, sendUploadError, asyncHandler } from '../utils/response.js'
 import { createQrcodeUpload } from '../utils/qrcodeStorage.js'
 import {
   registerUser,
@@ -80,28 +80,32 @@ router.post('/users/password/set', loginLimiter, setUserPassword)
 router.post('/users/logout', requireAuth, userLogout)
 
 // 刷新 Token
-router.post('/users/refresh', async (req, res) => {
+export const refreshUserTokenHandler = asyncHandler(async (req, res) => {
+  const { refreshToken } = req.body || {}
+
+  if (!refreshToken) {
+    sendError(res, 'Refresh Token 不能为空', 400)
+    return
+  }
+
   try {
-    const { refreshToken } = req.body
-    
-    if (!refreshToken) {
-      sendError(res, 'Refresh Token 不能为空', 400)
-      return
-    }
-    
     const tokens = await refreshAuthToken(refreshToken)
-    
+
     if (!tokens) {
+      // 令牌本身无效/过期：401
       sendError(res, 'Refresh Token 无效或已过期', 401)
       return
     }
-    
+
     sendSuccess(res, tokens, 'Token 刷新成功')
   } catch (error) {
-    logger.error('Token 刷新失败:', { error: getErrorMessage(error) })
-    sendError(res, 'Token 刷新失败', 500)
+    // 缓存/数据库等认证依赖不可用：503，不能伪装成 401 让用户被登出
+    logger.error('Token 刷新失败：认证依赖不可用:', { error: getErrorMessage(error) })
+    sendError(res, '认证服务暂不可用，请稍后重试', 503)
   }
 })
+
+router.post('/users/refresh', refreshUserTokenHandler)
 
 // 管理后台用户管理（全量用户列表含手机号，仅管理员可访问）
 router.get('/users', requireAdmin, getUsers)

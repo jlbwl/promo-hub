@@ -175,6 +175,7 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
  * @returns 分页的订单列表和总数
  */
 export const getOrders = async (req: Request, res: Response): Promise<void> => {
+  const startedAt = Date.now()
   try {
     const { status, page = '1', pageSize = '20', keyword, managedBy, onlyDuplicate, reviewedStartDate, reviewedEndDate, createdStartDate, createdEndDate } = req.query
     // 「只看重单」：服务端筛选，兼容 true/1 两种传值
@@ -260,7 +261,22 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         pageSize: clampedPageSize,
       })
     } catch (dbError) {
-      logger.warn('[获取订单] 数据库查询失败，尝试降级到内存:', { error: getErrorMessage(dbError) })
+      const failureContext = {
+        api: 'GET /orders',
+        userId: queryUserId,
+        managerId: queryManagerId,
+        employeeId: queryEmployeeId,
+        durationMs: Date.now() - startedAt,
+        errorCode: (dbError as { code?: unknown })?.code,
+        error: getErrorMessage(dbError),
+      }
+      // H15：生产环境禁止把数据库失败静默降级为内存数据（与 stats.controller 口径一致），
+      // 否则故障时会把过期本地数据伪装成成功返回，掩盖真实故障。
+      if (process.env.NODE_ENV === 'production') {
+        logger.error('[获取订单] 数据库查询失败，生产环境不再降级:', failureContext)
+        throw dbError
+      }
+      logger.warn('[获取订单] 数据库查询失败，尝试降级到内存:', failureContext)
       const { getOrdersPaginated } = await import('../data-memory.js')
       result = await getOrdersPaginated({
         userId: queryUserId,
@@ -405,6 +421,8 @@ export const adminDeleteOrder = async (req: Request, res: Response): Promise<voi
         金额: amount,
         原状态: ORDER_STATUS_LABELS[order.status] || order.status,
         所属团队: order.teamName || '-',
+        // 删除守卫保证已入批/入结算的单不会被删，能删成功的单没有结算批次
+        批次号: '-',
       },
     })
 

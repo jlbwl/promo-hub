@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { Request, Response } from 'express'
 
 // Mock 依赖模块（避免真实 MySQL / 文件系统）
@@ -402,6 +402,37 @@ describe('order.controller', () => {
         received: true,
         receivedAt: '2026-11-17 10:00:00',
         receivedByName: '管理员甲',
+      })
+    })
+
+    describe('getOrders 数据库故障兜底（H15）', () => {
+      const originalNodeEnv = process.env.NODE_ENV
+
+      afterEach(() => {
+        process.env.NODE_ENV = originalNodeEnv
+      })
+
+      it('生产环境查询失败返回 500，且不读取内存降级数据', async () => {
+        process.env.NODE_ENV = 'production'
+        vi.mocked(orderService.getOrders).mockRejectedValue(new Error('db down'))
+        const res = makeRes()
+
+        await getOrders(makeReq({ user: { id: 'u_1', role: 'user' } }), res)
+
+        expect(res.status).toHaveBeenCalledWith(500)
+        expect(getOrdersPaginated).not.toHaveBeenCalled()
+      })
+
+      it('非生产环境仍降级到内存（保护本地开发）', async () => {
+        process.env.NODE_ENV = 'test'
+        vi.mocked(orderService.getOrders).mockRejectedValue(new Error('db down'))
+        vi.mocked(getOrdersPaginated).mockResolvedValue({ list: [], total: 0 })
+        const res = makeRes()
+
+        await getOrders(makeReq({ user: { id: 'u_1', role: 'user' } }), res)
+
+        expect(getOrdersPaginated).toHaveBeenCalledTimes(1)
+        expect(res.status).not.toHaveBeenCalledWith(500)
       })
     })
 
