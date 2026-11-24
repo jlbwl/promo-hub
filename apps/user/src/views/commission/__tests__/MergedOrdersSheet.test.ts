@@ -136,4 +136,16 @@ describe('MergedOrdersSheet 合并底账', () => {
 
     wrapper.unmount()
   })
+
+  it('员工价格脱敏时不渲染佣金金额', async () => {
+    const wrapper = await mountSheet([
+      { ...createDetail('o_master', 'master'), commissionAmount: 5000, priceMasked: true },
+    ])
+
+    expect(wrapper.text()).not.toContain('佣金')
+    expect(wrapper.text()).not.toContain('¥50.00')
+    expect(wrapper.text()).toContain('平安不限三任意卡-数据')
+
+    wrapper.unmount()
+  })
 })

@@ -8,6 +8,7 @@ import {
   getOrderStats,
   getUserOrderStats,
 } from '../data/index.js'
+import { isEmployeePriceHidden } from '../utils/employeePriceMask.js'
 
 // H15：生产环境禁止把数据库失败静默降级为内存数据
 const allowMemoryFallback = process.env.NODE_ENV !== 'production'
@@ -69,6 +70,11 @@ export const getStats = async (req: Request, res: Response): Promise<void> => {
           rejected: filtered.filter((o) => o.status === 'rejected').length,
         }
       }
+    }
+
+    // 员工子账户继承主账户「隐藏价格」时不下发已发放金额；各状态条数不属于金额，保留
+    if (stats && await isEmployeePriceHidden(currentUser)) {
+      stats = { ...stats, settledAmount: undefined, priceMasked: true }
     }
 
     sendSuccess(res, stats)

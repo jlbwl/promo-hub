@@ -62,7 +62,7 @@
                   {{ order.optionLabel }}
                 </van-tag>
                 <van-tag
-                  v-if="order.fundAccount"
+                  v-if="order.fundAccount && !order.priceMasked"
                   type="primary"
                   plain
                   size="medium"
@@ -81,7 +81,10 @@
                 >手机：{{ maskPhone(order.userPhone) }}</span>
               </div>
               <div class="deleted-price-row">
-                <span class="deleted-price">{{ formatMoney(Number(order.productPrice) || 0) }}</span>
+                <span
+                  v-if="!order.priceMasked"
+                  class="deleted-price"
+                >{{ formatMoney(Number(order.productPrice) || 0) }}</span>
                 <span class="deleted-time">删除于 {{ formatTime(order.deletedAt) }}</span>
               </div>
               <p

@@ -7,6 +7,11 @@ import { commissionSettlementService, orderService } from '../services/index.js'
 import type { OrderViewer } from '../services/OrderService.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
+import {
+  maskMergedOrdersForEmployee,
+  maskOrderForEmployee,
+  maskOrdersForEmployee,
+} from '../utils/employeePriceMask.js'
 import { readUser, readOrderReceiptsByOrderIds } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
 
@@ -148,7 +153,12 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
       expectedPrice,
     })
 
-    sendSuccess(res, { order, remainingStock }, '做单成功')
+    // 做单响应也会回传订单对象，同样按员工继承的隐藏状态裁剪
+    sendSuccess(
+      res,
+      { order: await maskOrderForEmployee(currentUser, order), remainingStock },
+      '做单成功'
+    )
   } catch (error) {
     // 业务错误需要保留 HTTP 语义与 details（如价格变动时指明具体产品）
     if (error instanceof AppError) {
@@ -332,6 +342,9 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       }
     }
 
+    // 员工子账户继承主账户「隐藏价格」时：金额与结算字段一律不下发（主账号不受影响）
+    result.list = await maskOrdersForEmployee(currentUser, result.list)
+
     sendPagination(res, result.list, result.total, clampedPage, clampedPageSize)
   } catch (error) {
     logger.error('[获取订单] 错误:', { error: getErrorMessage(error) })
@@ -360,7 +373,9 @@ export const getMergedOrders = async (req: Request, res: Response): Promise<void
       role: currentUser.role,
       ...(currentUser.role === 'employee' ? { userId: currentUser.userId } : {}),
     }
-    const data = await orderService.getMergedOrders(req.params.id as string, viewer)
+    let data = await orderService.getMergedOrders(req.params.id as string, viewer)
+    // 合并底账里的佣金金额同样受员工价格脱敏约束
+    data = { ...data, list: await maskMergedOrdersForEmployee(currentUser, data.list) }
     sendSuccess(res, data, 'success')
   } catch (error) {
     sendServerError(res, error, '获取合并记录失败')
@@ -484,7 +499,8 @@ export const getDeletedOrders = async (req: Request, res: Response): Promise<voi
       return sendError(res, '未登录或会话已过期', 401)
     }
     const orders = await orderService.getDeletedOrders(userId)
-    sendSuccess(res, orders)
+    // 回收站同样按员工继承的隐藏状态裁剪金额与结算字段
+    sendSuccess(res, await maskOrdersForEmployee(req.user, orders))
   } catch (error) {
     sendServerError(res, error, '获取失败')
   }

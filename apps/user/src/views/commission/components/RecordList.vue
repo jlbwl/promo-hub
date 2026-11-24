@@ -41,7 +41,7 @@
               >
                 {{ record.optionLabel }}
               </van-tag><van-tag
-                v-if="record.fundAccount"
+                v-if="record.fundAccount && !record.priceMasked"
                 type="primary"
                 plain
                 size="medium"
@@ -111,7 +111,10 @@
             >驳回原因：{{ record.rejectReason }}</span>
           </div>
           <div class="record-right">
-            <span class="record-price">{{ formatMoney(Number(record.productPrice) || 0) }}</span>
+            <span
+              v-if="!record.priceMasked"
+              class="record-price"
+            >{{ formatMoney(Number(record.productPrice) || 0) }}</span>
             <van-tag
               :type="statusType(record.status)"
               size="medium"

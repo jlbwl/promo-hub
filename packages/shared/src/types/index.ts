@@ -166,6 +166,11 @@ export interface Order {
   completedAt?: string
   /** 佣金阶段摘要（管理端与用户端订单列表返回，用于展示预付/尾款进度） */
   commission?: OrderCommissionSummary
+  /**
+   * 价格脱敏标记：员工子账户继承主账户「隐藏价格」时由服务端返回 true，
+   * 此时金额与结算字段不会下发，前端据此渲染遮挡态。
+   */
+  priceMasked?: boolean
   createdAt: string
 }
 
@@ -214,6 +219,8 @@ export interface MergedOrderDetail {
   commissionAmount?: number | null
   /** 被合并时间；主记录未发生合并，恒为空 */
   mergedAt?: string
+  /** 员工子账户价格脱敏标记：为 true 时 commissionAmount 不下发 */
+  priceMasked?: boolean
 }
 
 /** 主记录的合并底账查询结果（主记录置顶，其后为按时间升序的被合并记录） */
@@ -1329,6 +1336,8 @@ export interface OrderStats {
   pendingPayment: number
   settled: number
   rejected: number
-  /** 已发放佣金（已结算订单按结算金额聚合，服务端计算） */
-  settledAmount: number
+  /** 已发放佣金（已结算订单按结算金额聚合，服务端计算；员工价格脱敏时不下发） */
+  settledAmount?: number
+  /** 员工子账户价格脱敏标记：为 true 时 settledAmount 不下发 */
+  priceMasked?: boolean
 }

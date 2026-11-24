@@ -46,6 +46,8 @@ const props = defineProps<{
     settled: number
     settledAmount: number
     rejected: number
+    /** 员工子账户继承主账户隐藏价格：金额遮挡，状态条数保留 */
+    priceMasked?: boolean
   }
 }>()
 
@@ -53,7 +55,11 @@ const emit = defineEmits<{
   (e: 'open-recycle'): void
 }>()
 
-const displayAmount = computed(() => (Number(props.overview.settledAmount) || 0).toFixed(2))
+const displayAmount = computed(() =>
+  props.overview.priceMasked
+    ? '••••'
+    : (Number(props.overview.settledAmount) || 0).toFixed(2)
+)
 </script>
 
 <style scoped lang="scss">

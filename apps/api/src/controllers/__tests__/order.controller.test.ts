@@ -38,6 +38,8 @@ vi.mock('../../data/index.js', () => ({
   // H12：访客分享归因需校验分享人存在且启用
   readUser: vi.fn(async (id: string) => ({ id, status: 'active' })),
   readOrderReceiptsByOrderIds: vi.fn(async () => new Map()),
+  // 员工价格脱敏：默认未隐藏，单个用例覆盖隐藏态
+  readUserPriceHidden: vi.fn(async () => false),
 }))
 
 vi.mock('../../data-memory.js', () => ({
@@ -45,7 +47,7 @@ vi.mock('../../data-memory.js', () => ({
 }))
 
 import { commissionSettlementService, orderService } from '../../services/index.js'
-import { insertOperationLog, readOrderReceiptsByOrderIds } from '../../data/index.js'
+import { insertOperationLog, readOrderReceiptsByOrderIds, readUserPriceHidden } from '../../data/index.js'
 import { getOrdersPaginated, type OrderRow } from '../../data-memory.js'
 import { AppError } from '@promo/shared'
 import {
@@ -111,6 +113,42 @@ describe('order.controller', () => {
       expect(orderService.createOrder).toHaveBeenCalledWith(
         expect.objectContaining({ userId: 'u_self', employeeId: undefined })
       )
+    })
+
+    it('员工所属主账户隐藏价格时，做单响应不含金额与结算字段', async () => {
+      vi.mocked(readUserPriceHidden).mockResolvedValueOnce(true)
+      vi.mocked(orderService.createOrder).mockResolvedValue({
+        order: {
+          id: 'o_1',
+          productPrice: 199,
+          fundAccount: 'FUND-001',
+          settledAt: '2026-11-01T00:00:00.000Z',
+          addedToPaymentAt: '2026-11-02T00:00:00.000Z',
+          commission: {
+            prepay: { settlementId: 's1', amountCents: 5970, status: 'pending' },
+            tail: null,
+            settled: false,
+            prepayRatio: 30,
+          },
+        } as unknown as OrderRow,
+        remainingStock: 9,
+      })
+      const req = makeReq({
+        body: { productId: 'p_1' },
+        user: { id: 'e_1', role: 'employee', userId: 'u_owner' },
+      })
+
+      const res = makeRes()
+      await createOrder(req, res)
+
+      const payload = jsonPayload(res) as {
+        data: { order: Record<string, unknown>; remainingStock: number }
+      }
+      expect(payload.data.order.priceMasked).toBe(true)
+      expect('productPrice' in payload.data.order).toBe(false)
+      expect('commission' in payload.data.order).toBe(false)
+      expect('fundAccount' in payload.data.order).toBe(false)
+      expect(payload.data.remainingStock).toBe(9)
     })
 
     it('幂等键可从 Idempotency-Key 头读取并透传给服务层', async () => {

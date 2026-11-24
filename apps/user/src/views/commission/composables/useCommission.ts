@@ -36,7 +36,9 @@ export function useCommission() {
     pendingPayment: 0,
     settled: 0,
     settledAmount: 0,
-    rejected: 0
+    rejected: 0,
+    // 员工子账户继承主账户隐藏价格：服务端不下发已发放金额
+    priceMasked: false
   })
 
   // 订单记录
@@ -95,6 +97,7 @@ export function useCommission() {
     overview.settled = data.settled || 0
     overview.settledAmount = data.settledAmount || 0
     overview.rejected = data.rejected || 0
+    overview.priceMasked = data.priceMasked === true
   }
 
   // 加载订单记录（单页）
