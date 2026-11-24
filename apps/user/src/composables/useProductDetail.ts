@@ -109,19 +109,24 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
     return fetchProductDetail()
   }
 
-  // 转发分享
-  const handleShare = async () => {
-    shareVisible.value = true
-    shareQrCode.value = ''
-
-    // 分享落地页：按产品输出标题/封面 OG 标签，微信卡片可区分具体产品；
-    // 落地页自动跳转到详情页并保留 sharerId 归因参数
+  // 分享落地页 URL：按产品输出标题/封面 OG 标签，微信卡片可区分具体产品；
+  // 登录用户带上 sharerId 归因参数。分享二维码与复制推荐语共用这一份生成逻辑。
+  const buildShareUrl = () => {
     const shareProductId = product.id || String(route.params.id || '')
     let shareUrl = `${window.location.origin}/api/share/product/${shareProductId}`
     const sharerId = getUserId()
     if (sharerId) {
       shareUrl += `?sharerId=${sharerId}`
     }
+    return shareUrl
+  }
+
+  // 转发分享
+  const handleShare = async () => {
+    shareVisible.value = true
+    shareQrCode.value = ''
+
+    const shareUrl = buildShareUrl()
 
     try {
       // 300px 源图：弹窗内按 200px 展示更清晰，海报内按 300px 原尺寸绘制
@@ -145,6 +150,7 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
     getUserId,
     fetchProductDetail,
     initDetail,
+    buildShareUrl,
     handleShare,
   }
 }

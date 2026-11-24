@@ -152,6 +152,9 @@
             @click="shareVisible = false"
           />
         </div>
+        <p class="share-hint">
+          朋友点开就能下单，不用注册
+        </p>
         <div class="share-qrcode">
           <img
             v-if="shareQrCode"
@@ -178,6 +181,15 @@
           @click="handleSavePoster"
         >
           保存海报
+        </van-button>
+        <van-button
+          class="copy-recommend-btn"
+          size="small"
+          round
+          block
+          @click="handleCopyRecommend"
+        >
+          复制推荐语
         </van-button>
       </div>
     </van-popup>
@@ -366,8 +378,46 @@ const {
   getUserId,
   fetchProductDetail,
   initDetail,
+  buildShareUrl,
   handleShare,
 } = useProductDetail(route)
+
+// 复制推荐语：优先 Clipboard API，不可用或非安全上下文时回退 execCommand
+const writeClipboard = async (text: string): Promise<boolean> => {
+  if (window.isSecureContext && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // 权限被拒等情况下继续走降级方案
+    }
+  }
+
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.setAttribute('readonly', '')
+  textarea.style.position = 'fixed'
+  textarea.style.top = '-9999px'
+  textarea.style.opacity = '0'
+  document.body.appendChild(textarea)
+  textarea.select()
+  textarea.setSelectionRange(0, textarea.value.length)
+  let copied = false
+  try {
+    copied = document.execCommand('copy')
+  } catch {
+    copied = false
+  }
+  document.body.removeChild(textarea)
+  return copied
+}
+
+const handleCopyRecommend = async () => {
+  // 复用分享弹窗同一份 URL（含 sharerId 归因），不额外拼接参数
+  const text = `这个我试过，还不错。点开直接下单，不用注册👉\n${buildShareUrl()}`
+  const copied = await writeClipboard(text)
+  showToast(copied ? '推荐语已复制，发给朋友就能下单' : '复制失败，请长按选择文字')
+}
 
 // 价格可见性按账号存服务端，详情页与大厅/收藏共用同一份状态；访客脱敏优先，两者不叠加成两套占位
 const { priceHidden, load: loadPriceVisibility } = usePriceVisibility()
@@ -757,7 +807,7 @@ const buildPosterImage = async (): Promise<string> => {
   ctx.textAlign = 'center'
   ctx.fillStyle = POSTER_COLORS.footer
   ctx.font = `400 24px ${POSTER_FONT}`
-  ctx.fillText('微信扫码 · 立即做单', W / 2, H - 128)
+  ctx.fillText('微信扫码 · 免注册直接下单', W / 2, H - 128)
 
   return canvas.toDataURL('image/png')
 }

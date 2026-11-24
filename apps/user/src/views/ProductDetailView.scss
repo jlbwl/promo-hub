@@ -361,6 +361,13 @@
     }
   }
 
+  .share-hint {
+    margin: 0 0 14px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+
   .share-qrcode {
     display: flex;
     align-items: center;
@@ -387,7 +394,8 @@
     color: var(--muted);
   }
 
-  .save-poster-btn {
+  .save-poster-btn,
+  .copy-recommend-btn {
     margin-top: 14px;
     height: 34px;
     font-size: 12.5px;
@@ -396,6 +404,10 @@
     background: var(--surface-2);
     border: 1px solid var(--gold);
     border-radius: var(--r-full);
+  }
+
+  .copy-recommend-btn {
+    margin-top: 8px;
   }
 }
 
