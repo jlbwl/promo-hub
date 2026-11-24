@@ -124,7 +124,7 @@
         <template #right>
           <div
             :id="rowActionsId(record.id)"
-            :ref="el => setActionsRef(record.id, el as Element | null)"
+            :ref="getActionsRef(record.id)"
             class="swipe-actions"
             role="group"
             aria-label="操作"
@@ -234,7 +234,7 @@
 
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { showToast } from 'vant'
 import { post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -253,7 +253,7 @@ import {
   canSubmitFundAccount,
   orderActionHint,
 } from '../orderActions'
-import { useSwipeRow } from '../../../composables/useSwipeRow'
+import { useSwipeActionWidth, useSwipeRow } from '../../../composables/useSwipeRow'
 import type { Order } from '@promo/shared/types'
 import type { SwipeCellInstance } from 'vant'
 
@@ -349,52 +349,58 @@ const handleSwipeClose = (recordId: string) => {
   if (fundIndex > -1) {
     fundInputIds.value.splice(fundIndex, 1)
   }
-}
-
-// 操作区实际宽度：按真实渲染的按钮测量，保证 right-width 与内容一致
-const actionWidths = ref<Record<string, number>>({})
-const actionsEls = new Map<string, HTMLElement>()
-let resizeObserver: ResizeObserver | null = null
-
-// 行内操作区 ref：挂载后交给 ResizeObserver 观察，按钮增减/文案变化时自动更新宽度
-const setActionsRef = (id: string, el: Element | null) => {
-  const prev = actionsEls.get(id)
-  if (el instanceof HTMLElement) {
-    actionsEls.set(id, el)
-    el.dataset.swipeRowId = id
-    resizeObserver?.observe(el)
-    return
-  }
-  if (prev) {
-    resizeObserver?.unobserve(prev)
-    actionsEls.delete(id)
+  // 按钮集合已回到普通态：重新测量一次，供下次展开使用（不在滑动中测）
+  const record = props.records.find(item => item.id === recordId)
+  if (record) {
+    nextTick(() => measureActionWidth(recordId, actionSignature(record)))
   }
 }
 
+// 操作区宽度：只在按钮集合变化（状态切换/列表刷新）后测一次并缓存，滑动中不读写布局
+const {
+  refFor: getActionsRef,
+  get: getCachedActionWidth,
+  measure: measureActionWidth,
+  measureAll: measureActionWidths,
+  clear: clearActionWidths,
+} = useSwipeActionWidth()
+
+// 按钮集合签名：只有签名变化才需要重新测量
+const actionSignature = (record: Order): string => {
+  if (!canSubmitFundAccount(record.status) && !canDeleteOrder(record.status)) return 'none'
+  if (confirmingIds.value.includes(record.id)) return 'confirm'
+  if (fundInputIds.value.includes(record.id)) return 'fund'
+  return 'normal'
+}
+
+const currentRows = () => props.records.map(record => ({
+  id: record.id,
+  signature: actionSignature(record),
+}))
+
+// 行是否仍处于展开态：仅在提交成功等非手势时机读取一次，用于决定是否需要重新吸附
+const isRowOpen = (id: string): boolean => {
+  const cell = swipeCellRefs[id]?.$el as HTMLElement | undefined
+  const wrapper = cell?.querySelector<HTMLElement>('.van-swipe-cell__wrapper')
+  const transform = wrapper ? getComputedStyle(wrapper).transform : ''
+  const match = transform.match(/matrix(?:3d)?\((.+)\)/)
+  if (!match) return false
+  const parts = match[1].split(',').map(Number)
+  const tx = transform.startsWith('matrix3d') ? parts[12] : parts[4]
+  return Number.isFinite(tx) && tx < -1
+}
+
+// 首屏与每页数据替换后测量本页所有行（此时按钮集合已渲染完成）
 onMounted(() => {
-  if (typeof ResizeObserver === 'undefined') return
-  resizeObserver = new ResizeObserver((entries) => {
-    let changed = false
-    const next = { ...actionWidths.value }
-    entries.forEach((entry) => {
-      const el = entry.target as HTMLElement
-      const id = el.dataset.swipeRowId
-      const width = Math.round(el.offsetWidth)
-      // 忽略不可测量（0）的环境与空操作区，保留兜底宽度
-      if (id && width > 0 && next[id] !== width) {
-        next[id] = width
-        changed = true
-      }
-    })
-    if (changed) actionWidths.value = next
-  })
-  actionsEls.forEach(el => resizeObserver?.observe(el))
+  nextTick(() => measureActionWidths(currentRows()))
+})
+
+watch(() => props.records, () => {
+  nextTick(() => measureActionWidths(currentRows()))
 })
 
 onBeforeUnmount(() => {
-  resizeObserver?.disconnect()
-  resizeObserver = null
-  actionsEls.clear()
+  clearActionWidths()
 })
 
 // 兜底宽度：首帧或尚未测量时使用，测量到真实宽度后以真实值为准
@@ -414,12 +420,12 @@ const getBaseSwipeWidth = (record: Order): number => {
   return actionCount * swipeActionWidth
 }
 
-// 侧拉菜单宽度 = 操作区真实宽度（含确认删除/资金号输入/长文案按钮等所有状态）
+// 侧拉菜单宽度 = 当前按钮集合的实测宽度（含确认删除/资金号输入/长文案按钮等所有状态）
 const getSwipeWidth = (record: Order): number =>
-  actionWidths.value[record.id] ?? getBaseSwipeWidth(record)
+  getCachedActionWidth(record.id, actionSignature(record), getBaseSwipeWidth(record))
 
 // 显示资金号输入框
-const handleShowFundInput = (record: Order) => {
+const handleShowFundInput = async (record: Order) => {
   if (!canSubmitFundAccount(record.status)) {
     showToast('仅待审核订单可修改资金号')
     return
@@ -432,25 +438,26 @@ const handleShowFundInput = (record: Order) => {
   if (!fundAccountNumbers[record.id]) {
     fundAccountNumbers[record.id] = ''
   }
-  // 保持侧拉菜单打开状态并聚焦输入框
+  // 先等新按钮集合渲染并测量，再触发平移，避免宽度从兜底值跳变
+  await nextTick()
+  measureActionWidth(record.id, actionSignature(record))
+  await nextTick()
+  const swipeCell = swipeCellRefs[record.id]
+  if (swipeCell && swipeCell.open) {
+    swipeCell.open('right')
+  }
+  // 聚焦到输入框
   setTimeout(() => {
-    const swipeCell = swipeCellRefs[record.id]
-    if (swipeCell && swipeCell.open) {
-      swipeCell.open('right')
+    const inputEl = fundInputRefs[record.id]
+    if (inputEl) {
+      inputEl.focus()
     }
-    // 聚焦到输入框
-    setTimeout(() => {
-      const inputEl = fundInputRefs[record.id]
-      if (inputEl) {
-        inputEl.focus()
-      }
-    }, 100)
-    // 清除切换状态标记
-    const idx = switchingIds.value.indexOf(record.id)
-    if (idx > -1) {
-      switchingIds.value.splice(idx, 1)
-    }
-  }, 50)
+  }, 100)
+  // 清除切换状态标记
+  const idx = switchingIds.value.indexOf(record.id)
+  if (idx > -1) {
+    switchingIds.value.splice(idx, 1)
+  }
 }
 
 // 提交资金号
@@ -484,6 +491,13 @@ const submitFundAccount = async (record: Order) => {
         fundInputIds.value.splice(index, 1)
       }
       fundAccountNumbers[record.id] = ''
+      // 按钮集合回到普通态：先测量新宽度，再让仍展开的行平移到正确位置
+      await nextTick()
+      measureActionWidth(record.id, actionSignature(record))
+      if (isRowOpen(record.id)) {
+        await nextTick()
+        swipeCellRefs[record.id]?.open?.('right')
+      }
     } else {
       showToast(res.message || '提交失败')
     }
@@ -533,18 +547,19 @@ const handleDelete = async (record: Order) => {
     switchingIds.value.push(record.id)
     // 进入确认状态
     confirmingIds.value.push(record.id)
-    // 保持侧拉菜单打开状态（延迟执行确保DOM更新后再打开）
-    setTimeout(() => {
-      const swipeCell = swipeCellRefs[record.id]
-      if (swipeCell && swipeCell.open) {
-        swipeCell.open('right')
-      }
-      // 清除切换状态标记
-      const idx = switchingIds.value.indexOf(record.id)
-      if (idx > -1) {
-        switchingIds.value.splice(idx, 1)
-      }
-    }, 50)
+    // 先等新按钮集合渲染并测量，再触发平移，避免 200 兜底值到实测值的宽度跳变
+    await nextTick()
+    measureActionWidth(record.id, actionSignature(record))
+    await nextTick()
+    const swipeCell = swipeCellRefs[record.id]
+    if (swipeCell && swipeCell.open) {
+      swipeCell.open('right')
+    }
+    // 清除切换状态标记
+    const idx = switchingIds.value.indexOf(record.id)
+    if (idx > -1) {
+      switchingIds.value.splice(idx, 1)
+    }
   }
 }
 </script>
@@ -556,13 +571,17 @@ const handleDelete = async (record: Order) => {
 }
 
 // 约束 1：行容器同时具备 overflow / contain: paint / clip-path，裁剪进入合成阶段，
-// 关闭态停在行外的右滑菜单不会被滚动重光栅化画出来；无圆角（圆角由卡片提供）用直角 inset
+// 关闭态停在行外的右滑菜单不会被滚动重光栅化画出来；圆角与 SwipeActionCell 同一套 token，
+// 由行容器统一裁切，操作层右缘随卡片一起收圆角
 :deep(.van-swipe-cell) {
   overflow: hidden;
   contain: paint;
-  clip-path: inset(0);
+  border-radius: var(--swipe-radius);
+  clip-path: inset(0 round var(--swipe-radius));
   // 约束 8：行容器给不透明底色，避免合成时透出下层
   background-color: var(--paper);
+  // 行间距放在行容器上：操作层高度与卡片一致，圆角裁切不会落到卡片外侧
+  margin-bottom: 9px;
 
   // 行可聚焦：键盘进入时给出焦点环（outline 会被本行的 clip-path 裁掉，故内缩 2px）
   &:focus-visible {
@@ -618,7 +637,6 @@ const handleDelete = async (record: Order) => {
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   padding: 12px 14px;
-  margin-bottom: 9px;
 }
 
 .record-left {

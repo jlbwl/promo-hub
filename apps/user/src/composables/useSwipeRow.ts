@@ -226,3 +226,71 @@ export function useSwipeRow () {
     reset,
   }
 }
+
+/** 行内操作区宽度的缓存项：签名一致才复用，避免旧状态的宽度套到新按钮集合上 */
+interface CachedActionWidth {
+  signature: string
+  width: number
+}
+
+/**
+ * 行内操作区宽度测量（RecordList / RecycleBinSheet 共用）。
+ *
+ * 只在「按钮集合变化」后测一次并缓存：滑动、吸附动画期间不读写布局，
+ * 避免 right-width 在拖拽中途回写导致位移被 Vant 重新夹取而抖动。
+ * 状态切换的调用顺序必须是：先 measure（尺量），再 nextTick 后 open（平移）。
+ */
+export function useSwipeActionWidth () {
+  const cache = ref<Record<string, CachedActionWidth>>({})
+  const els = new Map<string, HTMLElement>()
+  const setters = new Map<string, (el: unknown) => void>()
+
+  /**
+   * 稳定的函数式 ref：同一行始终返回同一个函数，避免 Vant 每次内部重渲染
+   * （拖拽期间每帧都会重渲染）都重新绑定 ref。
+   */
+  const refFor = (id: string) => {
+    let setter = setters.get(id)
+    if (!setter) {
+      setter = (el: unknown) => {
+        if (el instanceof HTMLElement) {
+          els.set(id, el)
+        } else {
+          els.delete(id)
+        }
+      }
+      setters.set(id, setter)
+    }
+    return setter
+  }
+
+  /** 读取缓存宽度；签名不匹配或尚未测量时返回兜底值 */
+  const get = (id: string, signature: string, fallback: number): number => {
+    const hit = cache.value[id]
+    return hit && hit.signature === signature && hit.width > 0 ? hit.width : fallback
+  }
+
+  /** 测量并缓存单行操作区宽度（含 padding，即 right-width 需要的值） */
+  const measure = (id: string, signature: string) => {
+    const el = els.get(id)
+    if (!el) return
+    // 0 表示未渲染/不可测量（如弹层未展开），保留兜底值
+    const width = Math.round(el.offsetWidth)
+    if (width <= 0) return
+    const hit = cache.value[id]
+    if (hit && hit.signature === signature && hit.width === width) return
+    cache.value = { ...cache.value, [id]: { signature, width } }
+  }
+
+  const measureAll = (rows: Array<{ id: string; signature: string }>) => {
+    rows.forEach(row => measure(row.id, row.signature))
+  }
+
+  const clear = () => {
+    els.clear()
+    setters.clear()
+    cache.value = {}
+  }
+
+  return { refFor, get, measure, measureAll, clear }
+}

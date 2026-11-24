@@ -32,7 +32,7 @@
           :key="order.id"
           :ref="el => onCellRef(order.id, el as SwipeCellInstance | null, idx)"
           v-bind="swipeRowAttrs(`${order.productName || '回收站记录'} 左滑操作`)"
-          :right-width="recycleSwipeWidth"
+          :right-width="getRecycleSwipeWidth(order)"
           :threshold="swipeThreshold"
           :class="{ 'is-swipe-active': isSwipeActive(order.id) }"
           @keydown="handleRowKeydown(order.id, $event)"
@@ -95,6 +95,7 @@
           <template #right>
             <div
               :id="rowActionsId(order.id)"
+              :ref="getActionsRef(order.id)"
               class="recycle-swipe-actions"
               role="group"
               aria-label="操作"
@@ -127,15 +128,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import { formatTime, maskPhone } from '../utils'
 import { formatMoney } from '@promo/shared/utils/helpers'
 import { canPurgeOrder, purgeDisabledReason } from '../orderActions'
-import { useSwipeRow } from '../../../composables/useSwipeRow'
+import { useSwipeActionWidth, useSwipeRow } from '../../../composables/useSwipeRow'
 import type { Order } from '@promo/shared/types'
 import type { SwipeCellInstance } from 'vant'
 
-defineProps<{
+const props = defineProps<{
   show: boolean
   orders: Order[]
 }>()
@@ -175,8 +176,41 @@ const {
   threshold: swipeThreshold,
 } = useSwipeRow()
 
-// 右侧操作区宽度与按钮实际宽度对齐：恢复 72 + 永久删除 88 + 取消 72
-const recycleSwipeWidth = computed(() => swipeActionWidth * 2 + swipeActionWidthLong)
+// 右侧操作区宽度：恢复 72 + 永久删除 88 + 取消 72 作为兜底，
+// 弹层展开/列表变化后按真实渲染宽度测一次并缓存，滑动中不再读写布局
+const RECYCLE_SIGNATURE = 'recycle'
+const {
+  refFor: getActionsRef,
+  get: getCachedActionWidth,
+  measureAll: measureActionWidths,
+  clear: clearActionWidths,
+} = useSwipeActionWidth()
+
+const fallbackSwipeWidth = () => swipeActionWidth * 2 + swipeActionWidthLong
+
+const getRecycleSwipeWidth = (order: Order): number =>
+  getCachedActionWidth(order.id, RECYCLE_SIGNATURE, fallbackSwipeWidth())
+
+const measureRecycleRows = () => {
+  measureActionWidths(props.orders.map(order => ({ id: order.id, signature: RECYCLE_SIGNATURE })))
+}
+
+// 弹层内容按需挂载：展开后再测量；已展开时列表变化也补测一次
+watch(() => props.show, (visible) => {
+  if (visible) nextTick(measureRecycleRows)
+})
+
+watch(() => props.orders, () => {
+  nextTick(measureRecycleRows)
+})
+
+onMounted(() => {
+  nextTick(measureRecycleRows)
+})
+
+onBeforeUnmount(() => {
+  clearActionWidths()
+})
 
 const onCellRef = (id: string, el: SwipeCellInstance | null, idx: number) => {
   setSwipeRef(el, idx)
@@ -221,13 +255,16 @@ const closeSwipe = (idx: number) => {
 }
 
 // 约束 1：行容器同时具备 overflow / contain: paint / clip-path，裁剪进入合成阶段；
-// 无圆角（圆角由卡片提供）用直角 inset
+// 圆角与 SwipeActionCell 同一套 token，由行容器统一裁切，操作层右缘随卡片一起收圆角
 :deep(.van-swipe-cell) {
   overflow: hidden;
   contain: paint;
-  clip-path: inset(0);
+  border-radius: var(--swipe-radius);
+  clip-path: inset(0 round var(--swipe-radius));
   // 约束 8：行容器不透明底色，避免合成时透出下层
   background-color: var(--surface);
+  // 行间距放在行容器上：操作层高度与卡片一致，圆角裁切不会落到卡片外侧
+  margin-bottom: 9px;
 
   // 行可聚焦：键盘进入时给出焦点环（outline 会被本行的 clip-path 裁掉，故内缩 2px）
   &:focus-visible {
@@ -258,7 +295,6 @@ const closeSwipe = (idx: number) => {
   align-items: center;
   justify-content: space-between;
   padding: 12px 14px;
-  margin-bottom: 9px;
   background-color: var(--surface-2);
   border-radius: var(--r-md);
   border: 1px solid var(--line);
@@ -338,7 +374,6 @@ const closeSwipe = (idx: number) => {
   display: flex;
   align-items: stretch;
   height: 100%;
-  width: 100%;
 
   :deep(.van-button) {
     flex: 0 0 var(--swipe-action-width);
