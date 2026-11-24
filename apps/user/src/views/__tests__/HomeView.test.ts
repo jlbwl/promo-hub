@@ -23,7 +23,8 @@ vi.mock('vue-router', () => ({
 
 vi.mock('vant', () => ({
   showToast: vi.fn(),
-  showConfirmDialog: vi.fn(),
+  // 默认确认通过；取消场景由单个用例覆盖
+  showConfirmDialog: vi.fn().mockResolvedValue(undefined),
 }))
 
 const VanListStub = defineComponent({
@@ -144,6 +145,27 @@ describe('价格可见性', () => {
     expect(localStorage.getItem('user_hall_price_hidden')).toBeNull()
     expect(wrapper.find('.price-toggle').text()).toBe('显示价格')
     expect(wrapper.find('.price-toggle').attributes('aria-pressed')).toBe('true')
+  })
+
+  it('切换到隐藏前弹出确认，取消后不发请求且状态不变', async () => {
+    localStorage.setItem('user_token', 't')
+    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
+    mockProducts([{ id: 'p1', title: '产品1', price: 99 }], 1)
+    const { showConfirmDialog } = await import('vant')
+    vi.mocked(showConfirmDialog).mockRejectedValueOnce(new Error('cancel'))
+
+    const wrapper = mountHome()
+    await flushPromises()
+
+    await wrapper.find('.price-toggle').trigger('click')
+    await flushPromises()
+
+    expect(showConfirmDialog).toHaveBeenCalledTimes(1)
+    const message = vi.mocked(showConfirmDialog).mock.calls[0][0] as { message: string }
+    expect(message.message).toContain('员工自己也看不到自己的佣金金额')
+    expect(message.message).toContain('设置跟随账号，换设备登录状态一致')
+    expect(mockPut).not.toHaveBeenCalled()
+    expect(wrapper.find('.price-toggle').text()).toBe('隐藏价格')
   })
 
   it('重新进入页面按服务端返回值呈现隐藏态，不再依赖设备本地记忆', async () => {

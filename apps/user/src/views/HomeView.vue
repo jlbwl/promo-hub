@@ -302,6 +302,28 @@ const guestPriceMasked = computed(() => products.value.some(product => product.p
  */
 const handleTogglePrice = async () => {
   const next = !priceHidden.value
+  // 仅在切换到「隐藏」时二次确认，恢复显示直接生效
+  if (next) {
+    const confirmed = await showConfirmDialog({
+      title: '隐藏价格',
+      message: [
+        '隐藏后：',
+        '1. 产品大厅列表价格变为遮挡',
+        '2. 产品详情页价格遮挡',
+        '3. 收藏页价格遮挡',
+        '4. 你的佣金、收益金额不受影响（主账号）',
+        '5. 员工子账号同步隐藏，且子账号没有切换按钮；隐藏期间员工佣金列表看不到金额与结算信息，员工自己也看不到自己的佣金金额',
+        '6. 设置跟随账号，换设备登录状态一致'
+      ].join('\n'),
+      messageAlign: 'left',
+      confirmButtonText: '确认隐藏',
+      cancelButtonText: '取消',
+      teleport: 'body'
+    })
+      .then(() => true)
+      .catch(() => false)
+    if (!confirmed) return
+  }
   const saved = await setHidden(next)
   if (!saved) {
     showToast('设置失败，请稍后重试')
