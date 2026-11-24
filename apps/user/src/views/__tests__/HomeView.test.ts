@@ -80,6 +80,60 @@ beforeEach(() => {
   })
 })
 
+describe('价格可见性', () => {
+  const mockProducts = (list: Array<Record<string, unknown>>, total = list.length) => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/categories') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: [] } })
+      }
+      if (url === '/products') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list, total } })
+      }
+      return Promise.reject(new Error('network down'))
+    })
+  }
+
+  it('访客（服务端脱敏）显示「登录后查看价格」，不提供开关', async () => {
+    mockProducts([{ id: 'p1', title: '产品1', price: null, priceMasked: true }], 1)
+
+    const wrapper = mountHome()
+    await flushPromises()
+
+    expect(wrapper.find('.list-count').text()).toBe('共 1 件')
+    expect(wrapper.find('.price-toggle-hint').text()).toBe('登录后查看价格')
+    expect(wrapper.find('.price-toggle').exists()).toBe(false)
+  })
+
+  it('登录用户可切换隐藏/显示，并写入本地偏好', async () => {
+    localStorage.setItem('user_token', 't')
+    mockProducts([{ id: 'p1', title: '产品1', price: 99 }], 1)
+
+    const wrapper = mountHome()
+    await flushPromises()
+
+    const toggle = wrapper.find('.price-toggle')
+    expect(toggle.text()).toBe('隐藏价格')
+    expect(toggle.attributes('aria-pressed')).toBe('false')
+
+    await toggle.trigger('click')
+    expect(localStorage.getItem('user_hall_price_hidden')).toBe('true')
+    expect(wrapper.find('.price-toggle').text()).toBe('显示价格')
+    expect(wrapper.find('.price-toggle').attributes('aria-pressed')).toBe('true')
+  })
+
+  it('重新进入页面时沿用本地隐藏偏好', async () => {
+    localStorage.setItem('user_token', 't')
+    localStorage.setItem('user_hall_price_hidden', 'true')
+    mockProducts([{ id: 'p1', title: '产品1', price: 99 }], 1)
+
+    const wrapper = mountHome()
+    await flushPromises()
+
+    expect(wrapper.find('.price-toggle').text()).toBe('显示价格')
+    expect(wrapper.find('.price-toggle').attributes('aria-pressed')).toBe('true')
+  })
+})
+
 describe('产品列表加载失败', () => {
   it('失败时展示错误态与重试入口而非「没有更多了」', async () => {
     const wrapper = mountHome()

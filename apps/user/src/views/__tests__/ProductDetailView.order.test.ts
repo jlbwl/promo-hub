@@ -47,6 +47,7 @@ vi.mock('@promo/shared/utils/request', () => ({
 const detailState = vi.hoisted(() => ({
   fetchProductDetail: null as unknown as ReturnType<typeof vi.fn>,
   initDetail: null as unknown as ReturnType<typeof vi.fn>,
+  priceMasked: null as unknown as { value: boolean },
 }))
 
 const productState = reactive({
@@ -63,15 +64,18 @@ const productState = reactive({
 vi.mock('@promo/user/composables/useProductDetail', () => {
   const selectedOption = ref(-1)
   const isShareMode = ref(false)
+  const priceMasked = ref(false)
   const shareVisible = ref(false)
   const shareQrCode = ref('')
   detailState.fetchProductDetail = vi.fn()
   detailState.initDetail = vi.fn()
+  detailState.priceMasked = priceMasked
   return {
     useProductDetail: () => ({
       product: productState,
       selectedOption,
       isShareMode,
+      priceMasked,
       shareVisible,
       shareQrCode,
       getUserId: () => 'u1',
@@ -196,6 +200,7 @@ beforeEach(() => {
   sessionStorage.clear()
   localStorage.setItem('user_token', 'test-token')
   localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
+  detailState.priceMasked.value = false
   mockPost.mockReset()
   mockToast.mockReset()
   mockDialog.mockReset()
@@ -256,6 +261,16 @@ describe('做单信息弹窗', () => {
     expect(wrapper.find('.van-popup-stub').exists()).toBe(false)
     expect(wrapper.find('input[name="name"]').exists()).toBe(false)
     expect(wrapper.find('.info-form-error').exists()).toBe(false)
+  })
+})
+
+describe('访客价格脱敏', () => {
+  it('priceMasked 时价格行显示登录引导，不渲染空价格', async () => {
+    detailState.priceMasked.value = true
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('.price-row .price--guest').text()).toBe('登录后查看')
   })
 })
 

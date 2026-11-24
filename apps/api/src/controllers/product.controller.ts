@@ -1,5 +1,6 @@
 import { Request, Response } from 'express'
 import { getErrorMessage } from '@promo/shared'
+import type { Product, PublicProduct } from '@promo/shared/types'
 import { sendSuccess, sendError, sendPagination, sendServerError } from '../utils/response.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { sanitizeRichText } from '../utils/sanitize.js'
@@ -7,6 +8,17 @@ import { normalizeProductFields, validateProductFields } from '../utils/productF
 import { productService } from '../services/index.js'
 import logger from '../utils/logger.js'
 import { ResourcePermissionChecker } from '../middleware/resourcePermission.js'
+
+/**
+ * 访客脱敏：公开产品读接口在无有效身份时不下发真实价格。
+ * 返回新对象，避免修改服务层缓存中的产品对象（缓存对象会被多个请求复用）。
+ */
+export const maskProductPriceForGuest = (product: Product): PublicProduct => ({
+  ...product,
+  price: null,
+  originalPrice: null,
+  priceMasked: true,
+})
 
 /**
  * 获取产品列表
@@ -58,7 +70,10 @@ export const getProducts = async (req: Request, res: Response): Promise<void> =>
       adminMode: user?.role === 'admin' && String(adminMode).toLowerCase() === 'true',
     })
 
-    sendPagination(res, list, total, pageNum, pageSizeNum)
+    // 访客（无有效身份）不下发真实价格；已登录用户/员工/经理/管理员保持原值
+    const visibleList: PublicProduct[] = user ? list : list.map(maskProductPriceForGuest)
+
+    sendPagination(res, visibleList, total, pageNum, pageSizeNum)
   } catch (error) {
     logger.error('[ProductController] 获取产品列表失败', {
       error: getErrorMessage(error),
@@ -103,7 +118,8 @@ export const getProductById = async (req: Request, res: Response): Promise<void>
     }
 
     product.sales = sales
-    sendSuccess(res, product)
+    // 访客（无有效身份）不下发真实价格；已登录用户/员工/经理/管理员保持原值
+    sendSuccess(res, user ? product : maskProductPriceForGuest(product))
   } catch (error) {
     logger.error('[ProductController] 获取产品详情失败', {
       productId: id,

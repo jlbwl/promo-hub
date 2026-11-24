@@ -18,7 +18,18 @@
           v-if="!isShareMode"
           class="price-row"
         >
-          <span class="price">{{ product.price }}</span>
+          <span
+            v-if="priceMasked"
+            class="price price--guest"
+            role="button"
+            tabindex="0"
+            @click="handlePriceLogin"
+            @keydown.enter="handlePriceLogin"
+          >登录后查看</span>
+          <span
+            v-else
+            class="price"
+          >{{ product.price }}</span>
           <span
             v-if="product.stock === 0"
             class="stock-badge sold-out"
@@ -343,6 +354,7 @@ const {
   product,
   selectedOption,
   isShareMode,
+  priceMasked,
   shareVisible,
   shareQrCode,
   getUserId,
@@ -425,6 +437,11 @@ const requireLogin = async (action: string): Promise<boolean> => {
   } catch {
     return true
   }
+}
+
+// 访客点击被脱敏的价格：复用既有登录引导，不新增「无权限」措辞
+const handlePriceLogin = () => {
+  void requireLogin('查看价格')
 }
 
 // 去做单
@@ -695,13 +712,15 @@ const buildPosterImage = async (): Promise<string> => {
     ctx.fillText(line, 60, 164 + idx * 68)
   })
 
-  // 价格
-  const priceY = 164 + titleLines.length * 68 + 34
-  ctx.fillStyle = POSTER_COLORS.price
-  ctx.font = `600 30px ${POSTER_FONT}`
-  ctx.fillText('¥', 60, priceY + 14)
-  ctx.font = `750 68px ${POSTER_FONT}`
-  ctx.fillText(String(product.price || '0'), 92, priceY)
+  // 价格：访客脱敏时不绘制，避免海报出现 ¥0
+  if (!priceMasked.value) {
+    const priceY = 164 + titleLines.length * 68 + 34
+    ctx.fillStyle = POSTER_COLORS.price
+    ctx.font = `600 30px ${POSTER_FONT}`
+    ctx.fillText('¥', 60, priceY + 14)
+    ctx.font = `750 68px ${POSTER_FONT}`
+    ctx.fillText(String(product.price || '0'), 92, priceY)
+  }
 
   // 二维码卡片：白底实心，保证扫码留白不被底色吃掉
   const cardY = H - 520

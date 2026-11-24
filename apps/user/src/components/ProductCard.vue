@@ -47,7 +47,23 @@
         {{ product.title }}
       </h3>
       <div class="product-bottom">
-        <span class="product-price"><span class="cur">¥</span><b>{{ product.price }}</b></span>
+        <span
+          v-if="priceHidden"
+          class="product-price product-price--masked"
+          :class="{ 'product-price--guest': isGuestMasked }"
+          :aria-label="isGuestMasked ? '登录后查看价格' : '价格已隐藏'"
+        >
+          <template v-if="isGuestMasked">
+            登录后查看
+          </template>
+          <template v-else>
+            <span class="cur">¥</span><b>••••</b>
+          </template>
+        </span>
+        <span
+          v-else
+          class="product-price"
+        ><span class="cur">¥</span><b>{{ product.price }}</b></span>
         <!-- 产品操作按钮（访客隐藏收藏按钮） -->
         <div
           v-if="showAddButton"
@@ -77,7 +93,12 @@ import type { Product } from '@promo/shared/types'
 /**
  * 产品数据接口（在 Product 基础上附加本地展示状态）
  */
-interface ProductCardProduct extends Product {
+interface ProductCardProduct extends Omit<Product, 'price' | 'originalPrice'> {
+  /** 访客脱敏时服务端返回 null */
+  price: number | null
+  originalPrice?: number | null
+  /** 价格是否因未登录被服务端脱敏 */
+  priceMasked?: boolean
   cover?: string
   inCart?: boolean
   sales?: number
@@ -87,6 +108,8 @@ interface ProductCardProps {
   product: ProductCardProduct
   categoryName?: string
   showActions?: boolean
+  /** 登录用户手动隐藏价格 */
+  maskPrice?: boolean
 }
 
 /**
@@ -98,7 +121,8 @@ interface Emits {
 }
 
 const props = withDefaults(defineProps<ProductCardProps>(), {
-  showActions: true
+  showActions: true,
+  maskPrice: false
 })
 
 const emit = defineEmits<Emits>()
@@ -113,6 +137,16 @@ const showAddButton = computed(() => {
   void route.path
   return props.showActions && (!!localStorage.getItem('user_token') || !!localStorage.getItem('employee_token'))
 })
+
+/**
+ * 访客脱敏：服务端标记或价格为空时，不渲染真实价格
+ */
+const isGuestMasked = computed(() => props.product.priceMasked === true || props.product.price == null)
+
+/**
+ * 价格是否需要遮挡：手动隐藏或访客脱敏
+ */
+const priceHidden = computed(() => props.maskPrice || isGuestMasked.value)
 
 /**
  * 预付比例提示：仅在产品确实开启预付（比例 > 0）时返回文本。
@@ -257,6 +291,26 @@ const handleAddToCart = () => {
     font-weight: 750;
     letter-spacing: -0.02em;
   }
+}
+
+/* 遮挡态：占位与真实价格同高，避免切换时卡片高度跳变 */
+.product-price--masked {
+  align-items: center;
+  color: var(--faint);
+
+  b {
+    font-size: 15px;
+    letter-spacing: 0.12em;
+  }
+}
+
+/* 访客：价格位直接给出登录引导，文案与占位同高 */
+.product-price--guest {
+  min-height: 18px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--brand);
 }
 
 /* 预付比例飘带：裁切容器限定在封面左上角，避免影响其他内容 */

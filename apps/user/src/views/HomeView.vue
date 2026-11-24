@@ -119,12 +119,33 @@
               重新加载
             </van-button>
           </div>
+          <!-- 列表头部工具条：价格可见性开关（访客由服务端脱敏，不提供开关） -->
+          <div
+            v-if="products.length > 0"
+            class="list-toolbar"
+          >
+            <span class="list-count">共 {{ totalCount }} 件</span>
+            <span
+              v-if="guestPriceMasked"
+              class="price-toggle-hint"
+            >登录后查看价格</span>
+            <button
+              v-else
+              type="button"
+              class="price-toggle"
+              :aria-pressed="priceHidden"
+              @click="handleTogglePrice"
+            >
+              {{ priceHidden ? '显示价格' : '隐藏价格' }}
+            </button>
+          </div>
           <div class="product-grid">
             <ProductCard
               v-for="product in products"
               :key="product.id"
               :product="product"
               :category-name="getCategoryName(product.category, product.categoryNameSnapshot)"
+              :mask-price="priceHidden"
               @click="goToDetail"
               @add-to-cart="addToCart"
             />
@@ -161,6 +182,7 @@ import { showToast, showConfirmDialog } from 'vant'
 import ProductCard from '../components/ProductCard.vue'
 import CategoryList from '../components/CategoryList.vue'
 import { useUser } from '../composables/useLocalStorage'
+import { useHallPriceVisibility } from '../composables/useHallPriceVisibility'
 import { useProductCategories } from '../composables/useProductCategories'
 import { usePromoBanners, type HomeBannerItem } from '../composables/usePromoBanners'
 
@@ -244,8 +266,12 @@ const activeCategory = ref('all')
 
 /**
  * 首页产品项（在 Product 基础上附加本地展示状态）
+ * 访客脱敏时服务端返回 price=null + priceMasked=true
  */
-type HomeProduct = Product & {
+type HomeProduct = Omit<Product, 'price' | 'originalPrice'> & {
+  price: number | null
+  originalPrice?: number | null
+  priceMasked?: boolean
   cover?: string
   inCart?: boolean
 }
@@ -259,6 +285,24 @@ const products = ref<HomeProduct[]>([])
  * 产品总数（展示用，来自 /products 的 total）
  */
 const totalCount = ref(0)
+
+/**
+ * 手动隐藏价格（设备级本地偏好，仅登录用户可切换）
+ */
+const { priceHidden, toggle: togglePriceHidden } = useHallPriceVisibility()
+
+/**
+ * 访客脱敏：服务端已在响应中标记价格不可见
+ */
+const guestPriceMasked = computed(() => products.value.some(product => product.priceMasked === true))
+
+/**
+ * 切换价格可见性：隐藏时给出一次性提示，避免被误认为加载失败
+ */
+const handleTogglePrice = () => {
+  togglePriceHidden()
+  showToast(priceHidden.value ? '价格已隐藏，可在列表上方恢复' : '价格已显示')
+}
 
 /**
  * 加载状态
@@ -732,6 +776,56 @@ const onRefresh = async () => {
 
 .product-list {
   padding: 12px 14px;
+}
+
+// 列表头部工具条：左侧总数，右侧价格可见性开关
+.list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 26px;
+  margin-bottom: 8px;
+}
+
+.list-count {
+  font-size: 11px;
+  color: var(--faint);
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.price-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: all var(--duration) var(--ease);
+
+  &[aria-pressed='true'] {
+    color: var(--brand);
+    border-color: var(--brand);
+    background: var(--surface-2);
+  }
+
+  &:active {
+    transform: scale(0.96);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+}
+
+.price-toggle-hint {
+  font-size: 11px;
+  color: var(--faint);
 }
 
 .product-grid {

@@ -40,6 +40,18 @@ describe('ProductCard', () => {
     expect(w.find('.product-price').text()).toBe('¥99')
   })
 
+  it('手动隐藏价格时显示占位符，不显示真实金额', () => {
+    const w = mountCard({ maskPrice: true })
+    expect(w.find('.product-price').text()).toBe('¥••••')
+    expect(w.find('.product-price').attributes('aria-label')).toBe('价格已隐藏')
+  })
+
+  it('访客脱敏（price=null + priceMasked）时显示登录后查看', () => {
+    const w = mountCard({ product: { ...product, price: null, priceMasked: true } })
+    expect(w.find('.product-price').text()).toBe('登录后查看')
+    expect(w.find('.product-price').attributes('aria-label')).toBe('登录后查看价格')
+  })
+
   it('访客（无 token）不显示收藏按钮', () => {
     expect(mountCard().find('.product-actions').exists()).toBe(false)
   })

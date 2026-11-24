@@ -51,6 +51,17 @@ export interface Product {
   updatedAt?: string
 }
 
+/**
+ * 对外（含访客）产品视图：未登录时服务端不下发真实价格，
+ * price 为 null 且 priceMasked 为 true；不改变内部 Product 的必填价格语义。
+ */
+export type PublicProduct = Omit<Product, 'price' | 'originalPrice'> & {
+  price: number | null
+  originalPrice?: number | null
+  /** 价格是否因未登录被服务端脱敏 */
+  priceMasked?: boolean
+}
+
 export interface ProductCategory {
   id: string
   name: string

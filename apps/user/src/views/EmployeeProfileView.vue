@@ -73,6 +73,7 @@ import { showToast } from 'vant'
 import { formatTime, maskPhone } from '@promo/shared/utils/helpers'
 import { clearAuthStorage, post } from '@promo/shared/utils/request'
 import { clearOrderContacts } from '../composables/useOrderContacts'
+import { clearHallPriceVisibility } from '../composables/useHallPriceVisibility'
 import UserAvatar from '@/components/UserAvatar.vue'
 
 const router = useRouter()
@@ -135,6 +136,8 @@ const doLogout = async () => {
   } finally {
     // 清除当前员工账号的最近被推广人记忆（需在清除登录态之前解析账号键）
     clearOrderContacts()
+    // 清除大厅价格隐藏偏好，避免共享设备把隐藏状态带给下一个账号
+    clearHallPriceVisibility()
     // 统一清理用户端全部登录态（含 employee_token/refresh_token）
     clearAuthStorage()
     showToast('已退出登录')

@@ -15,7 +15,12 @@ import { useUser } from '@/composables/useLocalStorage'
 /**
  * 产品详情接口返回数据（在 Product 基础上附加展示字段）
  */
-interface ProductDetailData extends Product {
+interface ProductDetailData extends Omit<Product, 'price' | 'originalPrice'> {
+  /** 访客脱敏时服务端返回 null */
+  price: number | null
+  originalPrice?: number | null
+  /** 价格是否因未登录被服务端脱敏 */
+  priceMasked?: boolean
   sales?: number
 }
 
@@ -50,6 +55,9 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
   // 是否是分享模式
   const isShareMode = ref(false)
 
+  // 访客脱敏：服务端不下发真实价格时为 true
+  const priceMasked = ref(false)
+
   // 加载产品详情（每次按当前路由 id 请求，切换产品时不会沿用旧 id）
   const fetchProductDetail = async () => {
     const productId = String(route.params.id || '')
@@ -64,7 +72,9 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
         if (product.title) {
           document.title = product.title
         }
-        product.price = String(p.price || 0)
+        const masked = p.priceMasked === true || p.price == null
+        priceMasked.value = masked
+        product.price = masked ? '' : String(p.price || 0)
         product.stock = p.stock ?? -1
         product.sales = String(p.sales || 0)
         product.images = p.images && p.images.length > 0 ? p.images : (p.coverImage ? [p.coverImage] : [])
@@ -129,6 +139,7 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
     product,
     selectedOption,
     isShareMode,
+    priceMasked,
     shareVisible,
     shareQrCode,
     getUserId,
