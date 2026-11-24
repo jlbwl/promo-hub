@@ -14,6 +14,8 @@ import { SWIPE, swipeStyleVars } from '@promo/shared/utils/ui-tokens'
  * 6. 键盘可达性与 SwipeActionCell 对齐：行可聚焦，左右方向键开合，Esc 收起；
  *    展开状态由行内视觉隐藏的展开控件通过 aria-expanded 暴露；
  * 7. 左缘 24px 内起手不参与滑动，让位给系统/页面返回手势。
+ * 8. 操作区容器统一用 swipeActionsAttrs 绑定，菜单内点击不冒泡给 Vant，
+ *    否则展开态下的选项点击会先被 SwipeCell 当成「点击单元格」而收起菜单。
  */
 
 /** 行实例只需 open()/close()，真实实例由 Vant SwipeCell 提供（本项目只用右侧菜单） */
@@ -173,6 +175,21 @@ export function useSwipeRow () {
   })
 
   /**
+   * 操作区容器属性：id 供隐藏展开控件的 aria-controls 引用。
+   *
+   * 必须拦截菜单内点击的冒泡：Vant SwipeCell 在操作区根节点上绑定了点击处理，
+   * 展开态下任何冒泡到该节点的点击都被当作「点击已展开的单元格」→ stopPropagation + close()，
+   * 菜单随即收起并触发 close 事件，页面在按钮回调里刚切换的按钮集合（确认删除/资金号输入）
+   * 会被 handleSwipeClose 回滚，表现为选项点了没反应。
+   */
+  const swipeActionsAttrs = (id: string) => ({
+    id: rowActionsId(id),
+    role: 'group',
+    'aria-label': '操作',
+    onClick: (event: Event) => event.stopPropagation(),
+  })
+
+  /**
    * 行内视觉隐藏的展开控件属性：承载 aria-expanded 与 aria-controls。
    * tabindex=-1 保证不新增 Tab 停靠点；读屏双击时走 click 事件开合。
    */
@@ -211,6 +228,7 @@ export function useSwipeRow () {
     isActive,
     isRowOpen,
     swipeRowAttrs,
+    swipeActionsAttrs,
     rowActionsId,
     swipeToggleAttrs,
     toggleRow,

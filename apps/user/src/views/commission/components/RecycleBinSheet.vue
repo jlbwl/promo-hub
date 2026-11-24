@@ -94,11 +94,9 @@
           </div>
           <template #right>
             <div
-              :id="rowActionsId(order.id)"
+              v-bind="swipeActionsAttrs(order.id)"
               :ref="getActionsRef(order.id)"
               class="recycle-swipe-actions"
-              role="group"
-              aria-label="操作"
             >
               <van-button
                 type="primary"
@@ -168,7 +166,7 @@ const {
   handleEdgeTouchCapture,
   swipeRowAttrs,
   swipeToggleAttrs,
-  rowActionsId,
+  swipeActionsAttrs,
   toggleRow,
   actionWidth: swipeActionWidth,
   actionWidthLong: swipeActionWidthLong,

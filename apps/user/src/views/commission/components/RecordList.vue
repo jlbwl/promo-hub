@@ -123,11 +123,9 @@
         </div>
         <template #right>
           <div
-            :id="rowActionsId(record.id)"
+            v-bind="swipeActionsAttrs(record.id)"
             :ref="getActionsRef(record.id)"
             class="swipe-actions"
-            role="group"
-            aria-label="操作"
           >
             <!-- 确认删除状态：只显示删除确认按钮 -->
             <template v-if="confirmingIds.includes(record.id)">
@@ -300,7 +298,7 @@ const {
   handleEdgeTouchCapture,
   swipeRowAttrs,
   swipeToggleAttrs,
-  rowActionsId,
+  swipeActionsAttrs,
   toggleRow,
   actionWidth: swipeActionWidth,
   styleVars: swipeVars,

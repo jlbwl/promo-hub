@@ -77,7 +77,7 @@
                 class="swipe-delete"
                 square
                 text="取消收藏"
-                @click="handleRemove(item)"
+                @click.stop="handleRemove(item)"
               />
             </template>
           </van-swipe-cell>
