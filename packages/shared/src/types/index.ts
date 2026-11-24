@@ -62,6 +62,17 @@ export type PublicProduct = Omit<Product, 'price' | 'originalPrice'> & {
   priceMasked?: boolean
 }
 
+/**
+ * 价格可见性偏好的服务端视图（按账号持久化，跨设备一致）。
+ * - priceHidden：当前身份应呈现的效果。团队主账户取本人值；
+ *   员工子账户实时取所属主账户的值，服务端不复制、不缓存。
+ * - canToggle：该身份是否允许改写。仅团队主账户为 true，员工端只能被动继承。
+ */
+export interface PriceVisibility {
+  priceHidden: boolean
+  canToggle: boolean
+}
+
 export interface ProductCategory {
   id: string
   name: string

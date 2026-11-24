@@ -45,7 +45,17 @@
         >
           {{ props.item.optionLabel }}
         </p>
-        <p class="item-price">
+        <p
+          v-if="priceHidden"
+          class="item-price item-price--masked"
+          aria-label="价格已隐藏"
+        >
+          ¥••••
+        </p>
+        <p
+          v-else
+          class="item-price"
+        >
           ¥{{ props.item.productPrice }}
         </p>
       </div>
@@ -67,6 +77,7 @@
 
 <script setup lang="ts">
 import type { CartItem as CartItemEntity } from '@promo/shared/types'
+import { usePriceVisibility } from '../composables/usePriceVisibility'
 
 /**
  * 购物车项数据接口
@@ -96,6 +107,12 @@ const props = withDefaults(defineProps<CartItemProps>(), {
 })
 
 const emit = defineEmits<Emits>()
+
+/**
+ * 收藏页跟随「隐藏价格」偏好：与大厅同一份状态，遮挡态只影响展示，
+ * 点击进详情后的做单流程仍使用真实价格。
+ */
+const { priceHidden } = usePriceVisibility()
 
 /**
  * 点击购物车项：管理模式下切换勾选，否则进入详情
@@ -210,6 +227,11 @@ const handleItemClick = () => {
     font-weight: 750;
     color: var(--profit);
     font-variant-numeric: tabular-nums;
+
+    // 遮挡态：与大厅同套文案，只换数字位与颜色，字号与行高不变
+    &--masked {
+      color: var(--faint);
+    }
   }
 }
 

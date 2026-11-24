@@ -133,7 +133,7 @@ import { useRouter } from 'vue-router'
 import { showDialog, showToast } from 'vant'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
 import { clearOrderContacts } from '../composables/useOrderContacts'
-import { clearHallPriceVisibility } from '../composables/useHallPriceVisibility'
+import { resetPriceVisibility } from '../composables/usePriceVisibility'
 import UserHeader from './profile/components/UserHeader.vue'
 import StatsCard from './profile/components/StatsCard.vue'
 import EmployeeFormDialog from './profile/components/EmployeeFormDialog.vue'
@@ -252,8 +252,8 @@ const doLogout = async () => {
   } finally {
     // 清除当前账号的最近被推广人记忆（需在清除登录态之前解析账号键）
     clearOrderContacts()
-    // 清除大厅价格隐藏偏好，避免共享设备把隐藏状态带给下一个账号
-    clearHallPriceVisibility()
+    // 复位价格可见性状态：偏好按账号存服务端，本地不得保留上一个账号的可见性
+    resetPriceVisibility()
     // 统一清除所有角色的本地认证信息（含 user/employee 的 token、refresh token、login_type）
     clearAuthStorage()
     showToast('已退出登录')

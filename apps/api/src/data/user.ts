@@ -222,6 +222,25 @@ export async function deleteUser(id: string): Promise<void> {
 }
 
 /**
+ * 读取主账户的「隐藏价格」偏好。
+ * 独立窄查询，不并入 USER_COLUMNS：通用用户响应（登录、管理端列表）不被动带出该偏好。
+ * NULL（历史行/从未设置）按 false 处理，避免默认隐藏导致看不到价格。
+ */
+export async function readUserPriceHidden(id: string): Promise<boolean> {
+  const row = await queryOne<{ priceHidden: unknown }>('SELECT priceHidden FROM users WHERE id = ?', [id])
+  return row?.priceHidden === true || row?.priceHidden === 1
+}
+
+/**
+ * 写入主账户的「隐藏价格」偏好。
+ * 刻意不进 USER_MUTABLE_FIELDS：该偏好只能由 /users/me/price-visibility 显式改写，
+ * 不接受通用资料更新顺带写入；也不更新 updatedAt（偏好变更不算资料变更，与 lastLoginAt 同口径）。
+ */
+export async function updateUserPriceHidden(id: string, hidden: boolean): Promise<void> {
+  await query('UPDATE users SET priceHidden = ? WHERE id = ?', [hidden ? 1 : 0, id])
+}
+
+/**
  * 记录用户最近登录时间：仅登录成功后调用，时间由数据库 NOW() 统一生成。
  * 独立于 updateUser 白名单，避免外部输入伪造登录时间；不更新 updatedAt（登录不算资料变更）。
  */

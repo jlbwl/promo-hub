@@ -27,6 +27,11 @@
             @keydown.enter="handlePriceLogin"
           >登录后查看</span>
           <span
+            v-else-if="priceHiddenByUser"
+            class="price price--masked"
+            aria-label="价格已隐藏"
+          >••••</span>
+          <span
             v-else
             class="price"
           >{{ product.price }}</span>
@@ -305,7 +310,7 @@
 
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
-import { reactive, ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { computed, reactive, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { showToast, showDialog, showImagePreview } from 'vant'
 import { post } from '@promo/shared/utils/request'
@@ -322,6 +327,7 @@ import {
   rotateOrderIdempotencyKey,
 } from '../composables/useProductOrder'
 import { useProductDetail } from '../composables/useProductDetail'
+import { usePriceVisibility } from '../composables/usePriceVisibility'
 import {
   clearOrderContacts,
   loadOrderContacts,
@@ -363,6 +369,10 @@ const {
   handleShare,
 } = useProductDetail(route)
 
+// 价格可见性按账号存服务端，详情页与大厅/收藏共用同一份状态；访客脱敏优先，两者不叠加成两套占位
+const { priceHidden, load: loadPriceVisibility } = usePriceVisibility()
+const priceHiddenByUser = computed(() => priceHidden.value && !priceMasked.value)
+
 // 描述图片：容器内自适应展示，点击后全屏预览（多图左右切换）
 const descContentRef = ref<HTMLDivElement>()
 const handleDescContentClick = (event: MouseEvent) => {
@@ -396,6 +406,8 @@ const submitError = ref('')
 const recentContacts = ref<OrderContact[]>([])
 
 onMounted(async () => {
+  // 与详情请求并行取偏好：未取到之前价格按隐藏渲染，不阻塞页面
+  void loadPriceVisibility()
   await initDetail()
   // 收藏页「直接做单」：详情加载完成后自动打开做单表单
   if (route.query.order === '1' && !isShareMode.value) {
@@ -712,14 +724,15 @@ const buildPosterImage = async (): Promise<string> => {
     ctx.fillText(line, 60, 164 + idx * 68)
   })
 
-  // 价格：访客脱敏时不绘制，避免海报出现 ¥0
+  // 价格：访客脱敏时整块不绘制，避免海报出现 ¥0；
+  // 登录用户主动隐藏时保留版式但只画占位，海报同样不能带出真实价格
   if (!priceMasked.value) {
     const priceY = 164 + titleLines.length * 68 + 34
     ctx.fillStyle = POSTER_COLORS.price
     ctx.font = `600 30px ${POSTER_FONT}`
     ctx.fillText('¥', 60, priceY + 14)
     ctx.font = `750 68px ${POSTER_FONT}`
-    ctx.fillText(String(product.price || '0'), 92, priceY)
+    ctx.fillText(priceHiddenByUser.value ? '••••' : String(product.price || '0'), 92, priceY)
   }
 
   // 二维码卡片：白底实心，保证扫码留白不被底色吃掉

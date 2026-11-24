@@ -6,13 +6,15 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import HomeView from '../HomeView.vue'
-import { get } from '@promo/shared/utils/request'
+import { get, put } from '@promo/shared/utils/request'
+import { resetPriceVisibility } from '../../composables/usePriceVisibility'
 
 enableAutoUnmount(afterEach)
 
 vi.mock('@promo/shared/utils/request', () => ({
   get: vi.fn(),
   post: vi.fn(),
+  put: vi.fn(),
 }))
 
 vi.mock('vue-router', () => ({
@@ -68,10 +70,13 @@ const mountHome = () =>
   })
 
 const mockGet = vi.mocked(get)
+const mockPut = vi.mocked(put)
 
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
+  // 可见性状态是模块级的，逐用例复位，避免上一个用例的偏好值串到下一个
+  resetPriceVisibility()
   mockGet.mockImplementation((url: string) => {
     if (url === '/categories') {
       return Promise.resolve({ code: 0, message: 'ok', data: { list: [] } })
@@ -81,7 +86,11 @@ beforeEach(() => {
 })
 
 describe('价格可见性', () => {
-  const mockProducts = (list: Array<Record<string, unknown>>, total = list.length) => {
+  const mockProducts = (
+    list: Array<Record<string, unknown>>,
+    total = list.length,
+    visibility: { priceHidden: boolean; canToggle: boolean } = { priceHidden: false, canToggle: true }
+  ) => {
     mockGet.mockImplementation((url: string) => {
       if (url === '/categories') {
         return Promise.resolve({ code: 0, message: 'ok', data: { list: [] } })
@@ -89,8 +98,18 @@ describe('价格可见性', () => {
       if (url === '/products') {
         return Promise.resolve({ code: 0, message: 'ok', data: { list, total } })
       }
+      if (url === '/users/me/price-visibility') {
+        return Promise.resolve({ code: 0, message: 'ok', data: visibility })
+      }
       return Promise.reject(new Error('network down'))
     })
+    mockPut.mockImplementation((_url: string, data: unknown) =>
+      Promise.resolve({
+        code: 0,
+        message: 'ok',
+        data: { priceHidden: (data as { hidden: boolean }).hidden, canToggle: true },
+      })
+    )
   }
 
   it('访客（服务端脱敏）显示「登录后查看价格」，不提供开关', async () => {
@@ -102,10 +121,13 @@ describe('价格可见性', () => {
     expect(wrapper.find('.list-count').text()).toBe('共 1 件')
     expect(wrapper.find('.price-toggle-hint').text()).toBe('登录后查看价格')
     expect(wrapper.find('.price-toggle').exists()).toBe(false)
+    // 访客没有登录态，不该去打偏好接口
+    expect(mockGet.mock.calls.flat()).not.toContain('/users/me/price-visibility')
   })
 
-  it('登录用户可切换隐藏/显示，并写入本地偏好', async () => {
+  it('主账户可切换隐藏/显示，切换写服务端而非本地', async () => {
     localStorage.setItem('user_token', 't')
+    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
     mockProducts([{ id: 'p1', title: '产品1', price: 99 }], 1)
 
     const wrapper = mountHome()
@@ -116,21 +138,76 @@ describe('价格可见性', () => {
     expect(toggle.attributes('aria-pressed')).toBe('false')
 
     await toggle.trigger('click')
-    expect(localStorage.getItem('user_hall_price_hidden')).toBe('true')
+    await flushPromises()
+
+    expect(mockPut).toHaveBeenCalledWith('/users/me/price-visibility', { hidden: true })
+    expect(localStorage.getItem('user_hall_price_hidden')).toBeNull()
     expect(wrapper.find('.price-toggle').text()).toBe('显示价格')
     expect(wrapper.find('.price-toggle').attributes('aria-pressed')).toBe('true')
   })
 
-  it('重新进入页面时沿用本地隐藏偏好', async () => {
+  it('重新进入页面按服务端返回值呈现隐藏态，不再依赖设备本地记忆', async () => {
     localStorage.setItem('user_token', 't')
-    localStorage.setItem('user_hall_price_hidden', 'true')
-    mockProducts([{ id: 'p1', title: '产品1', price: 99 }], 1)
+    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
+    mockProducts([{ id: 'p1', title: '产品1', price: 99 }], 1, { priceHidden: true, canToggle: true })
 
     const wrapper = mountHome()
     await flushPromises()
 
     expect(wrapper.find('.price-toggle').text()).toBe('显示价格')
     expect(wrapper.find('.price-toggle').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findComponent({ name: 'ProductCard' }).props('maskPrice')).toBe(true)
+  })
+
+  it('员工子账户继承主账户隐藏态但不显示开关', async () => {
+    localStorage.setItem('employee_token', 't')
+    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
+    mockProducts([{ id: 'p1', title: '产品1', price: 99 }], 1, { priceHidden: true, canToggle: false })
+
+    const wrapper = mountHome()
+    await flushPromises()
+
+    expect(wrapper.find('.price-toggle').exists()).toBe(false)
+    expect(wrapper.find('.price-toggle-hint').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'ProductCard' }).props('maskPrice')).toBe(true)
+  })
+
+  it('偏好接口失败时保持遮挡且不出现开关（fail-closed）', async () => {
+    localStorage.setItem('user_token', 't')
+    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
+    mockProducts([{ id: 'p1', title: '产品1', price: 99 }], 1)
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/categories') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: [] } })
+      }
+      if (url === '/products') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: [{ id: 'p1', title: '产品1', price: 99 }], total: 1 } })
+      }
+      return Promise.reject(new Error('network down'))
+    })
+
+    const wrapper = mountHome()
+    await flushPromises()
+
+    expect(wrapper.find('.price-toggle').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'ProductCard' }).props('maskPrice')).toBe(true)
+  })
+
+  it('切换失败时价格呈现与按钮状态都不变', async () => {
+    localStorage.setItem('user_token', 't')
+    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
+    mockProducts([{ id: 'p1', title: '产品1', price: 99 }], 1)
+    mockPut.mockRejectedValueOnce(new Error('network down'))
+
+    const wrapper = mountHome()
+    await flushPromises()
+
+    await wrapper.find('.price-toggle').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.price-toggle').text()).toBe('隐藏价格')
+    expect(wrapper.find('.price-toggle').attributes('aria-pressed')).toBe('false')
+    expect(wrapper.findComponent({ name: 'ProductCard' }).props('maskPrice')).toBe(false)
   })
 })
 

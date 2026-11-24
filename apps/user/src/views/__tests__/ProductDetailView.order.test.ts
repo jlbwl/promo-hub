@@ -2,8 +2,8 @@
  * 做单信息弹窗：提交中不关闭、失败保留已填内容并原地提示、失败重试复用同一幂等键（不产生第二单）
  */
 /* eslint-disable vue/one-component-per-file */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, reactive, ref } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h, nextTick, reactive, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { showToast, showDialog } from 'vant'
 import { post } from '@promo/shared/utils/request'
@@ -44,10 +44,30 @@ vi.mock('@promo/shared/utils/request', () => ({
   put: vi.fn(),
 }))
 
+// 价格可见性已改为按账号存服务端：用例在挂载前设值，mock 返回真实 ref
+const visibilityState = vi.hoisted(() => ({ priceHidden: false, canToggle: true }))
+
+vi.mock('../../composables/usePriceVisibility', async () => {
+  const { computed } = await import('vue')
+  return {
+    usePriceVisibility: () => ({
+      priceHidden: computed(() => visibilityState.priceHidden),
+      canToggle: computed(() => visibilityState.canToggle),
+      setHidden: vi.fn(),
+      load: vi.fn(),
+    }),
+    loadPriceVisibility: vi.fn(),
+  }
+})
+
 const detailState = vi.hoisted(() => ({
   fetchProductDetail: null as unknown as ReturnType<typeof vi.fn>,
   initDetail: null as unknown as ReturnType<typeof vi.fn>,
   priceMasked: null as unknown as { value: boolean },
+  shareVisible: null as unknown as { value: boolean },
+  shareQrCode: null as unknown as { value: string },
+  posterTexts: [] as string[],
+  restoreCanvas: null as unknown as (() => void) | null,
 }))
 
 const productState = reactive({
@@ -70,6 +90,8 @@ vi.mock('@promo/user/composables/useProductDetail', () => {
   detailState.fetchProductDetail = vi.fn()
   detailState.initDetail = vi.fn()
   detailState.priceMasked = priceMasked
+  detailState.shareVisible = shareVisible
+  detailState.shareQrCode = shareQrCode
   return {
     useProductDetail: () => ({
       product: productState,
@@ -195,17 +217,76 @@ const submitForm = async (wrapper: ReturnType<typeof mountView>) => {
   await flushPromises()
 }
 
+// 海报绘制在 jsdom 下无 canvas 实现，用只记录文案的假 ctx 驱动整条绘制链路
+const installPosterCanvas = () => {
+  const proto = HTMLCanvasElement.prototype as unknown as Record<string, unknown>
+  const original = { getContext: proto.getContext, toDataURL: proto.toDataURL }
+  if (!detailState.restoreCanvas) {
+    detailState.restoreCanvas = () => {
+      proto.getContext = original.getContext
+      proto.toDataURL = original.toDataURL
+    }
+  }
+  const ctx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 0,
+    font: '',
+    textAlign: '',
+    textBaseline: '',
+    globalAlpha: 1,
+    createLinearGradient: () => ({ addColorStop: () => {} }),
+    fillRect: () => {},
+    clearRect: () => {},
+    beginPath: () => {},
+    closePath: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    quadraticCurveTo: () => {},
+    arc: () => {},
+    stroke: () => {},
+    fill: () => {},
+    drawImage: () => {},
+    save: () => {},
+    restore: () => {},
+    measureText: (text: string) => ({ width: String(text).length * 10 }),
+    fillText: (text: string) => {
+      detailState.posterTexts.push(String(text))
+    },
+  }
+  proto.getContext = () => ctx
+  proto.toDataURL = () => 'data:image/png;base64,FAKE'
+  class FakeImage {
+    onload: (() => void) | null = null
+    onerror: ((error: unknown) => void) | null = null
+    set src(_value: string) {
+      this.onload?.()
+    }
+  }
+  vi.stubGlobal('Image', FakeImage)
+  return detailState.posterTexts
+}
+
 beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
   localStorage.setItem('user_token', 'test-token')
   localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
+  visibilityState.priceHidden = false
+  visibilityState.canToggle = true
+  detailState.posterTexts.length = 0
   detailState.priceMasked.value = false
   mockPost.mockReset()
   mockToast.mockReset()
   mockDialog.mockReset()
   routerMock.push.mockReset()
   routerMock.replace.mockReset()
+})
+
+afterEach(() => {
+  detailState.restoreCanvas?.()
+  detailState.restoreCanvas = null
+  vi.unstubAllGlobals()
 })
 
 describe('做单信息弹窗', () => {
@@ -271,6 +352,85 @@ describe('访客价格脱敏', () => {
     await flushPromises()
 
     expect(wrapper.find('.price-row .price--guest').text()).toBe('登录后查看')
+  })
+})
+
+describe('价格隐藏偏好跟随详情页', () => {
+  /** 打开分享弹窗并走一遍海报绘制，返回海报上绘制出的全部文案 */
+  const buildPoster = async () => {
+    const texts = installPosterCanvas()
+    detailState.shareQrCode.value = 'data:image/png;base64,QR'
+    const wrapper = mountView()
+    await flushPromises()
+
+    detailState.shareVisible.value = true
+    await nextTick()
+    const savePoster = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('保存海报'))
+    expect(savePoster).toBeTruthy()
+    await savePoster?.trigger('click')
+    await flushPromises()
+    return texts
+  }
+
+  it('账号偏好为隐藏时，价格行改为与大厅同款占位，不再出现真实价格', async () => {
+    visibilityState.priceHidden = true
+    const wrapper = mountView()
+    await flushPromises()
+
+    const masked = wrapper.find('.price-row .price--masked')
+    expect(masked.text()).toBe('••••')
+    expect(masked.attributes('aria-label')).toBe('价格已隐藏')
+    expect(wrapper.find('.price-row').text()).not.toContain('9.90')
+  })
+
+  it('账号偏好为显示时照常展示真实价格', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('.price-row .price').text()).toBe('9.90')
+    expect(wrapper.find('.price--masked').exists()).toBe(false)
+  })
+
+  it('访客脱敏优先于账号偏好，价格位仍是登录引导', async () => {
+    visibilityState.priceHidden = true
+    detailState.priceMasked.value = true
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('.price-row .price--guest').text()).toBe('登录后查看')
+    expect(wrapper.find('.price--masked').exists()).toBe(false)
+    detailState.priceMasked.value = false
+  })
+
+  it('隐藏只影响展示，做单提交的仍是真实价格', async () => {
+    visibilityState.priceHidden = true
+    mockPost.mockResolvedValueOnce({ code: 0, data: {} } as never)
+    const wrapper = mountView()
+    await flushPromises()
+
+    await openForm(wrapper)
+    await wrapper.find('input[name="name"]').setValue('张三')
+    await wrapper.find('input[name="phone"]').setValue('13800138000')
+    await submitForm(wrapper)
+
+    expect(mockPost.mock.calls[0][1]).toMatchObject({ productPrice: 9.9 })
+  })
+
+  it('偏好为隐藏时海报只画占位，带不出真实价格', async () => {
+    visibilityState.priceHidden = true
+    const texts = await buildPoster()
+
+    expect(texts).toContain('••••')
+    expect(texts).not.toContain('9.90')
+  })
+
+  it('偏好为显示时海报照常画真实价格', async () => {
+    const texts = await buildPoster()
+
+    expect(texts).toContain('9.90')
+    expect(texts).not.toContain('••••')
   })
 })
 

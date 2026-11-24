@@ -150,6 +150,7 @@ import { showToast, showConfirmDialog } from 'vant'
 import CartItem from '../components/CartItem.vue'
 import { useUser } from '../composables/useLocalStorage'
 import { useSwipeRow } from '../composables/useSwipeRow'
+import { loadPriceVisibility } from '../composables/usePriceVisibility'
 import type { SwipeCellInstance } from 'vant'
 
 /**
@@ -263,6 +264,8 @@ const toggleAll = () => {
  * @returns 请求是否成功
  */
 const loadCart = async (): Promise<boolean> => {
+  // 收藏页同样跟随价格可见性：取到值后这里立即返回，pending 时借列表加载重试
+  void loadPriceVisibility()
   try {
     const userId = getUserId()
     if (!userId) {

@@ -55,6 +55,12 @@
   }
 }
 
+// 登录用户主动隐藏：沿用真实价格的字号与 ¥ 前缀，只替换数字位，行高与大厅卡片一致不跳变
+.price--masked {
+  color: var(--faint);
+  letter-spacing: 0.12em;
+}
+
 // 访客脱敏：价格位改为登录引导，避免出现空价格或 ¥0
 .price--guest {
   font-size: 14px;

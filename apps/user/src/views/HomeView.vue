@@ -129,8 +129,9 @@
               v-if="guestPriceMasked"
               class="price-toggle-hint"
             >登录后查看价格</span>
+            <!-- 员工子账户只继承不切换：canToggle 由服务端按身份下发 -->
             <button
-              v-else
+              v-else-if="canToggle"
               type="button"
               class="price-toggle"
               :aria-pressed="priceHidden"
@@ -182,7 +183,7 @@ import { showToast, showConfirmDialog } from 'vant'
 import ProductCard from '../components/ProductCard.vue'
 import CategoryList from '../components/CategoryList.vue'
 import { useUser } from '../composables/useLocalStorage'
-import { useHallPriceVisibility } from '../composables/useHallPriceVisibility'
+import { usePriceVisibility } from '../composables/usePriceVisibility'
 import { useProductCategories } from '../composables/useProductCategories'
 import { usePromoBanners, type HomeBannerItem } from '../composables/usePromoBanners'
 
@@ -287,9 +288,9 @@ const products = ref<HomeProduct[]>([])
 const totalCount = ref(0)
 
 /**
- * 手动隐藏价格（设备级本地偏好，仅登录用户可切换）
+ * 手动隐藏价格：按账号存服务端，主账户可切换，员工子账户继承主账户值且无开关
  */
-const { priceHidden, toggle: togglePriceHidden } = useHallPriceVisibility()
+const { priceHidden, canToggle, setHidden, load: loadPriceVisibility } = usePriceVisibility()
 
 /**
  * 访客脱敏：服务端已在响应中标记价格不可见
@@ -297,11 +298,16 @@ const { priceHidden, toggle: togglePriceHidden } = useHallPriceVisibility()
 const guestPriceMasked = computed(() => products.value.some(product => product.priceMasked === true))
 
 /**
- * 切换价格可见性：隐藏时给出一次性提示，避免被误认为加载失败
+ * 切换价格可见性：以服务端回显为准，成功后才提示，避免按钮状态与实际价格不一致
  */
-const handleTogglePrice = () => {
-  togglePriceHidden()
-  showToast(priceHidden.value ? '价格已隐藏，可在列表上方恢复' : '价格已显示')
+const handleTogglePrice = async () => {
+  const next = !priceHidden.value
+  const saved = await setHidden(next)
+  if (!saved) {
+    showToast('设置失败，请稍后重试')
+    return
+  }
+  showToast(next ? '价格已隐藏，可在列表上方恢复' : '价格已显示')
 }
 
 /**
@@ -347,6 +353,8 @@ const pageSize = 10
  * @returns 请求是否成功（分页追加时若有请求进行中则跳过，避免重复请求）
  */
 const loadProducts = async (replace = false): Promise<boolean> => {
+  // 价格可见性取到值后这里立即返回；仍处于 pending（首屏失败等）时借列表加载重试一次
+  void loadPriceVisibility()
   // 追加失败后等待用户点击重试：阻止 van-list 自动重复触发，避免失败请求循环
   if (!replace && loadMoreError.value) {
     loading.value = false

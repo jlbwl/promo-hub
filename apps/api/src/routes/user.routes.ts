@@ -26,6 +26,10 @@ import {
   verifyMyPaymentSmsCode,
 } from '../controllers/user-payment.controller.js'
 import {
+  getMyPriceVisibility,
+  updateMyPriceVisibility,
+} from '../controllers/user-price-visibility.controller.js'
+import {
   getUsers,
   getUserById,
   deleteUser,
@@ -70,6 +74,10 @@ router.post(
   sendMyPaymentSmsCode
 )
 router.post('/users/me/payment-verify', requireAuth, loginLimiter, verifyMyPaymentSmsCode)
+
+// 价格可见性偏好：主账户读写本人值；员工只读并实时继承所属主账户值，写一律 403（员工端无开关）
+router.get('/users/me/price-visibility', requireAuth, getMyPriceVisibility)
+router.put('/users/me/price-visibility', requireAuth, updateMyPriceVisibility)
 
 // 用户注册和登录
 router.post('/users/register', registerLimiter, registerUser)
