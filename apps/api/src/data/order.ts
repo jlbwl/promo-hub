@@ -429,24 +429,44 @@ export async function restoreOrder(id: string, dedupeKey: string | null = null):
   await query('UPDATE orders SET deleted = 0, deletedAt = NULL, dedupeKey = ? WHERE id = ?', [dedupeKey, id])
 }
 
-/**
- * 物理删除订单（仅本人回收站中仍在待审核的订单），不可恢复。
- * 佣金快照与订单是 RESTRICT 外键且下单即写，必须先随单销毁；
- * 先锁行确认可删再删快照与订单，避免并发下快照被删而订单留下。
- * 其余结算/佣金引用由服务层守卫判定为不可删除，正常路径下不会残留。
- */
-export async function purgeOrder(id: string): Promise<boolean> {
-  return withTransaction(async (conn) => {
-    const [locked] = await conn.query(
-      "SELECT 1 AS ok FROM orders WHERE id = ? AND deleted = 1 AND status = 'pending' FOR UPDATE",
-      [id]
-    )
-    if ((locked as unknown[]).length === 0) return false
+/** purgeOrderTx 的失败原因：订单不满足删除条件，或事务内复查发现新写入的资金引用 */
+export type PurgeOrderTxResult =
+  | { ok: true }
+  | { ok: false; reason: 'ORDER_NOT_PURGEABLE' | 'FINANCIAL_REFERENCE_APPEARED' }
 
-    await conn.query('DELETE FROM commission_snapshots WHERE orderId = ?', [id])
-    const [deleted] = await conn.query('DELETE FROM orders WHERE id = ?', [id])
-    return Number((deleted as { affectedRows?: number }).affectedRows ?? 0) === 1
-  })
+/**
+ * 事务内物理删除回收站中的待审核订单：锁行 → 复查资金引用 → 随单销毁佣金快照 → 删订单。
+ *
+ * 引用复查必须与删除同事务：daily_order_receipts、order_refunds 等表对 orders 没有外键，
+ * 服务层判定与删除之间写入的收单/结算记录不会被数据库拦住，只能在这里复检。
+ * referenceTables 只接受调用方模块内常量，不拼接外部输入。
+ * 任一步不满足即返回原因，由调用方在同一事务回调里抛错触发回滚，
+ * 避免出现「快照已删、订单还在」的半完成态。
+ */
+export async function purgeOrderTx(
+  conn: TxConn,
+  input: { orderId: string; referenceTables: readonly string[] }
+): Promise<PurgeOrderTxResult> {
+  const [locked] = await conn.query(
+    "SELECT 1 AS ok FROM orders WHERE id = ? AND deleted = 1 AND status = 'pending' FOR UPDATE",
+    [input.orderId]
+  )
+  if ((locked as unknown[]).length === 0) return { ok: false, reason: 'ORDER_NOT_PURGEABLE' }
+
+  const referenceSql = input.referenceTables
+    .map((table) => `SELECT EXISTS(SELECT 1 FROM ${table} WHERE orderId = ?) AS hit`)
+    .join(' UNION ALL ')
+  const [refs] = await conn.query(referenceSql, input.referenceTables.map(() => input.orderId))
+  if ((refs as Array<{ hit: number | string }>).some((row) => Number(row?.hit) > 0)) {
+    return { ok: false, reason: 'FINANCIAL_REFERENCE_APPEARED' }
+  }
+
+  await conn.query('DELETE FROM commission_snapshots WHERE orderId = ?', [input.orderId])
+  const [deleted] = await conn.query('DELETE FROM orders WHERE id = ?', [input.orderId])
+  if (Number((deleted as { affectedRows?: number }).affectedRows ?? 0) !== 1) {
+    return { ok: false, reason: 'ORDER_NOT_PURGEABLE' }
+  }
+  return { ok: true }
 }
 
 /**

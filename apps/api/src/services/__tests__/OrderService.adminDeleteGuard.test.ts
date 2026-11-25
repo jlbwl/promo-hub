@@ -8,7 +8,7 @@ vi.mock('../../data/index.js', () => ({
   readOrder: vi.fn(),
   readDeletedOrders: vi.fn(),
   restoreOrder: vi.fn(),
-  purgeOrder: vi.fn(),
+  purgeOrderTx: vi.fn(),
   updateOrder: vi.fn(),
   insertOrder: vi.fn(),
   deleteOrder: vi.fn(),

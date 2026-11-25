@@ -14,7 +14,7 @@ import {
   applyOrderReview,
   deleteOrder,
   restoreOrder,
-  purgeOrder,
+  purgeOrderTx,
   getOrderStats,
   getOrdersPaginated,
   findPendingOrderByDedupeKey,
@@ -241,24 +241,67 @@ describe('data/order.ts', () => {
       expect(lastParams()).toEqual(['abc123', 'o_1'])
     })
 
-    it('purgeOrder 先锁行确认可删，再随单销毁佣金快照', async () => {
-      const conn = setupTransaction([{ affectedRows: 1 }])
+    describe('purgeOrderTx 事务内物理删除', () => {
+      const refTables = ['settlement_items', 'commissions', 'daily_order_receipts']
 
-      const purged = await purgeOrder('o_1')
+      /** 按语句顺序返回 mysql2 的 [rows] 元组首元素：SELECT 给行集，DELETE 给 ResultSetHeader */
+      const purgeConn = (results: unknown[]) => {
+        const conn = {
+          query: vi.fn(),
+        } as unknown as Conn & { query: ReturnType<typeof vi.fn> }
+        results.forEach((rows) => conn.query.mockResolvedValueOnce([rows]))
+        return conn
+      }
 
-      expect(purged).toBe(true)
-      const sqls = conn.query.mock.calls.map((c) => String(c[0]))
-      expect(sqls[0]).toContain("AND deleted = 1 AND status = 'pending' FOR UPDATE")
-      expect(sqls[1]).toBe('DELETE FROM commission_snapshots WHERE orderId = ?')
-      expect(sqls[2]).toBe('DELETE FROM orders WHERE id = ?')
-    })
+      const sqlsOf = (conn: { query: ReturnType<typeof vi.fn> }) =>
+        conn.query.mock.calls.map((call) => String(call[0]))
 
-    it('锁行未命中时返回 false 且不动快照', async () => {
-      const conn = setupTransaction([{ affectedRows: 1 }])
-      conn.query.mockResolvedValueOnce([[]])
+      it('锁行未命中时不复查引用，也不动任何数据', async () => {
+        const conn = purgeConn([[]])
 
-      await expect(purgeOrder('o_1')).resolves.toBe(false)
-      expect(conn.query).toHaveBeenCalledTimes(1)
+        const result = await purgeOrderTx(conn, { orderId: 'o_1', referenceTables: refTables })
+
+        expect(result).toEqual({ ok: false, reason: 'ORDER_NOT_PURGEABLE' })
+        expect(conn.query).toHaveBeenCalledTimes(1)
+        expect(sqlsOf(conn)[0]).toContain("AND deleted = 1 AND status = 'pending' FOR UPDATE")
+      })
+
+      it('事务内复查发现资金引用时拒绝删除，且佣金快照未被销毁', async () => {
+        // 锁命中 → EXISTS 复查命中：必须停在删除之前，否则回滚后仍是无快照订单
+        const conn = purgeConn([[{ ok: 1 }], [{ hit: 1 }]])
+
+        const result = await purgeOrderTx(conn, { orderId: 'o_1', referenceTables: refTables })
+
+        expect(result).toEqual({ ok: false, reason: 'FINANCIAL_REFERENCE_APPEARED' })
+        const sqls = sqlsOf(conn)
+        expect(sqls).toHaveLength(2)
+        expect(sqls.some((sql) => sql.includes('DELETE'))).toBe(false)
+      })
+
+      it('无引用时按锁行→复查→销毁快照→删订单的顺序执行', async () => {
+        const conn = purgeConn([[{ ok: 1 }], [{ hit: 0 }, { hit: 0 }, { hit: 0 }], [], { affectedRows: 1 }])
+
+        const result = await purgeOrderTx(conn, { orderId: 'o_1', referenceTables: refTables })
+
+        expect(result).toEqual({ ok: true })
+        const sqls = sqlsOf(conn)
+        expect(sqls[1]).toContain('FROM settlement_items WHERE orderId = ?')
+        expect(sqls[1]).toContain('FROM commissions WHERE orderId = ?')
+        expect(sqls[1]).toContain('FROM daily_order_receipts WHERE orderId = ?')
+        // 表名来自调用方常量，订单号一律走占位符
+        expect(sqls[1]).not.toContain("'o_1'")
+        expect(conn.query.mock.calls[1][1]).toEqual(['o_1', 'o_1', 'o_1'])
+        expect(sqls[2]).toBe('DELETE FROM commission_snapshots WHERE orderId = ?')
+        expect(sqls[3]).toBe('DELETE FROM orders WHERE id = ?')
+      })
+
+      it('订单删除影响行数不是 1 时返回不可删，交由调用方抛错回滚', async () => {
+        const conn = purgeConn([[{ ok: 1 }], [{ hit: 0 }], [], { affectedRows: 0 }])
+
+        const result = await purgeOrderTx(conn, { orderId: 'o_1', referenceTables: ['commissions'] })
+
+        expect(result).toEqual({ ok: false, reason: 'ORDER_NOT_PURGEABLE' })
+      })
     })
   })
 

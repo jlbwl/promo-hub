@@ -13,7 +13,7 @@ import {
   readOrder,
   readDeletedOrders,
   restoreOrder,
-  purgeOrder,
+  purgeOrderTx,
   updateOrder,
   insertOrder,
   deleteOrder,
@@ -765,11 +765,17 @@ export class OrderServiceImpl implements OrderService {
       throwBadRequest(`该订单不可永久删除（${blockers.join('、')}）`)
     }
 
-    const purged = await purgeOrder(orderId)
-    if (!purged) {
-      // 判定与删除之间订单被审核/恢复：按业务冲突返回 400，不落 500
-      throwBadRequest('该订单状态已变化，请刷新后重试')
-    }
+    // 判定与删除之间的并发写入（收单标记、结算建单）不会触发外键，必须在同一事务内复检并回滚
+    await withTransaction(async (conn) => {
+      const result = await purgeOrderTx(conn, {
+        orderId,
+        referenceTables: ORDER_FINANCIAL_REFERENCES.map((ref) => ref.table),
+      })
+      if (!result.ok) {
+        // 订单在判定后被审核/恢复，或事务内新查出资金引用：按业务冲突返回 400，不落 500
+        throwBadRequest('该订单状态已变化，请刷新后重试')
+      }
+    })
   }
 
   async submitFundAccount(orderId: string, userId: string, fundAccount: string) {

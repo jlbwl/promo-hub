@@ -15,7 +15,7 @@ vi.mock('../../data/index.js', () => ({
   readUser: vi.fn().mockResolvedValue({ teamName: '测试团队' }),
   insertOrder: vi.fn(),
   readDeletedOrders: vi.fn(),
-  purgeOrder: vi.fn(),
+  purgeOrderTx: vi.fn(),
   readProduct: vi.fn(),
   readCommissionByOrderId: vi.fn(),
   updateCommission: vi.fn(),
@@ -48,7 +48,7 @@ import {
   readUser,
   insertOrder,
   readDeletedOrders,
-  purgeOrder,
+  purgeOrderTx,
   applyOrderReview,
   applyOrderSettlement,
   completeOrderTx,
@@ -259,15 +259,18 @@ describe('OrderService', () => {
       vi.mocked(readDeletedOrders).mockResolvedValue([
         { id: 'o1', userId: 'u1' } as never
       ])
-      vi.mocked(purgeOrder).mockResolvedValue(true)
+      vi.mocked(purgeOrderTx).mockResolvedValue({ ok: true })
       await orderService.purgeOrder('o1', 'u1')
-      expect(purgeOrder).toHaveBeenCalledWith('o1')
+      expect(purgeOrderTx).toHaveBeenCalledWith(expect.anything(), {
+        orderId: 'o1',
+        referenceTables: expect.any(Array),
+      })
     })
 
     it('订单不在本人回收站时拒绝删除', async () => {
       vi.mocked(readDeletedOrders).mockResolvedValue([])
       await expect(orderService.purgeOrder('oX', 'u1')).rejects.toThrow('订单不存在或不在回收站')
-      expect(purgeOrder).not.toHaveBeenCalled()
+      expect(purgeOrderTx).not.toHaveBeenCalled()
     })
   })
 
