@@ -21,6 +21,7 @@ vi.mock('../../services/index.js', () => ({
     getOrderUserOptions: vi.fn(),
     adminDeleteOrder: vi.fn(),
     deleteUserOrder: vi.fn(),
+    purgeOrder: vi.fn(),
     getDeletedOrders: vi.fn(),
     restoreOrder: vi.fn(),
     submitFundAccount: vi.fn(),
@@ -57,6 +58,7 @@ import {
   adminDeleteOrder,
   deleteUserOrder,
   restoreUserOrder,
+  purgeUserOrder,
   submitFundAccount,
   reviewOrder,
   settleOrder,
@@ -648,6 +650,68 @@ describe('order.controller', () => {
 
       expect(orderService.restoreOrder).toHaveBeenCalledWith('o_1', 'u_1')
       expect(jsonPayload(res).message).toBe('恢复成功')
+    })
+  })
+
+  describe('purgeUserOrder 用户自助永久删除留痕', () => {
+    it('物理删除后按删除前快照写入可定位的审计日志', async () => {
+      vi.mocked(orderService.purgeOrder).mockResolvedValue({
+        id: 'o_1',
+        userName: '张三',
+        userPhone: '13800000000',
+        productName: '平安证券开户',
+        productPrice: 199,
+        status: 'pending',
+        teamName: '一队',
+      } as unknown as OrderRow)
+      const res = makeRes()
+
+      await purgeUserOrder(
+        makeReq({ params: { id: 'o_1' }, user: { id: 'u_1', role: 'user', phone: '13900000000' } }),
+        res
+      )
+
+      expect(orderService.purgeOrder).toHaveBeenCalledWith('o_1', 'u_1')
+      const logArg = vi.mocked(insertOperationLog).mock.calls[0]?.[0] as {
+        targetId: string
+        targetName: string
+        detail: string
+      }
+      expect(logArg.targetId).toBe('o_1')
+      expect(logArg.targetName).toContain('张三')
+      expect(logArg.targetName).toContain('¥199.00')
+
+      const detail = JSON.parse(logArg.detail) as { summary: string; meta: Record<string, string> }
+      expect(detail.summary).toContain('o_1')
+      expect(detail.meta['原状态']).toBe('待审核')
+      expect(detail.meta['删除方式']).toContain('物理删除')
+      expect(logArg.detail).not.toContain('13800000000')
+      expect(jsonPayload(res).message).toBe('已永久删除')
+    })
+
+    it('未登录不删除也不留痕', async () => {
+      const res = makeRes()
+
+      await purgeUserOrder(makeReq({ params: { id: 'o_1' } }), res)
+
+      expect(orderService.purgeOrder).not.toHaveBeenCalled()
+      expect(insertOperationLog).not.toHaveBeenCalled()
+      expect(res.status).toHaveBeenCalledWith(401)
+    })
+
+    it('服务端判定不可删时透传 409 且不写日志', async () => {
+      vi.mocked(orderService.purgeOrder).mockRejectedValue(
+        new AppError('存在 2 条关联业务数据，不允许删除', 409)
+      )
+      const res = makeRes()
+
+      await purgeUserOrder(
+        makeReq({ params: { id: 'o_1' }, user: { id: 'u_1', role: 'user' } }),
+        res
+      )
+
+      expect(res.status).toHaveBeenCalledWith(409)
+      expect(insertOperationLog).not.toHaveBeenCalled()
     })
   })
 

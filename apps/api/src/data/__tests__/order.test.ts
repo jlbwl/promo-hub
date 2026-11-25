@@ -302,6 +302,45 @@ describe('data/order.ts', () => {
 
         expect(result).toEqual({ ok: false, reason: 'ORDER_NOT_PURGEABLE' })
       })
+
+      it('下单时扣减过库存的订单删除成功后回补一件', async () => {
+        const conn = purgeConn([[{ ok: 1 }], [{ hit: 0 }], [], { affectedRows: 1 }, { affectedRows: 1 }])
+
+        const result = await purgeOrderTx(conn, {
+          orderId: 'o_1',
+          referenceTables: ['commissions'],
+          stockRestoreProductId: 'p_1',
+        })
+
+        expect(result).toEqual({ ok: true })
+        const sqls = sqlsOf(conn)
+        // 回补排在订单删除成功之后：先加库存会在删除失败回滚时留下凭空多出的库存
+        expect(sqls[4]).toContain('UPDATE products SET stock = COALESCE(stock, 0) + 1')
+        expect(conn.query.mock.calls[4][1]).toEqual(['p_1'])
+      })
+
+      it('未判定为扣减过库存的订单不回补，订单删除后也不追加语句', async () => {
+        const conn = purgeConn([[{ ok: 1 }], [{ hit: 0 }], [], { affectedRows: 1 }])
+
+        const result = await purgeOrderTx(conn, { orderId: 'o_1', referenceTables: ['commissions'] })
+
+        expect(result).toEqual({ ok: true })
+        expect(sqlsOf(conn).some((sql) => sql.includes('UPDATE products'))).toBe(false)
+        expect(conn.query).toHaveBeenCalledTimes(4)
+      })
+
+      it('订单行没删掉时不回补库存', async () => {
+        const conn = purgeConn([[{ ok: 1 }], [{ hit: 0 }], [], { affectedRows: 0 }])
+
+        const result = await purgeOrderTx(conn, {
+          orderId: 'o_1',
+          referenceTables: ['commissions'],
+          stockRestoreProductId: 'p_1',
+        })
+
+        expect(result).toEqual({ ok: false, reason: 'ORDER_NOT_PURGEABLE' })
+        expect(conn.query).toHaveBeenCalledTimes(4)
+      })
     })
   })
 

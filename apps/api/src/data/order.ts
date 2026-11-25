@@ -375,10 +375,7 @@ export async function applyOrderReview(
     }
 
     if (stockRestoreProductId) {
-      await conn.query(
-        'UPDATE products SET stock = COALESCE(stock, 0) + 1, updatedAt = NOW() WHERE id = ?',
-        [stockRestoreProductId]
-      )
+      await restoreOrderStockTx(conn, stockRestoreProductId)
     }
 
     // 审核结果驱动的结算动作与审核本身同事务：失败则审核整体回滚
@@ -434,8 +431,16 @@ export type PurgeOrderTxResult =
   | { ok: true }
   | { ok: false; reason: 'ORDER_NOT_PURGEABLE' | 'FINANCIAL_REFERENCE_APPEARED' }
 
+/** 回补下单时占用的一件库存（审核驳回与永久删除共用同一口径） */
+export async function restoreOrderStockTx(conn: TxConn, productId: string): Promise<void> {
+  await conn.query(
+    'UPDATE products SET stock = COALESCE(stock, 0) + 1, updatedAt = NOW() WHERE id = ?',
+    [productId]
+  )
+}
+
 /**
- * 事务内物理删除回收站中的待审核订单：锁行 → 复查资金引用 → 随单销毁佣金快照 → 删订单。
+ * 事务内物理删除回收站中的待审核订单：锁行 → 复查资金引用 → 随单销毁佣金快照 → 删订单 → 回补库存。
  *
  * 引用复查必须与删除同事务：daily_order_receipts、order_refunds 等表对 orders 没有外键，
  * 服务层判定与删除之间写入的收单/结算记录不会被数据库拦住，只能在这里复检。
@@ -445,7 +450,12 @@ export type PurgeOrderTxResult =
  */
 export async function purgeOrderTx(
   conn: TxConn,
-  input: { orderId: string; referenceTables: readonly string[] }
+  input: {
+    orderId: string
+    referenceTables: readonly string[]
+    /** 下单时真实扣减过库存时传入产品 ID，订单删除成功后回补 */
+    stockRestoreProductId?: string
+  }
 ): Promise<PurgeOrderTxResult> {
   const [locked] = await conn.query(
     "SELECT 1 AS ok FROM orders WHERE id = ? AND deleted = 1 AND status = 'pending' FOR UPDATE",
@@ -465,6 +475,10 @@ export async function purgeOrderTx(
   const [deleted] = await conn.query('DELETE FROM orders WHERE id = ?', [input.orderId])
   if (Number((deleted as { affectedRows?: number }).affectedRows ?? 0) !== 1) {
     return { ok: false, reason: 'ORDER_NOT_PURGEABLE' }
+  }
+  // 订单已不存在却仍占着一件库存会让限量商品越卖越少，回补与删除必须同事务
+  if (input.stockRestoreProductId) {
+    await restoreOrderStockTx(conn, input.stockRestoreProductId)
   }
   return { ok: true }
 }

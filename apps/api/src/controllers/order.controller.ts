@@ -537,15 +537,30 @@ export const purgeUserOrder = async (req: Request, res: Response): Promise<void>
       return sendError(res, '未登录或会话已过期', 401)
     }
 
-    await orderService.purgeOrder(id, userId)
+    const order = await orderService.purgeOrder(id, userId)
 
-    // M3：物理删除不可恢复，必须留痕
+    // M3：物理删除不可恢复，删完库里再无痕迹，留痕必须自带客户/产品/金额（与后台删单同一结构）
+    const customer = order.userName || (order.userPhone ? maskPhone(order.userPhone) : '') || '未知客户'
+    const amount = `¥${Number(order.productPrice || 0).toFixed(2)}`
+
     await logAdminOperation(req, {
       operationType: 'delete',
       targetType: 'order',
       targetId: id,
-      targetName: `订单 ${id}`,
-      detail: '用户永久删除回收站订单（物理删除）',
+      targetName: `${customer} · ${order.productName || '未命名产品'} · ${amount}`,
+      detail: buildAuditDetail({
+        summary: `用户永久删除回收站订单 ${order.id}（客户：${customer}，产品：${order.productName || '-'}，金额：${amount}）`,
+        meta: {
+          订单号: order.id,
+          客户: customer,
+          客户手机号: maskPhone(order.userPhone),
+          产品: order.productName || '-',
+          金额: amount,
+          原状态: ORDER_STATUS_LABELS[order.status] || order.status,
+          所属团队: order.teamName || '-',
+          删除方式: '用户自助永久删除（物理删除，不可恢复）',
+        },
+      }),
     })
 
     sendSuccess(res, null, '已永久删除')

@@ -1,5 +1,6 @@
 export * from './types/index.js'
 export * from './utils/helpers.js'
 export * from './utils/constants.js'
+export * from './utils/deletionBlockers.js'
 export { HttpStatus, ErrorCode, AppError, throwBadRequest, throwUnauthorized, throwForbidden, throwNotFound, throwConflict, throwServerError, getErrorMessage } from './utils/errors.js'
-export type { ApiResponse, PaginatedResponse, UserRole, User, Manager, Product, ProductCategory, Order, Employee, CartItem, Commission, CommissionSummary, PaginationParams, LoginParams, LoginResult, OrderStats } from './types/index.js'
+export type { ApiResponse, PaginatedResponse, UserRole, User, Manager, Product, ProductCategory, Order, DeletionBlocker, Employee, CartItem, Commission, CommissionSummary, PaginationParams, LoginParams, LoginResult, OrderStats } from './types/index.js'

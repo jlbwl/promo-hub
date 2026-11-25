@@ -8,6 +8,7 @@ import { query } from '../../db.js'
 import {
   getManagerDeletionBlockers,
   getUserDeletionBlockers,
+  getOrderDeletionBlockers,
   formatDeletionBlockedMessage,
 } from '../DeletionGuardService.js'
 
@@ -99,5 +100,70 @@ describe('拒绝删除的可读原因', () => {
     expect(message).toContain('佣金记录 2 条')
     expect(message).toContain('不允许删除')
     expect(message).toContain('启用/禁用')
+  })
+})
+
+describe('订单删除前的进度痕迹与资金引用', () => {
+  const order = (overrides: Record<string, unknown> = {}) =>
+    ({ id: 'o_1', status: 'pending', userId: 'u_1', ...overrides }) as never
+
+  it.each([
+    ['已进入结算流程', { status: 'approved' }],
+    ['已进入结算流程', { status: 'pending_payment' }],
+    ['已进入结算流程', { status: 'settled' }],
+    ['已进入结算流程', { status: 'pending', settledAt: '2026-11-20 10:00:00' }],
+    ['已进入结算流程', { status: 'pending', addedToPaymentAt: '2026-11-20 10:00:00' }],
+    ['已进入结算流程', { status: 'pending', payoutBatchId: 'pb_1' }],
+    ['已审核驳回', { status: 'rejected' }],
+    ['已作为重复单并入主记录', { status: 'merged' }],
+    ['已有审核记录', { status: 'pending', reviewedAt: '2026-11-20 10:00:00' }],
+    ['已有审核记录', { status: 'pending', rejectReason: '推广无效' }],
+  ])('%s：状态痕迹直接判为不可删除，不再查引用表', async (label, overrides) => {
+    const blockers = await getOrderDeletionBlockers([order(overrides)])
+
+    expect(blockers.get('o_1')).toEqual([{ label, count: 0 }])
+    expect(mockQuery).not.toHaveBeenCalled()
+  })
+
+  it('无进度痕迹时一条 SQL 扫完 9 张资金引用表', async () => {
+    mockQuery.mockResolvedValue([
+      { orderId: 'o_1', label: '收单记录', count: '2' },
+      { orderId: 'o_1', label: '佣金记录', count: 1 },
+      { orderId: 'o_1', label: '退款记录', count: 0 },
+      { label: '漏了 orderId 的脏行', count: 3 },
+    ] as never)
+
+    const blockers = await getOrderDeletionBlockers([order()])
+
+    const sql = String(mockQuery.mock.calls[0]?.[0])
+    for (const table of [
+      'settlement_items', 'commission_settlements', 'commission_settlement_operations',
+      'commission_settlement_vouchers', 'commissions', 'daily_order_receipts',
+      'order_refunds', 'prepay_refund_tasks', 'team_tail_settlement_items',
+    ]) {
+      expect(sql).toContain(`FROM ${table} WHERE orderId IN (`)
+    }
+    // 佣金快照下单即写，计入会让回收站永远清不空
+    expect(sql).not.toContain('commission_snapshots')
+    expect(mockQuery).toHaveBeenCalledTimes(1)
+    // 条数为 0 与缺少 orderId 的行都不算阻断
+    expect(blockers.get('o_1')).toEqual([
+      { label: '收单记录', count: 2 },
+      { label: '佣金记录', count: 1 },
+    ])
+  })
+
+  it('干净订单返回空清单即允许删除', async () => {
+    mockQuery.mockResolvedValue([] as never)
+
+    const blockers = await getOrderDeletionBlockers([order()])
+
+    expect(blockers.get('o_1')).toEqual([])
+  })
+
+  it('空列表不查库', async () => {
+    await expect(getOrderDeletionBlockers([])).resolves.toEqual(new Map())
+
+    expect(mockQuery).not.toHaveBeenCalled()
   })
 })

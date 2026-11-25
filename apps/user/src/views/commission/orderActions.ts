@@ -1,6 +1,7 @@
 /**
  * 订单操作可用性判定：按钮可见/可用必须与订单状态一致
  */
+import { formatDeletionBlockers } from '@promo/shared/utils/deletionBlockers'
 import type { Order } from '@promo/shared/types'
 
 type OrderStatus = Order['status']
@@ -28,11 +29,10 @@ export const orderActionHint = (status: OrderStatus): string =>
   canSubmitFundAccount(status) || canDeleteOrder(status) ? '' : '仅待审核订单支持操作'
 
 /**
- * 永久删除按钮禁用原因：直接展示服务端给出的阻断理由
+ * 永久删除按钮禁用原因：服务端下发结构化阻断清单，文案在展示层组装
  */
-export const purgeDisabledReason = (
-  order: Pick<Order, 'canPurge' | 'purgeBlockedReason'>
-): string =>
-  canPurgeOrder(order)
-    ? ''
-    : `${order.purgeBlockedReason || '订单状态已变化'}，不可永久删除`
+export const purgeDisabledReason = (order: Pick<Order, 'canPurge' | 'purgeBlockers'>): string => {
+  if (canPurgeOrder(order)) return ''
+  const detail = formatDeletionBlockers(order.purgeBlockers ?? [])
+  return `${detail || '订单状态已变化'}，不可永久删除`
+}

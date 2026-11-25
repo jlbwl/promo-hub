@@ -126,6 +126,17 @@ export interface Employee {
 }
 
 // ============ 订单相关 ============
+/**
+ * 删除前置校验的阻断项：来自订单状态痕迹或关联业务表。
+ * 服务端只下发结构化数据，文案由展示层按 label / count 组装。
+ */
+export interface DeletionBlocker {
+  /** 阻断来源名称，如「已审核驳回」「收单记录」 */
+  label: string
+  /** 关联记录条数；状态类阻断没有条数概念时为 0 */
+  count: number
+}
+
 export interface Order {
   id: string
   productId: string
@@ -178,8 +189,8 @@ export interface Order {
    * 前端不再按状态自行推断，避免出现「按钮可点、请求被拒」。
    */
   canPurge?: boolean
-  /** 不可永久删除的原因（可删除时为空），直接用于按钮提示文案 */
-  purgeBlockedReason?: string
+  /** 不可永久删除的原因清单（可删除时为空数组） */
+  purgeBlockers?: DeletionBlocker[]
   createdAt: string
 }
 

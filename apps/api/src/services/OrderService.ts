@@ -40,9 +40,10 @@ import { maskPhone } from '../utils/phone.js'
 import { buildCommissionSnapshot } from '../utils/commissionSnapshot.js'
 import { isUnlimitedStock, UNLIMITED_STOCK } from '../utils/stock.js'
 import { validatePlainText } from '../utils/textInput.js'
-import { query, withTransaction } from '../db.js'
-import { AppError, ErrorCode, HttpStatus, throwNotFound, throwBadRequest, throwForbidden, CommissionStatus } from '@promo/shared'
-import type { MergedOrderDetail, MergedOrderDetailResult } from '@promo/shared'
+import { withTransaction } from '../db.js'
+import { AppError, ErrorCode, HttpStatus, formatDeletionBlockers, throwNotFound, throwBadRequest, throwForbidden, CommissionStatus } from '@promo/shared'
+import type { DeletionBlocker, MergedOrderDetail, MergedOrderDetailResult, Product } from '@promo/shared'
+import { getOrderDeletionBlockers, ORDER_FINANCIAL_REFERENCES } from './DeletionGuardService.js'
 import { formatMySQLDateTime } from '../data/utils.js'
 
 // 同一去重键的下单串行执行，避免内存模式并发请求各自创建一条待审核主记录
@@ -154,7 +155,8 @@ export interface OrderService {
 
   restoreOrder(orderId: string, userId: string): Promise<void>
 
-  purgeOrder(orderId: string, userId: string): Promise<void>
+  /** 返回被销毁的订单行：物理删除后数据不复存在，审计留痕只能取删除前的快照 */
+  purgeOrder(orderId: string, userId: string): Promise<OrderRow>
 
   submitFundAccount(orderId: string, userId: string, fundAccount: string): Promise<void>
 
@@ -175,85 +177,25 @@ function assertOperatorCanHandle(order: OrderRow, operator?: OrderOperator): voi
   }
 }
 
-// H6：已进入资金流程的订单禁止用户自行删除/永久删除，保留财务凭证。
-// 判定口径见 findOrderProgressBlockers：审核（合格或驳回）、收单、结算引用任一命中即拦截。
-const FINANCIAL_ORDER_STATUSES = new Set(['approved', 'pending_payment', 'settled'])
-
-// R1：删单与永久删除前必须确认订单没有任何审核与资金痕迹。
-// 佣金快照不在此列：它与订单同事务写入（见 createOrder），每张新单必然带一条，
-// 计入会让回收站永远清不空；物理删除时随订单一并销毁。
-// 表名与列名均来自本文件常量，不接受外部输入。
-const ORDER_FINANCIAL_REFERENCES: ReadonlyArray<{ table: string; label: string }> = [
-  { table: 'settlement_items', label: '结算明细' },
-  { table: 'commission_settlements', label: '佣金结算' },
-  { table: 'commission_settlement_operations', label: '佣金结算操作' },
-  { table: 'commission_settlement_vouchers', label: '佣金结算凭证' },
-  { table: 'commissions', label: '佣金记录' },
-  { table: 'daily_order_receipts', label: '收单记录' },
-  { table: 'order_refunds', label: '退款记录' },
-  { table: 'prepay_refund_tasks', label: '预付退款任务' },
-  { table: 'team_tail_settlement_items', label: '团队尾款明细' },
-]
-
-interface OrderReferenceCountRow {
-  orderId: string
-  label: string
-  count: number | string
-}
-
-/** 按订单聚合结算/佣金域引用：回收站列表一次取回，避免逐行 N+1 */
-async function loadOrderFinancialReferences(orderIds: string[]): Promise<Map<string, string[]>> {
-  const hits = new Map<string, string[]>()
-  if (orderIds.length === 0) return hits
-
-  const placeholders = orderIds.map(() => '?').join(', ')
-  const sql = ORDER_FINANCIAL_REFERENCES.map(({ table, label }) =>
-    `SELECT orderId, '${label}' AS label, COUNT(1) AS count FROM ${table} WHERE orderId IN (${placeholders}) GROUP BY orderId`
-  ).join(' UNION ALL ')
-  const rows = (await query(
-    sql,
-    ORDER_FINANCIAL_REFERENCES.flatMap(() => orderIds)
-  )) as OrderReferenceCountRow[]
-
-  for (const row of rows) {
-    const count = Number(row?.count) || 0
-    if (!row?.orderId || count <= 0) continue
-    hits.set(row.orderId, [...(hits.get(row.orderId) ?? []), `${row.label} ${count} 条`])
-  }
-  return hits
-}
-
 /**
- * 订单自身的进度痕迹：审核合格、审核驳回、进入发放与结算。
- * 状态被回退时 reviewedAt/rejectReason 仍留在订单行上，据此兜住「曾经过审核」的订单。
+ * P1-1：按「下单时是否真实扣减过库存」判定回补对象，不用当前库存推断。
+ * 历史订单没有 stockDeducted（NULL），按产品是否限量兼容判定；
+ * 不限量商品（-1/NULL）从未扣减，不回补，避免 -1 → 0 漂移。
  */
-function findOrderProgressBlockers(order: OrderRow): string[] {
-  if (FINANCIAL_ORDER_STATUSES.has(order.status) || order.settledAt || order.addedToPaymentAt || order.payoutBatchId) {
-    return ['已进入结算流程']
-  }
-  if (order.status === 'rejected') return ['已审核驳回']
-  if (order.status === 'merged') return ['已作为重复单并入主记录']
-  if (order.reviewedAt || order.rejectReason) return ['已有审核记录']
-  return []
+function resolveStockRestoreProductId(order: OrderRow, product: Product | null): string | undefined {
+  const deductedFlag = order.stockDeducted
+  const shouldRestore =
+    deductedFlag === 1 || deductedFlag === true
+      ? true
+      : deductedFlag === 0 || deductedFlag === false
+        ? false
+        : !!product && !isUnlimitedStock(product.stock)
+  return shouldRestore && product ? product.id : undefined
 }
 
-/** 批量汇总不可删除原因：进度痕迹 + 结算/佣金域引用，空数组即可删除 */
-async function loadOrderDeletionBlockers(orders: OrderRow[]): Promise<Map<string, string[]>> {
-  const blockers = new Map<string, string[]>(
-    orders.map((order) => [order.id, findOrderProgressBlockers(order)])
-  )
-  // 进度痕迹已足够拦截的订单不再统计引用，省掉一轮无效查询
-  const openIds = orders.filter((order) => blockers.get(order.id)?.length === 0).map((order) => order.id)
-  const references = await loadOrderFinancialReferences(openIds)
-  for (const [orderId, hits] of references) {
-    blockers.set(orderId, [...(blockers.get(orderId) ?? []), ...hits])
-  }
-  return blockers
-}
-
-/** 单个订单的不可删除原因清单 */
-async function findOrderDeletionBlockers(order: OrderRow): Promise<string[]> {
-  return (await loadOrderDeletionBlockers([order])).get(order.id) ?? []
+/** 单个订单的不可删除原因清单：判定口径集中在 DeletionGuardService，避免后台删单与用户端各写一份 */
+async function findOrderDeletionBlockers(order: OrderRow): Promise<DeletionBlocker[]> {
+  return (await getOrderDeletionBlockers([order])).get(order.id) ?? []
 }
 
 // P3-2：对账字段长度上限（orders.fundAccount/teamName 列均为 varchar(200)，
@@ -658,7 +600,7 @@ export class OrderServiceImpl implements OrderService {
     // R1：审核过、收过单或已产生结算/佣金引用的订单禁止管理员删除，避免对账断链
     const blockers = await findOrderDeletionBlockers(order)
     if (blockers.length > 0) {
-      throwBadRequest(`该订单不可删除（${blockers.join('、')}）`)
+      throwBadRequest(`该订单不可删除（${formatDeletionBlockers(blockers)}）`)
     }
 
     await deleteOrder(orderId)
@@ -679,19 +621,19 @@ export class OrderServiceImpl implements OrderService {
     // H6：与永久删除同一口径，避免订单能进回收站却永远清不掉
     const blockers = await findOrderDeletionBlockers(order)
     if (blockers.length > 0) {
-      throwBadRequest(`该订单不可删除（${blockers.join('、')}），请联系管理员`)
+      throwBadRequest(`该订单不可删除（${formatDeletionBlockers(blockers)}），请联系管理员`)
     }
 
     await deleteOrder(orderId)
   }
 
-  /** 回收站列表：逐行下发能否永久删除及原因，前端不再按状态推断 */
+  /** 回收站列表：逐行下发能否永久删除与阻断清单，文案由客户端组装 */
   async getDeletedOrders(userId: string) {
     const orders = await readDeletedOrders(userId)
-    const blockers = await loadOrderDeletionBlockers(orders)
+    const blockers = await getOrderDeletionBlockers(orders)
     return orders.map((order) => {
-      const reasons = blockers.get(order.id) ?? []
-      return { ...order, canPurge: reasons.length === 0, purgeBlockedReason: reasons.join('、') }
+      const hits = blockers.get(order.id) ?? []
+      return { ...order, canPurge: hits.length === 0, purgeBlockers: hits }
     })
   }
 
@@ -762,20 +704,27 @@ export class OrderServiceImpl implements OrderService {
     // 与软删除同一口径：审核过/收过单/有结算佣金引用均不可物理删除
     const blockers = await findOrderDeletionBlockers(order)
     if (blockers.length > 0) {
-      throwBadRequest(`该订单不可永久删除（${blockers.join('、')}）`)
+      throwBadRequest(`该订单不可永久删除（${formatDeletionBlockers(blockers)}）`)
     }
+
+    // 订单一旦消失就没人再回补这件库存，删除成功后需与驳回同源地归还占用
+    const product = order.productId ? await readProduct(order.productId) : null
+    const stockRestoreProductId = resolveStockRestoreProductId(order, product)
 
     // 判定与删除之间的并发写入（收单标记、结算建单）不会触发外键，必须在同一事务内复检并回滚
     await withTransaction(async (conn) => {
       const result = await purgeOrderTx(conn, {
         orderId,
         referenceTables: ORDER_FINANCIAL_REFERENCES.map((ref) => ref.table),
+        stockRestoreProductId,
       })
       if (!result.ok) {
-        // 订单在判定后被审核/恢复，或事务内新查出资金引用：按业务冲突返回 400，不落 500
         throwBadRequest('该订单状态已变化，请刷新后重试')
       }
     })
+
+    // 物理删除后订单行不复存在，返回给调用方写入可定位的审计日志
+    return order
   }
 
   async submitFundAccount(orderId: string, userId: string, fundAccount: string) {
@@ -882,13 +831,7 @@ export class OrderServiceImpl implements OrderService {
       // 历史订单没有 stockDeducted（NULL），按产品是否限量兼容判定；
       // 不限量商品（-1/NULL）从未扣减，不回补，避免 -1 → 0 漂移。
       const product = order.productId ? await readProduct(order.productId) : null
-      const deductedFlag = order.stockDeducted
-      const shouldRestoreStock =
-        deductedFlag === 1 || deductedFlag === true
-          ? true
-          : deductedFlag === 0 || deductedFlag === false
-            ? false
-            : !!product && !isUnlimitedStock(product.stock)
+      const stockRestoreProductId = resolveStockRestoreProductId(order, product)
       // 事务：更新订单 + 库存回补 + 驳回结算处理（作废尾款/生成预付款应退款），原子提交
       updated = await applyOrderReview(
         orderId,
@@ -896,7 +839,7 @@ export class OrderServiceImpl implements OrderService {
         transition.from,
         transition.to,
         undefined,
-        shouldRestoreStock && product ? product.id : undefined,
+        stockRestoreProductId,
         async (conn) => {
           await rejectOrderSettlementTx(conn, {
             orderId,

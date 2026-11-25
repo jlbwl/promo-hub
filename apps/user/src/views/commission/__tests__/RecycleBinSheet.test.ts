@@ -42,7 +42,7 @@ const createOrder = (overrides: Partial<Order> = {}): Order => ({
   productPrice: 100,
   status: 'pending',
   canPurge: true,
-  purgeBlockedReason: '',
+  purgeBlockers: [],
   createdAt: '',
   updatedAt: '',
   deletedAt: '',
@@ -80,7 +80,7 @@ describe('RecycleBinSheet 永久删除', () => {
 
   it('服务端下发原因时禁用按钮并展示原因', () => {
     const wrapper = mountSheet(
-      createOrder({ status: 'rejected', canPurge: false, purgeBlockedReason: '已审核驳回' })
+      createOrder({ status: 'rejected', canPurge: false, purgeBlockers: [{ label: '已审核驳回', count: 0 }] })
     )
     const btn = findPurgeButton(wrapper)
     expect(btn?.text()).toBe('不可删除')
@@ -89,16 +89,21 @@ describe('RecycleBinSheet 永久删除', () => {
   })
 
   it('判定缺失时按不可删处理', () => {
-    const wrapper = mountSheet(createOrder({ canPurge: undefined, purgeBlockedReason: undefined }))
+    const wrapper = mountSheet(createOrder({ canPurge: undefined, purgeBlockers: undefined }))
     const btn = findPurgeButton(wrapper)
     expect(btn?.text()).toBe('不可删除')
     expect(wrapper.text()).toContain('订单状态已变化，不可永久删除')
   })
 
   it('禁用状态点击不会触发 purge 事件', async () => {
-    const wrapper = mountSheet(createOrder({ canPurge: false, purgeBlockedReason: '已进入结算流程' }))
+    const wrapper = mountSheet(createOrder({ canPurge: false, purgeBlockers: [{ label: '已进入结算流程', count: 0 }] }))
     await findPurgeButton(wrapper)?.trigger('click')
     expect(wrapper.emitted('purge')).toBeUndefined()
+  })
+
+  it('关联数据类阻断在提示中带出条数', () => {
+    const wrapper = mountSheet(createOrder({ canPurge: false, purgeBlockers: [{ label: '收单记录', count: 2 }] }))
+    expect(wrapper.text()).toContain('收单记录 2 条，不可永久删除')
   })
 })
 

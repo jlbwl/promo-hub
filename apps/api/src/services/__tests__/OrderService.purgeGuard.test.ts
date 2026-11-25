@@ -44,7 +44,7 @@ vi.mock('../../utils/logger.js', () => ({
   },
 }))
 
-import { deleteOrder, readOrder, readDeletedOrders, purgeOrderTx } from '../../data/index.js'
+import { deleteOrder, readOrder, readProduct, readDeletedOrders, purgeOrderTx } from '../../data/index.js'
 import { query, withTransaction } from '../../db.js'
 import { orderService } from '../OrderService.js'
 import type { OrderRow } from '../../data-memory.js'
@@ -183,6 +183,30 @@ describe('物理删除守卫', () => {
     await expect(orderService.purgeOrder('o_1', 'u_1')).rejects.toThrow('rollback 失败')
   })
 
+  it('下单扣减过库存的订单在删除成功后回补同一产品', async () => {
+    vi.mocked(readDeletedOrders).mockResolvedValue([makeOrder({ productId: 'p_1', stockDeducted: 1 })])
+    vi.mocked(readProduct).mockResolvedValue({ id: 'p_1', stock: 3 } as never)
+
+    await orderService.purgeOrder('o_1', 'u_1')
+
+    expect(vi.mocked(purgeOrderTx).mock.calls[0]?.[1]).toMatchObject({ stockRestoreProductId: 'p_1' })
+  })
+
+  it('不限量商品从未扣减库存，永久删除时不回补（避免 -1 漂移）', async () => {
+    vi.mocked(readDeletedOrders).mockResolvedValue([makeOrder({ productId: 'p_1', stockDeducted: 0 })])
+    vi.mocked(readProduct).mockResolvedValue({ id: 'p_1', stock: -1 } as never)
+
+    await orderService.purgeOrder('o_1', 'u_1')
+
+    expect(vi.mocked(purgeOrderTx).mock.calls[0]?.[1]).toMatchObject({ stockRestoreProductId: undefined })
+  })
+
+  it('返回被销毁的订单行：库里已无此单，审计只能取删除前快照', async () => {
+    const order = await orderService.purgeOrder('o_1', 'u_1')
+
+    expect(order).toMatchObject({ id: 'o_1', productName: '测试产品' })
+  })
+
   it('订单不在本人回收站时返回 404 语义错误', async () => {
     vi.mocked(readDeletedOrders).mockResolvedValue([])
 
@@ -262,15 +286,16 @@ describe('getDeletedOrders 下发永久删除判定', () => {
 
     expect(rows.find((row) => row.id === 'o_pending')).toMatchObject({
       canPurge: true,
-      purgeBlockedReason: '',
+      purgeBlockers: [],
     })
     expect(rows.find((row) => row.id === 'o_rejected')).toMatchObject({
       canPurge: false,
-      purgeBlockedReason: '已审核驳回',
+      // 状态类阻断没有条数，count 记 0，由展示层决定怎么念
+      purgeBlockers: [{ label: '已审核驳回', count: 0 }],
     })
     expect(rows.find((row) => row.id === 'o_receipt')).toMatchObject({
       canPurge: false,
-      purgeBlockedReason: '收单记录 2 条',
+      purgeBlockers: [{ label: '收单记录', count: 2 }],
     })
   })
 
