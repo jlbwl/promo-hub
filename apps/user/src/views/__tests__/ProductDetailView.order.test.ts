@@ -374,15 +374,15 @@ describe('价格隐藏偏好跟随详情页', () => {
     return texts
   }
 
-  it('账号偏好为隐藏时，价格行改为与大厅同款占位，不再出现真实价格', async () => {
+  it('账号偏好为隐藏时，价格元素不渲染，仅保留库存信息', async () => {
     visibilityState.priceHidden = true
     const wrapper = mountView()
     await flushPromises()
 
-    const masked = wrapper.find('.price-row .price--masked')
-    expect(masked.text()).toBe('••••')
-    expect(masked.attributes('aria-label')).toBe('价格已隐藏')
-    expect(wrapper.find('.price-row').text()).not.toContain('9.90')
+    expect(wrapper.find('.price-row .price').exists()).toBe(false)
+    expect(wrapper.find('.price-row').text()).toContain('库存')
+    expect(wrapper.text()).not.toContain('9.90')
+    expect(wrapper.text()).not.toContain('••••')
   })
 
   it('账号偏好为显示时照常展示真实价格', async () => {

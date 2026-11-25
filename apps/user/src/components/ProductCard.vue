@@ -46,24 +46,21 @@
       <h3 class="product-title">
         {{ product.title }}
       </h3>
-      <div class="product-bottom">
+      <div
+        v-if="!priceHidden || isGuestMasked || showAddButton"
+        class="product-bottom"
+      >
         <span
-          v-if="priceHidden"
-          class="product-price product-price--masked"
-          :class="{ 'product-price--guest': isGuestMasked }"
-          :aria-label="isGuestMasked ? '登录后查看价格' : '价格已隐藏'"
-        >
-          <template v-if="isGuestMasked">
-            登录后查看
-          </template>
-          <template v-else>
-            <span class="cur">¥</span><b>••••</b>
-          </template>
-        </span>
-        <span
-          v-else
+          v-if="!priceHidden"
           class="product-price"
         ><span class="cur">¥</span><b>{{ product.price }}</b></span>
+        <span
+          v-else-if="isGuestMasked"
+          class="product-price product-price--guest"
+          aria-label="登录后查看价格"
+        >
+          登录后查看
+        </span>
         <!-- 产品操作按钮（访客隐藏收藏按钮） -->
         <div
           v-if="showAddButton"
@@ -293,16 +290,7 @@ const handleAddToCart = () => {
   }
 }
 
-/* 遮挡态：占位与真实价格同高，避免切换时卡片高度跳变 */
-.product-price--masked {
-  align-items: center;
-  color: var(--faint);
-
-  b {
-    font-size: 15px;
-    letter-spacing: 0.12em;
-  }
-}
+/* 访客态文案：与真实价格同高，避免切换时卡片高度跳变 */
 
 /* 访客：价格位直接给出登录引导，文案与占位同高 */
 .product-price--guest {

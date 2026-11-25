@@ -46,14 +46,7 @@
           {{ props.item.optionLabel }}
         </p>
         <p
-          v-if="priceHidden"
-          class="item-price item-price--masked"
-          aria-label="价格已隐藏"
-        >
-          ¥••••
-        </p>
-        <p
-          v-else
+          v-if="!priceHidden"
           class="item-price"
         >
           ¥{{ props.item.productPrice }}
@@ -227,11 +220,6 @@ const handleItemClick = () => {
     font-weight: 750;
     color: var(--profit);
     font-variant-numeric: tabular-nums;
-
-    // 遮挡态：与大厅同套文案，只换数字位与颜色，字号与行高不变
-    &--masked {
-      color: var(--faint);
-    }
   }
 }
 

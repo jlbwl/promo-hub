@@ -8,7 +8,10 @@
       >
         回收站
       </span>
-      <div class="total-commission">
+      <div
+        v-if="!overview.priceMasked"
+        class="total-commission"
+      >
         <span class="label">累计佣金 · 已发放</span>
         <span class="amount"><i class="cur">¥</i>{{ displayAmount }}</span>
       </div>

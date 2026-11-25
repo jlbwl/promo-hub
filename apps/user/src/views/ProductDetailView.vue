@@ -27,12 +27,7 @@
             @keydown.enter="handlePriceLogin"
           >登录后查看</span>
           <span
-            v-else-if="priceHiddenByUser"
-            class="price price--masked"
-            aria-label="价格已隐藏"
-          >••••</span>
-          <span
-            v-else
+            v-else-if="!priceHiddenByUser"
             class="price"
           >{{ product.price }}</span>
           <span

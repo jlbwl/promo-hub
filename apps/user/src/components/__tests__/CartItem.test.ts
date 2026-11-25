@@ -52,14 +52,13 @@ describe('CartItem 价格可见性', () => {
     expect(w.find('.item-price').attributes('aria-label')).toBeUndefined()
   })
 
-  it('偏好为隐藏时显示与大厅同款占位，不出现真实金额', () => {
+  it('偏好为隐藏时不渲染价格元素，不出现真实金额或空占位', () => {
     visibilityState.priceHidden = true
     const w = mountItem()
 
-    expect(w.find('.item-price').text()).toBe('¥••••')
-    expect(w.find('.item-price').classes()).toContain('item-price--masked')
-    expect(w.find('.item-price').attributes('aria-label')).toBe('价格已隐藏')
+    expect(w.find('.item-price').exists()).toBe(false)
     expect(w.text()).not.toContain('99')
+    expect(w.text()).not.toContain('••••')
   })
 
   it('隐藏态不影响名称与选项渲染', () => {
