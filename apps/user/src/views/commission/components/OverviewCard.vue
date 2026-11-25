@@ -13,7 +13,7 @@
         class="total-commission"
       >
         <span class="label">累计佣金 · 已发放</span>
-        <span class="amount"><i class="cur">¥</i>{{ displayAmount }}</span>
+        <span class="amount"><i class="cur">¥</i>{{ (Number(overview.settledAmount) || 0).toFixed(2) }}</span>
       </div>
       <div class="commission-details">
         <div class="detail-item">
@@ -38,9 +38,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-
-const props = defineProps<{
+defineProps<{
   overview: {
     total: number
     pending: number
@@ -57,12 +55,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'open-recycle'): void
 }>()
-
-const displayAmount = computed(() =>
-  props.overview.priceMasked
-    ? '••••'
-    : (Number(props.overview.settledAmount) || 0).toFixed(2)
-)
 </script>
 
 <style scoped lang="scss">

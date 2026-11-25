@@ -769,15 +769,14 @@ const buildPosterImage = async (): Promise<string> => {
     ctx.fillText(line, 60, 164 + idx * 68)
   })
 
-  // 价格：访客脱敏时整块不绘制，避免海报出现 ¥0；
-  // 登录用户主动隐藏时保留版式但只画占位，海报同样不能带出真实价格
-  if (!priceMasked.value) {
+  // 价格：访客脱敏与登录用户主动隐藏时整块不绘制，避免海报出现 ¥0 或占位符
+  if (!priceMasked.value && !priceHiddenByUser.value) {
     const priceY = 164 + titleLines.length * 68 + 34
     ctx.fillStyle = POSTER_COLORS.price
     ctx.font = `600 30px ${POSTER_FONT}`
     ctx.fillText('¥', 60, priceY + 14)
     ctx.font = `750 68px ${POSTER_FONT}`
-    ctx.fillText(priceHiddenByUser.value ? '••••' : String(product.price || '0'), 92, priceY)
+    ctx.fillText(String(product.price || '0'), 92, priceY)
   }
 
   // 二维码卡片：白底实心，保证扫码留白不被底色吃掉

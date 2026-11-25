@@ -418,11 +418,11 @@ describe('价格隐藏偏好跟随详情页', () => {
     expect(mockPost.mock.calls[0][1]).toMatchObject({ productPrice: 9.9 })
   })
 
-  it('偏好为隐藏时海报只画占位，带不出真实价格', async () => {
+  it('偏好为隐藏时海报不绘制价格，也不出现占位符', async () => {
     visibilityState.priceHidden = true
     const texts = await buildPoster()
 
-    expect(texts).toContain('••••')
+    expect(texts).not.toContain('••••')
     expect(texts).not.toContain('9.90')
   })
 
