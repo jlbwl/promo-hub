@@ -152,6 +152,8 @@ export interface Order {
   /** 被合并记录指向的主记录 ID（merged 状态记录使用，便于追溯） */
   mergedIntoId?: string
   mergedAt?: string
+  /** 历史打款批次号：旧结算链路遗留，挂过批次的订单不得再删除 */
+  payoutBatchId?: string | null
   /** 待审核去重键（仅 pending 主记录持有，审核/驳回/删除后清空） */
   dedupeKey?: string | null
   deleted?: boolean
@@ -171,6 +173,13 @@ export interface Order {
    * 此时金额与结算字段不会下发，前端据此渲染遮挡态。
    */
   priceMasked?: boolean
+  /**
+   * 回收站行能否永久删除，由服务端按审核/收单/结算引用判定后下发。
+   * 前端不再按状态自行推断，避免出现「按钮可点、请求被拒」。
+   */
+  canPurge?: boolean
+  /** 不可永久删除的原因（可删除时为空），直接用于按钮提示文案 */
+  purgeBlockedReason?: string
   createdAt: string
 }
 

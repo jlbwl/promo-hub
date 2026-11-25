@@ -259,6 +259,7 @@ describe('OrderService', () => {
       vi.mocked(readDeletedOrders).mockResolvedValue([
         { id: 'o1', userId: 'u1' } as never
       ])
+      vi.mocked(purgeOrder).mockResolvedValue(true)
       await orderService.purgeOrder('o1', 'u1')
       expect(purgeOrder).toHaveBeenCalledWith('o1')
     })

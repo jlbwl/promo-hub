@@ -429,12 +429,24 @@ export async function restoreOrder(id: string, dedupeKey: string | null = null):
   await query('UPDATE orders SET deleted = 0, deletedAt = NULL, dedupeKey = ? WHERE id = ?', [dedupeKey, id])
 }
 
-/** 物理删除订单（仅回收站中已软删除且未进入结算流程的订单可被永久删除），不可恢复 */
-export async function purgeOrder(id: string): Promise<void> {
-  await query(
-    "DELETE FROM orders WHERE id = ? AND deleted = 1 AND status NOT IN ('approved','pending_payment','settled')",
-    [id]
-  )
+/**
+ * 物理删除订单（仅本人回收站中仍在待审核的订单），不可恢复。
+ * 佣金快照与订单是 RESTRICT 外键且下单即写，必须先随单销毁；
+ * 先锁行确认可删再删快照与订单，避免并发下快照被删而订单留下。
+ * 其余结算/佣金引用由服务层守卫判定为不可删除，正常路径下不会残留。
+ */
+export async function purgeOrder(id: string): Promise<boolean> {
+  return withTransaction(async (conn) => {
+    const [locked] = await conn.query(
+      "SELECT 1 AS ok FROM orders WHERE id = ? AND deleted = 1 AND status = 'pending' FOR UPDATE",
+      [id]
+    )
+    if ((locked as unknown[]).length === 0) return false
+
+    await conn.query('DELETE FROM commission_snapshots WHERE orderId = ?', [id])
+    const [deleted] = await conn.query('DELETE FROM orders WHERE id = ?', [id])
+    return Number((deleted as { affectedRows?: number }).affectedRows ?? 0) === 1
+  })
 }
 
 /**

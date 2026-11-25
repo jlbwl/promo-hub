@@ -38,19 +38,18 @@ describe('canDeleteOrder', () => {
 })
 
 describe('canPurgeOrder', () => {
-  it.each<[Status, boolean]>([
-    ['pending', true],
-    ['rejected', true],
-    ['approved', false],
-    ['pending_payment', false],
-    ['settled', false],
-  ])('状态 %s -> %s', (status, expected) => {
-    expect(canPurgeOrder(status)).toBe(expected)
+  it('可用性取自服务端判定，判定缺失按不可删处理', () => {
+    expect(canPurgeOrder({ canPurge: true })).toBe(true)
+    expect(canPurgeOrder({ canPurge: false })).toBe(false)
+    expect(canPurgeOrder({})).toBe(false)
   })
 
-  it('已进入结算流程的状态给出不可永久删除的原因', () => {
-    expect(purgeDisabledReason('settled')).toBe('已进入结算流程的订单不可永久删除')
-    expect(purgeDisabledReason('pending')).toBe('')
+  it('禁用时展示服务端下发的原因', () => {
+    expect(purgeDisabledReason({ canPurge: true })).toBe('')
+    expect(purgeDisabledReason({ canPurge: false, purgeBlockedReason: '已审核驳回' })).toBe(
+      '已审核驳回，不可永久删除'
+    )
+    expect(purgeDisabledReason({ canPurge: false })).toBe('订单状态已变化，不可永久删除')
   })
 })
 

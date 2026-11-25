@@ -88,10 +88,10 @@
                 <span class="deleted-time">删除于 {{ formatTime(order.deletedAt) }}</span>
               </div>
               <p
-                v-if="purgeDisabledReason(order.status)"
+                v-if="purgeDisabledReason(order)"
                 class="purge-hint"
               >
-                {{ purgeDisabledReason(order.status) }}
+                {{ purgeDisabledReason(order) }}
               </p>
             </div>
           </div>
@@ -110,9 +110,9 @@
               <van-button
                 class="purge-btn"
                 square
-                :disabled="!canPurgeOrder(order.status)"
-                :text="canPurgeOrder(order.status) ? '永久删除' : '不可删除'"
-                @click="canPurgeOrder(order.status) && emit('purge', order)"
+                :disabled="!canPurgeOrder(order)"
+                :text="canPurgeOrder(order) ? '永久删除' : '不可删除'"
+                @click="canPurgeOrder(order) && emit('purge', order)"
               />
               <van-button
                 type="danger"

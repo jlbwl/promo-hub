@@ -61,11 +61,9 @@ const makeOrder = (status: string): OrderRow =>
     teamName: '测试团队',
   }) as unknown as OrderRow
 
-/** 模拟引用统计：未传入的表全部返回 0 条 */
-const referenceRows = (hits: Array<{ label: string; count: number }> = []) => [
-  ...hits,
-  { label: '佣金记录', count: 0 },
-]
+/** 引用统计按 orderId 分组返回：未命中的订单不会出现在结果里 */
+const referenceRows = (hits: Array<{ label: string; count: number }> = []) =>
+  hits.map(({ label, count }) => ({ orderId: 'o_1', label, count }))
 
 describe('adminDeleteOrder 资金状态与引用守卫', () => {
   beforeEach(() => {
@@ -74,12 +72,18 @@ describe('adminDeleteOrder 资金状态与引用守卫', () => {
     vi.mocked(query).mockResolvedValue(referenceRows())
   })
 
-  it.each(['approved', 'pending_payment', 'settled'])(
+  it.each([
+    ['approved', '已进入结算流程'],
+    ['pending_payment', '已进入结算流程'],
+    ['settled', '已进入结算流程'],
+    ['rejected', '已审核驳回'],
+    ['merged', '已作为重复单并入主记录'],
+  ])(
     '%s 状态拒绝删除，且订单仍保留',
-    async (status) => {
+    async (status, reason) => {
       vi.mocked(readOrder).mockResolvedValue(makeOrder(status))
 
-      await expect(orderService.adminDeleteOrder('o_1')).rejects.toThrow('已进入结算流程')
+      await expect(orderService.adminDeleteOrder('o_1')).rejects.toThrow(reason)
       expect(deleteOrder).not.toHaveBeenCalled()
       // 状态已足够拦截，不再做引用查询
       expect(query).not.toHaveBeenCalled()
@@ -90,20 +94,23 @@ describe('adminDeleteOrder 资金状态与引用守卫', () => {
     vi.mocked(readOrder).mockResolvedValue(makeOrder('pending'))
     vi.mocked(query).mockResolvedValue(referenceRows([{ label: '结算明细', count: 1 }]))
 
-    await expect(orderService.adminDeleteOrder('o_1')).rejects.toThrow('结算/佣金关联')
+    await expect(orderService.adminDeleteOrder('o_1')).rejects.toThrow('结算明细 1 条')
     expect(deleteOrder).not.toHaveBeenCalled()
   })
 
-  it.each(['commissions', 'commission_settlements', 'commission_snapshots', 'team_tail_settlement_items'])(
-    '存在 %s 引用时拒绝删除',
-    async (table) => {
-      vi.mocked(readOrder).mockResolvedValue(makeOrder('pending'))
-      vi.mocked(query).mockResolvedValue(referenceRows([{ label: table, count: 2 }]))
+  it.each([
+    ['佣金记录', 'commissions'],
+    ['佣金结算', 'commission_settlements'],
+    ['收单记录', 'daily_order_receipts'],
+    ['团队尾款明细', 'team_tail_settlement_items'],
+  ])('存在%s引用时拒绝删除（%s）', async (label, table) => {
+    vi.mocked(readOrder).mockResolvedValue(makeOrder('pending'))
+    vi.mocked(query).mockResolvedValue(referenceRows([{ label, count: 2 }]))
 
-      await expect(orderService.adminDeleteOrder('o_1')).rejects.toThrow(table)
-      expect(deleteOrder).not.toHaveBeenCalled()
-    }
-  )
+    await expect(orderService.adminDeleteOrder('o_1')).rejects.toThrow(label)
+    expect(deleteOrder).not.toHaveBeenCalled()
+    expect(String(vi.mocked(query).mock.calls[0][0])).toContain(table)
+  })
 
   it('无资金状态且无任何引用时正常软删', async () => {
     vi.mocked(readOrder).mockResolvedValue(makeOrder('pending'))
@@ -112,11 +119,12 @@ describe('adminDeleteOrder 资金状态与引用守卫', () => {
 
     expect(deleted.id).toBe('o_1')
     expect(deleteOrder).toHaveBeenCalledWith('o_1')
-    // 引用守卫覆盖结算/佣金域的实际表
+    // 引用守卫覆盖结算/佣金域的实际表；佣金快照下单即写，不参与拦截
     const sql = String(vi.mocked(query).mock.calls[0][0])
     expect(sql).toContain('settlement_items')
     expect(sql).toContain('commission_settlements')
-    expect(sql).toContain('commission_snapshots')
+    expect(sql).toContain('daily_order_receipts')
+    expect(sql).not.toContain('commission_snapshots')
     expect(sql).toContain('team_tail_settlement_items')
   })
 

@@ -241,11 +241,24 @@ describe('data/order.ts', () => {
       expect(lastParams()).toEqual(['abc123', 'o_1'])
     })
 
-    it('purgeOrder 仅物理删除回收站中且未进入结算流程的订单', async () => {
-      await purgeOrder('o_1')
+    it('purgeOrder 先锁行确认可删，再随单销毁佣金快照', async () => {
+      const conn = setupTransaction([{ affectedRows: 1 }])
 
-      expect(lastSql()).toBe("DELETE FROM orders WHERE id = ? AND deleted = 1 AND status NOT IN ('approved','pending_payment','settled')")
-      expect(lastParams()).toEqual(['o_1'])
+      const purged = await purgeOrder('o_1')
+
+      expect(purged).toBe(true)
+      const sqls = conn.query.mock.calls.map((c) => String(c[0]))
+      expect(sqls[0]).toContain("AND deleted = 1 AND status = 'pending' FOR UPDATE")
+      expect(sqls[1]).toBe('DELETE FROM commission_snapshots WHERE orderId = ?')
+      expect(sqls[2]).toBe('DELETE FROM orders WHERE id = ?')
+    })
+
+    it('锁行未命中时返回 false 且不动快照', async () => {
+      const conn = setupTransaction([{ affectedRows: 1 }])
+      conn.query.mockResolvedValueOnce([[]])
+
+      await expect(purgeOrder('o_1')).resolves.toBe(false)
+      expect(conn.query).toHaveBeenCalledTimes(1)
     })
   })
 
