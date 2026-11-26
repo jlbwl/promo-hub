@@ -1113,12 +1113,12 @@ export async function updateObservationStatus(
 }
 
 export async function deleteClickEventsBefore(days: number): Promise<number> {
-  const [result] = (await query(
+  const result = (await query(
     `DELETE FROM invite_event
       WHERE eventType = 'click'
         AND createdAt < DATE_SUB(NOW(), INTERVAL ? DAY)`,
     [days]
-  )) as unknown as [{ affectedRows: number }]
+  )) as { affectedRows?: number }
   return Number(result.affectedRows ?? 0)
 }
 
@@ -1134,21 +1134,21 @@ export async function findJobRun(jobName: string, runKey: string): Promise<JobRu
  * 已成功或正在运行的记录直接跳过；失败记录允许当天补跑。
  */
 export async function claimJobRun(id: string, jobName: string, runKey: string): Promise<boolean> {
-  const [insertResult] = (await query(
+  const insertResult = (await query(
     `INSERT IGNORE INTO job_runs (id, jobName, runKey, status, startedAt)
      VALUES (?, ?, ?, 'running', NOW())`,
     [id, jobName, runKey]
-  )) as unknown as [{ affectedRows: number }]
+  )) as { affectedRows?: number }
   if (Number(insertResult.affectedRows ?? 0) > 0) return true
 
-  const [retryResult] = (await query(
+  const retryResult = (await query(
     `UPDATE job_runs
         SET id = ?, status = 'running', startedAt = NOW(), finishedAt = NULL, stats = NULL, error = NULL
       WHERE jobName = ? AND runKey = ?
         AND (status = 'failed'
              OR (status = 'running' AND startedAt < DATE_SUB(NOW(), INTERVAL 30 MINUTE)))`,
     [id, jobName, runKey]
-  )) as unknown as [{ affectedRows: number }]
+  )) as { affectedRows?: number }
   return Number(retryResult.affectedRows ?? 0) > 0
 }
 

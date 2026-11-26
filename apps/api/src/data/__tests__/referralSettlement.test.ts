@@ -105,6 +105,26 @@ describe('订单结算拉新入账', () => {
     expect(referralMocks.addWalletPendingTx).toHaveBeenCalledWith(conn, 'inviter1', 12000)
   })
 
+  it('历史订单 productPriceCents 为 NULL 时回退 productPrice，金额不漂移', async () => {
+    enableLive()
+    conn.query.mockResolvedValueOnce([
+      [{ ...order, productPriceCents: null, productPrice: 199 }],
+    ])
+
+    await settleReferralForOrderTx(conn as never, 'o1')
+
+    expect(referralMocks.insertWalletRecordIgnoreTx).toHaveBeenCalledWith(
+      conn,
+      expect.objectContaining({
+        amountCents: 2388,
+        calcSnapshot: expect.objectContaining({
+          orderPriceCents: 19900,
+          rateBps: 1200,
+        }),
+      })
+    )
+  })
+
   it('同一订单重复结算被幂等键拦截，不重复加余额', async () => {
     enableLive()
     conn.query.mockResolvedValueOnce([[order]])

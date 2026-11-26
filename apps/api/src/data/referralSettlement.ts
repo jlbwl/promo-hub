@@ -70,8 +70,11 @@ function resolveShareMode(): { active: boolean; shadow: boolean } {
 }
 
 function priceCentsOf(order: SettledOrderRow): number {
-  const cents = Number(order.productPriceCents)
-  if (Number.isFinite(cents) && cents >= 0) return Math.round(cents)
+  const rawCents = order.productPriceCents
+  if (rawCents !== null && rawCents !== undefined && String(rawCents).trim() !== '') {
+    const cents = Number(rawCents)
+    if (Number.isFinite(cents) && cents >= 0) return Math.round(cents)
+  }
   const yuan = Number(order.productPrice)
   return Number.isFinite(yuan) && yuan > 0 ? Math.round(yuan * 100) : 0
 }
