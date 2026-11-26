@@ -103,16 +103,18 @@ describe('日结与对账查询', () => {
   })
 
   it('对账 SQL 排除影子与已取消流水，并报出缺失钱包', async () => {
-    dbMocks.query.mockResolvedValue([
-      {
-        userId: 'u1',
-        availableCents: '3000',
-        pendingCents: '1000',
-        frozenCents: 0,
-        withdrawnCents: 0,
-        netCents: '1000',
-      },
-    ])
+    dbMocks.query
+      .mockResolvedValueOnce([
+        {
+          userId: 'u1',
+          availableCents: '3000',
+          pendingCents: '1000',
+          frozenCents: 0,
+          withdrawnCents: 0,
+          netCents: '1000',
+        },
+      ])
+      .mockResolvedValueOnce([{ userId: 'u1', orderId: 'o1' }])
 
     const rows = await listWalletMismatches(50)
 
@@ -124,12 +126,18 @@ describe('日结与对账查询', () => {
         frozenCents: 0,
         withdrawnCents: 0,
         netCents: 1000,
+        orderIds: ['o1'],
       },
     ])
     const sql = String(dbMocks.query.mock.calls[0][0])
     expect(sql).toContain("status <> 'canceled' AND isShadow = 0")
     expect(sql).toContain('LEFT JOIN user_wallet')
     expect(dbMocks.query.mock.calls[0][1]).toEqual([50])
+    const orderSql = String(dbMocks.query.mock.calls[1][0])
+    expect(orderSql).toContain("orderId <> ''")
+    expect(orderSql).toContain('isShadow = 0')
+    expect(orderSql).toContain("status <> 'canceled'")
+    expect(dbMocks.query.mock.calls[1][1]).toEqual(['u1'])
   })
 
   it('管理员流水列表默认排除影子流水并支持关键字', async () => {

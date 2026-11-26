@@ -197,11 +197,49 @@ export interface ReconciliationMismatch {
   frozenCents: number
   withdrawnCents: number
   netCents: number
+  orderIds: string[]
 }
 
 export interface ReconciliationResult {
   mismatchCount: number
   mismatches: ReconciliationMismatch[]
+}
+
+export interface ShadowReportMismatch {
+  recordId: string
+  userId: string
+  type: string
+  orderId: string
+  amountCents: number
+  expectedCents: number | null
+  diffCents: number | null
+  reason: string
+}
+
+export interface ShadowReportRecord {
+  id: string
+  userId: string
+  type: string
+  amountCents: number
+  orderId: string
+  inviteeId: string
+  createdAt: string
+}
+
+export interface ShadowReportResult {
+  startDate: string
+  endDate: string
+  mode: 'off' | 'shadow' | 'live'
+  shareEnabled: boolean
+  status: 'ok' | 'mismatch' | 'live_detected' | 'no_data'
+  recordCount: number
+  amountCents: number
+  checkedCount: number
+  mismatchCount: number
+  mismatches: ShadowReportMismatch[]
+  liveModeCount: number
+  liveModeRecords: ShadowReportRecord[]
+  truncated: boolean
 }
 
 export interface ReferralJobResult {
@@ -393,6 +431,15 @@ export async function adjustWallet(
 
 export async function fetchReconciliation(limit = 200): Promise<ReconciliationResult> {
   const res = await get<ReconciliationResult>('/admin/referral/reconciliation', { limit })
+  return res.data
+}
+
+export async function fetchShadowReport(params: {
+  startDate?: string
+  endDate?: string
+  limit?: number
+}): Promise<ShadowReportResult> {
+  const res = await get<ShadowReportResult>('/admin/referral/shadow-report', params)
   return res.data
 }
 

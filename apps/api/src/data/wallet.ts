@@ -611,6 +611,7 @@ export interface WalletMismatchRow {
   frozenCents: number
   withdrawnCents: number
   netCents: number
+  orderIds: string[]
 }
 
 /**
@@ -654,14 +655,103 @@ export async function listWalletMismatches(limit = 200): Promise<WalletMismatchR
     withdrawnCents: number | string
     netCents: number | string
   }>
-  return rows.map((row) => ({
+  const mismatches = rows.map((row) => ({
     userId: row.userId,
     availableCents: toInt(row.availableCents),
     pendingCents: toInt(row.pendingCents),
     frozenCents: toInt(row.frozenCents),
     withdrawnCents: toInt(row.withdrawnCents),
     netCents: toInt(row.netCents),
+    orderIds: [] as string[],
   }))
+  if (mismatches.length === 0) return mismatches
+
+  const placeholders = mismatches.map(() => '?').join(', ')
+  const orderRows = (await query(
+    `SELECT userId, orderId, MAX(createdAt) AS lastAt
+       FROM wallet_record
+      WHERE userId IN (${placeholders})
+        AND orderId <> '' AND isShadow = 0 AND status <> 'canceled'
+      GROUP BY userId, orderId
+      ORDER BY lastAt DESC
+      LIMIT 1000`,
+    mismatches.map((row) => row.userId)
+  )) as Array<{ userId: string; orderId: string }>
+  const byUser = new Map<string, string[]>()
+  for (const row of orderRows) {
+    const list = byUser.get(row.userId) ?? []
+    if (list.length < 20) list.push(row.orderId)
+    byUser.set(row.userId, list)
+  }
+  return mismatches.map((row) => ({ ...row, orderIds: byUser.get(row.userId) ?? [] }))
+}
+
+export interface ShadowReportRecordRow {
+  id: string
+  userId: string
+  type: string
+  amountCents: number
+  orderId: string
+  inviteeId: string
+  calcSnapshot: unknown
+  createdAt: string | Date
+}
+
+export interface ShadowReportData {
+  shadowRecords: ShadowReportRecordRow[]
+  liveModeCount: number
+  liveModeRecords: ShadowReportRecordRow[]
+}
+
+export async function readShadowReportData(params: {
+  startDate: string
+  endDate: string
+  limit: number
+}): Promise<ShadowReportData> {
+  const range = [`${params.startDate} 00:00:00`, `${params.endDate} 23:59:59`]
+  const typeFilter = "type IN ('referral_share', 'invite_node2')"
+  const [shadowRows, liveRows, liveCountRows] = await Promise.all([
+    query(
+      `SELECT id, userId, type, amountCents, orderId, inviteeId, calcSnapshot, createdAt
+         FROM wallet_record
+        WHERE isShadow = 1 AND ${typeFilter}
+          AND createdAt >= ? AND createdAt <= ?
+        ORDER BY createdAt ASC, id ASC
+        LIMIT ?`,
+      [...range, params.limit]
+    ),
+    query(
+      `SELECT id, userId, type, amountCents, orderId, inviteeId, calcSnapshot, createdAt
+         FROM wallet_record
+        WHERE isShadow = 0 AND ${typeFilter}
+          AND createdAt >= ? AND createdAt <= ?
+        ORDER BY createdAt ASC, id ASC
+        LIMIT 50`,
+      range
+    ),
+    query(
+      `SELECT COUNT(*) AS total FROM wallet_record
+        WHERE isShadow = 0 AND ${typeFilter}
+          AND createdAt >= ? AND createdAt <= ?`,
+      range
+    ),
+  ])
+  const toRows = (rows: unknown): ShadowReportRecordRow[] =>
+    (rows as Array<Record<string, unknown>>).map((row) => ({
+      id: String(row.id),
+      userId: String(row.userId),
+      type: String(row.type),
+      amountCents: toInt(row.amountCents),
+      orderId: String(row.orderId ?? ''),
+      inviteeId: String(row.inviteeId ?? ''),
+      calcSnapshot: row.calcSnapshot,
+      createdAt: row.createdAt as string | Date,
+    }))
+  return {
+    shadowRecords: toRows(shadowRows),
+    liveModeCount: toInt((liveCountRows as Array<{ total?: number | string }>)[0]?.total),
+    liveModeRecords: toRows(liveRows),
+  }
 }
 
 export async function listPendingWalletRecordsTx(

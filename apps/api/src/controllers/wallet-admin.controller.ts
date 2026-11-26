@@ -306,3 +306,17 @@ export const adminGetReconciliation = asyncHandler(
     sendSuccess(res, data, '获取成功')
   }
 )
+
+export const adminGetShadowReport = asyncHandler(
+  async (req: Request, res: Response): Promise<void> => {
+    const startDate = req.query.startDate ? String(req.query.startDate) : undefined
+    const endDate = req.query.endDate ? String(req.query.endDate) : undefined
+    const limit = Number.parseInt(String(req.query.limit ?? '2000'), 10)
+    const data = await walletService.getShadowReport({
+      startDate,
+      endDate,
+      limit: Number.isFinite(limit) ? limit : 2000,
+    })
+    sendSuccess(res, data, '获取成功')
+  }
+)

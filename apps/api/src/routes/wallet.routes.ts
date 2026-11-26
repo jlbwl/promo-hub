@@ -23,6 +23,7 @@ import {
   adminRevealWithdrawalAccount,
   adminRunReferralJob,
   adminGetReconciliation,
+  adminGetShadowReport,
 } from '../controllers/wallet-admin.controller.js'
 
 const router: Router = Router()
@@ -85,5 +86,6 @@ router.get(
 )
 router.post('/admin/referral/jobs/:name/run', requireAdmin, asyncHandler(adminRunReferralJob))
 router.get('/admin/referral/reconciliation', requireAdmin, asyncHandler(adminGetReconciliation))
+router.get('/admin/referral/shadow-report', requireAdmin, asyncHandler(adminGetShadowReport))
 
 export default router

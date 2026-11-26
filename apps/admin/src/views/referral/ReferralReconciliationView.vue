@@ -64,6 +64,182 @@
       </el-card>
     </div>
 
+    <el-card
+      shadow="never"
+      class="shadow-card"
+    >
+      <template #header>
+        <div class="shadow-header">
+          <div>
+            <span class="shadow-title">影子期逐单核验</span>
+            <span class="muted shadow-tip">按快照重算应发金额，与实际影子流水逐笔比对</span>
+          </div>
+          <div class="shadow-actions">
+            <el-date-picker
+              v-model="shadowRange"
+              type="daterange"
+              value-format="YYYY-MM-DD"
+              start-placeholder="开始日期"
+              end-placeholder="结束日期"
+              class="shadow-range"
+            />
+            <el-button
+              type="primary"
+              :loading="shadowLoading"
+              @click="loadShadowReport"
+            >
+              核验
+            </el-button>
+          </div>
+        </div>
+      </template>
+
+      <template v-if="shadowReport">
+        <div class="shadow-summary">
+          <el-tag
+            :type="shadowTagType"
+            size="large"
+          >
+            {{ shadowStatusText }}
+          </el-tag>
+          <span>当前模式：<strong>{{ modeText }}</strong></span>
+          <span>
+            影子流水 <strong>{{ shadowReport.recordCount }}</strong> 笔，合计 ¥{{
+              formatCents(shadowReport.amountCents)
+            }}
+          </span>
+          <span>
+            重算一致 {{ shadowReport.checkedCount - shadowReport.mismatchCount }}/{{
+              shadowReport.checkedCount
+            }}
+          </span>
+          <span
+            v-if="shadowReport.liveModeCount > 0"
+            class="danger-text"
+          >
+            同期实盘流水 {{ shadowReport.liveModeCount }} 笔
+          </span>
+          <span
+            v-if="shadowReport.truncated"
+            class="muted"
+          >
+            已达单次核验上限，请缩小日期范围
+          </span>
+        </div>
+
+        <el-table
+          v-if="shadowReport.mismatches.length > 0"
+          :data="shadowReport.mismatches"
+          row-key="recordId"
+          class="shadow-table"
+        >
+          <el-table-column
+            prop="orderId"
+            label="订单"
+            min-width="150"
+          />
+          <el-table-column
+            prop="userId"
+            label="用户"
+            min-width="150"
+          />
+          <el-table-column
+            label="类型"
+            width="100"
+          >
+            <template #default="{ row }">
+              {{ shadowTypeText(row.type) }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="流水金额"
+            width="120"
+          >
+            <template #default="{ row }">
+              ¥{{ formatCents(row.amountCents) }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="应发金额"
+            width="120"
+          >
+            <template #default="{ row }">
+              {{ row.expectedCents === null ? '—' : `¥${formatCents(row.expectedCents)}` }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="差额"
+            width="110"
+          >
+            <template #default="{ row }">
+              {{ row.diffCents === null ? '—' : `¥${formatCents(row.diffCents)}` }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            prop="reason"
+            label="原因"
+            min-width="180"
+          />
+        </el-table>
+
+        <div
+          v-if="
+            shadowReport.mismatchCount === 0 &&
+            shadowReport.liveModeCount === 0 &&
+            shadowReport.recordCount > 0
+          "
+          class="shadow-empty"
+        >
+          区间内每笔影子流水金额与快照重算一致
+        </div>
+
+        <el-table
+          v-if="shadowReport.liveModeRecords.length > 0"
+          :data="shadowReport.liveModeRecords"
+          row-key="id"
+          class="shadow-table"
+        >
+          <el-table-column
+            prop="orderId"
+            label="同期实盘流水订单"
+            min-width="170"
+          />
+          <el-table-column
+            prop="userId"
+            label="用户"
+            min-width="150"
+          />
+          <el-table-column
+            label="类型"
+            width="100"
+          >
+            <template #default="{ row }">
+              {{ shadowTypeText(row.type) }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            label="金额"
+            width="110"
+          >
+            <template #default="{ row }">
+              ¥{{ formatCents(row.amountCents) }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            prop="createdAt"
+            label="产生时间"
+            min-width="170"
+          />
+        </el-table>
+      </template>
+      <div
+        v-else
+        class="shadow-empty"
+      >
+        选择日期范围后核验影子流水
+      </div>
+    </el-card>
+
     <el-table
       v-loading="loading"
       :data="mismatches"
@@ -112,6 +288,18 @@
       >
         <template #default="{ row }">
           ¥{{ formatCents(row.netCents) }}
+        </template>
+      </el-table-column>
+      <el-table-column
+        label="关联订单"
+        min-width="200"
+      >
+        <template #default="{ row }">
+          <span v-if="row.orderIds?.length">{{ row.orderIds.join('、') }}</span>
+          <span
+            v-else
+            class="muted"
+          >无订单流水</span>
         </template>
       </el-table-column>
       <el-table-column
@@ -188,14 +376,16 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { formatCents } from '@promo/shared/utils/helpers'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import {
   fetchReconciliation,
+  fetchShadowReport,
   runReferralJob,
   type ReconciliationMismatch,
+  type ShadowReportResult,
 } from './api'
 
 const JOB_OPTIONS = [
@@ -212,6 +402,59 @@ const JOB_OPTIONS = [
 const loading = ref(false)
 const mismatchCount = ref(0)
 const mismatches = ref<ReconciliationMismatch[]>([])
+
+const beijingDateKey = (offsetDays = 0): string =>
+  new Date(Date.now() + 8 * 60 * 60 * 1000 - offsetDays * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10)
+const shadowRange = ref<[string, string] | null>([beijingDateKey(13), beijingDateKey()])
+const shadowLoading = ref(false)
+const shadowReport = ref<ShadowReportResult | null>(null)
+
+const SHADOW_STATUS_TEXT: Record<ShadowReportResult['status'], string> = {
+  ok: '逐单一致',
+  mismatch: '金额不一致',
+  live_detected: '影子期出现实盘流水',
+  no_data: '区间内无影子流水',
+}
+const SHADOW_STATUS_TAG: Record<ShadowReportResult['status'], 'success' | 'danger' | 'warning' | 'info'> = {
+  ok: 'success',
+  mismatch: 'danger',
+  live_detected: 'danger',
+  no_data: 'info',
+}
+const MODE_TEXT: Record<ShadowReportResult['mode'], string> = {
+  off: '关闭',
+  shadow: '影子',
+  live: '实盘',
+}
+const shadowStatusText = computed(() =>
+  shadowReport.value ? SHADOW_STATUS_TEXT[shadowReport.value.status] : ''
+)
+const shadowTagType = computed(() =>
+  shadowReport.value ? SHADOW_STATUS_TAG[shadowReport.value.status] : 'info'
+)
+const modeText = computed(() => (shadowReport.value ? MODE_TEXT[shadowReport.value.mode] : '—'))
+const shadowTypeText = (type: string): string =>
+  type === 'referral_share' ? '订单分成' : type === 'invite_node2' ? '节点2奖励' : type
+
+const loadShadowReport = async (): Promise<void> => {
+  if (!shadowRange.value?.[0] || !shadowRange.value?.[1]) {
+    ElMessage.warning('请选择核验日期范围')
+    return
+  }
+  shadowLoading.value = true
+  try {
+    shadowReport.value = await fetchShadowReport({
+      startDate: shadowRange.value[0],
+      endDate: shadowRange.value[1],
+    })
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '加载影子核验报告失败'))
+  } finally {
+    shadowLoading.value = false
+  }
+}
 
 const jobName = ref('wallet_reconcile')
 const runKey = ref('')
@@ -267,6 +510,7 @@ const handleRunJob = async (): Promise<void> => {
 
 onMounted(() => {
   void loadReconciliation()
+  void loadShadowReport()
 })
 </script>
 
@@ -308,6 +552,56 @@ onMounted(() => {
 
 .summary-card {
   min-height: 92px;
+}
+
+.shadow-card {
+  margin-bottom: 12px;
+}
+
+.shadow-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.shadow-title {
+  color: var(--el-text-color-primary);
+  font-weight: 600;
+}
+
+.shadow-tip {
+  margin-left: 8px;
+}
+
+.shadow-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.shadow-range {
+  max-width: 280px;
+}
+
+.shadow-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.shadow-table {
+  margin-top: 8px;
+}
+
+.shadow-empty {
+  padding: 12px 0;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
 }
 
 .summary-label {
@@ -394,6 +688,17 @@ onMounted(() => {
 
   .head-actions {
     flex-direction: column;
+  }
+
+  .shadow-actions {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .shadow-range {
+    max-width: none;
+    width: 100%;
   }
 
   .job-select,

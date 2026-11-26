@@ -40,6 +40,7 @@ import {
   listWithdrawBatches,
   payWithdrawApplyTx,
   readUserWallet,
+  readShadowReportData,
   readWalletRecords,
   readWalletUsers,
   readWithdrawApplyById,
@@ -64,6 +65,7 @@ import {
 import { PAY_METHOD_LABELS } from '../utils/customerImport.js'
 import { beijingDateKey, isWithdrawBatchDayKey, parseWithdrawBatchDays } from '../utils/referralTime.js'
 import { withReferralJob, type ReferralJobResult } from './referralJob.js'
+import { checkShadowRecords } from '../utils/referralShadow.js'
 
 const SETTLE_BATCH_SIZE = 500
 const BATCH_ATTACH_SIZE = 200
@@ -201,6 +203,19 @@ function assertAmount(amountCents: unknown): number {
     throwBadRequest('金额必须为正整数分')
   }
   return amount
+}
+
+function assertDateKey(value: unknown, label: string): string {
+  const key = String(value ?? '').trim()
+  const parsed = new Date(`${key}T00:00:00Z`)
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(key) ||
+    Number.isNaN(parsed.getTime()) ||
+    parsed.toISOString().slice(0, 10) !== key
+  ) {
+    throwBadRequest(`${label}格式应为 YYYY-MM-DD`)
+  }
+  return key
 }
 
 async function settlePendingRecords(runKey: string): Promise<{
@@ -733,6 +748,58 @@ export const walletService = {
     const safeLimit = Math.min(Math.max(Math.trunc(limit) || 200, 1), 500)
     const mismatches = await listWalletMismatches(safeLimit)
     return { mismatchCount: mismatches.length, mismatches }
+  },
+
+  async getShadowReport(params: {
+    startDate?: string
+    endDate?: string
+    limit?: number
+  }): Promise<Record<string, unknown>> {
+    const endDate = params.endDate
+      ? assertDateKey(params.endDate, '结束日期')
+      : beijingDateKey()
+    const startDate = params.startDate
+      ? assertDateKey(params.startDate, '开始日期')
+      : beijingDateKey(
+          new Date(new Date(`${endDate}T00:00:00Z`).getTime() - 13 * 24 * 60 * 60 * 1000)
+        )
+    const days = Math.round(
+      (new Date(`${endDate}T00:00:00Z`).getTime() -
+        new Date(`${startDate}T00:00:00Z`).getTime()) /
+        (24 * 60 * 60 * 1000)
+    )
+    if (days < 0) throwBadRequest('开始日期不能晚于结束日期')
+    if (days > 62) throwBadRequest('单次核验区间不能超过 62 天')
+
+    const limit = Math.min(Math.max(Math.trunc(Number(params.limit)) || 2000, 1), 5000)
+    const data = await readShadowReportData({ startDate, endDate, limit })
+    const check = checkShadowRecords(data.shadowRecords)
+    const shadowAmountCents = data.shadowRecords.reduce((sum, row) => sum + row.amountCents, 0)
+    const shadowModeActive = referralFlags.shareEnabled && referralFlags.shareMode === 'shadow'
+    const status =
+      check.mismatches.length > 0
+        ? 'mismatch'
+        : shadowModeActive && data.liveModeCount > 0
+          ? 'live_detected'
+          : data.shadowRecords.length === 0
+            ? 'no_data'
+            : 'ok'
+
+    return {
+      startDate,
+      endDate,
+      mode: referralFlags.shareMode,
+      shareEnabled: referralFlags.shareEnabled,
+      status,
+      recordCount: data.shadowRecords.length,
+      amountCents: shadowAmountCents,
+      checkedCount: check.checked,
+      mismatchCount: check.mismatches.length,
+      mismatches: check.mismatches,
+      liveModeCount: data.liveModeCount,
+      liveModeRecords: data.liveModeRecords,
+      truncated: data.shadowRecords.length >= limit,
+    }
   },
 
   async runReconcile(runKey: string = beijingDateKey()): Promise<ReferralJobResult> {

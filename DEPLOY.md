@@ -208,6 +208,10 @@ REDIS_PORT=6379
 REDIS_PASSWORD=<从 Secrets 获取，可选>
 REDIS_DB=0
 DATA_DIR=/www/wwwroot/promo-hub/data
+
+# 拉新激励开关与实名加密密钥（拉新功能上线前必填，灰度顺序见第十六节）
+# REFERRAL_ENC_KEY=<openssl rand -base64 32>
+# REFERRAL_HMAC_KEY=<openssl rand -base64 32>
 ```
 
 ### GitHub Secrets 配置
@@ -531,7 +535,69 @@ if [ $DISK_USAGE -gt 90 ]; then
 fi
 ```
 
-## 十六、紧急联系
+## 十六、拉新激励灰度上线与回退（阶段 7）
+
+### 16.1 前置条件
+
+- 迁移 0035–0043 随本次发布自动执行（部署脚本先快照再迁移）；发布时 **全部拉新开关保持 off**，代码先上线、资金能力后开。
+- 生产 `.env` 增加两个密钥（缺失时实名加密在生产环境直接抛错，节点 1 与实名审核不可用）：
+
+```bash
+openssl rand -base64 32   # REFERRAL_ENC_KEY
+openssl rand -base64 32   # REFERRAL_HMAC_KEY
+```
+
+- 写入服务器 `/www/wwwroot/promo-hub/current/api/.env`（权限 600），下次发布自动继承到新 release；不要提交到仓库。
+- `REFERRAL_ENC_KEY` 加密姓名/身份证/支付宝账号（AES-256-GCM），`REFERRAL_HMAC_KEY` 用于身份证查重与自邀判定。**上线后不得随意更换**：换 ENC 会导致存量实名与收款信息无法解密；换 HMAC 会导致重复证件与自邀判定失效。确需轮换需人工解密存量数据后用新密钥重加密。
+- 开关清单（初始全部关闭）：
+
+```bash
+REFERRAL_BIND_ENABLED=false
+REFERRAL_NODE1_ENABLED=false
+REFERRAL_LEVEL_ENABLED=false
+REFERRAL_PREPAY_BONUS_ENABLED=false
+REFERRAL_SHARE_ENABLED=false
+REFERRAL_SHARE_MODE=off
+REFERRAL_WITHDRAW_ENABLED=false
+REFERRAL_JOBS_ENABLED=true
+```
+
+- 开关为进程启动时读取，改完 `.env` 必须 `pm2 restart promo-api` 生效；无需重新构建或发布。
+
+### 16.2 灰度顺序
+
+| 步骤 | 开关变更 | 观察期 | 通过标准 |
+|---|---|---|---|
+| 0 | 全部 off 发布 | 1 天 | `/api/health` ready；用户端无邀请入口；管理端拉新页可打开、提现列表为空 |
+| 1 | `BIND=true` | 3 天 | 新注册带码生成 `pending_verify` 关系；老账号带码登录关系表零新增 |
+| 2 | `NODE1=true` | 3 天 | 实名通过后节点 1 仅发一次；自邀关系转 `invalid` 且无流水 |
+| 3 | `LEVEL=true`、`PREPAY_BONUS=true` | 1 周 | 管理端等级与用户端一致；每日等级重算任务 `job_runs` 为 success |
+| 4 | `SHARE=true`、`SHARE_MODE=shadow` | 2 周 | 逐单影子核验 `ok`；四余额零变动；对账日任务无差异 |
+| 5 | `SHARE_MODE=live` | 1 周 | 首笔分成金额与快照一致；`pendingCents` 同步增加；驳回冲正正确 |
+| 6 | `WITHDRAW=true` | 首批人工盯盘 | 审核 → 批次 → 支付宝转账 → 已打款；CSV 仅含掩码账号 |
+
+影子核验：管理端「拉新管理 → 对账与任务」页面选日期范围查看，或直接调用：
+
+```bash
+# 需管理员登录态
+curl -fsS "https://www.jlbtg.cn/api/admin/referral/shadow-report?startDate=2026-11-26&endDate=2026-12-09" \
+  -H "Authorization: Bearer <token>" | jq '{status, shadowRecords, shadowAmountCents, mismatches, liveModeRecords}'
+```
+
+- `ok`：影子流水逐单按 `calcSnapshot` 重算金额一致，且无实盘流水；
+- `mismatch`：差异订单号逐条列出，先查结算逻辑再考虑推进；
+- `live_detected`：影子期出现 `isShadow=0` 的分成流水，必须停止推进并排查是否误开 live；
+- `no_data`：区间内无影子流水，检查 `SHARE_ENABLED` 与结算任务。
+
+### 16.3 回退（无需回滚代码/数据）
+
+- 任一阶段异常：把对应开关改回 `false` 并 `pm2 restart promo-api`。开关互相独立，可只关单一能力。
+- `SHARE_MODE=off` 立即停止新分成；已入账流水与余额保留，订单驳回冲正逻辑保持生效（已入账的分成仍会按三态冲正）。
+- 涉及资金异常时先 `SHARE_MODE=off` + `WITHDRAW_ENABLED=false`，再排查；开关未关前不要重跑结算或提现批次任务。
+- **不建议回滚 release**：迁移只前进，旧代码不认识新表新列；代码回滚按第十一节处理，数据库保持现状。
+- 影子期出现 `live_detected` 或未消除的 `mismatch` 时，禁止切换到 live。
+
+## 十七、紧急联系
 
 - **运维团队**: [联系方式]
 - **数据库管理员**: [联系方式]
@@ -539,6 +605,6 @@ fi
 
 ---
 
-**文档版本**: 2.0.0  
-**最后更新**: 2026-05-31  
+**文档版本**: 2.1.0  
+**最后更新**: 2026-11-26  
 **维护者**: Development Team
