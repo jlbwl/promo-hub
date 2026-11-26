@@ -212,7 +212,7 @@ function buildWalletRecordWhere(params?: WalletRecordFilters): {
   }
   if (params?.keyword) {
     const like = likeContains(params.keyword)
-    conditions.push("(r.userId LIKE ? ESCAPE '!' OR u.phone LIKE ? ESCAPE '!' OR u.name LIKE ? ESCAPE '!')")
+    conditions.push("(r.userId LIKE ? ESCAPE '!' OR u.phone LIKE ? ESCAPE '!' OR u.nickname LIKE ? ESCAPE '!')")
     values.push(like, like, like)
   }
   if (params?.startDate) {
@@ -241,7 +241,7 @@ export async function readWalletRecords(params: WalletRecordFilters & {
   )
   const offset = (params.page - 1) * params.pageSize
   const list = (await query(
-    `SELECT r.*, COALESCE(u.phone, '') AS phone, COALESCE(u.name, '') AS name
+    `SELECT r.*, COALESCE(u.phone, '') AS phone, COALESCE(u.nickname, '') AS name
        FROM wallet_record r
        LEFT JOIN users u ON u.id = r.userId${where}
       ORDER BY r.createdAt DESC, r.id DESC
@@ -263,7 +263,7 @@ export async function readWalletUsers(params: {
   const values: unknown[] = []
   if (params.keyword) {
     const like = likeContains(params.keyword)
-    conditions.push("(w.userId LIKE ? ESCAPE '!' OR u.phone LIKE ? ESCAPE '!' OR u.name LIKE ? ESCAPE '!')")
+    conditions.push("(w.userId LIKE ? ESCAPE '!' OR u.phone LIKE ? ESCAPE '!' OR u.nickname LIKE ? ESCAPE '!')")
     values.push(like, like, like)
   }
   const where = conditions.length > 0 ? ` WHERE ${conditions.join(' AND ')}` : ''
@@ -274,7 +274,7 @@ export async function readWalletUsers(params: {
   )
   const offset = (params.page - 1) * params.pageSize
   const list = (await query(
-    `SELECT w.*, COALESCE(u.phone, '') AS phone, COALESCE(u.name, '') AS name
+    `SELECT w.*, COALESCE(u.phone, '') AS phone, COALESCE(u.nickname, '') AS name
        FROM user_wallet w
        LEFT JOIN users u ON u.id = w.userId${where}
       ORDER BY w.updatedAt DESC
@@ -456,7 +456,7 @@ export async function listWithdrawals(params: {
   }
   if (params.keyword) {
     const like = likeContains(params.keyword)
-    conditions.push("(a.userId LIKE ? ESCAPE '!' OR u.phone LIKE ? ESCAPE '!' OR u.name LIKE ? ESCAPE '!')")
+    conditions.push("(a.userId LIKE ? ESCAPE '!' OR u.phone LIKE ? ESCAPE '!' OR u.nickname LIKE ? ESCAPE '!')")
     values.push(like, like, like)
   }
   const where = conditions.length > 0 ? ` WHERE ${conditions.join(' AND ')}` : ''
@@ -467,7 +467,7 @@ export async function listWithdrawals(params: {
   )
   const offset = (params.page - 1) * params.pageSize
   const list = (await query(
-    `SELECT a.*, COALESCE(u.phone, '') AS phone, COALESCE(u.name, '') AS name
+    `SELECT a.*, COALESCE(u.phone, '') AS phone, COALESCE(u.nickname, '') AS name
        FROM withdraw_apply a
        LEFT JOIN users u ON u.id = a.userId${where}
       ORDER BY a.appliedAt DESC, a.id DESC
@@ -595,7 +595,7 @@ export async function listWithdrawAppliesByBatch(
   batchId: string
 ): Promise<Array<WithdrawApplyRow & { phone: string; name: string }>> {
   return (await query(
-    `SELECT a.*, COALESCE(u.phone, '') AS phone, COALESCE(u.name, '') AS name
+    `SELECT a.*, COALESCE(u.phone, '') AS phone, COALESCE(u.nickname, '') AS name
        FROM withdraw_apply a
        LEFT JOIN users u ON u.id = a.userId
       WHERE a.batchId = ?

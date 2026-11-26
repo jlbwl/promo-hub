@@ -886,8 +886,8 @@ export async function listAdminRelations(params: {
     const like = `%${params.keyword.replace(/[!%_]/g, (char) => `!${char}`)}%`
     conditions.push(
       `(r.id LIKE ? ESCAPE '!' OR r.inviterId LIKE ? ESCAPE '!' OR r.inviteeId LIKE ? ESCAPE '!'
-        OR iu.phone LIKE ? ESCAPE '!' OR iu.name LIKE ? ESCAPE '!'
-        OR eu.phone LIKE ? ESCAPE '!' OR eu.name LIKE ? ESCAPE '!')`
+        OR iu.phone LIKE ? ESCAPE '!' OR iu.nickname LIKE ? ESCAPE '!'
+        OR eu.phone LIKE ? ESCAPE '!' OR eu.nickname LIKE ? ESCAPE '!')`
     )
     values.push(like, like, like, like, like, like, like)
   }
@@ -902,8 +902,8 @@ export async function listAdminRelations(params: {
   const list = (await query(
     `SELECT r.id, r.inviterId, r.inviteeId, r.inviteCode, r.channel, r.status,
             r.node1Status, r.node2Status, r.observeStatus, r.abnormalReason, r.boundAt,
-            iu.phone AS inviterPhone, iu.name AS inviterName,
-            eu.phone AS inviteePhone, eu.name AS inviteeName
+            iu.phone AS inviterPhone, iu.nickname AS inviterName,
+            eu.phone AS inviteePhone, eu.nickname AS inviteeName
        FROM invite_relation r
        LEFT JOIN users iu ON iu.id = r.inviterId
        LEFT JOIN users eu ON eu.id = r.inviteeId
