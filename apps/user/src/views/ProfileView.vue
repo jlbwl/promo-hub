@@ -13,6 +13,33 @@
         @show-employees="showEmployeeList = true"
       />
 
+      <!-- 拉新入口：按服务端开关显隐，灰度期关闭时不出现 -->
+      <van-cell-group
+        v-if="referralVisible"
+        inset
+        class="func-group"
+      >
+        <van-cell
+          title="邀请中心"
+          icon="friends-o"
+          is-link
+          @click="router.push('/referral')"
+        />
+        <van-cell
+          v-if="referralEarningsVisible"
+          title="我的收益"
+          icon="gold-coin-o"
+          is-link
+          @click="router.push('/referral/earnings')"
+        />
+        <van-cell
+          title="实名认证"
+          icon="idcard"
+          is-link
+          @click="router.push('/referral/verification')"
+        />
+      </van-cell-group>
+
       <!-- 功能列表 -->
       <van-cell-group
         inset
@@ -143,6 +170,7 @@ import EmployeeBatchAuthorizationDialog from './profile/components/EmployeeBatch
 import PasswordDialog from './profile/components/PasswordDialog.vue'
 import { useUserInfo } from './profile/composables/useUserInfo'
 import { useEmployees } from './profile/composables/useEmployees'
+import { useReferralEntry } from './profile/composables/useReferralEntry'
 import type { Employee } from '@promo/shared/types'
 
 // 路由实例
@@ -150,6 +178,13 @@ const router = useRouter()
 
 // 用户信息
 const { userInfo, loadUserInfo } = useUserInfo()
+
+// 拉新入口显隐
+const {
+  visible: referralVisible,
+  earningsVisible: referralEarningsVisible,
+  load: loadReferralEntry,
+} = useReferralEntry()
 
 // 下拉刷新状态
 const refreshing = ref(false)
@@ -182,11 +217,12 @@ const handleAuthorizeEmployee = (emp: Employee) => {
 
 onMounted(() => {
   loadUserInfo()
+  loadReferralEntry()
 })
 
 // 下拉刷新：重新拉取用户信息，失败时保留已展示的数据
 const onRefresh = async () => {
-  const success = await loadUserInfo()
+  const [success] = await Promise.all([loadUserInfo(), loadReferralEntry()])
   if (!success) {
     showToast('刷新失败，请稍后重试')
   }

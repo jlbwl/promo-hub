@@ -76,6 +76,7 @@ const REFERENCE_TABLES: Array<[table: string, label: string]> = [
   ['order_refunds', '退款记录'],
   ['prepay_refund_tasks', '预付退款任务'],
   ['team_tail_settlement_items', '团队尾款明细'],
+  ['wallet_record', '拉新钱包流水'],
 ]
 
 /** 引用统计按 orderId 分组返回：未命中的订单不会出现在结果里 */
@@ -143,7 +144,7 @@ describe('物理删除守卫', () => {
     expect(firstReferenceParams()).toHaveLength(REFERENCE_TABLES.length * 2)
     expect(firstReferenceParams()).toEqual([
       'o_1', 'o_2', 'o_1', 'o_2', 'o_1', 'o_2', 'o_1', 'o_2', 'o_1', 'o_2',
-      'o_1', 'o_2', 'o_1', 'o_2', 'o_1', 'o_2', 'o_1', 'o_2',
+      'o_1', 'o_2', 'o_1', 'o_2', 'o_1', 'o_2', 'o_1', 'o_2', 'o_1', 'o_2',
     ])
     expect(firstReferenceSql()).not.toContain("'o_1'")
   })

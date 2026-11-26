@@ -117,7 +117,44 @@ describe('insertCommissionSnapshotTx 快照写入', () => {
     // 双写：分镜像之后紧跟元镜像
     expect(params[5]).toBe(199)
     expect(params[6]).toBe(30)
-    expect(params[11]).toBe(JSON.stringify({ schemaVersion: 1 }))
+    // v1 快照：基础比例回填为最终比例，等级加点与特批为 0
+    expect(params[11]).toBe(30)
+    expect(params[12]).toBe(0)
+    expect(params[13]).toBe(0)
+    expect(params[14]).toBe('')
+    expect(params[15]).toBe(0)
+    expect(params[16]).toBe(JSON.stringify({ schemaVersion: 1 }))
+  })
+
+  it('v2 快照落库基础比例、等级加点、等级码与冻结标记', async () => {
+    const conn = setupConn([insertResult])
+    await insertCommissionSnapshotTx(conn, {
+      id: 'snap_2',
+      orderId: 'o2',
+      productId: 'p1',
+      productNameSnapshot: '产品A',
+      productPriceCents: 19900,
+      prepayRatio: 70,
+      prepayAmountCents: 13930,
+      tailAmountCents: 5970,
+      basePrepayRatio: 60,
+      levelBonusPoints: 10,
+      specialBonusPoints: 0,
+      levelCodeSnapshot: 'silver',
+      prepayFrozenSnapshot: false,
+      calcFactors: { schemaVersion: 2, appliedBonusPoints: 10 },
+    })
+
+    const params = conn.query.mock.calls[0][1] as unknown[]
+    expect(params[6]).toBe(70)
+    expect(params[11]).toBe(60)
+    expect(params[12]).toBe(10)
+    expect(params[13]).toBe(0)
+    expect(params[14]).toBe('silver')
+    expect(params[15]).toBe(0)
+    expect(params[16]).toBe(
+      JSON.stringify({ schemaVersion: 2, appliedBonusPoints: 10 })
+    )
   })
 })
 

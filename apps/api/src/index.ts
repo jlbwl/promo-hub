@@ -21,6 +21,7 @@ import { classifyUploadError } from './utils/uploadError.js'
 import { createQrcodeUpload, ensureQrcodeDir } from './utils/qrcodeStorage.js'
 import { logRequest } from './utils/logger.js'
 import { initializeCache, closeCache } from './services/index.js'
+import { startReferralScheduler } from './services/ReferralService.js'
 import { liveCheckHandler, readyCheckHandler } from './controllers/health.controller.js'
 import { resolve } from './container.js'
 import type { ConfigService } from './services/ConfigService.js'
@@ -402,17 +403,23 @@ async function start() {
   app.listen(PORT, () => {
     logger.info(`API server running on port ${PORT}`)
   })
+
+  stopReferralScheduler = startReferralScheduler()
 }
+
+let stopReferralScheduler: (() => void) | undefined
 
 // 优雅关闭
 process.on('SIGTERM', async () => {
   logger.info('收到SIGTERM信号，开始关闭服务...')
+  stopReferralScheduler?.()
   await closeCache()
   process.exit(0)
 })
 
 process.on('SIGINT', async () => {
   logger.info('收到SIGINT信号，开始关闭服务...')
+  stopReferralScheduler?.()
   await closeCache()
   process.exit(0)
 })

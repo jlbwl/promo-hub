@@ -65,6 +65,30 @@
             <el-icon><List /></el-icon>
             <span>佣金核销</span>
           </el-menu-item>
+          <el-sub-menu index="/referral">
+            <template #title>
+              <el-icon><Present /></el-icon>
+              <span>拉新管理</span>
+            </template>
+            <el-menu-item index="/referral/levels">
+              等级与参数
+            </el-menu-item>
+            <el-menu-item index="/referral/relations">
+              关系与风控
+            </el-menu-item>
+            <el-menu-item index="/referral/verifications">
+              实名审核
+            </el-menu-item>
+            <el-menu-item index="/referral/withdrawals">
+              提现与批次
+            </el-menu-item>
+            <el-menu-item index="/referral/wallets">
+              钱包与流水
+            </el-menu-item>
+            <el-menu-item index="/referral/reconciliation">
+              对账与任务
+            </el-menu-item>
+          </el-sub-menu>
           <el-menu-item index="/categories">
             <el-icon><Grid /></el-icon>
             <span>派单管理</span>
@@ -137,7 +161,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Odometer, User, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin, Promotion, ChatDotRound, Menu as MenuIcon, Close, List } from '@element-plus/icons-vue'
+import { Odometer, User, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin, Promotion, ChatDotRound, Menu as MenuIcon, Close, List, Present } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'

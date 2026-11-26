@@ -200,6 +200,8 @@ export interface CreateUserWithCardInput {
   user: UserRow
   /** 注册时手填的团队名称；为空则用手机号生成默认名 */
   rawTeamName?: string | null
+  /** 用户与卡写入成功后的同事务钩子（邀请码/归因），抛错则整单回滚 */
+  onCreated?: (conn: PoolConnection) => Promise<void>
 }
 
 /**
@@ -226,6 +228,7 @@ export async function createUserWithTeamCard(
         groupName: teamName,
         contactName,
       })
+      await input.onCreated?.(tx)
     })
   }
 

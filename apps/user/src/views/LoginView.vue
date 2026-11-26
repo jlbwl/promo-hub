@@ -72,7 +72,6 @@
           </div>
           <van-icon name="arrow" />
         </div>
-
       </div>
 
       <p
@@ -190,6 +189,13 @@
                 maxlength="200"
                 clearable
               />
+              <van-field
+                v-model="smsForm.inviteCode"
+                label="邀请码"
+                placeholder="选填，好友邀请码"
+                maxlength="12"
+                clearable
+              />
             </van-cell-group>
             <div class="login-btn-wrap">
               <van-button
@@ -215,13 +221,19 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, onUnmounted } from 'vue'
+import { reactive, ref, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { showToast } from 'vant'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 import type { User } from '@promo/shared/types'
+import {
+  clearStoredReferralInvite,
+  normalizeInviteCodeInput,
+  readStoredReferralInvite,
+  resolveInvitePayload,
+} from '@/utils/referralInvite'
 
 const router = useRouter()
 const route = useRoute()
@@ -247,11 +259,23 @@ const backToSelect = () => {
 const pwdForm = reactive({ phone: '', password: '' })
 
 // 短信登录
-const smsForm = reactive({ phone: '', code: '', teamName: '' })
+const smsForm = reactive({ phone: '', code: '', teamName: '', inviteCode: '' })
 const smsCooldown = ref(0)
 // 发送验证码请求进行中：防止连点重复发送
 const sendingSms = ref(false)
 let smsTimer: ReturnType<typeof setInterval> | null = null
+
+onMounted(() => {
+  const queryCode = normalizeInviteCodeInput(
+    typeof route.query.invite === 'string' ? route.query.invite : ''
+  )
+  if (queryCode) {
+    smsForm.inviteCode = queryCode
+    return
+  }
+  const stored = readStoredReferralInvite()
+  if (stored) smsForm.inviteCode = stored.code
+})
 
 onUnmounted(() => {
   if (smsTimer) clearInterval(smsTimer)
@@ -338,7 +362,13 @@ const handleSmsLogin = async () => {
 
   loading.value = true
   try {
-    const res = await post<UserLoginResult>('/users/sms/login', { phone: smsForm.phone, code: smsForm.code, teamName: smsForm.teamName })
+    const res = await post<UserLoginResult>('/users/sms/login', {
+      phone: smsForm.phone,
+      code: smsForm.code,
+      teamName: smsForm.teamName,
+      ...resolveInvitePayload(smsForm.inviteCode),
+    })
+    clearStoredReferralInvite()
     onLoginSuccess(res.data)
   } catch (e) {
     showToast(getErrorMessage(e, '登录失败'))

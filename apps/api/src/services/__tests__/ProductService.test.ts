@@ -179,6 +179,28 @@ describe('ProductService', () => {
       ).rejects.toThrow('产品价格最多保留两位小数')
     })
 
+    it('新建产品预付比例超过 85% 直接拒绝，不触达数据层', async () => {
+      await expect(
+        productService.createProduct({ title: '高预付', prepayRatio: 90, managerId: 'm1' })
+      ).rejects.toThrow('预付比例不能超过 85%')
+
+      expect(queryOne).not.toHaveBeenCalled()
+      expect(insertProduct).not.toHaveBeenCalled()
+    })
+
+    it('新建产品预付比例为 85% 时允许创建', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(queryOne).mockResolvedValueOnce(null)
+      vi.mocked(insertProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p_new' } as never)
+
+      await productService.createProduct({ title: '封顶预付', prepayRatio: 85, managerId: 'm1' })
+
+      expect(insertProduct).toHaveBeenCalledWith(
+        expect.objectContaining({ prepayRatio: 85 })
+      )
+    })
+
     it('库存 -1 表示不限量并原样落库', async () => {
       vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
       vi.mocked(queryOne).mockResolvedValueOnce(null)
@@ -286,6 +308,47 @@ describe('ProductService', () => {
       expect(updateProduct).toHaveBeenCalledWith(
         'p1',
         expect.objectContaining({ status: 'published' })
+      )
+    })
+
+    it('更新时预付比例超过 85% 直接拒绝，不触达数据层', async () => {
+      await expect(
+        productService.updateProduct('p1', 'm1', { prepayRatio: 86 }, 'manager')
+      ).rejects.toThrow('预付比例不能超过 85%')
+
+      expect(queryOne).not.toHaveBeenCalled()
+      expect(updateProduct).not.toHaveBeenCalled()
+    })
+
+    it('存量 >85% 产品仅改标题时允许保存，且不静默改写预付比例', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({
+        id: 'p1',
+        managerId: 'm1',
+        status: 'published',
+        prepayRatio: 100,
+      })
+      vi.mocked(updateProduct).mockResolvedValue({ id: 'p1' } as never)
+
+      await productService.updateProduct('p1', 'm1', { title: '只改标题' }, 'manager')
+
+      const patch = vi.mocked(updateProduct).mock.calls[0][1] as Record<string, unknown>
+      expect(patch.prepayRatio).toBeUndefined()
+    })
+
+    it('存量 >85% 产品显式下调到 85% 允许保存', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({
+        id: 'p1',
+        managerId: 'm1',
+        status: 'published',
+        prepayRatio: 100,
+      })
+      vi.mocked(updateProduct).mockResolvedValue({ id: 'p1' } as never)
+
+      await productService.updateProduct('p1', 'm1', { prepayRatio: 85 }, 'manager')
+
+      expect(updateProduct).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ prepayRatio: 85 })
       )
     })
 

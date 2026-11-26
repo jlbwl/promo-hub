@@ -60,6 +60,30 @@ const JOIN_CHECKS: Array<{ name: string; sql: string }> = [
     name: 'team_tail_settlements ↔ carryover_links',
     sql: 'SELECT s.id FROM team_tail_settlements s JOIN team_tail_settlement_carryover_links l ON l.targetSettlementId = s.id LIMIT 1',
   },
+  {
+    name: 'users ↔ invite_code',
+    sql: 'SELECT u.id FROM users u JOIN invite_code c ON c.userId = u.id LIMIT 1',
+  },
+  {
+    name: 'users ↔ invite_relation',
+    sql: 'SELECT u.id FROM users u JOIN invite_relation r ON r.inviterId = u.id LIMIT 1',
+  },
+  {
+    name: 'users ↔ user_verification',
+    sql: 'SELECT u.id FROM users u JOIN user_verification v ON v.userId = u.id LIMIT 1',
+  },
+  {
+    name: 'invite_level ↔ user_level',
+    sql: 'SELECT l.levelCode FROM invite_level l JOIN user_level ul ON ul.currentLevelCode = l.levelCode LIMIT 1',
+  },
+  {
+    name: 'user_wallet ↔ wallet_record',
+    sql: 'SELECT w.userId FROM user_wallet w JOIN wallet_record r ON r.userId = w.userId LIMIT 1',
+  },
+  {
+    name: 'withdraw_batch ↔ withdraw_apply',
+    sql: 'SELECT b.id FROM withdraw_batch b JOIN withdraw_apply a ON a.batchId = b.id LIMIT 1',
+  },
 ]
 
 async function run(): Promise<void> {

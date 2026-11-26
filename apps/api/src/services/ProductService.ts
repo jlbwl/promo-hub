@@ -23,11 +23,23 @@ import {
   validateProductFields,
 } from '../utils/productFields.js'
 import { normalizeStockInput } from '../utils/stock.js'
+import { PREPAY_RATIO_CAP, parsePrepayRatio } from '../utils/commissionSnapshot.js'
 import { likeContains } from '../utils/like.js'
 import { isSaleOrderStatus } from '../utils/orderSales.js'
 
 /** 携带做单量的产品（列表场景） */
 export type ProductWithSales = Product & { sales: number }
+
+/**
+ * 新写入的预付比例上限为 85%（R2）。
+ * 存量 >85 产品不静默改写；显式编辑时要求先下调。
+ */
+function assertPrepayRatioWritable(raw: unknown): void {
+  const parsed = parsePrepayRatio(raw)
+  if (parsed.ok && parsed.value !== null && parsed.value > PREPAY_RATIO_CAP) {
+    throwBadRequest(`预付比例不能超过 ${PREPAY_RATIO_CAP}%，存量超限产品请先下调`)
+  }
+}
 
 /** 产品详情（允许写入 sales 供响应组装） */
 export type ProductDetail = Product & { sales?: number }
@@ -206,6 +218,7 @@ export class ProductServiceImpl implements ProductService {
     if (invalid) {
       throwBadRequest(invalid)
     }
+    assertPrepayRatioWritable(productData.prepayRatio)
 
     const title = (productData.title || '').trim()
 
@@ -288,6 +301,7 @@ export class ProductServiceImpl implements ProductService {
     if (invalid) {
       throwBadRequest(invalid)
     }
+    assertPrepayRatioWritable(updateData.prepayRatio)
 
     const existing = await queryOne<ProductExistingRow>('SELECT * FROM products WHERE id = ?', [id])
     if (!existing) {

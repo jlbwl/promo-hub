@@ -5,6 +5,10 @@ import { formatMySQLDateTime } from './utils.js'
 import { TxAbort, type TxConn } from './settlement.js'
 import type { CommissionSnapshotDraft } from '../utils/commissionSnapshot.js'
 import { toYuan } from '../utils/moneyDualWrite.js'
+import {
+  reverseReferralOnOrderRejectedTx,
+  settleReferralForOrderTx,
+} from './referralSettlement.js'
 
 /**
  * 佣金分阶段结算数据层（M2：快照 + 预付）。
@@ -256,8 +260,10 @@ export async function insertCommissionSnapshotTx(
   await conn.query(
     `INSERT INTO commission_snapshots
       (id, orderId, productId, productNameSnapshot, productPriceCents, productPrice, prepayRatio,
-       prepayAmountCents, prepayAmount, tailAmountCents, tailAmount, calcFactors, createdAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+       prepayAmountCents, prepayAmount, tailAmountCents, tailAmount,
+       basePrepayRatio, levelBonusPoints, specialBonusPoints, levelCodeSnapshot, prepayFrozenSnapshot,
+       calcFactors, createdAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
     [
       draft.id,
       draft.orderId,
@@ -270,6 +276,11 @@ export async function insertCommissionSnapshotTx(
       toYuan(draft.prepayAmountCents),
       draft.tailAmountCents,
       toYuan(draft.tailAmountCents),
+      draft.basePrepayRatio === undefined ? draft.prepayRatio : draft.basePrepayRatio,
+      draft.levelBonusPoints ?? 0,
+      draft.specialBonusPoints ?? 0,
+      draft.levelCodeSnapshot ?? '',
+      draft.prepayFrozenSnapshot ? 1 : 0,
       JSON.stringify(draft.calcFactors),
     ]
   )
@@ -684,6 +695,7 @@ export async function syncOrderSettledTx(conn: TxConn, orderId: string): Promise
      WHERE orderId = ? AND status <> 'paid'`,
     [orderId]
   )
+  await settleReferralForOrderTx(conn, orderId)
   return true
 }
 
@@ -950,6 +962,8 @@ export async function rejectOrderSettlementTx(
   const order = (orderRows as Array<{ id: string; payoutBatchId?: string | null }>)[0]
   if (!order) return { ok: false, reason: 'ORDER_NOT_FOUND' }
   if (order.payoutBatchId) return { ok: false, reason: 'ORDER_IN_LEGACY_BATCH' }
+
+  await reverseReferralOnOrderRejectedTx(conn, input.orderId)
 
   const remark = `订单审核驳回：${input.reason || '未填写原因'}`
   let canceledTail = false

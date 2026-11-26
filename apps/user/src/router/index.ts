@@ -91,6 +91,34 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('../views/GuideDetailView.vue'),
     meta: { title: '攻略', requiresAuth: false }
   },
+  // 邀请落地页：免登录，记录点击后带邀请码进入登录页
+  {
+    path: '/r/:code',
+    name: 'ReferralLanding',
+    component: () => import('../views/ReferralLandingView.vue'),
+    meta: { title: '好友邀请', requiresAuth: false }
+  },
+  // 拉新中心：邀请码、关系与奖励进度
+  {
+    path: '/referral',
+    name: 'ReferralCenter',
+    component: () => import('../views/referral/ReferralCenterView.vue'),
+    meta: { title: '邀请中心', requiresAuth: true, requiresUser: true }
+  },
+  // 我的收益：拉新钱包四余额与提现
+  {
+    path: '/referral/earnings',
+    name: 'ReferralEarnings',
+    component: () => import('../views/referral/ReferralEarningsView.vue'),
+    meta: { title: '我的收益', requiresAuth: true, requiresUser: true }
+  },
+  // 实名认证：提现前置条件
+  {
+    path: '/referral/verification',
+    name: 'ReferralVerification',
+    component: () => import('../views/referral/ReferralVerificationView.vue'),
+    meta: { title: '实名认证', requiresAuth: true, requiresUser: true }
+  },
   // 意见反馈：从首页轮播进入，免登录，独立页
   {
     path: '/feedback',

@@ -14,6 +14,7 @@ import {
   normalizeTeamName,
 } from './TeamNameService.js'
 import { createUserWithTeamCard } from './PaymentCardService.js'
+import { referralService } from './ReferralService.js'
 
 /** 对外返回的安全用户信息（不包含密码），形状与 data 层 UserRow 一致 */
 export interface SafeUser {
@@ -28,6 +29,14 @@ export interface SafeUser {
   createdAt?: string
   updatedAt?: string
   [key: string]: unknown
+}
+
+/** 短信登录携带的归因上下文（仅新用户生效） */
+export interface SmsLoginAttribution {
+  inviteCode?: string
+  inviteTouchId?: string
+  ip?: string
+  userAgent?: string
 }
 
 /** 用户信息更新数据 */
@@ -78,7 +87,12 @@ export interface UserService {
    * 验证短信验证码，新用户自动注册，老用户直接登录
    * @returns 用户信息（不包含密码）和是否为新用户
    */
-  smsLogin(phone: string, code: string, teamName?: string): Promise<{ user: SafeUser; isNewUser: boolean }>
+  smsLogin(
+    phone: string,
+    code: string,
+    teamName?: string,
+    attribution?: SmsLoginAttribution
+  ): Promise<{ user: SafeUser; isNewUser: boolean }>
 }
 
 export const userService: UserService = {
@@ -202,7 +216,12 @@ export const userService: UserService = {
     return safeUser
   },
 
-  async smsLogin(phone: string, code: string, teamName?: string) {
+  async smsLogin(
+    phone: string,
+    code: string,
+    teamName?: string,
+    attribution?: SmsLoginAttribution
+  ) {
     const valid = verifySmsCode(phone, code)
     if (!valid) {
       throwBadRequest('验证码错误或已过期', ErrorCode.CODE_EXPIRED)
@@ -228,8 +247,19 @@ export const userService: UserService = {
         createdAt: now,
         updatedAt: now,
       } as UserRow
-      // 建号与建卡同事务：手填名冲突 409；未填名用手机号（冲突自动加后缀）
-      newUser.teamName = await createUserWithTeamCard({ user: newUser, rawTeamName: teamName })
+      // 建号、建卡与拉新归因同事务：手填名冲突 409；未填名用手机号（冲突自动加后缀）
+      newUser.teamName = await createUserWithTeamCard({
+        user: newUser,
+        rawTeamName: teamName,
+        onCreated: (conn) =>
+          referralService.onUserCreatedTx(conn, {
+            userId: newUser.id,
+            inviteCode: attribution?.inviteCode,
+            inviteTouchId: attribution?.inviteTouchId,
+            ip: attribution?.ip,
+            userAgent: attribution?.userAgent,
+          }),
+      })
       user = newUser
       logger.info('New user created via SMS', { userId: user.id })
     } else {

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { AppError } from '@promo/shared'
 import { orderService } from '../OrderService.js'
 
@@ -32,8 +32,13 @@ vi.mock('../../db.js', () => {
   }
 })
 
-import { readProduct, insertOrder } from '../../data/index.js'
+const referralMocks = vi.hoisted(() => ({ getUserLevel: vi.fn() }))
+vi.mock('../../data/referral.js', () => referralMocks)
+
+import { readProduct, insertOrder, insertCommissionSnapshotTx } from '../../data/index.js'
 import { query } from '../../db.js'
+import { getUserLevel } from '../../data/referral.js'
+import { referralFlags } from '../../config/referral.js'
 
 const mockProduct = {
   id: 'p1',
@@ -184,5 +189,56 @@ describe('OrderService 价格一致性校验', () => {
     ).rejects.toThrow('库存不足')
 
     expect(insertOrder).not.toHaveBeenCalled()
+  })
+})
+
+
+describe('下单取价接入等级加成', () => {
+  let previousFlag: string | undefined
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    previousFlag = process.env.REFERRAL_PREPAY_BONUS_ENABLED
+    vi.mocked(readProduct).mockResolvedValue({ ...mockProduct, prepayRatio: 60 } as never)
+    vi.mocked(query).mockResolvedValue([{ affectedRows: 1 }, []] as never)
+    vi.mocked(getUserLevel).mockResolvedValue({
+      userId: 'u1',
+      currentLevelCode: 'silver',
+      prepayBonusPoints: 10,
+      prepayFrozen: 0,
+    } as never)
+  })
+
+  afterEach(() => {
+    if (previousFlag === undefined) delete process.env.REFERRAL_PREPAY_BONUS_ENABLED
+    else process.env.REFERRAL_PREPAY_BONUS_ENABLED = previousFlag
+  })
+
+  it('开关开启时写入 v2 快照：60% + 10% → 70%', async () => {
+    process.env.REFERRAL_PREPAY_BONUS_ENABLED = 'true'
+
+    await orderService.createOrder(baseOrder)
+
+    const snapshot = vi.mocked(insertCommissionSnapshotTx).mock.calls[0][1]
+    expect(snapshot).toMatchObject({
+      prepayRatio: 70,
+      basePrepayRatio: 60,
+      levelBonusPoints: 10,
+      levelCodeSnapshot: 'silver',
+      calcFactors: { schemaVersion: 2 },
+    })
+  })
+
+  it('开关关闭时保持 v1 快照，不读取等级', async () => {
+    process.env.REFERRAL_PREPAY_BONUS_ENABLED = 'false'
+    expect(referralFlags.prepayBonusEnabled).toBe(false)
+
+    await orderService.createOrder(baseOrder)
+
+    expect(getUserLevel).not.toHaveBeenCalled()
+    const snapshot = vi.mocked(insertCommissionSnapshotTx).mock.calls[0][1]
+    expect(snapshot.prepayRatio).toBe(60)
+    expect(snapshot.calcFactors).toMatchObject({ schemaVersion: 1 })
+    expect(getUserLevel).not.toHaveBeenCalled()
   })
 })

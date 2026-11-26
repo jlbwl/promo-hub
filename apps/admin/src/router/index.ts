@@ -79,6 +79,42 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '佣金核销' }
       },
       {
+        path: 'referral/levels',
+        name: 'ReferralLevels',
+        component: () => import('../views/referral/ReferralLevelsView.vue'),
+        meta: { title: '拉新等级与参数' }
+      },
+      {
+        path: 'referral/relations',
+        name: 'ReferralRelations',
+        component: () => import('../views/referral/ReferralRelationsView.vue'),
+        meta: { title: '拉新关系与风控' }
+      },
+      {
+        path: 'referral/verifications',
+        name: 'ReferralVerifications',
+        component: () => import('../views/referral/ReferralVerificationsView.vue'),
+        meta: { title: '拉新实名审核' }
+      },
+      {
+        path: 'referral/withdrawals',
+        name: 'ReferralWithdrawals',
+        component: () => import('../views/referral/ReferralWithdrawalsView.vue'),
+        meta: { title: '拉新提现与批次' }
+      },
+      {
+        path: 'referral/wallets',
+        name: 'ReferralWallets',
+        component: () => import('../views/referral/ReferralWalletsView.vue'),
+        meta: { title: '拉新钱包与流水' }
+      },
+      {
+        path: 'referral/reconciliation',
+        name: 'ReferralReconciliation',
+        component: () => import('../views/referral/ReferralReconciliationView.vue'),
+        meta: { title: '拉新对账与任务' }
+      },
+      {
         path: 'settings',
         name: 'Settings',
         component: () => import('../views/SettingsView.vue'),

@@ -16,6 +16,8 @@ import settlementRoutes from './settlement.routes.js'
 import commissionSettlementRoutes from './commissionSettlement.routes.js'
 import promoRoutes from './promo.routes.js'
 import feedbackRoutes from './feedback.routes.js'
+import referralRoutes from './referral.routes.js'
+import walletRoutes from './wallet.routes.js'
 
 const router: Router = Router()
 
@@ -40,5 +42,9 @@ router.use(commissionSettlementRoutes)
 router.use(promoRoutes)
 // 意见反馈：用户端公开提交 + 管理端最小收纳
 router.use(feedbackRoutes)
+// 拉新激励：邀请落地、实名认证与审核
+router.use(referralRoutes)
+// 拉新钱包：流水、提现申请与批次
+router.use(walletRoutes)
 
 export default router

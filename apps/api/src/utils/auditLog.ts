@@ -4,7 +4,7 @@ import { insertOperationLog } from '../data/index.js'
 import logger from './logger.js'
 
 export interface AdminOperationInfo {
-  operationType: 'create' | 'update' | 'delete' | 'offline'
+  operationType: 'create' | 'update' | 'delete' | 'offline' | 'view'
   targetType:
     | 'user'
     | 'manager'
@@ -17,6 +17,7 @@ export interface AdminOperationInfo {
     | 'settlement'
     | 'promo'
     | 'feedback'
+    | 'referral'
   targetId: string
   targetName: string
   reason?: string

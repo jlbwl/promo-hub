@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildCommissionSnapshot,
+  buildCommissionSnapshotV2,
   parsePrepayRatio,
   yuanToCents,
 } from '../commissionSnapshot.js'
@@ -135,5 +136,84 @@ describe('buildCommissionSnapshot 快照构造', () => {
         prepayRatio: 30,
       })
     ).toThrow()
+  })
+})
+
+describe('buildCommissionSnapshotV2 等级加成与封顶', () => {
+  const level = { levelCode: 'silver', prepayBonusPoints: 10, prepayFrozen: false }
+  const base = {
+    orderId: 'o_v2',
+    productId: 'p_v2',
+    productName: '测试产品',
+    priceCents: 10000,
+  }
+
+  it('基础 60% + 等级加点 10% → 70%，金额守恒', () => {
+    const snapshot = buildCommissionSnapshotV2({ ...base, prepayRatio: 60, level })
+
+    expect(snapshot.prepayRatio).toBe(70)
+    expect(snapshot.basePrepayRatio).toBe(60)
+    expect(snapshot.levelBonusPoints).toBe(10)
+    expect(snapshot.specialBonusPoints).toBe(0)
+    expect(snapshot.prepayAmountCents).toBe(7000)
+    expect(snapshot.tailAmountCents).toBe(3000)
+    expect(snapshot.calcFactors).toMatchObject({
+      schemaVersion: 2,
+      levelCode: 'silver',
+      levelBonusConfiguredPoints: 10,
+      levelBonusAppliedPoints: 10,
+      capApplied: false,
+      legacyAboveCap: false,
+      prepayCapPercent: 85,
+    })
+  })
+
+  it('基础 80% + 等级加点 10% → 封顶 85%，只应用 5% 加点', () => {
+    const snapshot = buildCommissionSnapshotV2({ ...base, prepayRatio: 80, level })
+
+    expect(snapshot.prepayRatio).toBe(85)
+    expect(snapshot.levelBonusPoints).toBe(5)
+    expect(snapshot.prepayAmountCents).toBe(8500)
+    expect(snapshot.calcFactors).toMatchObject({
+      levelBonusConfiguredPoints: 10,
+      levelBonusAppliedPoints: 5,
+      capApplied: true,
+    })
+  })
+
+  it('基础比例为空或 0 时不预付，等级加点不生效', () => {
+    for (const ratio of [null, 0]) {
+      const snapshot = buildCommissionSnapshotV2({ ...base, prepayRatio: ratio, level })
+      expect(snapshot.prepayRatio).toBe(ratio)
+      expect(snapshot.levelBonusPoints).toBe(0)
+      expect(snapshot.prepayAmountCents).toBe(0)
+      expect(snapshot.tailAmountCents).toBe(10000)
+    }
+  })
+
+  it('存量基础 100% 保持原值，不加成也不下调', () => {
+    const snapshot = buildCommissionSnapshotV2({ ...base, prepayRatio: 100, level })
+
+    expect(snapshot.prepayRatio).toBe(100)
+    expect(snapshot.basePrepayRatio).toBe(100)
+    expect(snapshot.levelBonusPoints).toBe(0)
+    expect(snapshot.prepayAmountCents).toBe(10000)
+    expect(snapshot.calcFactors).toMatchObject({ legacyAboveCap: true, capApplied: false })
+  })
+
+  it('预付冻结时保留基础比例，加点归零', () => {
+    const snapshot = buildCommissionSnapshotV2({
+      ...base,
+      prepayRatio: 60,
+      level: { ...level, prepayFrozen: true },
+    })
+
+    expect(snapshot.prepayRatio).toBe(60)
+    expect(snapshot.levelBonusPoints).toBe(0)
+    expect(snapshot.prepayFrozenSnapshot).toBe(true)
+    expect(snapshot.calcFactors).toMatchObject({
+      prepayFrozenSnapshot: true,
+      levelBonusAppliedPoints: 0,
+    })
   })
 })
