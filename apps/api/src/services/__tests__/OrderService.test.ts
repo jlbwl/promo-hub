@@ -321,7 +321,7 @@ describe('OrderService', () => {
     const admin = { id: 'a1', role: 'admin' as const }
 
     it('pending 可通过审核并流转为 approved', async () => {
-      vi.mocked(readOrder).mockResolvedValue({ id: 'o1', managerId: 'm1', status: 'pending' } as never)
+      vi.mocked(readOrder).mockResolvedValue({ id: 'o1', userId: 'u1', managerId: 'm1', status: 'pending' } as never)
       vi.mocked(applyOrderReview).mockResolvedValue(true)
 
       const result = await orderService.reviewOrder('o1', { action: 'approve', operator: admin })
@@ -338,8 +338,27 @@ describe('OrderService', () => {
       expect(result.status).toBe('approved')
     })
 
+    it('归属账号不存在时审核通过但不写佣金，避免外键失败', async () => {
+      vi.mocked(readOrder).mockResolvedValue({ id: 'o1', userId: 'admin_1', managerId: 'm1', status: 'pending' } as never)
+      vi.mocked(readUser).mockResolvedValueOnce(null)
+      vi.mocked(applyOrderReview).mockResolvedValue(true)
+
+      const result = await orderService.reviewOrder('o1', { action: 'approve', operator: admin })
+
+      expect(applyOrderReview).toHaveBeenCalledWith(
+        'o1',
+        expect.any(Object),
+        'pending',
+        'approved',
+        undefined,
+        undefined,
+        expect.any(Function)
+      )
+      expect(result.status).toBe('approved')
+    })
+
     it('pending 可驳回并流转为 rejected', async () => {
-      vi.mocked(readOrder).mockResolvedValue({ id: 'o1', managerId: 'm1', status: 'pending' } as never)
+      vi.mocked(readOrder).mockResolvedValue({ id: 'o1', userId: 'u1', managerId: 'm1', status: 'pending' } as never)
       vi.mocked(applyOrderReview).mockResolvedValue(true)
 
       const result = await orderService.reviewOrder('o1', { action: 'reject', reason: '无效推广', operator: admin })

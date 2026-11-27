@@ -816,21 +816,26 @@ export class OrderServiceImpl implements OrderService {
       userAgent: operator?.userAgent || '',
     }
     if (action === 'approve') {
+      // 历史后台代下单可能归属 admin_1 等非推广账号，这类订单没有佣金收款人；
+      // commissions.userId 外键指向 users，必须在写入前确认归属账号真实存在。
+      const commissionOwner = order.userId ? await readUser(order.userId) : null
       // 事务：更新订单 + 创建待发放佣金记录 + 生成尾款（缺预付时自动补建），原子提交
       updated = await applyOrderReview(
         orderId,
         { reviewedAt: nowMySQL },
         transition.from,
         transition.to,
-        {
-          id: `c_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 8)}`,
-          orderId: order.id,
-          userId: order.userId,
-          managerId: order.managerId,
-          productName: order.productName,
-          amount: order.productPrice,
-          status: CommissionStatus.PENDING,
-        },
+        commissionOwner
+          ? {
+              id: `c_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 8)}`,
+              orderId: order.id,
+              userId: order.userId,
+              managerId: order.managerId,
+              productName: order.productName,
+              amount: order.productPrice,
+              status: CommissionStatus.PENDING,
+            }
+          : undefined,
         undefined,
         async (conn) => {
           const result = await completeOrderTx(conn, { orderId, ...settlementOperator })
