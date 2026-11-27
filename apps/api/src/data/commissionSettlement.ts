@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { OrderCommissionStage, OrderCommissionSummary } from '@promo/shared'
 import { query, queryOne, withTransaction } from '../db.js'
+import logger from '../utils/logger.js'
 import { formatMySQLDateTime } from './utils.js'
 import { TxAbort, type TxConn } from './settlement.js'
 import type { CommissionSnapshotDraft } from '../utils/commissionSnapshot.js'
@@ -675,11 +676,17 @@ export async function syncOrderSettledTx(conn: TxConn, orderId: string): Promise
   )
   if (!allPaid) return false
 
+  // 批次订单的回写归属：
+  // - manager_only 批次的尾款由团队结算单统一支付，打款后必须回写订单 settled；
+  // - legacy_team_payout 历史批次仍走逐单「确认到账」，此处不重复处理。
   const [updateResult] = await conn.query(
     `UPDATE orders
      SET status = 'settled', settledAt = COALESCE(settledAt, NOW()), updatedAt = NOW()
      WHERE id = ? AND deleted = 0 AND status NOT IN ('settled', 'rejected', 'merged')
-       AND (payoutBatchId IS NULL OR payoutBatchId = '')`,
+       AND NOT EXISTS (
+         SELECT 1 FROM settlement_batches b
+         WHERE b.id = orders.payoutBatchId AND b.settleMode = 'legacy_team_payout'
+       )`,
     [orderId]
   )
   const affectedRows = Number((updateResult as { affectedRows?: number }).affectedRows) || 0
@@ -687,7 +694,13 @@ export async function syncOrderSettledTx(conn: TxConn, orderId: string): Promise
     // 可能已被并发请求置为 settled；只有确认订单确实是 settled 才继续同步佣金
     const [orderRows] = await conn.query('SELECT status FROM orders WHERE id = ? LIMIT 1', [orderId])
     const status = (orderRows as Array<{ status?: string }>)[0]?.status
-    if (status !== 'settled') return false
+    if (status !== 'settled') {
+      // 待发放订单没能回写，说明回写条件把它拦住了：必须留痕，避免「钱已打、状态没变」静默发生
+      if (status === 'pending_payment') {
+        logger.warn('[佣金结算] 尾款已打款但订单未回写 settled:', { orderId })
+      }
+      return false
+    }
   }
 
   await conn.query(

@@ -29,6 +29,9 @@ interface FakeState {
   recalcLogs: Row[]
   vouchers: string[]
   otherTeamItems: Row[]
+  /** legacy_team_payout 历史批次 ID：这些批次内的订单不由团队尾款回写 settled */
+  legacyBatchIds: string[]
+  commissionRows: Row[]
   conn: { query: ReturnType<typeof vi.fn> }
 }
 
@@ -143,6 +146,8 @@ function makeState(overrides: Partial<FakeState> = {}): FakeState {
     recalcLogs: [],
     vouchers: ['v1'],
     otherTeamItems: [],
+    legacyBatchIds: [],
+    commissionRows: [{ orderId: 'o1', status: 'pending', paidAt: null }],
     conn: { query: vi.fn() },
     ...overrides,
   }
@@ -260,13 +265,34 @@ function makeState(overrides: Partial<FakeState> = {}): FakeState {
       return [state.operations.map((row) => ({ settlementId: row.settlementId, action: row.action }))]
     }
     if (text.startsWith('UPDATE orders SET status')) {
+      // 按真实 SQL 的 WHERE 语义模拟：旧守卫跳过已入批订单，新守卫只排除 legacy_team_payout 批次
+      const order = state.orders.find((row) => row.id === String(params[0]))
+      if (!order) return [{ affectedRows: 0 }]
+      const statusBlocked =
+        ['settled', 'rejected', 'merged'].includes(String(order.status)) ||
+        Number(order.deleted) !== 0
+      const blockedByBatch = text.includes('payoutBatchId IS NULL')
+        ? Boolean(order.payoutBatchId)
+        : text.includes('legacy_team_payout')
+          ? state.legacyBatchIds.includes(String(order.payoutBatchId || ''))
+          : false
+      if (statusBlocked || blockedByBatch) return [{ affectedRows: 0 }]
+      order.status = 'settled'
+      order.settledAt = '2026-11-23 11:00:00'
       return [{ affectedRows: 1 }]
     }
     if (text.startsWith('SELECT status FROM orders')) {
-      return [[{ status: 'settled' }]]
+      const order = state.orders.find((row) => row.id === String(params[0]))
+      return [order ? [{ status: order.status }] : []]
     }
     if (text.startsWith('UPDATE commissions')) {
-      return [{ affectedRows: 1 }]
+      // syncOrderSettledTx：SET status='paid', paidAt=COALESCE(paidAt, NOW()) WHERE orderId = ?
+      const touched = state.commissionRows.filter((row) => row.orderId === String(params[0]))
+      touched.forEach((row) => {
+        row.status = 'paid'
+        row.paidAt = '2026-11-23 11:00:00'
+      })
+      return [{ affectedRows: touched.length }]
     }
     if (text.startsWith('SELECT * FROM prepay_refund_tasks')) {
       const task = state.refundTasks.find((row) => row.orderId === params[0])
@@ -890,5 +916,55 @@ describe('团队尾款打款', () => {
 
     expect(result).toEqual({ ok: false, reason: 'TAIL_ALREADY_PAID', orderId: 'o1' })
     expect(state.header.status).toBe('confirmed')
+  })
+
+  it('manager_only 批次订单打款后回写订单 settled 且佣金 paid', async () => {
+    const state = makeState({
+      header: baseHeader({ status: 'confirmed', netAmountCents: 1300 }),
+      items: [baseItem({ snapshotTailCents: 1300, qualifiedTailCents: 1300, netCents: 1300 })],
+      orders: [baseOrder({ status: 'pending_payment', payoutBatchId: 'b1' })],
+      commissionRows: [{ orderId: 'o1', status: 'pending', paidAt: null }],
+    })
+    install(state)
+
+    const result = await payTeamTailSettlement({
+      id: 'tts1',
+      amountCents: 1300,
+      ...VOUCHER,
+      remark: '',
+      operator: ADMIN,
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    // 回归点：批次订单（payoutBatchId 非空）不能被回写守卫跳过
+    expect(result.unsettledOrderCount).toBe(0)
+    expect(state.orders[0].status).toBe('settled')
+    expect(state.commissionRows[0].status).toBe('paid')
+  })
+
+  it('legacy_team_payout 历史批次订单不由团队尾款回写 settled', async () => {
+    const state = makeState({
+      header: baseHeader({ status: 'confirmed', netAmountCents: 1300 }),
+      items: [baseItem({ snapshotTailCents: 1300, qualifiedTailCents: 1300, netCents: 1300 })],
+      orders: [baseOrder({ status: 'pending_payment', payoutBatchId: 'b-legacy' })],
+      legacyBatchIds: ['b-legacy'],
+      commissionRows: [{ orderId: 'o1', status: 'pending', paidAt: null }],
+    })
+    install(state)
+
+    const result = await payTeamTailSettlement({
+      id: 'tts1',
+      amountCents: 1300,
+      ...VOUCHER,
+      remark: '',
+      operator: ADMIN,
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.unsettledOrderCount).toBe(1)
+    expect(state.orders[0].status).toBe('pending_payment')
+    expect(state.commissionRows[0].status).toBe('pending')
   })
 })

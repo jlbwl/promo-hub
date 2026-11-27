@@ -1641,6 +1641,7 @@ export class SettlementService {
           alreadyPaid: result.alreadyPaid,
           paidOrderCount: result.paidOrderCount,
           paidTailCents: result.paidTailCents,
+          unsettledOrderCount: result.unsettledOrderCount,
           message: result.alreadyPaid ? '该结算单已打款' : '打款登记成功',
         })
       } catch (error) {

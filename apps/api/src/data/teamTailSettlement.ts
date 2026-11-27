@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { query, queryOne, withTransaction } from '../db.js'
+import logger from '../utils/logger.js'
 import { formatMySQLDateTime } from './utils.js'
 import { beijingCompactStamp } from '../utils/timezone.js'
 import { applyMarkPaidTx, deriveStageState } from './commissionSettlement.js'
@@ -241,6 +242,8 @@ export type PayTeamTailSettlementResult =
       alreadyPaid: boolean
       paidOrderCount: number
       paidTailCents: number
+      /** 已登记打款但订单未能回写 settled 的笔数（0 为正常） */
+      unsettledOrderCount: number
     }
   | {
       ok: false
@@ -1912,6 +1915,7 @@ export async function payTeamTailSettlement(params: {
           alreadyPaid: true,
           paidOrderCount: 0,
           paidTailCents: 0,
+          unsettledOrderCount: 0,
         }
       }
       if (header.status === TEAM_TAIL_SETTLEMENT_STATUS.NO_PAYMENT) {
@@ -1978,6 +1982,7 @@ export async function payTeamTailSettlement(params: {
 
       let paidOrderCount = 0
       let paidTailCents = 0
+      let unsettledOrderCount = 0
       for (const item of items) {
         if (item.kind !== 'qualified' || item.qualifiedTailCents <= 0) continue
         const order = orderMap.get(item.orderId)
@@ -2014,6 +2019,7 @@ export async function payTeamTailSettlement(params: {
               orderId: item.orderId,
             })
           }
+          if (!paid.settled) unsettledOrderCount += 1
           await conn.query(
             'UPDATE team_tail_settlement_items SET commissionSettlementId = ? WHERE id = ?',
             [created.id, item.id]
@@ -2049,6 +2055,7 @@ export async function payTeamTailSettlement(params: {
             orderId: item.orderId,
           })
         }
+        if (!paid.settled) unsettledOrderCount += 1
         await conn.query(
           'UPDATE team_tail_settlement_items SET commissionSettlementId = ? WHERE id = ?',
           [tail.id, item.id]
@@ -2072,6 +2079,13 @@ export async function payTeamTailSettlement(params: {
         ]
       )
 
+      if (unsettledOrderCount > 0) {
+        logger.warn('[团队尾款] 打款成功但部分订单未回写 settled:', {
+          settlementNo: header.settlementNo,
+          unsettledOrderCount,
+        })
+      }
+
       const updated = await readHeaderTx(conn, header.id)
       return {
         ok: true as const,
@@ -2079,6 +2093,7 @@ export async function payTeamTailSettlement(params: {
         alreadyPaid: false,
         paidOrderCount,
         paidTailCents,
+        unsettledOrderCount,
       }
     })
   } catch (error) {
