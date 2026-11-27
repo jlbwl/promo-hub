@@ -55,6 +55,14 @@
             已选 {{ selectedIds.length }} 笔，合计 {{ formatCentsWithSymbol(selectedTotalCents) }}
           </span>
           <el-button
+            v-if="selectedIds.length > 0"
+            link
+            type="primary"
+            @click="clearSelection"
+          >
+            清空选择
+          </el-button>
+          <el-button
             type="primary"
             :disabled="selectedIds.length === 0"
             @click="createVisible = true"
@@ -142,6 +150,13 @@
         <strong>{{ formatCentsWithSymbol(selectedTotalCents) }}</strong>
       </div>
       <el-button
+        link
+        type="primary"
+        @click="clearSelection"
+      >
+        清空
+      </el-button>
+      <el-button
         type="primary"
         @click="createVisible = true"
       >
@@ -193,11 +208,11 @@ const candidateList = ref<SettlementCandidate[]>([])
 const candidatePagination = reactive({ page: 1, pageSize: 10, total: 0 })
 const selectedIds = ref<string[]>([])
 const candidateTableRef = ref<{ clearSelection: () => void } | null>(null)
+// 跨页勾选时当前页之外的行不在 candidateList 中，金额需按已加载页面缓存累计
+const candidateAmountById = new Map<string, number>()
 
 const selectedTotalCents = computed(() =>
-  candidateList.value
-    .filter((row) => selectedIds.value.includes(row.id))
-    .reduce((sum, row) => sum + (Number(row.payableAmountCents) || 0), 0)
+  selectedIds.value.reduce((sum, id) => sum + (candidateAmountById.get(id) || 0), 0)
 )
 
 const showMobileBar = computed(
@@ -213,6 +228,9 @@ const fetchCandidates = async () => {
       pageSize: candidatePagination.pageSize,
     })
     candidateList.value = result.list || []
+    for (const row of candidateList.value) {
+      candidateAmountById.set(row.id, Number(row.payableAmountCents) || 0)
+    }
     candidatePagination.total = result.total || 0
     candidateError.value = ''
     // 防止筛选后页码越界停留在空页
@@ -306,9 +324,6 @@ watch(activeTab, (tab) => {
   else query.tab = tab
   router.replace({ path: route.path, query })
 })
-
-// 翻页/改每页条数后清空勾选，保证「合计」与当前展示一致
-watch(() => [candidatePagination.page, candidatePagination.pageSize], clearSelection)
 
 // 首屏只拉当前页签的数据，切换页签时按需补拉，避免同时请求两份列表
 // 应收页签由 ReceiptList 自行加载，这里不重复请求
