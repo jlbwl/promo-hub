@@ -184,11 +184,22 @@ describe('CustomerCardGrid', () => {
     ])
   })
 
-  it('非临时数据卡不渲染操作按钮，也不留空白底栏', () => {
+  it('非临时数据卡只渲染「修改收款信息」按钮，不含删除与换码', () => {
     const wrapper = mountGrid([makeCustomer({ isTemporary: false })])
 
-    expect(wrapper.find('.card-footer').exists()).toBe(false)
-    expect(wrapper.findAll('.button-stub')).toHaveLength(0)
+    expect(wrapper.find('.card-footer').exists()).toBe(true)
+    expect(wrapper.findAll('.button-stub').map((node) => node.text())).toEqual(['修改收款信息'])
+  })
+
+  it('点击非临时卡的「修改收款信息」抛出 edit-payment-info', async () => {
+    const row = makeCustomer({ id: 'cust_bound', isTemporary: false })
+    const wrapper = mountGrid([row])
+
+    await wrapper.find('.button-stub').trigger('click')
+
+    const events = wrapper.emitted('edit-payment-info')
+    expect(events).toHaveLength(1)
+    expect(events![0][0]).toMatchObject({ id: 'cust_bound' })
   })
 
   it('点击换码并选择文件后抛出 replace-qrcode', async () => {

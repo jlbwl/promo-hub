@@ -107,6 +107,17 @@ export function useCustomerAdmin() {
     }
   }
 
+  /**
+   * 非临时收款卡：管理端只纠正收款方式与收款人姓名，其余字段仍由团队自行维护。
+   * 后端按缺省字段沿用原值合并，这里只提交这两个字段。
+   */
+  const updateCustomerPaymentInfo = async (
+    id: string,
+    payload: { payMethod: string; contactName: string }
+  ) => {
+    await put(`/admin/customers/${id}`, payload)
+  }
+
   const handleDelete = async (row: CustomerItem) => {
     try {
       await ElMessageBox.confirm(
@@ -174,6 +185,7 @@ export function useCustomerAdmin() {
     handleSearch,
     replaceQrcode,
     saveCustomer,
+    updateCustomerPaymentInfo,
     handleDelete,
     exportCustomers,
     downloadTemplate,

@@ -31,6 +31,7 @@
         @edit="openEditDialog"
         @delete="handleDelete"
         @replace-qrcode="replaceQrcode"
+        @edit-payment-info="openPaymentInfoDialog"
       />
 
       <div class="customer-pagination">
@@ -59,6 +60,12 @@
       @success="loadData"
     />
 
+    <CustomerPaymentInfoDialog
+      ref="paymentInfoDialogRef"
+      :save="updateCustomerPaymentInfo"
+      @success="loadData"
+    />
+
     <CustomerImportDialog
       ref="importDialogRef"
       @success="loadData"
@@ -77,6 +84,7 @@ import { computed, ref } from 'vue'
 import CustomerToolbar from './components/CustomerToolbar.vue'
 import CustomerCardGrid from './components/CustomerCardGrid.vue'
 import CustomerFormDialog from './components/CustomerFormDialog.vue'
+import CustomerPaymentInfoDialog from './components/CustomerPaymentInfoDialog.vue'
 import CustomerImportDialog from './components/CustomerImportDialog.vue'
 import CustomerQrcodeUploadDialog from './components/CustomerQrcodeUploadDialog.vue'
 import { useCustomerAdmin } from './composables/useCustomerAdmin'
@@ -94,6 +102,7 @@ const {
   handleSearch,
   replaceQrcode,
   saveCustomer,
+  updateCustomerPaymentInfo,
   handleDelete,
   exportCustomers,
   downloadTemplate,
@@ -106,11 +115,13 @@ const paginationLayout = computed(() =>
 )
 
 const formDialogRef = ref<{ open: (row?: CustomerItem) => void } | null>(null)
+const paymentInfoDialogRef = ref<{ open: (row: CustomerItem) => void } | null>(null)
 const importDialogRef = ref<{ open: () => void } | null>(null)
 const qrcodeDialogRef = ref<{ open: () => void } | null>(null)
 
 const openAddDialog = () => formDialogRef.value?.open()
 const openEditDialog = (row: CustomerItem) => formDialogRef.value?.open(row)
+const openPaymentInfoDialog = (row: CustomerItem) => paymentInfoDialogRef.value?.open(row)
 const openImportDialog = () => importDialogRef.value?.open()
 const openQrcodeDialog = () => qrcodeDialogRef.value?.open()
 

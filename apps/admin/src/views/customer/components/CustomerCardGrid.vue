@@ -137,7 +137,7 @@
           </div>
         </div>
 
-        <!-- 仅临时数据卡允许管理端直接操作；已绑定团队的卡由团队在用户端自行维护 -->
+        <!-- 临时数据卡可整卡维护；已绑定团队的卡只开放「收款方式」给管理端纠正 -->
         <div
           v-if="row.isTemporary"
           class="card-footer"
@@ -167,6 +167,19 @@
             删除
           </el-button>
         </div>
+        <div
+          v-else
+          class="card-footer"
+        >
+          <el-button
+            text
+            type="primary"
+            size="small"
+            @click="emit('edit-payment-info', row)"
+          >
+            修改收款信息
+          </el-button>
+        </div>
       </div>
     </div>
 
@@ -194,6 +207,7 @@ const emit = defineEmits<{
   edit: [row: CustomerItem]
   delete: [row: CustomerItem]
   'replace-qrcode': [row: CustomerItem, file: File]
+  'edit-payment-info': [row: CustomerItem]
 }>()
 
 const payMethodTagType = (payMethod: string): 'primary' | 'success' | 'warning' => {

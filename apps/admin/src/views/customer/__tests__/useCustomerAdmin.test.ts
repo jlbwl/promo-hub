@@ -3,15 +3,16 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { get, msgError } = vi.hoisted(() => ({
+const { get, put, msgError } = vi.hoisted(() => ({
   get: vi.fn(),
+  put: vi.fn(),
   msgError: vi.fn(),
 }))
 
 vi.mock('@promo/shared/utils/request', () => ({
   get,
   post: vi.fn(),
-  put: vi.fn(),
+  put,
   del: vi.fn(),
 }))
 vi.mock('element-plus', () => ({
@@ -68,5 +69,19 @@ describe('useCustomerAdmin 分页与筛选', () => {
     })
     expect(get.mock.calls[0][1]).not.toHaveProperty('payMethod')
     expect(get.mock.calls[0][1]).not.toHaveProperty('status')
+  })
+})
+
+describe('updateCustomerPaymentInfo', () => {
+  it('非临时卡只提交收款方式与收款人姓名，不改动团队名/卡号等字段', async () => {
+    put.mockResolvedValue(ok(null))
+    const { updateCustomerPaymentInfo } = useCustomerAdmin()
+
+    await updateCustomerPaymentInfo('cust_1', { payMethod: 'wechat', contactName: '李四' })
+
+    expect(put).toHaveBeenCalledWith('/admin/customers/cust_1', {
+      payMethod: 'wechat',
+      contactName: '李四',
+    })
   })
 })
