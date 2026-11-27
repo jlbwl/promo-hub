@@ -6,6 +6,10 @@
       @click-left="router.back()"
     />
 
+    <p class="invite-remark">
+      老工作室邀请新工作室入驻
+    </p>
+
     <van-pull-refresh
       v-model="refreshing"
       @refresh="refresh"
@@ -361,6 +365,17 @@ const openPoster = async () => {
   font-size: 12px;
 }
 
+.invite-remark {
+  margin: 10px 14px 0;
+  padding: 8px 12px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--brand-deep);
+  text-align: center;
+  background: var(--gold-soft);
+  border-radius: var(--r-md);
+}
+
 .invite-hero {
   margin: 14px;
   padding: 20px 18px;
@@ -664,6 +679,12 @@ const openPoster = async () => {
 }
 
 @include desktop {
+  .invite-remark {
+    max-width: 720px;
+    margin-right: auto;
+    margin-left: auto;
+  }
+
   .referral-center-page :deep(.van-nav-bar),
   .referral-center-page > :deep(.van-pull-refresh) {
     max-width: 720px;
