@@ -69,6 +69,24 @@ export const MAX_TEAM_TAIL_BATCH = 200
 /** 团队尾款订单明细导出单次上限（超限返回业务错误，不截断） */
 export const MAX_TEAM_TAIL_EXPORT_ROWS = 5000
 
+/**
+ * 生成导出列「产品/选项」：
+ * - 选项为空 → 产品名原样；
+ * - 产品名已以「 / 选项」结尾（快照已合成）→ 原样，避免重复拼接；
+ * - 产品名与选项名相同 → 只输出一段；
+ * - 其余 → 产品名 + ' / ' + 选项。
+ * 使用精确后缀匹配，避免选项名自身含 ' / ' 时误判。
+ */
+export function buildProductOptionText(productName: string, optionLabel: string): string {
+  const base = String(productName || '').trim()
+  const option = String(optionLabel || '').trim()
+  if (!base) return option
+  if (!option) return base
+  if (base === option) return base
+  if (base.endsWith(` / ${option}`)) return base
+  return `${base} / ${option}`
+}
+
 export const BATCH_STATUS = {
   PENDING_FUNDING: 'pending_funding',
   FUNDED_PENDING_REVIEW: 'funded_pending_review',
@@ -1927,7 +1945,7 @@ export class SettlementService {
         const prepayCents = Number(prepayMap.get(item.orderId)) || 0
         const productName = item.productNameSnapshot || order?.productName || ''
         const optionLabel = String(order?.optionLabel || '').trim()
-        const productText = optionLabel ? `${productName} / ${optionLabel}` : productName
+        const productText = buildProductOptionText(productName, optionLabel)
         const remarks = parseLabels(item.exceptionLabels)
         if (!order) remarks.push('订单数据缺失')
         else if (Number(order.deleted) === 1) remarks.push('订单已删除')

@@ -43,7 +43,11 @@ const dataMocks = vi.hoisted(() => ({
 
 vi.mock('../../data/index.js', () => dataMocks)
 
-import { SettlementService, MAX_TEAM_TAIL_EXPORT_ROWS } from '../SettlementService.js'
+import {
+  SettlementService,
+  MAX_TEAM_TAIL_EXPORT_ROWS,
+  buildProductOptionText,
+} from '../SettlementService.js'
 
 const admin = { id: 'a1', role: 'admin' as const }
 
@@ -178,6 +182,50 @@ const parseCsv = (csv: string): string[][] =>
     .trim()
     .split('\n')
     .map((line) => line.slice(1, -1).split('","'))
+
+describe('buildProductOptionText（产品/选项列）', () => {
+  it('选项为空时输出产品名原样', () => {
+    expect(buildProductOptionText('产品A', '')).toBe('产品A')
+  })
+
+  it('产品名已以「 / 选项」结尾时不重复拼接', () => {
+    expect(buildProductOptionText('产品A / 套餐1', '套餐1')).toBe('产品A / 套餐1')
+  })
+
+  it('产品名与选项名相同时只输出一段', () => {
+    expect(buildProductOptionText('工行养老金-立返', '工行养老金-立返')).toBe('工行养老金-立返')
+  })
+
+  it('常规情况拼接成两段', () => {
+    expect(buildProductOptionText('产品A', '套餐1')).toBe('产品A / 套餐1')
+  })
+
+  it('选项名自身含 " / " 时按精确后缀判断，不误判', () => {
+    expect(buildProductOptionText('产品A', '套餐 / 特惠')).toBe('产品A / 套餐 / 特惠')
+    expect(buildProductOptionText('产品A / 套餐1', '套餐')).toBe('产品A / 套餐1 / 套餐')
+  })
+})
+
+describe('exportTeamTailSettlementsCsv（产品/选项列去重）', () => {
+  const service = new SettlementService()
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    dataMocks.readSettlementBatch.mockResolvedValue(batch)
+    dataMocks.listTeamTailSettlementsByBatch.mockResolvedValue([settlements[0]])
+    dataMocks.listTeamTailSettlementItemsBySettlementIds.mockResolvedValue([
+      { ...items[0], productNameSnapshot: '产品A / 套餐1' },
+    ])
+    dataMocks.readOrdersForTeamTailExport.mockResolvedValue([orders[0]])
+    dataMocks.readCommissionSnapshotsForTeamTailExport.mockResolvedValue(prepayRows)
+  })
+
+  it('快照已含选项时导出为两段，不再重复追加', async () => {
+    const csv = await service.exportTeamTailSettlementsCsv('b1', admin)
+    const row = parseCsv(csv).find((cells) => cells[3] === 'o1')!
+    expect(row[4]).toBe('产品A / 套餐1')
+  })
+})
 
 describe('exportTeamTailSettlementsCsv（订单级明细）', () => {
   const service = new SettlementService()
