@@ -58,6 +58,7 @@ type DbTestContext = {
   referralService: typeof import('../../services/ReferralService.js').referralService
   levelService: typeof import('../../services/LevelService.js').levelService
   userService: typeof import('../../services/UserService.js').userService
+  orderService: typeof import('../../services/OrderService.js').orderService
   settleReferralForOrderTx: typeof import('../../data/referralSettlement.js').settleReferralForOrderTx
   reverseReferralOnOrderRejectedTx: typeof import('../../data/referralSettlement.js').reverseReferralOnOrderRejectedTx
   withTransaction: typeof import('../../db.js').withTransaction
@@ -261,6 +262,98 @@ async function insertOrder(params: {
   )
 }
 
+async function insertProduct(params: {
+  id: string
+  price?: number
+  prepayRatio?: number | null
+  stock?: number
+  status?: string
+}): Promise<void> {
+  const price = params.price ?? 100
+  await dbQuery(
+    `INSERT INTO products
+       (id, title, price, priceCents, prepayRatio, status, stock, managerId, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'mgr_test', NOW(), NOW())`,
+    [
+      params.id,
+      `测试商品-${params.id}`,
+      price,
+      Math.round(price * 100),
+      params.prepayRatio ?? null,
+      params.status ?? 'published',
+      params.stock ?? 20,
+    ]
+  )
+}
+
+async function insertUserLevel(params: {
+  userId: string
+  levelCode?: string
+  commissionRateBps?: number
+  prepayBonusPoints?: number
+  prepayFrozen?: boolean
+}): Promise<void> {
+  await dbQuery(
+    `INSERT INTO user_level
+       (userId, currentLevelCode, maxLevelCode, commissionRateBps, prepayBonusPoints,
+        prepayFrozen, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+    [
+      params.userId,
+      params.levelCode ?? 'bronze',
+      params.levelCode ?? 'bronze',
+      params.commissionRateBps ?? 300,
+      params.prepayBonusPoints ?? 0,
+      params.prepayFrozen ? 1 : 0,
+    ]
+  )
+}
+
+async function updateUserLevel(
+  userId: string,
+  patch: { prepayBonusPoints?: number; prepayFrozen?: boolean }
+): Promise<void> {
+  await dbQuery(
+    `UPDATE user_level
+        SET prepayBonusPoints = COALESCE(?, prepayBonusPoints),
+            prepayFrozen = COALESCE(?, prepayFrozen),
+            updatedAt = NOW()
+      WHERE userId = ?`,
+    [
+      patch.prepayBonusPoints ?? null,
+      patch.prepayFrozen === undefined ? null : patch.prepayFrozen ? 1 : 0,
+      userId,
+    ]
+  )
+}
+
+async function snapshotOfOrder(orderId: string): Promise<Record<string, unknown> | null> {
+  const [row] = await dbQuery<Record<string, unknown>>(
+    'SELECT * FROM commission_snapshots WHERE orderId = ? LIMIT 1',
+    [orderId]
+  )
+  return row ?? null
+}
+
+function parseJson(value: unknown): Record<string, unknown> {
+  if (typeof value === 'string') return JSON.parse(value) as Record<string, unknown>
+  return (value ?? {}) as Record<string, unknown>
+}
+
+async function insertInviteEvent(params: {
+  id: string
+  inviterId: string
+  eventType: string
+  createdAt: string
+  code?: string
+}): Promise<void> {
+  await dbQuery(
+    `INSERT INTO invite_event (id, eventType, code, inviterId, createdAt)
+     VALUES (?, ?, ?, ?, ?)`,
+    [params.id, params.eventType, params.code ?? '', params.inviterId, params.createdAt]
+  )
+}
+
 function daysAgo(days: number): string {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000)
     .toISOString()
@@ -392,6 +485,7 @@ describeDb('拉新激励真实库联调', () => {
     const referralModule = await import('../../services/ReferralService.js')
     const levelModule = await import('../../services/LevelService.js')
     const userModule = await import('../../services/UserService.js')
+    const orderModule = await import('../../services/OrderService.js')
     const settlementModule = await import('../../data/referralSettlement.js')
     const cryptoModule = await import('../../utils/referralCrypto.js')
 
@@ -401,6 +495,7 @@ describeDb('拉新激励真实库联调', () => {
       referralService: referralModule.referralService,
       levelService: levelModule.levelService,
       userService: userModule.userService,
+      orderService: orderModule.orderService,
       settleReferralForOrderTx: settlementModule.settleReferralForOrderTx,
       reverseReferralOnOrderRejectedTx: settlementModule.reverseReferralOnOrderRejectedTx,
       withTransaction: dbModule.withTransaction,
@@ -1514,6 +1609,446 @@ describeDb('拉新激励真实库联调', () => {
       })
       expect(bucketSum(await walletOf(userId))).toBe(20000)
       expect(await recordNet(userId)).toBe(20000)
+    },
+    20_000
+  )
+
+  it(
+    '场景 16：预付加点开关切换真实下单，v1/v2 快照取值与封顶符合规则',
+    async () => {
+      const userId = 'u_prepay_main'
+      await insertUser(userId, '13900000041')
+      await insertProduct({ id: 'prod_prepay_50', prepayRatio: 50 })
+
+      const create = async (productId: string, name: string, phone: string) =>
+        ctx.orderService.createOrder({
+          productId,
+          userId,
+          userName: name,
+          userPhone: phone,
+        })
+
+      process.env.REFERRAL_PREPAY_BONUS_ENABLED = 'false'
+      try {
+        const v1Order = await create('prod_prepay_50', '预付甲', '13900000042')
+        const v1 = await snapshotOfOrder(v1Order.order.id)
+        expect(v1).not.toBeNull()
+        expect(Number(v1?.prepayRatio)).toBe(50)
+        expect(Number(v1?.prepayAmountCents)).toBe(5000)
+        expect(Number(v1?.tailAmountCents)).toBe(5000)
+        expect(Number(v1?.basePrepayRatio)).toBe(50)
+        expect(Number(v1?.levelBonusPoints)).toBe(0)
+        expect(String(v1?.levelCodeSnapshot ?? '')).toBe('')
+        expect(Number(v1?.prepayFrozenSnapshot)).toBe(0)
+        expect(parseJson(v1?.calcFactors).schemaVersion).toBe(1)
+      } finally {
+        process.env.REFERRAL_PREPAY_BONUS_ENABLED = 'true'
+      }
+
+      await insertUserLevel({
+        userId,
+        levelCode: 'gold',
+        commissionRateBps: 800,
+        prepayBonusPoints: 10,
+      })
+      const v2Order = await create('prod_prepay_50', '预付乙', '13900000043')
+      const v2 = await snapshotOfOrder(v2Order.order.id)
+      expect(Number(v2?.prepayRatio)).toBe(60)
+      expect(Number(v2?.prepayAmountCents)).toBe(6000)
+      expect(Number(v2?.tailAmountCents)).toBe(4000)
+      expect(Number(v2?.basePrepayRatio)).toBe(50)
+      expect(Number(v2?.levelBonusPoints)).toBe(10)
+      expect(String(v2?.levelCodeSnapshot)).toBe('gold')
+      expect(Number(v2?.prepayFrozenSnapshot)).toBe(0)
+      const v2Factors = parseJson(v2?.calcFactors)
+      expect(v2Factors.schemaVersion).toBe(2)
+      expect(v2Factors.levelBonusConfiguredPoints).toBe(10)
+      expect(v2Factors.levelBonusAppliedPoints).toBe(10)
+      expect(v2Factors.capApplied).toBe(false)
+
+      await updateUserLevel(userId, { prepayFrozen: true })
+      const frozenOrder = await create('prod_prepay_50', '预付丙', '13900000044')
+      const frozen = await snapshotOfOrder(frozenOrder.order.id)
+      expect(Number(frozen?.prepayRatio)).toBe(50)
+      expect(Number(frozen?.prepayAmountCents)).toBe(5000)
+      expect(Number(frozen?.levelBonusPoints)).toBe(0)
+      expect(Number(frozen?.prepayFrozenSnapshot)).toBe(1)
+      const frozenFactors = parseJson(frozen?.calcFactors)
+      expect(frozenFactors.levelBonusConfiguredPoints).toBe(10)
+      expect(frozenFactors.levelBonusAppliedPoints).toBe(0)
+
+      await updateUserLevel(userId, { prepayFrozen: false, prepayBonusPoints: 40 })
+      const capOrder = await create('prod_prepay_50', '预付丁', '13900000045')
+      const cap = await snapshotOfOrder(capOrder.order.id)
+      expect(Number(cap?.prepayRatio)).toBe(85)
+      expect(Number(cap?.prepayAmountCents)).toBe(8500)
+      expect(Number(cap?.levelBonusPoints)).toBe(35)
+      const capFactors = parseJson(cap?.calcFactors)
+      expect(capFactors.capApplied).toBe(true)
+      expect(capFactors.prepayCapPercent).toBe(85)
+
+      await insertProduct({ id: 'prod_prepay_null', prepayRatio: null })
+      const nullOrder = await create('prod_prepay_null', '预付戊', '13900000046')
+      const nullBase = await snapshotOfOrder(nullOrder.order.id)
+      expect(nullBase?.prepayRatio).toBeNull()
+      expect(Number(nullBase?.prepayAmountCents)).toBe(0)
+      expect(Number(nullBase?.tailAmountCents)).toBe(10000)
+      expect(Number(nullBase?.levelBonusPoints)).toBe(0)
+      expect(parseJson(nullBase?.calcFactors).levelBonusAppliedPoints).toBe(0)
+
+      await insertProduct({ id: 'prod_prepay_legacy', prepayRatio: 90 })
+      const legacyOrder = await create('prod_prepay_legacy', '预付己', '13900000047')
+      const legacy = await snapshotOfOrder(legacyOrder.order.id)
+      expect(Number(legacy?.prepayRatio)).toBe(90)
+      expect(Number(legacy?.prepayAmountCents)).toBe(9000)
+      expect(Number(legacy?.levelBonusPoints)).toBe(0)
+      const legacyFactors = parseJson(legacy?.calcFactors)
+      expect(legacyFactors.legacyAboveCap).toBe(true)
+      expect(legacyFactors.capApplied).toBe(false)
+    },
+    30_000
+  )
+
+  it(
+    '场景 17：观察期、事件清理、风控、批次门禁与对账任务在真实库生效',
+    async () => {
+      const observeInviter = 'u_obs_inviter'
+      const observePass = 'u_obs_pass'
+      const observeSus = 'u_obs_suspicious'
+      await insertUser(observeInviter, '13900000048')
+      await insertUser(observePass, '13900000049')
+      await insertUser(observeSus, '13900000050')
+      await insertRelation({
+        id: 'ir_obs_pass',
+        inviterId: observeInviter,
+        inviteeId: observePass,
+        status: 'active',
+        observeStatus: 'pending',
+        boundAt: daysAgo(10),
+      })
+      await insertRelation({
+        id: 'ir_obs_sus',
+        inviterId: observeInviter,
+        inviteeId: observeSus,
+        status: 'active',
+        observeStatus: 'pending',
+        boundAt: daysAgo(10),
+      })
+      await insertOrder({
+        id: 'ord_obs_pass',
+        userId: observePass,
+        status: 'approved',
+        createdAt: daysAgo(5),
+      })
+
+      const firstObserve = (await ctx.referralService.runObserveCheck(
+        'it-observe-check-1'
+      )) as { skipped: boolean; stats: Record<string, number> }
+      expect(firstObserve.skipped).toBe(false)
+      expect(firstObserve.stats.passed).toBeGreaterThanOrEqual(1)
+      expect(firstObserve.stats.suspicious).toBeGreaterThanOrEqual(1)
+      const [passRow] = await dbQuery<{ observeStatus: string }>(
+        'SELECT observeStatus FROM invite_relation WHERE id = ?',
+        ['ir_obs_pass']
+      )
+      const [susRow] = await dbQuery<{ observeStatus: string }>(
+        'SELECT observeStatus FROM invite_relation WHERE id = ?',
+        ['ir_obs_sus']
+      )
+      expect(passRow?.observeStatus).toBe('passed')
+      expect(susRow?.observeStatus).toBe('suspicious')
+
+      await insertOrder({
+        id: 'ord_obs_sus_recover',
+        userId: observeSus,
+        status: 'approved',
+      })
+      const secondObserve = (await ctx.referralService.runObserveCheck(
+        'it-observe-check-2'
+      )) as { skipped: boolean; stats: Record<string, number> }
+      expect(secondObserve.skipped).toBe(false)
+      expect(secondObserve.stats.recovered).toBeGreaterThanOrEqual(1)
+      const [recoveredRow] = await dbQuery<{ observeStatus: string }>(
+        'SELECT observeStatus FROM invite_relation WHERE id = ?',
+        ['ir_obs_sus']
+      )
+      expect(recoveredRow?.observeStatus).toBe('passed')
+
+      const cleanupInviter = 'u_cleanup_inviter'
+      await insertUser(cleanupInviter, '13900000051')
+      await insertInviteEvent({
+        id: 'ie_cleanup_old_click',
+        inviterId: cleanupInviter,
+        eventType: 'click',
+        createdAt: daysAgo(100),
+      })
+      await insertInviteEvent({
+        id: 'ie_cleanup_recent_click',
+        inviterId: cleanupInviter,
+        eventType: 'click',
+        createdAt: daysAgo(1),
+      })
+      await insertInviteEvent({
+        id: 'ie_cleanup_old_view',
+        inviterId: cleanupInviter,
+        eventType: 'view',
+        createdAt: daysAgo(100),
+      })
+      const cleanup = (await ctx.referralService.runInviteEventCleanup(
+        'it-cleanup-1'
+      )) as { skipped: boolean; stats: Record<string, number> }
+      expect(cleanup.skipped).toBe(false)
+      expect(cleanup.stats.deleted).toBeGreaterThanOrEqual(1)
+      const oldClick = await dbQuery('SELECT id FROM invite_event WHERE id = ?', [
+        'ie_cleanup_old_click',
+      ])
+      const recentClick = await dbQuery('SELECT id FROM invite_event WHERE id = ?', [
+        'ie_cleanup_recent_click',
+      ])
+      const oldView = await dbQuery('SELECT id FROM invite_event WHERE id = ?', [
+        'ie_cleanup_old_view',
+      ])
+      expect(oldClick).toHaveLength(0)
+      expect(recentClick).toHaveLength(1)
+      expect(oldView).toHaveLength(1)
+
+      const fraudInviter = 'u_fraud_inviter'
+      const fraudInvitee = 'u_fraud_invitee'
+      await insertUser(fraudInviter, '13900000052')
+      await insertUser(fraudInvitee, '13900000053')
+      await insertUserLevel({ userId: fraudInviter, levelCode: 'bronze' })
+      await insertRelation({
+        id: 'ir_fraud',
+        inviterId: fraudInviter,
+        inviteeId: fraudInvitee,
+        status: 'active',
+        observeStatus: 'passed',
+        boundAt: daysAgo(30),
+        activatedAt: daysAgo(30),
+      })
+      for (let index = 1; index <= 21; index += 1) {
+        await insertOrder({
+          id: `ord_fraud_rejected_${index}`,
+          userId: fraudInvitee,
+          status: 'rejected',
+          createdAt: daysAgo(5),
+        })
+      }
+      await insertOrder({
+        id: 'ord_fraud_settled',
+        userId: fraudInvitee,
+        status: 'settled',
+        createdAt: daysAgo(5),
+      })
+      const freeze = (await ctx.levelService.runFraudCheck(
+        'it-fraud-freeze-1'
+      )) as { skipped: boolean; stats: Record<string, number> }
+      expect(freeze.skipped).toBe(false)
+      expect(freeze.stats.frozen).toBeGreaterThanOrEqual(1)
+      const [frozenLevel] = await dbQuery<{ prepayFrozen: number; frozenReason: string }>(
+        'SELECT prepayFrozen, frozenReason FROM user_level WHERE userId = ?',
+        [fraudInviter]
+      )
+      expect(Number(frozenLevel?.prepayFrozen)).toBe(1)
+      expect(String(frozenLevel?.frozenReason ?? '')).toContain('合格率')
+
+      await dbQuery(
+        "UPDATE orders SET status = 'approved', settledAt = NULL, updatedAt = NOW() WHERE userId = ? AND status = 'rejected'",
+        [fraudInvitee]
+      )
+      const unfreeze = (await ctx.levelService.runFraudCheck(
+        'it-fraud-unfreeze-2'
+      )) as { skipped: boolean; stats: Record<string, number> }
+      expect(unfreeze.skipped).toBe(false)
+      expect(unfreeze.stats.unfrozen).toBeGreaterThanOrEqual(1)
+      const [unfrozenLevel] = await dbQuery<{ prepayFrozen: number }>(
+        'SELECT prepayFrozen FROM user_level WHERE userId = ?',
+        [fraudInviter]
+      )
+      expect(Number(unfrozenLevel?.prepayFrozen)).toBe(0)
+
+      process.env.REFERRAL_LEVEL_ENABLED = 'false'
+      try {
+        const fraudOff = (await ctx.levelService.runFraudCheck(
+          'it-fraud-off'
+        )) as { skipped: boolean; stats: Record<string, unknown> }
+        const recalcOff = (await ctx.levelService.runLevelRecalc(
+          'it-level-off'
+        )) as { skipped: boolean; stats: Record<string, unknown> }
+        expect(fraudOff).toMatchObject({ skipped: true, stats: { disabled: true } })
+        expect(recalcOff).toMatchObject({ skipped: true, stats: { disabled: true } })
+      } finally {
+        process.env.REFERRAL_LEVEL_ENABLED = 'true'
+      }
+
+      process.env.REFERRAL_WITHDRAW_ENABLED = 'false'
+      try {
+        const batchOff = (await ctx.walletService.runWithdrawBatchGenerate(
+          '2026-12-10'
+        )) as { skipped: boolean; stats: Record<string, unknown> }
+        expect(batchOff).toMatchObject({ skipped: true, stats: { disabled: true } })
+      } finally {
+        process.env.REFERRAL_WITHDRAW_ENABLED = 'true'
+      }
+      const notBatchDay = (await ctx.walletService.runWithdrawBatchGenerate(
+        '2026-11-24'
+      )) as { skipped: boolean; stats: Record<string, unknown> }
+      expect(notBatchDay.skipped).toBe(true)
+      expect(notBatchDay.stats.reason).toBe('NOT_BATCH_DAY')
+      const noApplies = (await ctx.walletService.runWithdrawBatchGenerate(
+        '2026-12-10'
+      )) as { skipped: boolean; stats: Record<string, unknown> }
+      expect(noApplies.skipped).toBe(true)
+      expect(noApplies.stats.reason).toBe('NO_APPLIES')
+
+      const batchUser = 'u_batch_main'
+      await insertUser(batchUser, '13900000054')
+      await insertVerification(batchUser, ctx.hashIdCard('110105194912310089'))
+      await insertCustomer(batchUser)
+      await insertWallet(batchUser, { availableCents: 20000 })
+      await insertRecord({
+        id: 'wr_batch_seed',
+        userId: batchUser,
+        type: 'invite_node1',
+        amountCents: 20000,
+      })
+      const batchApply = (await ctx.walletService.applyWithdraw({
+        userId: batchUser,
+        amountCents: 10000,
+        idempotencyKey: 'it:batch:main:0001',
+      })) as { id: string }
+      await ctx.walletService.approveWithdraw(batchApply.id, 'admin_batch')
+      const batchGenerated = (await ctx.walletService.runWithdrawBatchGenerate(
+        '2026-12-10'
+      )) as { skipped: boolean; stats: Record<string, unknown> }
+      expect(batchGenerated.skipped).toBe(false)
+      expect(batchGenerated.stats.created).toBe(true)
+      expect(Number(batchGenerated.stats.attached)).toBeGreaterThanOrEqual(1)
+      const repeatBatch = (await ctx.walletService.runWithdrawBatchGenerate(
+        '2026-12-10'
+      )) as { skipped: boolean }
+      expect(repeatBatch.skipped).toBe(true)
+      const [batchApplyRow] = await dbQuery<{ batchId: string }>(
+        'SELECT batchId FROM withdraw_apply WHERE id = ?',
+        [batchApply.id]
+      )
+      expect(batchApplyRow?.batchId).toBeTruthy()
+      const [batchRow] = await dbQuery<{ batchNo: string }>(
+        'SELECT batchNo FROM withdraw_batch WHERE id = ?',
+        [batchApplyRow!.batchId]
+      )
+      expect(batchRow?.batchNo).toBe('WB20261210')
+
+      const reconcile = (await ctx.walletService.runReconcile(
+        'it-reconcile-1'
+      )) as {
+        skipped: boolean
+        stats: {
+          mismatchCount: number
+          mismatches: Array<{ userId: string; orderIds: string[] }>
+        }
+      }
+      expect(reconcile.skipped).toBe(false)
+      expect(reconcile.stats.mismatchCount).toBeGreaterThanOrEqual(1)
+      const badRecon = reconcile.stats.mismatches.find((row) => row.userId === 'u_recon_bad')
+      expect(badRecon).toBeDefined()
+      expect(badRecon?.orderIds).toContain('ord_recon_bad')
+    },
+    60_000
+  )
+
+  it(
+    '场景 18：链接点击归因只接受同码同邀请人且在窗口内的点击',
+    async () => {
+      const inviterId = 'u_touch_inviter'
+      await insertUser(inviterId, '13900000055')
+      await insertInviteCode('ic_touch', inviterId, '67892345')
+
+      const touch = await ctx.referralService.touch({
+        code: '67892345',
+        ip: '10.2.0.1',
+        userAgent: 'integration-touch',
+        channel: 'poster',
+      })
+      expect(touch.valid).toBe(true)
+      expect(touch.touchId).toBeTruthy()
+
+      const validUser = 'u_touch_valid'
+      await insertUser(validUser, '13900000056')
+      const validBound = await ctx.withTransaction((conn) =>
+        ctx.referralService.bindNewUserTx(conn, {
+          userId: validUser,
+          inviteCode: '67892345',
+          inviteTouchId: touch.touchId,
+          ip: '10.2.0.2',
+          userAgent: 'integration',
+        })
+      )
+      expect(validBound).toBe(true)
+      const validRelation = await relationOfInvitee(validUser)
+      expect(validRelation).toMatchObject({
+        inviterId,
+        clickEventId: touch.touchId,
+        channel: 'poster',
+        status: 'pending_verify',
+      })
+
+      const expiredUser = 'u_touch_expired'
+      await insertUser(expiredUser, '13900000057')
+      await insertInviteEvent({
+        id: 'ie_touch_expired',
+        inviterId,
+        eventType: 'click',
+        code: '67892345',
+        createdAt: daysAgo(40),
+      })
+      const expiredBound = await ctx.withTransaction((conn) =>
+        ctx.referralService.bindNewUserTx(conn, {
+          userId: expiredUser,
+          inviteCode: '67892345',
+          inviteTouchId: 'ie_touch_expired',
+        })
+      )
+      expect(expiredBound).toBe(false)
+      expect(await relationOfInvitee(expiredUser)).toBeNull()
+
+      const mismatchUser = 'u_touch_mismatch'
+      await insertUser(mismatchUser, '13900000058')
+      await insertInviteEvent({
+        id: 'ie_touch_mismatch',
+        inviterId,
+        eventType: 'click',
+        code: '78923456',
+        createdAt: daysAgo(1),
+      })
+      const mismatchBound = await ctx.withTransaction((conn) =>
+        ctx.referralService.bindNewUserTx(conn, {
+          userId: mismatchUser,
+          inviteCode: '67892345',
+          inviteTouchId: 'ie_touch_mismatch',
+        })
+      )
+      expect(mismatchBound).toBe(false)
+      expect(await relationOfInvitee(mismatchUser)).toBeNull()
+
+      const wrongTypeUser = 'u_touch_wrong_type'
+      await insertUser(wrongTypeUser, '13900000059')
+      await insertInviteEvent({
+        id: 'ie_touch_wrong_type',
+        inviterId,
+        eventType: 'register',
+        code: '67892345',
+        createdAt: daysAgo(1),
+      })
+      const wrongTypeBound = await ctx.withTransaction((conn) =>
+        ctx.referralService.bindNewUserTx(conn, {
+          userId: wrongTypeUser,
+          inviteCode: '67892345',
+          inviteTouchId: 'ie_touch_wrong_type',
+        })
+      )
+      expect(wrongTypeBound).toBe(false)
+      expect(await relationOfInvitee(wrongTypeUser)).toBeNull()
     },
     20_000
   )
