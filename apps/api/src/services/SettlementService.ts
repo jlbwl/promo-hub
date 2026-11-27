@@ -57,7 +57,7 @@ import {
   type SettlementItemListParams,
   type SettlementReconciliationParams,
 } from '../data/index.js'
-import { formatMySQLDateTime } from '../data/utils.js'
+import { formatMySQLDateTime, toBeijingText } from '../data/utils.js'
 import { toVoucherApiUrl } from '../utils/settlementVoucherStorage.js'
 
 /** 单批最多订单数，避免一次事务过大 */
@@ -967,10 +967,10 @@ export class SettlementService {
       batch.fundingAmountCents === null ? '' : centsToYuan(Number(batch.fundingAmountCents)),
       batch.fundingAccount,
       batch.fundingVoucherNo,
-      batch.fundingRegisteredAt,
-      batch.fundingConfirmedAt,
-      batch.createdAt,
-      batch.completedAt,
+      toBeijingText(batch.fundingRegisteredAt as string | Date | null | undefined),
+      toBeijingText(batch.fundingConfirmedAt as string | Date | null | undefined),
+      toBeijingText(batch.createdAt as string | Date | null | undefined),
+      toBeijingText(batch.completedAt as string | Date | null | undefined),
       batch.cancelReason,
     ]
     return `\uFEFF${header.map(escapeCsv).join(',')}\n${line.map(escapeCsv).join(',')}\n`
@@ -1017,8 +1017,8 @@ export class SettlementService {
         row.status,
         row.paymentMethod,
         row.payoutVoucherNo,
-        row.paidAt,
-        row.confirmedAt,
+        toBeijingText(row.paidAt),
+        toBeijingText(row.confirmedAt),
       ]
         .map(escapeCsv)
         .join(',')
@@ -1794,11 +1794,7 @@ export class SettlementService {
       const amount = Number(value)
       return Number.isFinite(amount) ? amount.toFixed(2) : ''
     }
-    const dateTime = (value: string | Date | null | undefined): string => {
-      if (!value) return ''
-      if (value instanceof Date) return formatMySQLDateTime(value) || ''
-      return String(value).replace('T', ' ').slice(0, 19)
-    }
+    const dateTime = (value: string | Date | null | undefined): string => toBeijingText(value)
     const maskPhone = (phone?: string): string => {
       const value = String(phone || '')
       if (value.length < 7) return '-'
@@ -1960,7 +1956,7 @@ export class SettlementService {
           order?.userName || '',
           maskPhone(order?.userPhone),
           dateTime(order?.createdAt),
-          item.completedAtSnapshot || '',
+          dateTime(item.completedAtSnapshot),
           kindText(item.kind),
           order?.rejectReason || '',
           yuanFromDecimal(order?.productPrice),
@@ -2218,7 +2214,7 @@ export class SettlementService {
     ]
     const lines = rows.map((row) =>
       [
-        row.paidAt,
+        toBeijingText(row.paidAt),
         row.settleStage === 'tail' ? '尾款' : '预付',
         row.managerNameSnapshot,
         row.teamName,

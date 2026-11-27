@@ -65,6 +65,37 @@ function formatMySQLDateTime(date: string | Date | null | undefined): string | n
   return toBeijingDateTime(date)
 }
 
+/** 把无时区信息的时间文本补成 +08:00，带 Z / 偏移的原样保留 */
+function normalizeZone(text: string): string {
+  if (!text) return text
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) return text
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return `${text}T00:00:00+08:00`
+  return `${text.replace(' ', 'T')}+08:00`
+}
+
+/**
+ * 北京墙钟字符串 / Date → 带时区的 ISO 8601 瞬时字符串（API 传输口径 A）。
+ * - 无时区信息的值（'YYYY-MM-DD HH:mm:ss'、'YYYY-MM-DD'）按 +08:00 解释；
+ * - 带 Z / ±HH:mm 的值按其真实时刻；
+ * - 空值 / 非法值返回 ''。
+ * 仅用于读路径（返回给前端），写路径继续用 formatMySQLDateTime。
+ */
+function beijingWallClockToIso(value: string | Date | null | undefined): string {
+  if (!value) return ''
+  const date = value instanceof Date ? value : new Date(normalizeZone(String(value).trim()))
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString()
+}
+
+/**
+ * 导出用时间文本：Date / ISO / 北京墙钟统一转成 'YYYY-MM-DD HH:mm:ss'（北京时间）。
+ * 页面展示与导出必须同口径，避免导出拿到 ISO 后截断成 UTC。
+ */
+function toBeijingText(value: string | Date | null | undefined): string {
+  const iso = beijingWallClockToIso(value)
+  if (!iso) return ''
+  return toBeijingDateTime(new Date(iso)) || ''
+}
+
 export function deserialize<T = unknown>(val: unknown): T[] {
   if (val === null || val === undefined) return []
   if (typeof val === 'string') {
@@ -174,4 +205,4 @@ async function buildDynamicUpdateQuery(
   await query(`UPDATE ${table} SET ${sets.join(', ')} WHERE ${idColumn} = ?`, values)
 }
 
-export { verifyPassword, serialize, formatDateTime, formatMySQLDateTime, stripPassword, buildDynamicUpdateQuery, columnExists }
+export { verifyPassword, serialize, formatDateTime, formatMySQLDateTime, beijingWallClockToIso, toBeijingText, stripPassword, buildDynamicUpdateQuery, columnExists }

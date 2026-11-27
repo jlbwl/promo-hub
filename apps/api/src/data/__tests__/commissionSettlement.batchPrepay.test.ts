@@ -78,8 +78,8 @@ describe('batchMarkPrepayPaidTx 团队批量预付打款', () => {
       orderId: 'o1',
       amountCents: 5970,
     })
-    // paidAt 由数据库时间按运行时区格式化，断言格式即可，避免依赖 CI 时区
-    expect(result.paid[0]?.paidAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+    // paidAt 为读路径传输口径：ISO 瞬时字符串（前端统一按北京时间展示）
+    expect(result.paid[0]?.paidAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
     expect(result.skipped).toEqual([
       { settlementId: 'cs_2', orderId: 'o2', reason: 'ALREADY_PAID' },
     ])

@@ -566,7 +566,7 @@
           align="center"
         >
           <template #default="{ row }">
-            {{ row.registeredAt || '—' }}
+            {{ formatLedgerTime(row.registeredAt) || '—' }}
           </template>
         </el-table-column>
         <el-table-column
@@ -648,9 +648,9 @@
           </div>
           <div class="batch-card-foot">
             <span class="batch-time">
-              创建 {{ batch.createdAt }}
+              创建 {{ formatLedgerTime(batch.createdAt) }}
               <template v-if="batch.completedAt">
-                · 完成 {{ batch.completedAt }}
+                · 完成 {{ formatLedgerTime(batch.completedAt) }}
               </template>
             </span>
             <button
@@ -1221,10 +1221,10 @@
             {{ receiptDetail.receipt.paidVoucherNo || '—' }}
           </el-descriptions-item>
           <el-descriptions-item label="登记时间">
-            {{ receiptDetail.receipt.registeredAt || '—' }}
+            {{ formatLedgerTime(receiptDetail.receipt.registeredAt) || '—' }}
           </el-descriptions-item>
           <el-descriptions-item label="确认时间">
-            {{ receiptDetail.receipt.confirmedAt || '—' }}
+            {{ formatLedgerTime(receiptDetail.receipt.confirmedAt) || '—' }}
           </el-descriptions-item>
           <el-descriptions-item
             v-if="receiptDetail.receipt.reviewRemark"
@@ -1436,7 +1436,7 @@
           >
             {{ voucher.fileName }}
           </button>
-          <span>{{ voucher.uploadedAt }}</span>
+          <span>{{ formatLedgerTime(voucher.uploadedAt) }}</span>
         </div>
       </div>
       <template #footer>
@@ -1984,7 +1984,7 @@ const handleExportReceipts = async () => {
       periodStart: filterDateRange.value?.[0] || undefined,
       periodEnd: filterDateRange.value?.[1] || undefined,
     })
-    saveBlob(blob, `平台应收_${new Date().toISOString().slice(0, 10)}.csv`)
+    saveBlob(blob, `平台应收_${formatDate(new Date(), 'YYYY-MM-DD')}.csv`)
   } catch (error) {
     showSettlementError(error, '导出应收列表失败')
   } finally {
@@ -2214,7 +2214,7 @@ const handleExportItems = async () => {
       keyword: filterKeyword.value.trim() || undefined,
       ...dateRangeQuery(filterDateRange.value),
     })
-    saveBlob(blob, `结算明细_${new Date().toISOString().slice(0, 10)}.csv`)
+    saveBlob(blob, `结算明细_${formatDate(new Date(), 'YYYY-MM-DD')}.csv`)
   } catch (error) {
     showSettlementError(error, '导出明细失败')
   } finally {

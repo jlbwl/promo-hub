@@ -378,7 +378,7 @@
                 </div>
                 <div class="card-figures">
                   <span class="card-price">¥{{ Number(row.price || 0).toFixed(2) }}</span>
-                  <span class="card-time">{{ row.createdAt }}</span>
+                  <span class="card-time">{{ formatTime(row.createdAt) }}</span>
                 </div>
               </div>
             </div>
@@ -462,7 +462,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Picture } from '@element-plus/icons-vue'
 import { get, put, del } from '@promo/shared/utils/request'
-import { getManagerId } from '@promo/shared/utils/helpers'
+import { formatTime, getManagerId } from '@promo/shared/utils/helpers'
 import type { PaginatedResponse, ProductCategory } from '@promo/shared/types'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'

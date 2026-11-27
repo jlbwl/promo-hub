@@ -75,10 +75,10 @@
         <div class="receipt-card-foot">
           <span class="receipt-meta">
             <template v-if="receipt.status === 'confirmed'">
-              到账 {{ receipt.confirmedAt || '—' }}
+              到账 {{ formatDate(receipt.confirmedAt, 'YYYY-MM-DD HH:mm') || '—' }}
             </template>
             <template v-else-if="receipt.status === 'registered'">
-              待平台确认 · 登记于 {{ receipt.registeredAt || '—' }}
+              待平台确认 · 登记于 {{ formatDate(receipt.registeredAt, 'YYYY-MM-DD HH:mm') || '—' }}
             </template>
             <template v-else>
               应缴未登记
@@ -194,7 +194,7 @@
           :key="item.id"
           class="receipt-adjust-row"
         >
-          <span>{{ item.createdAt }} · {{ item.source === 'recalculate' ? '系统重算' : '人工调整' }}</span>
+          <span>{{ formatDate(item.createdAt, 'YYYY-MM-DD HH:mm') }} · {{ item.source === 'recalculate' ? '系统重算' : '人工调整' }}</span>
           <span>{{ formatCents(item.fromAmountCents) }} → {{ formatCents(item.toAmountCents) }}</span>
         </div>
 
@@ -219,7 +219,7 @@
           >
             {{ voucher.fileName }}
           </button>
-          <span>{{ voucher.uploadedAt }}</span>
+          <span>{{ formatDate(voucher.uploadedAt, 'YYYY-MM-DD HH:mm') }}</span>
         </div>
       </div>
       <template #footer>
@@ -318,6 +318,7 @@ import {
   uploadReceiptVoucher,
 } from '../api'
 import { formatCents, showSettlementError } from '../utils'
+import { formatDate } from '@promo/shared/utils/helpers'
 
 const STATUS_OPTIONS: Array<{ value: PlatformReceiptStatus; label: string }> = [
   { value: 'unregistered', label: '应缴未登记' },

@@ -33,7 +33,7 @@
           </el-button>
           <div>
             <h3>{{ batch.batchNo }}</h3>
-            <p>{{ batch.managerNameSnapshot || '-' }} · 创建于 {{ batch.createdAt || '-' }}</p>
+            <p>{{ batch.managerNameSnapshot || '-' }} · 创建于 {{ formatLedgerTime(batch.createdAt) || '-' }}</p>
           </div>
           <el-tag :type="batchStatusTag(batch.status)">
             {{ batchStatusText(batch.status) }}
@@ -125,16 +125,16 @@
             <span>付款流水号</span><strong>{{ batch.fundingVoucherNo || '—' }}</strong>
           </p>
           <p>
-            <span>付款登记时间</span><strong>{{ batch.fundingRegisteredAt || '—' }}</strong>
+            <span>付款登记时间</span><strong>{{ formatLedgerTime(batch.fundingRegisteredAt) || '—' }}</strong>
           </p>
           <p>
-            <span>复核时间</span><strong>{{ batch.fundingConfirmedAt || '—' }}</strong>
+            <span>复核时间</span><strong>{{ formatLedgerTime(batch.fundingConfirmedAt) || '—' }}</strong>
           </p>
           <p>
             <span>复核备注</span><strong>{{ batch.fundingReviewRemark || '—' }}</strong>
           </p>
           <p>
-            <span>完成时间</span><strong>{{ batch.completedAt || '—' }}</strong>
+            <span>完成时间</span><strong>{{ formatLedgerTime(batch.completedAt) || '—' }}</strong>
           </p>
         </div>
       </section>
@@ -668,7 +668,7 @@
           >
             <template #default="{ row }">
               {{ row.calculatedBy }}<br>
-              <span class="preview-note">{{ row.calculatedAt }}</span>
+              <span class="preview-note">{{ formatLedgerTime(row.calculatedAt) }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -678,7 +678,7 @@
             <template #default="{ row }">
               <template v-if="row.confirmedBy">
                 {{ row.confirmedBy }}<br>
-                <span class="preview-note">{{ row.confirmedAt }}</span>
+                <span class="preview-note">{{ formatLedgerTime(row.confirmedAt) }}</span>
               </template>
               <template v-else>
                 —
@@ -686,7 +686,7 @@
               <template v-if="row.paidBy">
                 <br>
                 <span class="preview-note">
-                  {{ row.paidBy }} {{ row.paidAt }} · {{ formatCents(row.paidAmountCents) }}
+                  {{ row.paidBy }} {{ formatLedgerTime(row.paidAt) }} · {{ formatCents(row.paidAmountCents) }}
                 </span>
               </template>
             </template>
@@ -706,7 +706,7 @@
               <template v-if="row.lastRecalculatedBy">
                 <br>
                 <span class="preview-note">
-                  {{ row.lastRecalculatedBy }} {{ row.lastRecalculatedAt }}
+                  {{ row.lastRecalculatedBy }} {{ formatLedgerTime(row.lastRecalculatedAt) }}
                 </span>
               </template>
             </template>
@@ -827,14 +827,14 @@
                 <span class="summary-label">确认人 / 时间</span>
                 <strong class="summary-value">
                   {{ settlementDetail.settlement.confirmedBy || '—' }}
-                  <span class="preview-note">{{ settlementDetail.settlement.confirmedAt }}</span>
+                  <span class="preview-note">{{ formatLedgerTime(settlementDetail.settlement.confirmedAt) }}</span>
                 </strong>
               </div>
               <div class="summary-item">
                 <span class="summary-label">打款人 / 时间</span>
                 <strong class="summary-value">
                   {{ settlementDetail.settlement.paidBy || '—' }}
-                  <span class="preview-note">{{ settlementDetail.settlement.paidAt }}</span>
+                  <span class="preview-note">{{ formatLedgerTime(settlementDetail.settlement.paidAt) }}</span>
                 </strong>
               </div>
               <div class="summary-item">
@@ -1189,7 +1189,7 @@
                 >
                   <div class="voucher-meta">
                     <span class="voucher-name">{{ voucher.fileName }}</span>
-                    <span class="voucher-time">{{ voucher.uploadedAt }}</span>
+                    <span class="voucher-time">{{ formatLedgerTime(voucher.uploadedAt) }}</span>
                   </div>
                   <el-button
                     text
@@ -1426,8 +1426,8 @@
           >
             <template #default="{ row }">
               <div class="time-cell">
-                <span>{{ row.paidAt || '—' }}</span>
-                <span>{{ row.confirmedAt || '—' }}</span>
+                <span>{{ formatLedgerTime(row.paidAt) || '—' }}</span>
+                <span>{{ formatLedgerTime(row.confirmedAt) || '—' }}</span>
               </div>
             </template>
           </el-table-column>
@@ -1486,7 +1486,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
-import { formatCents, formatCentsWithSymbol } from '@promo/shared/utils/helpers'
+import { formatCents, formatCentsWithSymbol, formatDate } from '@promo/shared/utils/helpers'
 import type {
   SettlementBatch,
   SettlementBatchDetail,
@@ -1544,6 +1544,10 @@ import {
 
 const route = useRoute()
 const router = useRouter()
+
+/** 时间展示统一走共享格式化：接口返回 ISO 瞬时，固定按北京时间展示 */
+const formatLedgerTime = (value: string | null | undefined): string =>
+  value ? formatDate(value, 'YYYY-MM-DD HH:mm') : ''
 
 const batchId = String(route.params.id || '')
 const detail = ref<SettlementBatchDetail | null>(null)

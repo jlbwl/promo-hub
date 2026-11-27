@@ -21,6 +21,7 @@ import {
 import { RECEIPT_STATUS } from '../data/platformReceipt.js'
 import { toVoucherApiUrl } from '../utils/settlementVoucherStorage.js'
 import { formatBeijingDateTime } from '../utils/timezone.js'
+import { toBeijingText } from '../data/utils.js'
 import { toCents, type SettlementOperator } from './SettlementService.js'
 
 /**
@@ -525,8 +526,8 @@ export class PlatformReceiptService {
         RECEIPT_STATUS_TEXT[row.status as ReceiptStatus] || row.status,
         row.paidAccount,
         row.paidVoucherNo,
-        row.registeredAt,
-        row.confirmedAt,
+        toBeijingText(row.registeredAt),
+        toBeijingText(row.confirmedAt),
         row.remark,
       ]
         .map(escapeCsv)

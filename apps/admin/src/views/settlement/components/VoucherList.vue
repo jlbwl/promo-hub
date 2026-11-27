@@ -26,7 +26,7 @@
           >
             {{ item.reviewStatus === 'approved' ? '已通过' : '已驳回' }}
           </el-tag>
-          <span class="voucher-time">{{ item.uploadedAt || '-' }}</span>
+          <span class="voucher-time">{{ formatLedgerTime(item.uploadedAt) || '-' }}</span>
         </div>
       </div>
       <el-button
@@ -50,12 +50,17 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { SettlementVoucher } from '@promo/shared/types'
+import { formatDate } from '@promo/shared/utils/helpers'
 import { downloadVoucher, saveBlob } from '../api'
 import { showSettlementError } from '../utils'
 
 defineProps<{
   vouchers: SettlementVoucher[]
 }>()
+
+/** 时间展示统一按北京时间（接口返回 ISO 瞬时） */
+const formatLedgerTime = (value: string | null | undefined): string =>
+  value ? formatDate(value, 'YYYY-MM-DD HH:mm') : ''
 
 const downloadingId = ref('')
 

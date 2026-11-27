@@ -35,43 +35,46 @@ export function yuanToCents(value: string | number | null | undefined): number |
   return Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
 }
 
-/** 格式化日期（北京时区 UTC+8） */
-export function formatDate(date: string | Date, format = 'YYYY-MM-DD HH:mm:ss'): string {
-  const d = new Date(date)
-  const p = (n: number) => String(n).padStart(2, '0')
-  
-  // 获取北京时区时间（UTC+8）
-  let year = d.getUTCFullYear()
-  let month = d.getUTCMonth() + 1
-  let day = d.getUTCDate()
-  let hours = d.getUTCHours() + 8
-  let minutes = d.getUTCMinutes()
-  let seconds = d.getUTCSeconds()
-  
-  // 处理跨天、跨月、跨年情况
-  if (hours >= 24) {
-    hours -= 24
-    day += 1
-    
-    const daysInMonth = new Date(year, month, 0).getDate()
-    if (day > daysInMonth) {
-      day = 1
-      month += 1
-      
-      if (month > 12) {
-        month = 1
-        year += 1
-      }
-    }
+/**
+ * 解析时间为绝对瞬时。
+ * - Date 直接使用；
+ * - 带时区标识（Z / ±HH:mm）的字符串按其真实时刻；
+ * - 不带时区的字符串（'YYYY-MM-DD HH:mm:ss'、'YYYY-MM-DD'）按北京时间（+08:00）解释，
+ *   防止“北京墙钟字符串”被当成浏览器本地时间后又被 +8 偏移一次。
+ */
+function parseInstant(date: string | Date): Date | null {
+  if (date instanceof Date) return Number.isNaN(date.getTime()) ? null : date
+  const text = String(date).trim()
+  if (!text) return null
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)
+  let normalized: string
+  if (hasZone) {
+    normalized = text
+  } else if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    normalized = `${text}T00:00:00+08:00`
+  } else {
+    normalized = `${text.replace(' ', 'T')}+08:00`
   }
-  
+  const parsed = new Date(normalized)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+/** 格式化日期（北京时区 UTC+8） */
+export function formatDate(date: string | Date | null | undefined, format = 'YYYY-MM-DD HH:mm:ss'): string {
+  if (!date) return ''
+  const parsed = parseInstant(date)
+  if (!parsed) return ''
+  const p = (n: number) => String(n).padStart(2, '0')
+  // 固定偏移到北京时间，再用 UTC getter 读取，结果与浏览器时区无关
+  const d = new Date(parsed.getTime() + 8 * 60 * 60 * 1000)
+
   const map: Record<string, string> = {
-    'YYYY': String(year),
-    'MM': p(month),
-    'DD': p(day),
-    'HH': p(hours),
-    'mm': p(minutes),
-    'ss': p(seconds),
+    'YYYY': String(d.getUTCFullYear()),
+    'MM': p(d.getUTCMonth() + 1),
+    'DD': p(d.getUTCDate()),
+    'HH': p(d.getUTCHours()),
+    'mm': p(d.getUTCMinutes()),
+    'ss': p(d.getUTCSeconds()),
   }
   let result = format
   for (const [key, val] of Object.entries(map)) {

@@ -111,6 +111,30 @@ describe('helpers', () => {
       const result = formatDate(date, 'YYYY-MM-DD')
       expect(result).toBe('2024-06-16')
     })
+
+    it('ISO 瞬时与北京墙钟字符串显示一致（不会被二次 +8）', () => {
+      const iso = '2026-11-27T13:00:00.000Z' // 北京 2026-11-27 21:00:00
+      const wallClock = '2026-11-27 21:00:00'
+      const withOffset = '2026-11-27T21:00:00+08:00'
+      expect(formatDate(iso)).toBe('2026-11-27 21:00:00')
+      expect(formatDate(wallClock)).toBe('2026-11-27 21:00:00')
+      expect(formatDate(withOffset)).toBe('2026-11-27 21:00:00')
+      expect(formatTime(wallClock)).toBe('2026-11-27 21:00')
+    })
+
+    it('北京墙钟字符串跨天不会越界到次日', () => {
+      expect(formatDate('2026-11-27 23:30:00')).toBe('2026-11-27 23:30:00')
+      expect(formatDate('2026-11-27 00:10:00')).toBe('2026-11-27 00:10:00')
+    })
+
+    it('纯日期字符串按北京时间零点解释，日期不偏移', () => {
+      expect(formatDate('2026-11-27', 'YYYY-MM-DD')).toBe('2026-11-27')
+      expect(formatDate('2026-12-31', 'YYYY-MM-DD')).toBe('2026-12-31')
+    })
+
+    it('非法输入返回空串', () => {
+      expect(formatDate('not-a-date')).toBe('')
+    })
   })
 
   describe('formatTime', () => {

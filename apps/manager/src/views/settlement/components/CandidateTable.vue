@@ -62,7 +62,7 @@
           {{ row.userName || '-' }} · {{ maskPhoneText(row.userPhone) }}
         </p>
         <p class="card-time">
-          审核：{{ row.reviewedAt || '-' }}
+          审核：{{ formatDate(row.reviewedAt, 'YYYY-MM-DD HH:mm') || '-' }}
         </p>
       </div>
       <span class="card-price">{{ formatCentsWithSymbol(row.payableAmountCents || 0) }}</span>
@@ -198,7 +198,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { formatCents, formatCentsWithSymbol } from '@promo/shared/utils/helpers'
+import { formatCents, formatCentsWithSymbol, formatDate } from '@promo/shared/utils/helpers'
 import type { SettlementCandidate } from '@promo/shared/types'
 import SkeletonList from '@promo/shared/components/SkeletonList.vue'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'

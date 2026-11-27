@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { query, queryOne, withTransaction } from '../db.js'
 import logger from '../utils/logger.js'
-import { formatMySQLDateTime } from './utils.js'
+import { beijingWallClockToIso, formatMySQLDateTime } from './utils.js'
 import { beijingCompactStamp } from '../utils/timezone.js'
 import { applyMarkPaidTx, deriveStageState } from './commissionSettlement.js'
 import type { SettlementBatchRow, TxConn } from './settlement.js'
@@ -429,10 +429,10 @@ function toNumber(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+/** 读路径时间字段统一转 ISO 瞬时（口径 A），避免前端二次 +8 */
 function toDateTime(value: unknown): string {
   if (!value) return ''
-  if (value instanceof Date) return formatMySQLDateTime(value) || ''
-  return String(value)
+  return beijingWallClockToIso(value instanceof Date ? value : String(value))
 }
 
 function mapHeaderRow(row: Record<string, unknown>): TeamTailSettlementRecord {
@@ -1105,7 +1105,7 @@ export async function readTeamTailBackfillPreview(
     anomalyTeamCount: teams.filter(
       (team) => team.action === 'create' && team.anomalyLabels.length > 0
     ).length,
-    generatedAt: formatMySQLDateTime(new Date()) || '',
+    generatedAt: new Date().toISOString(),
   }
 }
 
@@ -1171,7 +1171,7 @@ export async function readTeamTailCarryoverHealth(
 ): Promise<TeamTailCarryoverHealthResult> {
   const settlements = await listTeamTailSettlementsByBatch(batch.id)
   const periodAt = batch.fundingConfirmedAt || batch.completedAt || batch.createdAt || ''
-  const generatedAt = formatMySQLDateTime(new Date()) || ''
+  const generatedAt = new Date().toISOString()
   if (settlements.length === 0) {
     return {
       batchId: batch.id,

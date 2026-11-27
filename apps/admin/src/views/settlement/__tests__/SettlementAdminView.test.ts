@@ -77,7 +77,7 @@ const makeBatch = (overrides: Record<string, unknown> = {}) => ({
   fundingConfirmedAt: null,
   fundingReviewRemark: '',
   cancelReason: '',
-  createdAt: '2026-11-18 09:30:00',
+  createdAt: '2026-11-18T01:30:00.000Z',
   completedAt: null,
   ...overrides,
 })
@@ -323,14 +323,14 @@ describe('线下结算批次列表', () => {
     expect(text).toContain('已收款')
     expect(text).toContain('1234.56')
     expect(text).toContain('2 / 1 / 3')
-    expect(text).toContain('创建 2026-11-18 09:30:00')
+    expect(text).toContain('创建 2026-11-18 09:30')
     expect(wrapper.find('.batch-detail-btn').text()).toBe('详情')
   })
 
   it('移动端到账金额为空时展示占位符', async () => {
     state.mobile = true
     vi.mocked(fetchBatches).mockResolvedValue({
-      list: [makeBatch({ fundingAmountCents: null, completedAt: '2026-11-18 18:00:00' })],
+      list: [makeBatch({ fundingAmountCents: null, completedAt: '2026-11-18T10:00:00.000Z' })],
       total: 1,
       page: 1,
       pageSize: 20,
@@ -339,7 +339,7 @@ describe('线下结算批次列表', () => {
 
     const card = wrapper.find('.batch-card')
     expect(card.text()).toContain('—')
-    expect(card.text()).toContain('完成 2026-11-18 18:00:00')
+    expect(card.text()).toContain('完成 2026-11-18 18:00')
   })
 
   it('移动端空数据展示空态', async () => {

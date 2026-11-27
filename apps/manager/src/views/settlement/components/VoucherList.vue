@@ -26,7 +26,7 @@
           >
             {{ item.reviewStatus === 'approved' ? '已通过' : '已驳回' }}
           </el-tag>
-          <span class="voucher-time">{{ item.uploadedAt || '-' }}</span>
+          <span class="voucher-time">{{ formatDate(item.uploadedAt, 'YYYY-MM-DD HH:mm') || '-' }}</span>
         </div>
       </div>
       <el-button
@@ -50,6 +50,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { SettlementVoucher } from '@promo/shared/types'
+import { formatDate } from '@promo/shared/utils/helpers'
 import { downloadVoucher, saveBlob } from '../api'
 import { showSettlementError } from '../utils'
 

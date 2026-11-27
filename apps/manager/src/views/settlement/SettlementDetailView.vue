@@ -39,7 +39,7 @@
           </button>
           <div class="title-text">
             <h3>{{ batch.batchNo }}</h3>
-            <p>{{ batch.managerNameSnapshot || '-' }} · 创建于 {{ batch.createdAt || '-' }}</p>
+            <p>{{ batch.managerNameSnapshot || '-' }} · 创建于 {{ formatDate(batch.createdAt, 'YYYY-MM-DD HH:mm') || '-' }}</p>
           </div>
           <el-tag :type="batchStatusTag(batch.status)">
             {{ batchStatusText(batch.status) }}
@@ -152,11 +152,11 @@
           </p>
           <p>
             <span>付款登记时间</span>
-            <strong>{{ batch.fundingRegisteredAt || '—' }}</strong>
+            <strong>{{ formatDate(batch.fundingRegisteredAt, 'YYYY-MM-DD HH:mm') || '—' }}</strong>
           </p>
           <p>
             <span>平台复核时间</span>
-            <strong>{{ batch.fundingConfirmedAt || '—' }}</strong>
+            <strong>{{ formatDate(batch.fundingConfirmedAt, 'YYYY-MM-DD HH:mm') || '—' }}</strong>
           </p>
         </div>
       </section>
@@ -308,7 +308,7 @@
             align="center"
           >
             <template #default="{ row }">
-              {{ row.paidAt || '—' }}
+              {{ formatDate(row.paidAt, 'YYYY-MM-DD HH:mm') || '—' }}
             </template>
           </el-table-column>
         </el-table>
@@ -358,7 +358,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
-import { formatCents, formatCentsWithSymbol } from '@promo/shared/utils/helpers'
+import { formatCents, formatCentsWithSymbol, formatDate } from '@promo/shared/utils/helpers'
 import type {
   SettlementBatch,
   SettlementBatchDetail,

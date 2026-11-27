@@ -29,7 +29,7 @@
             {{ row.managerNameSnapshot || '-' }} · {{ row.itemCount }} 笔
           </p>
           <p class="card-time">
-            创建：{{ row.createdAt || '-' }}
+            创建：{{ formatDate(row.createdAt, 'YYYY-MM-DD HH:mm') || '-' }}
           </p>
         </div>
         <div class="card-right">
@@ -172,7 +172,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { formatCents, formatCentsWithSymbol } from '@promo/shared/utils/helpers'
+import { formatCents, formatCentsWithSymbol, formatDate } from '@promo/shared/utils/helpers'
 import type { SettlementBatch } from '@promo/shared/types'
 import SkeletonList from '@promo/shared/components/SkeletonList.vue'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'

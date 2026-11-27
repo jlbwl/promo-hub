@@ -498,7 +498,7 @@
         >
           <template #default="{ row }">
             <template v-if="row.paidAt">
-              <div>{{ row.paidAt }}</div>
+              <div>{{ formatTime(row.paidAt) }}</div>
               <div class="sub">
                 {{ row.paidByName || '-' }}
               </div>
@@ -809,7 +809,7 @@
             <template v-if="row.refundNo">
               <div>{{ row.refundNo }}</div>
               <div class="sub">
-                {{ row.handledAt }} {{ row.handledBy || '' }}
+                {{ formatTime(row.handledAt) }} {{ row.handledBy || '' }}
               </div>
             </template>
             <span
@@ -1269,10 +1269,10 @@
               </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="生成时间">
-              {{ detail.createdAt }}
+              {{ formatTime(detail.createdAt) }}
             </el-descriptions-item>
             <el-descriptions-item label="打款时间">
-              {{ detail.paidAt || '-' }}
+              {{ formatTime(detail.paidAt) || '-' }}
               <span
                 v-if="detail.paidByName"
                 class="sub"
@@ -1343,7 +1343,7 @@
             >
               <div>{{ formatAmount(reversal.amountCents) }}</div>
               <div class="sub">
-                {{ reversal.createdAt }} · {{ reversal.settlementId }}
+                {{ formatTime(reversal.createdAt) }} · {{ reversal.settlementId }}
               </div>
               <div
                 v-if="reversal.offsetOrderId"
@@ -1377,7 +1377,7 @@
             >
               <div>{{ refund.refundNo }} · {{ formatAmount(refund.amountCents) }}</div>
               <div class="sub">
-                退款时间：{{ refund.refundedAt }}
+                退款时间：{{ formatTime(refund.refundedAt) }}
               </div>
               <div
                 v-if="refund.remark"
@@ -1401,7 +1401,7 @@
             <el-timeline-item
               v-for="operation in detail.operations"
               :key="operation.id"
-              :timestamp="operation.createdAt"
+              :timestamp="formatTime(operation.createdAt)"
               placement="top"
             >
               <div class="operation-head">
@@ -1452,7 +1452,7 @@
               <div>
                 <div>{{ voucher.fileName || '凭证' }}</div>
                 <div class="sub">
-                  {{ voucher.uploadedAt }} · {{ formatSize(voucher.size) }}
+                  {{ formatTime(voucher.uploadedAt) }} · {{ formatSize(voucher.size) }}
                 </div>
               </div>
               <el-button
@@ -1489,6 +1489,7 @@ import type {
   PrepayRefundTask,
 } from '@promo/shared/types'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { formatTime as formatBeijingTime } from '@promo/shared/utils/helpers'
 import { VOUCHER_UPLOAD } from '@promo/shared/utils/constants'
 import {
   cancelPrepay,
@@ -1571,8 +1572,8 @@ const refundForm = reactive({ refundNo: '', refundedAt: '', remark: '' })
 
 const formatAmount = (cents: number): string => `¥${((Number(cents) || 0) / 100).toFixed(2)}`
 
-/** 时间展示到分钟；接口返回的是北京时间的 MySQL 格式，不再做时区换算 */
-const formatTime = (value?: string): string => (value ? String(value).slice(0, 16) : '—')
+/** 时间展示统一走共享格式化：接口已返回 ISO 瞬时，固定按北京时间展示 */
+const formatTime = (value?: string): string => formatBeijingTime(value, '—')
 
 const filterChips = computed(() => {
   const chips: string[] = []

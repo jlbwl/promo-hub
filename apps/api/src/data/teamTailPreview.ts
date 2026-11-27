@@ -1,5 +1,5 @@
 import { query } from '../db.js'
-import { formatMySQLDateTime } from './utils.js'
+import { beijingWallClockToIso } from './utils.js'
 import { deriveStageState, type CommissionStageState } from './commissionSettlement.js'
 import type { SettlementBatchRow } from './settlement.js'
 
@@ -170,11 +170,10 @@ function toNumber(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+/** 读路径时间字段统一转 ISO 瞬时（口径 A），避免前端二次 +8 */
 function toDateTimeString(value: unknown): string | null {
   if (!value) return null
-  // 统一按北京时间墙钟输出：mysql2 以 +08:00 解析 DATETIME，
-  // 直接 toISOString() 会得到 UTC，导致快照时间比订单实际时间早 8 小时。
-  return formatMySQLDateTime(value instanceof Date ? value : String(value))
+  return beijingWallClockToIso(value instanceof Date ? value : String(value)) || null
 }
 
 function buildTeamKey(managerId: string, teamName: string): string {
@@ -465,7 +464,7 @@ export function computeTeamTailPreview(params: {
     teams,
     orders,
     totals,
-    generatedAt: params.now || formatMySQLDateTime(new Date()) || '',
+    generatedAt: params.now ? beijingWallClockToIso(params.now) : new Date().toISOString(),
   }
 }
 

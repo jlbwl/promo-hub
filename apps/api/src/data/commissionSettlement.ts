@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { OrderCommissionStage, OrderCommissionSummary } from '@promo/shared'
 import { query, queryOne, withTransaction } from '../db.js'
 import logger from '../utils/logger.js'
-import { formatMySQLDateTime } from './utils.js'
+import { beijingWallClockToIso } from './utils.js'
 import { TxAbort, type TxConn } from './settlement.js'
 import type { CommissionSnapshotDraft } from '../utils/commissionSnapshot.js'
 import { toYuan } from '../utils/moneyDualWrite.js'
@@ -229,10 +229,10 @@ function toNumberOrNull(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null
 }
 
+/** 读路径时间字段统一转 ISO 瞬时（口径 A），避免前端二次 +8 */
 function toDateTimeString(value: unknown): string {
   if (!value) return ''
-  const date = value instanceof Date ? value : new Date(String(value))
-  return Number.isNaN(date.getTime()) ? '' : formatMySQLDateTime(date) || ''
+  return beijingWallClockToIso(value instanceof Date ? value : String(value))
 }
 
 /**

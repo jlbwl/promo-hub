@@ -1,5 +1,5 @@
 /** 拉新管理端文案、标签色与导出工具 */
-import { formatCents } from '@promo/shared/utils/helpers'
+import { formatCents, formatDate } from '@promo/shared/utils/helpers'
 import type { AdminWithdrawal, WithdrawBatch } from './api'
 
 type TagType = 'success' | 'warning' | 'danger' | 'info' | 'primary'
@@ -177,8 +177,8 @@ export function buildBatchCsvRows(
     item.accountNoMasked,
     item.customerId,
     WITHDRAW_STATUS_LABELS[item.status] || item.status,
-    item.appliedAt,
-    item.paidAt || '',
+    formatDate(item.appliedAt, 'YYYY-MM-DD HH:mm:ss'),
+    formatDate(item.paidAt, 'YYYY-MM-DD HH:mm:ss'),
     item.voucherUrl || '',
     item.failReason || '',
   ])
