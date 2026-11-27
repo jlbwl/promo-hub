@@ -151,13 +151,16 @@ async function insertRecord(params: {
   isShadow?: boolean
   calcSnapshot?: unknown
   idempotencyKey?: string
+  settleDate?: string | null
   createdAt?: string
 }): Promise<void> {
   await dbQuery(
     `INSERT INTO wallet_record
-       (id, userId, type, direction, amountCents, status, orderId, inviteeId, inviteRelationId,
-        rateBps, isShadow, calcSnapshot, idempotencyKey, remark, createdBy, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'system', COALESCE(?, NOW()), COALESCE(?, NOW()))`,
+       (id, userId, type, direction, amountCents, status, settleDate, orderId, inviteeId,
+        inviteRelationId, rateBps, isShadow, calcSnapshot, idempotencyKey, remark, createdBy,
+        createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'system',
+        COALESCE(?, NOW()), COALESCE(?, NOW()))`,
     [
       params.id,
       params.userId,
@@ -165,6 +168,7 @@ async function insertRecord(params: {
       params.direction ?? 1,
       params.amountCents,
       params.status ?? 'available',
+      params.settleDate ?? null,
       params.orderId ?? '',
       params.inviteeId ?? '',
       params.inviteRelationId ?? '',
@@ -199,12 +203,16 @@ async function insertRelation(params: {
   node1Status?: string
   node2Status?: string
   observeStatus?: string
+  boundAt?: string
+  activatedAt?: string | null
 }): Promise<void> {
+  const boundAt = params.boundAt ?? new Date()
+  const activatedAt = params.activatedAt === undefined ? new Date() : params.activatedAt
   await dbQuery(
     `INSERT INTO invite_relation
        (id, inviterId, inviteeId, node1Status, node2Status, observeStatus, status, boundAt,
         activatedAt, identityFingerprint, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), '', NOW(), NOW())`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', NOW(), NOW())`,
     [
       params.id,
       params.inviterId,
@@ -213,6 +221,8 @@ async function insertRelation(params: {
       params.node2Status ?? 'granted',
       params.observeStatus ?? 'passed',
       params.status ?? 'active',
+      boundAt,
+      activatedAt,
     ]
   )
 }
@@ -223,20 +233,45 @@ async function insertOrder(params: {
   status?: string
   productPrice?: number
   productPriceCents?: number | null
+  settledAt?: string | null
+  createdAt?: string
 }): Promise<void> {
+  const status = params.status ?? 'settled'
+  const createdAt = params.createdAt ?? new Date()
+  const settledAt =
+    params.settledAt !== undefined
+      ? params.settledAt
+      : status === 'settled'
+        ? createdAt
+        : null
   await dbQuery(
     `INSERT INTO orders
        (id, userId, status, productPrice, productPriceCents, settledAt, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, IF(? = 'settled', NOW(), NULL), NOW(), NOW())`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       params.id,
       params.userId,
-      params.status ?? 'settled',
+      status,
       params.productPrice ?? 100,
       params.productPriceCents === undefined ? 10000 : params.productPriceCents,
-      params.status ?? 'settled',
+      settledAt,
+      createdAt,
+      settledAt ?? createdAt,
     ]
   )
+}
+
+function daysAgo(days: number): string {
+  return new Date(Date.now() - days * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 19)
+    .replace('T', ' ')
+}
+
+function dateKey(daysFromNow: number): string {
+  return new Date(Date.now() + daysFromNow * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10)
 }
 
 async function insertCustomer(userId: string): Promise<void> {
@@ -246,6 +281,40 @@ async function insertCustomer(userId: string): Promise<void> {
         createdBy, createdAt, updatedAt)
      VALUES (?, ?, '张三', 'alipay', '13800001111', ?, 'active', 'manual', '', NOW(), NOW())`,
     [`cust_${userId}`, `团队-${userId}`, userId]
+  )
+}
+
+async function insertInviteCode(
+  id: string,
+  userId: string,
+  code: string,
+  status = 'active'
+): Promise<void> {
+  await dbQuery(
+    `INSERT INTO invite_code (id, userId, code, status, createdAt)
+     VALUES (?, ?, ?, ?, NOW())`,
+    [id, userId, code, status]
+  )
+}
+
+async function relationOfInvitee(inviteeId: string): Promise<Record<string, unknown> | null> {
+  const [row] = await dbQuery<Record<string, unknown>>(
+    'SELECT * FROM invite_relation WHERE inviteeId = ? ORDER BY id DESC LIMIT 1',
+    [inviteeId]
+  )
+  return row ?? null
+}
+
+async function recordsOf(
+  userId: string,
+  type: string,
+  isShadow?: boolean
+): Promise<Array<Record<string, unknown>>> {
+  return dbQuery(
+    `SELECT * FROM wallet_record
+      WHERE userId = ? AND type = ?${isShadow === undefined ? '' : ' AND isShadow = ?'}
+      ORDER BY id ASC`,
+    isShadow === undefined ? [userId, type] : [userId, type, isShadow ? 1 : 0]
   )
 }
 
@@ -753,6 +822,701 @@ describeDb('拉新激励真实库联调', () => {
     expect(bad?.orderIds).not.toContain('ord_recon_canceled')
     expect(mismatches.some((row) => row.userId === balancedUser)).toBe(false)
   })
+
+  it('场景 9：新用户携码注册只绑定一次，无效码静默失败，闭环邀请被拦截', async () => {
+    const inviterId = 'u_bind_inviter'
+    await insertUser(inviterId, '13900000015')
+    await insertInviteCode('ic_bind', inviterId, '34567892')
+
+    const created = await ctx.userService.smsLogin(
+      '13900000016',
+      '123456',
+      undefined,
+      { inviteCode: '34567892', ip: '10.0.0.10', userAgent: 'integration' }
+    )
+    expect(created.isNewUser).toBe(true)
+    const newUserId = String(created.user.id)
+    const relation = await relationOfInvitee(newUserId)
+    expect(relation).toMatchObject({
+      inviterId,
+      inviteCode: '34567892',
+      status: 'pending_verify',
+      node1Status: 'pending',
+      node2Status: 'waiting',
+      observeStatus: 'pending',
+      activatedAt: null,
+    })
+    const [boundCount] = await dbQuery<{ total: number | string }>(
+      'SELECT COUNT(*) AS total FROM invite_relation WHERE inviteeId = ?',
+      [newUserId]
+    )
+    expect(Number(boundCount?.total ?? 0)).toBe(1)
+
+    const repeat = await ctx.userService.smsLogin(
+      '13900000016',
+      '123456',
+      undefined,
+      { inviteCode: '34567892', ip: '10.0.0.10', userAgent: 'integration' }
+    )
+    expect(repeat.isNewUser).toBe(false)
+    const [repeatCount] = await dbQuery<{ total: number | string }>(
+      'SELECT COUNT(*) AS total FROM invite_relation WHERE inviteeId = ?',
+      [newUserId]
+    )
+    expect(Number(repeatCount?.total ?? 0)).toBe(1)
+
+    const invalid = await ctx.userService.smsLogin(
+      '13900000017',
+      '123456',
+      undefined,
+      { inviteCode: '99999999', ip: '10.0.0.11', userAgent: 'integration' }
+    )
+    expect(invalid.isNewUser).toBe(true)
+    expect(await relationOfInvitee(String(invalid.user.id))).toBeNull()
+
+    process.env.REFERRAL_BIND_ENABLED = 'false'
+    let disabled: Awaited<ReturnType<typeof ctx.userService.smsLogin>>
+    try {
+      disabled = await ctx.userService.smsLogin(
+        '13900000018',
+        '123456',
+        undefined,
+        { inviteCode: '34567892', ip: '10.0.0.12', userAgent: 'integration' }
+      )
+    } finally {
+      process.env.REFERRAL_BIND_ENABLED = 'true'
+    }
+    expect(await relationOfInvitee(String(disabled.user.id))).toBeNull()
+
+    await insertUser('u_bind_cycle_a', '13900000019')
+    await insertUser('u_bind_cycle_b', '13900000020')
+    await insertInviteCode('ic_bind_cycle_b', 'u_bind_cycle_b', '45678923')
+    await insertRelation({
+      id: 'rel_bind_cycle',
+      inviterId: 'u_bind_cycle_a',
+      inviteeId: 'u_bind_cycle_b',
+    })
+    const cycleBound = await ctx.withTransaction((conn) =>
+      ctx.referralService.bindNewUserTx(conn, {
+        userId: 'u_bind_cycle_a',
+        inviteCode: '45678923',
+      })
+    )
+    expect(cycleBound).toBe(false)
+    expect(await relationOfInvitee('u_bind_cycle_a')).toBeNull()
+  })
+
+  it('场景 10：实名审核通过激活关系并只发一次节点 1 奖励', async () => {
+    const inviterId = 'u_node1_inviter'
+    const inviteeId = 'u_node1_invitee'
+    await insertUser(inviterId, '13900000021')
+    await insertUser(inviteeId, '13900000022')
+    await insertInviteCode('ic_node1', inviterId, '56789012')
+
+    const bound = await ctx.withTransaction((conn) =>
+      ctx.referralService.bindNewUserTx(conn, {
+        userId: inviteeId,
+        inviteCode: '56789012',
+      })
+    )
+    expect(bound).toBe(true)
+    expect((await relationOfInvitee(inviteeId))?.status).toBe('pending_verify')
+
+    await ctx.referralService.submitVerification(inviteeId, {
+      realName: '李四',
+      idCard: '110105194912310038',
+      ip: '10.0.0.13',
+    })
+    const [verification] = await dbQuery<{ id: string }>(
+      'SELECT id FROM user_verification WHERE userId = ?',
+      [inviteeId]
+    )
+    const reviewed = await ctx.referralService.reviewVerification({
+      verificationId: verification.id,
+      action: 'approve',
+      adminId: 'admin_node1',
+    })
+    expect(reviewed).toMatchObject({
+      status: 'approved',
+      alreadyReviewed: false,
+      node1Granted: true,
+      node1RewardCents: 3000,
+    })
+
+    const relation = await relationOfInvitee(inviteeId)
+    expect(relation).toMatchObject({
+      status: 'active',
+      node1Status: 'passed',
+      node1RewardCents: 3000,
+    })
+    expect(relation?.activatedAt).not.toBeNull()
+    expect(await walletOf(inviterId)).toMatchObject({
+      availableCents: 3000,
+      pendingCents: 0,
+    })
+    const node1Records = await recordsOf(inviterId, 'invite_node1')
+    expect(node1Records).toHaveLength(1)
+    expect(node1Records[0]).toMatchObject({
+      amountCents: 3000,
+      status: 'available',
+      idempotencyKey: `node1:${String(relation?.id)}`,
+    })
+
+    const repeated = await ctx.referralService.reviewVerification({
+      verificationId: verification.id,
+      action: 'approve',
+      adminId: 'admin_node1',
+    })
+    expect(repeated).toMatchObject({
+      alreadyReviewed: true,
+      node1Granted: false,
+      node1RewardCents: 0,
+    })
+    expect(await recordsOf(inviterId, 'invite_node1')).toHaveLength(1)
+    expect((await walletOf(inviterId)).availableCents).toBe(3000)
+  })
+
+  it('场景 11：节点 1 关闭时只激活不发奖，重新审核可补发且仍只发一次', async () => {
+    const inviterId = 'u_node1_off_inviter'
+    const inviteeId = 'u_node1_off_invitee'
+    await insertUser(inviterId, '13900000023')
+    await insertUser(inviteeId, '13900000024')
+    await insertInviteCode('ic_node1_off', inviterId, '67890123')
+    const bound = await ctx.withTransaction((conn) =>
+      ctx.referralService.bindNewUserTx(conn, {
+        userId: inviteeId,
+        inviteCode: '67890123',
+      })
+    )
+    expect(bound).toBe(true)
+
+    await ctx.referralService.submitVerification(inviteeId, {
+      realName: '王五',
+      idCard: '110105194912310046',
+      ip: '10.0.0.14',
+    })
+    const [verification] = await dbQuery<{ id: string }>(
+      'SELECT id FROM user_verification WHERE userId = ?',
+      [inviteeId]
+    )
+
+    process.env.REFERRAL_NODE1_ENABLED = 'false'
+    let disabledReview: Awaited<ReturnType<typeof ctx.referralService.reviewVerification>>
+    try {
+      disabledReview = await ctx.referralService.reviewVerification({
+        verificationId: verification.id,
+        action: 'approve',
+        adminId: 'admin_node1_off',
+      })
+    } finally {
+      process.env.REFERRAL_NODE1_ENABLED = 'true'
+    }
+    expect(disabledReview).toMatchObject({
+      status: 'approved',
+      node1Granted: false,
+      node1RewardCents: 0,
+    })
+    const pausedRelation = await relationOfInvitee(inviteeId)
+    expect(pausedRelation).toMatchObject({ status: 'active', node1Status: 'pending' })
+    expect(pausedRelation?.activatedAt).not.toBeNull()
+    expect(await recordsOf(inviterId, 'invite_node1')).toHaveLength(0)
+
+    const toppedUp = await ctx.referralService.reviewVerification({
+      verificationId: verification.id,
+      action: 'approve',
+      adminId: 'admin_node1_on',
+    })
+    expect(toppedUp).toMatchObject({
+      alreadyReviewed: true,
+      node1Granted: true,
+      node1RewardCents: 3000,
+    })
+    expect((await walletOf(inviterId)).availableCents).toBe(3000)
+    expect(await recordsOf(inviterId, 'invite_node1')).toHaveLength(1)
+  })
+
+  it(
+    '场景 12：节点 2 仅统计激活后固定窗口内的结算单，且只发一次、过期收口',
+    async () => {
+      const qualifiedInviter = 'u_node2_ok_inviter'
+      const qualifiedInvitee = 'u_node2_ok_invitee'
+      await insertUser(qualifiedInviter, '13900000025')
+      await insertUser(qualifiedInvitee, '13900000026')
+      await insertWallet(qualifiedInviter)
+      await dbQuery(
+        `INSERT INTO user_level
+           (userId, currentLevelCode, maxLevelCode, commissionRateBps, prepayBonusPoints)
+         VALUES (?, 'bronze', 'bronze', 300, 0)`,
+        [qualifiedInviter]
+      )
+      await insertRelation({
+        id: 'rel_node2_ok',
+        inviterId: qualifiedInviter,
+        inviteeId: qualifiedInvitee,
+        node2Status: 'waiting',
+        boundAt: daysAgo(30),
+        activatedAt: daysAgo(30),
+      })
+      await insertOrder({
+        id: 'ord_node2_ok_1',
+        userId: qualifiedInvitee,
+        settledAt: daysAgo(25),
+      })
+      await insertOrder({
+        id: 'ord_node2_ok_2',
+        userId: qualifiedInvitee,
+        settledAt: daysAgo(20),
+      })
+      await insertOrder({ id: 'ord_node2_ok_3', userId: qualifiedInvitee })
+      await ctx.withTransaction((conn) =>
+        ctx.settleReferralForOrderTx(conn, 'ord_node2_ok_3')
+      )
+
+      const grantedRelation = await relationOfInvitee(qualifiedInvitee)
+      expect(grantedRelation).toMatchObject({
+        node2Status: 'granted',
+        node2RewardCents: 10000,
+        node2TriggerOrderId: 'ord_node2_ok_3',
+      })
+      expect((await walletOf(qualifiedInviter)).pendingCents).toBe(10300)
+      const node2Records = await recordsOf(qualifiedInviter, 'invite_node2')
+      expect(node2Records).toHaveLength(1)
+      expect(node2Records[0]).toMatchObject({
+        amountCents: 10000,
+        status: 'pending',
+        isShadow: 0,
+        idempotencyKey: 'node2:rel_node2_ok',
+      })
+
+      await ctx.withTransaction((conn) =>
+        ctx.settleReferralForOrderTx(conn, 'ord_node2_ok_3')
+      )
+      expect(await recordsOf(qualifiedInviter, 'invite_node2')).toHaveLength(1)
+      expect((await walletOf(qualifiedInviter)).pendingCents).toBe(10300)
+
+      const lateInviter = 'u_node2_late_inviter'
+      const lateInvitee = 'u_node2_late_invitee'
+      await insertUser(lateInviter, '13900000027')
+      await insertUser(lateInvitee, '13900000028')
+      await dbQuery(
+        `INSERT INTO user_level
+           (userId, currentLevelCode, maxLevelCode, commissionRateBps, prepayBonusPoints)
+         VALUES (?, 'bronze', 'bronze', 300, 0)`,
+        [lateInviter]
+      )
+      await insertRelation({
+        id: 'rel_node2_late',
+        inviterId: lateInviter,
+        inviteeId: lateInvitee,
+        node2Status: 'waiting',
+        boundAt: daysAgo(200),
+        activatedAt: daysAgo(200),
+      })
+      await insertOrder({
+        id: 'ord_node2_late_in',
+        userId: lateInvitee,
+        settledAt: daysAgo(190),
+      })
+      await insertOrder({
+        id: 'ord_node2_late_before',
+        userId: lateInvitee,
+        settledAt: daysAgo(210),
+      })
+      await insertOrder({
+        id: 'ord_node2_late_after',
+        userId: lateInvitee,
+        settledAt: daysAgo(10),
+      })
+      await ctx.withTransaction((conn) =>
+        ctx.settleReferralForOrderTx(conn, 'ord_node2_late_after')
+      )
+      expect(await recordsOf(lateInviter, 'invite_node2')).toHaveLength(0)
+      expect((await relationOfInvitee(lateInvitee))?.node2Status).toBe('waiting')
+      expect((await walletOf(lateInviter)).pendingCents).toBe(300)
+
+      const unactivatedInviter = 'u_node2_unactivated_inviter'
+      const unactivatedInvitee = 'u_node2_unactivated_invitee'
+      await insertUser(unactivatedInviter, '13900000029')
+      await insertUser(unactivatedInvitee, '13900000030')
+      await dbQuery(
+        `INSERT INTO user_level
+           (userId, currentLevelCode, maxLevelCode, commissionRateBps, prepayBonusPoints)
+         VALUES (?, 'bronze', 'bronze', 300, 0)`,
+        [unactivatedInviter]
+      )
+      await insertRelation({
+        id: 'rel_node2_unactivated',
+        inviterId: unactivatedInviter,
+        inviteeId: unactivatedInvitee,
+        node2Status: 'waiting',
+        boundAt: daysAgo(200),
+        activatedAt: null,
+      })
+      for (let i = 1; i <= 3; i += 1) {
+        await insertOrder({
+          id: `ord_node2_unactivated_${i}`,
+          userId: unactivatedInvitee,
+          settledAt: daysAgo(100),
+        })
+      }
+      await insertOrder({ id: 'ord_node2_unactivated_4', userId: unactivatedInvitee })
+      await ctx.withTransaction((conn) =>
+        ctx.settleReferralForOrderTx(conn, 'ord_node2_unactivated_4')
+      )
+      expect(await recordsOf(unactivatedInviter, 'invite_node2')).toHaveLength(0)
+      expect((await relationOfInvitee(unactivatedInvitee))?.node2Status).toBe('waiting')
+      expect((await walletOf(unactivatedInviter)).pendingCents).toBe(300)
+
+      const expiry = await ctx.walletService.runNode2Expiry(dateKey(0))
+      expect(expiry.skipped).toBe(false)
+      expect(Number(expiry.stats.expired)).toBeGreaterThanOrEqual(2)
+      expect((await relationOfInvitee(lateInvitee))?.node2Status).toBe('expired')
+      expect((await relationOfInvitee(unactivatedInvitee))?.node2Status).toBe('expired')
+      expect((await relationOfInvitee(qualifiedInvitee))?.node2Status).toBe('granted')
+    },
+    20_000
+  )
+
+  it('场景 13：影子模式只写影子流水，不动余额也不推进节点 2', async () => {
+    const inviterId = 'u_shadow_mode_inviter'
+    const inviteeId = 'u_shadow_mode_invitee'
+    await insertUser(inviterId, '13900000031')
+    await insertUser(inviteeId, '13900000032')
+    await insertWallet(inviterId)
+    await dbQuery(
+      `INSERT INTO user_level
+         (userId, currentLevelCode, maxLevelCode, commissionRateBps, prepayBonusPoints)
+       VALUES (?, 'bronze', 'bronze', 300, 0)`,
+      [inviterId]
+    )
+    await insertRelation({
+      id: 'rel_shadow_mode',
+      inviterId,
+      inviteeId,
+      node2Status: 'waiting',
+      boundAt: daysAgo(10),
+      activatedAt: daysAgo(10),
+    })
+    await insertOrder({
+      id: 'ord_shadow_mode_1',
+      userId: inviteeId,
+      settledAt: daysAgo(8),
+    })
+    await insertOrder({
+      id: 'ord_shadow_mode_2',
+      userId: inviteeId,
+      settledAt: daysAgo(6),
+    })
+    await insertOrder({ id: 'ord_shadow_mode_3', userId: inviteeId })
+
+    process.env.REFERRAL_SHARE_MODE = 'shadow'
+    try {
+      await ctx.withTransaction((conn) =>
+        ctx.settleReferralForOrderTx(conn, 'ord_shadow_mode_3')
+      )
+    } finally {
+      process.env.REFERRAL_SHARE_MODE = 'live'
+    }
+
+    const shadowShares = await recordsOf(inviterId, 'referral_share', true)
+    expect(shadowShares).toHaveLength(1)
+    expect(shadowShares[0]).toMatchObject({
+      status: 'pending',
+      amountCents: 300,
+      orderId: 'ord_shadow_mode_3',
+      idempotencyKey: 'shadow:share:ord_shadow_mode_3',
+    })
+    const shadowNode2 = await recordsOf(inviterId, 'invite_node2', true)
+    expect(shadowNode2).toHaveLength(1)
+    expect(shadowNode2[0]).toMatchObject({
+      status: 'pending',
+      amountCents: 10000,
+      idempotencyKey: 'shadow:node2:rel_shadow_mode',
+    })
+    expect(await walletOf(inviterId)).toEqual({
+      availableCents: 0,
+      pendingCents: 0,
+      frozenCents: 0,
+      withdrawnCents: 0,
+    })
+    expect(await recordNet(inviterId)).toBe(0)
+    expect((await relationOfInvitee(inviteeId))?.node2Status).toBe('waiting')
+
+    await dbQuery("UPDATE orders SET status = 'rejected' WHERE id = 'ord_shadow_mode_3'")
+    await ctx.withTransaction((conn) =>
+      ctx.reverseReferralOnOrderRejectedTx(conn, 'ord_shadow_mode_3')
+    )
+    const [reversedShadow] = await dbQuery<{ status: string }>(
+      'SELECT status FROM wallet_record WHERE orderId = ? AND isShadow = 1 AND type = ?',
+      ['ord_shadow_mode_3', 'referral_share']
+    )
+    expect(reversedShadow?.status).toBe('canceled')
+    expect(await walletOf(inviterId)).toEqual({
+      availableCents: 0,
+      pendingCents: 0,
+      frozenCents: 0,
+      withdrawnCents: 0,
+    })
+  })
+
+  it('场景 14：待结算流水日结转可用，驳回单入账前作废，影子流水不入账', async () => {
+    const userId = 'u_settle_user'
+    await insertUser(userId, '13900000033')
+    await insertWallet(userId, { pendingCents: 600 })
+    await insertOrder({
+      id: 'ord_settle_ok',
+      userId: 'invitee_settle_ok',
+      settledAt: daysAgo(1),
+    })
+    await insertOrder({
+      id: 'ord_settle_rejected',
+      userId: 'invitee_settle_rejected',
+      status: 'rejected',
+    })
+    await insertRecord({
+      id: 'wr_settle_ok',
+      userId,
+      type: 'referral_share',
+      amountCents: 400,
+      status: 'pending',
+      orderId: 'ord_settle_ok',
+      settleDate: daysAgo(1).slice(0, 10),
+    })
+    await insertRecord({
+      id: 'wr_settle_rejected',
+      userId,
+      type: 'referral_share',
+      amountCents: 200,
+      status: 'pending',
+      orderId: 'ord_settle_rejected',
+      settleDate: daysAgo(1).slice(0, 10),
+    })
+
+    const settled = await ctx.walletService.runWalletSettle(dateKey(1))
+    expect(settled.skipped).toBe(false)
+    expect(Number(settled.stats.settled)).toBeGreaterThanOrEqual(1)
+    expect(Number(settled.stats.canceled)).toBeGreaterThanOrEqual(1)
+    expect(await walletOf(userId)).toEqual({
+      availableCents: 400,
+      pendingCents: 0,
+      frozenCents: 0,
+      withdrawnCents: 0,
+    })
+    const [okRecord] = await dbQuery<{ status: string }>(
+      'SELECT status FROM wallet_record WHERE id = ?',
+      ['wr_settle_ok']
+    )
+    const [rejectedRecord] = await dbQuery<{ status: string }>(
+      'SELECT status FROM wallet_record WHERE id = ?',
+      ['wr_settle_rejected']
+    )
+    expect(okRecord?.status).toBe('available')
+    expect(rejectedRecord?.status).toBe('canceled')
+    expect(await recordNet(userId)).toBe(400)
+
+    const [shadowStillPending] = await dbQuery<{ status: string }>(
+      "SELECT status FROM wallet_record WHERE idempotencyKey = 'shadow:node2:rel_shadow_mode'"
+    )
+    expect(shadowStillPending?.status).toBe('pending')
+    expect(await walletOf('u_shadow_mode_inviter')).toEqual({
+      availableCents: 0,
+      pendingCents: 0,
+      frozenCents: 0,
+      withdrawnCents: 0,
+    })
+
+    const repeated = await ctx.walletService.runWalletSettle(dateKey(1))
+    expect(repeated.skipped).toBe(true)
+    expect(await walletOf(userId)).toEqual({
+      availableCents: 400,
+      pendingCents: 0,
+      frozenCents: 0,
+      withdrawnCents: 0,
+    })
+  })
+
+  it(
+    '场景 15：提现资格校验、审核批次打款与驳回/失败退款全链路',
+    async () => {
+      const minUser = 'u_wd_min'
+      await insertUser(minUser, '13900000035')
+      await insertVerification(minUser, ctx.hashIdCard('110105194912310054'))
+      await insertCustomer(minUser)
+      await insertWallet(minUser, { availableCents: 20000 })
+      await expectRejected(
+        ctx.walletService.applyWithdraw({
+          userId: minUser,
+          amountCents: 5000,
+          idempotencyKey: 'it:withdraw:min:0001',
+        }),
+        400,
+        '不能低于'
+      )
+
+      const noVerifyUser = 'u_wd_no_verify'
+      await insertUser(noVerifyUser, '13900000036')
+      await insertWallet(noVerifyUser, { availableCents: 20000 })
+      await expectRejected(
+        ctx.walletService.applyWithdraw({
+          userId: noVerifyUser,
+          amountCents: 10000,
+          idempotencyKey: 'it:withdraw:noverify:0001',
+        }),
+        400,
+        '实名认证'
+      )
+
+      const noCustomerUser = 'u_wd_no_customer'
+      await insertUser(noCustomerUser, '13900000037')
+      await insertVerification(noCustomerUser, ctx.hashIdCard('110105194912310062'))
+      await insertWallet(noCustomerUser, { availableCents: 20000 })
+      await expectRejected(
+        ctx.walletService.applyWithdraw({
+          userId: noCustomerUser,
+          amountCents: 10000,
+          idempotencyKey: 'it:withdraw:nocustomer:0001',
+        }),
+        400,
+        '收款信息'
+      )
+
+      const userId = 'u_wd_main'
+      await insertUser(userId, '13900000038')
+      await insertVerification(userId, ctx.hashIdCard('110105194912310071'))
+      await insertCustomer(userId)
+      await insertWallet(userId, { availableCents: 20000 })
+      await insertRecord({
+        id: 'wr_wd_seed',
+        userId,
+        type: 'invite_node1',
+        amountCents: 20000,
+      })
+
+      process.env.REFERRAL_WITHDRAW_ENABLED = 'false'
+      try {
+        await expectRejected(
+          ctx.walletService.applyWithdraw({
+            userId,
+            amountCents: 10000,
+            idempotencyKey: 'it:withdraw:off:0001',
+          }),
+          400,
+          '暂未开放'
+        )
+      } finally {
+        process.env.REFERRAL_WITHDRAW_ENABLED = 'true'
+      }
+
+      const applied = (await ctx.walletService.applyWithdraw({
+        userId,
+        amountCents: 10000,
+        idempotencyKey: 'it:withdraw:main:0001',
+      })) as { id: string; status: string; amountCents: number }
+      expect(applied).toMatchObject({ status: 'applied', amountCents: 10000 })
+      expect(await walletOf(userId)).toEqual({
+        availableCents: 10000,
+        pendingCents: 0,
+        frozenCents: 10000,
+        withdrawnCents: 0,
+      })
+      const duplicated = (await ctx.walletService.applyWithdraw({
+        userId,
+        amountCents: 10000,
+        idempotencyKey: 'it:withdraw:main:0001',
+      })) as { id: string }
+      expect(duplicated.id).toBe(applied.id)
+      expect((await walletOf(userId)).frozenCents).toBe(10000)
+
+      const approved = await ctx.walletService.approveWithdraw(applied.id, 'admin_wd')
+      expect(approved.status).toBe('approved')
+      const approvedAgain = await ctx.walletService.approveWithdraw(applied.id, 'admin_wd')
+      expect(approvedAgain.status).toBe('approved')
+      await expectRejected(
+        ctx.walletService.markWithdrawPaid(applied.id, 'admin_wd', ''),
+        400,
+        '凭证'
+      )
+
+      const batchResult = (await ctx.walletService.createWithdrawBatch(
+        '2026-11-25',
+        'admin_wd'
+      )) as {
+        created: boolean
+        batch: { id: string; batchNo: string } | null
+        attached: number
+      }
+      expect(batchResult.created).toBe(true)
+      expect(batchResult.batch).not.toBeNull()
+      expect(batchResult.attached).toBeGreaterThanOrEqual(1)
+      const batchDetail = (await ctx.walletService.getWithdrawBatch(
+        batchResult.batch!.id
+      )) as { batch: { id: string }; items: Array<{ id: string; batchId: string }> }
+      expect(batchDetail.items.some((item) => item.id === applied.id)).toBe(true)
+      expect(batchDetail.items.find((item) => item.id === applied.id)?.batchId).toBe(
+        batchResult.batch!.id
+      )
+
+      const paid = await ctx.walletService.markWithdrawPaid(
+        applied.id,
+        'admin_wd',
+        'https://voucher.example/1.png'
+      )
+      expect(paid.status).toBe('paid')
+      expect(await walletOf(userId)).toEqual({
+        availableCents: 10000,
+        pendingCents: 0,
+        frozenCents: 0,
+        withdrawnCents: 10000,
+      })
+      const paidAgain = await ctx.walletService.markWithdrawPaid(
+        applied.id,
+        'admin_wd',
+        'https://voucher.example/1.png'
+      )
+      expect(paidAgain.status).toBe('paid')
+      expect((await walletOf(userId)).withdrawnCents).toBe(10000)
+
+      const rejectedApply = (await ctx.walletService.applyWithdraw({
+        userId,
+        amountCents: 10000,
+        idempotencyKey: 'it:withdraw:main:0002',
+      })) as { id: string }
+      const canceled = await ctx.walletService.rejectWithdraw(
+        rejectedApply.id,
+        'admin_wd',
+        '收款账号有误'
+      )
+      expect(canceled.status).toBe('canceled')
+      expect(await walletOf(userId)).toEqual({
+        availableCents: 10000,
+        pendingCents: 0,
+        frozenCents: 0,
+        withdrawnCents: 10000,
+      })
+
+      const failedApply = (await ctx.walletService.applyWithdraw({
+        userId,
+        amountCents: 10000,
+        idempotencyKey: 'it:withdraw:main:0003',
+      })) as { id: string }
+      await ctx.walletService.approveWithdraw(failedApply.id, 'admin_wd')
+      const failed = await ctx.walletService.markWithdrawFailed(
+        failedApply.id,
+        'admin_wd',
+        '支付宝打款失败'
+      )
+      expect(failed.status).toBe('failed')
+      expect(await walletOf(userId)).toEqual({
+        availableCents: 10000,
+        pendingCents: 0,
+        frozenCents: 0,
+        withdrawnCents: 10000,
+      })
+      expect(bucketSum(await walletOf(userId))).toBe(20000)
+      expect(await recordNet(userId)).toBe(20000)
+    },
+    20_000
+  )
 
   it('影子核验：逐单重算金额并暴露影子期实盘流水', async () => {
     const inviterId = 'u_shadow'
