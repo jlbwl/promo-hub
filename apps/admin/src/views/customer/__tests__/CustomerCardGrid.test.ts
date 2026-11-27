@@ -130,15 +130,28 @@ describe('CustomerCardGrid', () => {
     expect(row!.find('.info-value').text()).toBe('未填写')
   })
 
-  it('信息行顺序为收款人名字、支付宝号码、备注/卡号、收款码', () => {
-    const wrapper = mountGrid([makeCustomer()])
+  it('非临时数据卡的信息行只保留收款人名字与支付宝号码，不展示备注/卡号', () => {
+    const wrapper = mountGrid([makeCustomer({ isTemporary: false })])
     const labels = wrapper.findAll('.info-row > span:first-child').map((node) => node.text())
     const bodyChildren = Array.from(wrapper.find('.card-body').element.children).map(
       (node) => node.className
     )
 
-    expect(labels).toEqual(['收款人名字:', '支付宝号码:', '备注/卡号:'])
+    expect(labels).toEqual(['收款人名字:', '支付宝号码:'])
+    expect(wrapper.text()).not.toContain('备注/卡号')
     expect(bodyChildren[bodyChildren.length - 1]).toContain('qr-section')
+  })
+
+  it('临时数据卡继续展示备注/卡号的历史值', () => {
+    const wrapper = mountGrid([makeCustomer({ isTemporary: true, cardNo: '工商银行 6222' })])
+    const row = wrapper.findAll('.info-row').find((node) => node.text().includes('备注/卡号:'))
+
+    expect(wrapper.findAll('.info-row > span:first-child').map((node) => node.text())).toEqual([
+      '收款人名字:',
+      '支付宝号码:',
+      '备注/卡号:',
+    ])
+    expect(row!.find('.info-value').text()).toBe('工商银行 6222')
   })
 
   it('用户端上传的支付宝/微信收款码分别渲染，各占一半区域', () => {

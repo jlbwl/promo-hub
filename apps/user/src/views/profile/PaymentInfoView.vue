@@ -59,7 +59,7 @@
         </van-cell-group>
         <!-- 收款方式说明：仅展示，不参与任何校验 -->
         <p class="payment-tip">
-          以下收款方式预留至少提交1个,建议优先顺序:支付宝号&gt;支付宝收款码&gt;微信收款码&gt;银行卡,最终结算路径以实际打款为准.
+          以下收款方式预留至少提交1个,建议优先顺序:支付宝号&gt;支付宝收款码&gt;微信收款码,最终结算路径以实际打款为准.
         </p>
         <van-cell-group
           inset
@@ -72,21 +72,6 @@
             maxlength="200"
             clearable
             input-align="right"
-          />
-        </van-cell-group>
-        <van-cell-group
-          inset
-          class="info-card"
-        >
-          <van-field
-            v-model="form.cardNo"
-            label="备注/卡号"
-            type="textarea"
-            rows="2"
-            autosize
-            maxlength="500"
-            show-word-limit
-            placeholder="姓名+银行名称+银行卡号"
           />
         </van-cell-group>
       </div>
@@ -254,7 +239,7 @@ interface PaymentCardView {
   teamName: string
   contactName: string
   alipayAccount: string
-  /** 其他收款方式信息，与后台卡片「备注/卡号」同一字段 */
+  /** 历史遗留字段，服务端仍会下发；页面已不展示也不提交，保持存量值不变 */
   cardNo: string
   /** 脱敏手机号：后端下发，前端不持有完整号码 */
   phoneMasked: string
@@ -297,7 +282,7 @@ const VERIFY_COUNTDOWN_SECONDS = 60
 let countdownTimer: ReturnType<typeof setInterval> | null = null
 
 const teamName = ref('')
-const form = reactive({ contactName: '', alipayAccount: '', cardNo: '' })
+const form = reactive({ contactName: '', alipayAccount: '' })
 /** 服务端最近一次落库的值：用于脏状态对比与保存后回显 */
 const server = ref<PaymentCardView | null>(null)
 const pending = reactive<Record<QrType, PendingQr | null>>({ alipay: null, wechat: null })
@@ -310,14 +295,12 @@ const fileLists = reactive<Record<QrType, UploaderFileListItem[]>>({ alipay: [],
 const saved = computed(() => ({
   contactName: server.value?.contactName || '',
   alipayAccount: server.value?.alipayAccount || '',
-  cardNo: server.value?.cardNo || '',
 }))
 
 /** 字段修改、待上传图片、待删除标记都算未保存 */
 const dirty = computed(() => {
   if (form.contactName.trim() !== saved.value.contactName) return true
   if (form.alipayAccount.trim() !== saved.value.alipayAccount) return true
-  if (form.cardNo.trim() !== saved.value.cardNo) return true
   return QR_TYPES.some((type) => Boolean(pending[type]) || removed[type])
 })
 
@@ -346,7 +329,6 @@ const applyCard = (card: PaymentCardView) => {
   phoneMasked.value = card.phoneMasked || ''
   form.contactName = card.contactName || ''
   form.alipayAccount = card.alipayAccount || ''
-  form.cardNo = card.cardNo || ''
   QR_TYPES.forEach((type) => {
     clearPending(type)
     removed[type] = false
@@ -553,10 +535,10 @@ const submitChanges = async (verifyToken: string) => {
     }
   }
 
+  // 不提交 cardNo：该字段已从前端移除，服务端按「未传即保留原值」处理，避免清空存量数据
   const res = await put<PaymentCardView>('/users/me/payment-card', {
     contactName: form.contactName.trim(),
     alipayAccount: form.alipayAccount.trim(),
-    cardNo: form.cardNo.trim(),
     alipayQrFileId: alipayFileId,
     wechatQrFileId: wechatFileId,
     verifyToken,
@@ -603,7 +585,7 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
-/* 团队名称只读展示，收款人名字/支付宝号码/备注卡号可编辑 */
+/* 团队名称只读展示，收款人名字/支付宝号码可编辑 */
 .info-cards {
   display: flex;
   flex-direction: column;

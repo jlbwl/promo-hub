@@ -54,7 +54,11 @@
             <span>支付宝号码:</span>
             <span class="info-value">{{ row.alipayAccount || '未填写' }}</span>
           </div>
-          <div class="info-row">
+          <!-- 备注/卡号仅保留在临时数据卡上，用于展示历史值；正常团队卡不再展示 -->
+          <div
+            v-if="row.isTemporary"
+            class="info-row"
+          >
             <span>备注/卡号:</span>
             <span class="info-value">{{ row.cardNo || '未填写' }}</span>
           </div>

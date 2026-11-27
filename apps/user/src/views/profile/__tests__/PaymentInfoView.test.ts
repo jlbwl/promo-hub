@@ -196,7 +196,7 @@ beforeEach(() => {
 })
 
 describe('PaymentInfoView', () => {
-  it('团队名称为只读文本展示，其余三张卡片为可编辑输入框', async () => {
+  it('团队名称为只读文本展示，其余两张卡片为可编辑输入框', async () => {
     const wrapper = mountView()
     await flushPromises()
 
@@ -211,7 +211,6 @@ describe('PaymentInfoView', () => {
     expect(inputs.map((node) => node.attributes('data-label'))).toEqual([
       '收款人名字',
       '支付宝号码',
-      '备注/卡号',
     ])
     expect(inputs.every((node) => node.attributes('readonly') === undefined)).toBe(true)
   })
@@ -240,7 +239,6 @@ describe('PaymentInfoView', () => {
     expect(mockPut).toHaveBeenCalledWith('/users/me/payment-card', {
       contactName: '李四',
       alipayAccount: 'a@b.com',
-      cardNo: '',
       alipayQrFileId: '',
       wechatQrFileId: '',
       verifyToken: 'verify_token',
@@ -264,41 +262,15 @@ describe('PaymentInfoView', () => {
     wrapper.unmount()
   })
 
-  it('备注/卡号回显已有值，修改后随验证提交一并提交', async () => {
+  it('不再渲染备注/卡号输入框，提交时不携带该字段以保留存量值', async () => {
     mockGet.mockResolvedValue(makeCard({ cardNo: '张三 招商银行 6225888888888888' }))
-    mockPut.mockResolvedValue(
-      makeCard({ cardNo: '张三 招商银行 6225888888888888（备用）' })
-    )
+    mockPut.mockResolvedValue(makeCard({ cardNo: '张三 招商银行 6225888888888888' }))
     const wrapper = mountView()
     await flushPromises()
 
-    const textarea = wrapper.find('.van-field-stub-textarea')
-    expect((textarea.element as HTMLTextAreaElement).value).toBe('张三 招商银行 6225888888888888')
-    expect(textarea.attributes('placeholder')).toBe('姓名+银行名称+银行卡号')
-    expect(textarea.attributes('maxlength')).toBe('500')
-
-    await textarea.setValue('张三 招商银行 6225888888888888（备用）')
-    await openVerify(wrapper)
-    await submitVerified(wrapper)
-
-    expect(mockPut).toHaveBeenCalledWith('/users/me/payment-card', {
-      contactName: '张三',
-      alipayAccount: '15903634400',
-      cardNo: '张三 招商银行 6225888888888888（备用）',
-      alipayQrFileId: '',
-      wechatQrFileId: '',
-      verifyToken: 'verify_token',
-    })
-    wrapper.unmount()
-  })
-
-  it('备注/卡号留空可正常保存', async () => {
-    mockGet.mockResolvedValue(makeCard({ cardNo: '' }))
-    mockPut.mockResolvedValue(makeCard({ contactName: '李四' }))
-    const wrapper = mountView()
-    await flushPromises()
-
-    expect((wrapper.find('.van-field-stub-textarea').element as HTMLTextAreaElement).value).toBe('')
+    expect(wrapper.find('.van-field-stub-textarea').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('备注/卡号')
+    expect(wrapper.text()).not.toContain('姓名+银行名称+银行卡号')
 
     await wrapper.findAll('input.van-field-stub-input')[0].setValue('李四')
     await openVerify(wrapper)
@@ -307,7 +279,6 @@ describe('PaymentInfoView', () => {
     expect(mockPut).toHaveBeenCalledWith('/users/me/payment-card', {
       contactName: '李四',
       alipayAccount: '15903634400',
-      cardNo: '',
       alipayQrFileId: '',
       wechatQrFileId: '',
       verifyToken: 'verify_token',
@@ -345,7 +316,6 @@ describe('PaymentInfoView', () => {
     expect(mockPut).toHaveBeenCalledWith('/users/me/payment-card', {
       contactName: '张三',
       alipayAccount: '15903634400',
-      cardNo: '',
       alipayQrFileId: 'file_a',
       wechatQrFileId: '',
       verifyToken: 'verify_token',
@@ -373,7 +343,6 @@ describe('PaymentInfoView', () => {
     expect(mockPut).toHaveBeenCalledWith('/users/me/payment-card', {
       contactName: '张三',
       alipayAccount: '15903634400',
-      cardNo: '',
       alipayQrFileId: '',
       wechatQrFileId: '',
       verifyToken: 'verify_token',
