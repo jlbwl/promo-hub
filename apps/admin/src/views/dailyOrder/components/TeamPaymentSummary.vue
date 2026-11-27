@@ -13,12 +13,6 @@
         {{ accountText }}
       </span>
       <span
-        v-if="payment.cardNoMasked"
-        class="team-payment-item"
-      >
-        卡号/备注 {{ payment.cardNoMasked }}
-      </span>
-      <span
         v-if="payment.hasAlipayQr || payment.hasWechatQr"
         class="team-payment-qr"
       >
@@ -101,10 +95,6 @@
       <div class="info-row">
         <span class="info-label">支付宝号码</span>
         <span class="info-value">{{ fullCard.alipayAccount || '未填写' }}</span>
-      </div>
-      <div class="info-row">
-        <span class="info-label">备注/卡号</span>
-        <span class="info-value">{{ fullCard.cardNo || '未填写' }}</span>
       </div>
       <div class="qr-section">
         <div class="qr-item">

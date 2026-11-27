@@ -802,7 +802,7 @@ describe('每日收单页面', () => {
     const paymentText = card.find('.team-payment').text()
     expect(paymentText).toContain('张三')
     expect(paymentText).toContain('支付宝 138****8000')
-    expect(paymentText).toContain('卡号/备注 **** **** **** 7890')
+    expect(paymentText).not.toContain('卡号/备注')
     expect(paymentText).toContain('查看完整')
     expect(paymentText).not.toContain('13800138000')
     // 团队筛选仍保留
