@@ -7,6 +7,7 @@ import logger from './utils/logger.js'
 import {
   DB_TIME_ZONE,
   TIMEZONE_DIAGNOSTIC_SQL,
+  applySessionTimeZone,
   buildTimezoneDiagnostics,
   type TimezoneDiagnostics,
   type TimezoneRow,
@@ -52,10 +53,12 @@ const pool = mysql.createPool({
 
 // 每个新建物理连接都显式固定会话时区：
 // - 不依赖 RDS 参数组 / 实例系统时区；
+// - 注意 mysql2/promise 的 'connection' 事件转发的是底层回调式连接，
+//   必须用回调式 query（直接 await / .catch 会触发 mysql2 的 thenable 告警并抛错）；
 // - SET 语句会先于该连接上的业务查询入队执行；
 // - 失败时记录错误，由启动校验和 /health 暴露，避免静默带病运行。
-pool.on('connection', connection => {
-  connection.query(`SET SESSION time_zone = '${DB_TIME_ZONE}'`).catch((error: unknown) => {
+pool.pool.on('connection', connection => {
+  applySessionTimeZone(connection, error => {
     dbLogger.error('显式固定数据库会话时区失败', {
       target: DB_TIME_ZONE,
       error: getErrorMessage(error),

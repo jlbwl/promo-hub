@@ -104,3 +104,22 @@ export function buildTimezoneDiagnostics(row: TimezoneRow, now = new Date()): Ti
     clockAligned: Number.isFinite(dbNowVsServerSeconds) && Math.abs(dbNowVsServerSeconds) <= 120,
   }
 }
+
+/** 回调式连接的最小接口：mysql2/promise 连接池的 'connection' 事件传出的是底层回调式连接 */
+export interface CallbackQueryableConnection {
+  query(sql: string, callback: (error: Error | null) => void): unknown
+}
+
+/**
+ * 在新建物理连接上固定会话时区。
+ * 必须使用回调式 query：对底层 Connection.query 的返回值调用 .catch/await
+ * 会触发 mysql2 的 thenable 告警并同步抛错，导致进程启动失败。
+ */
+export function applySessionTimeZone(
+  connection: CallbackQueryableConnection,
+  onError: (error: unknown) => void
+): void {
+  connection.query(`SET SESSION time_zone = '${DB_TIME_ZONE}'`, error => {
+    if (error) onError(error)
+  })
+}
