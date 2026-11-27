@@ -66,6 +66,7 @@ interface CustomerPayload {
   cardNo: string
   status: string
   searchCount: number
+  alipayAccount: string
 }
 
 function validatePayload(body: Record<string, unknown>): CustomerPayload {
@@ -101,6 +102,11 @@ function validatePayload(body: Record<string, unknown>): CustomerPayload {
     throw new AppError('使用次数必须是非负整数', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
   }
 
+  const alipayAccount = toText(body.alipayAccount)
+  if (alipayAccount.length > 100) {
+    throw new AppError('支付宝号码最多 100 字', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
+  }
+
   return {
     groupName,
     contactName,
@@ -108,6 +114,7 @@ function validatePayload(body: Record<string, unknown>): CustomerPayload {
     cardNo,
     status,
     searchCount: searchCount ?? 0,
+    alipayAccount,
   }
 }
 
@@ -295,6 +302,7 @@ export const updateCustomerById = asyncHandler(
       cardNo: body.cardNo ?? current.cardNo,
       status: body.status ?? current.status,
       searchCount: body.searchCount ?? current.searchCount,
+      alipayAccount: body.alipayAccount ?? current.alipayAccount ?? '',
     })
 
     if (payload.groupName !== current.groupName) {
@@ -304,7 +312,7 @@ export const updateCustomerById = asyncHandler(
       }
     }
 
-    // 已绑定团队的收款卡：管理端只允许纠正收款方式、收款人姓名与收款账号，其余字段由团队自行维护
+    // 已绑定团队的收款卡：管理端只允许纠正收款人姓名与支付宝号码，其余字段由团队自行维护
     const teamNames = await readTeamNamesByIds([current.teamUserId || ''])
     const temporary = isTemporaryCard(
       current,
@@ -313,11 +321,13 @@ export const updateCustomerById = asyncHandler(
     if (!temporary) {
       const changedOtherFields =
         payload.groupName !== current.groupName ||
+        payload.payMethod !== current.payMethod ||
+        payload.cardNo !== current.cardNo ||
         payload.status !== current.status ||
         payload.searchCount !== current.searchCount
       if (changedOtherFields) {
         throw new AppError(
-          '已绑定团队的收款卡仅支持修改收款方式、收款人姓名与收款账号',
+          '已绑定团队的收款卡仅支持修改收款人姓名与支付宝号码',
           ErrorCode.FORBIDDEN,
           HttpStatus.FORBIDDEN
         )
@@ -331,6 +341,7 @@ export const updateCustomerById = asyncHandler(
       cardNo: payload.cardNo,
       status: payload.status,
       searchCount: payload.searchCount,
+      alipayAccount: payload.alipayAccount,
     })
 
     await logAdminOperation(req, {
@@ -350,6 +361,12 @@ export const updateCustomerById = asyncHandler(
             to: payMethodLabel(payload.payMethod),
           },
           { field: 'cardNo', label: '卡号/备注', from: current.cardNo || '-', to: payload.cardNo || '-' },
+          {
+            field: 'alipayAccount',
+            label: '支付宝号码',
+            from: current.alipayAccount || '-',
+            to: payload.alipayAccount || '-',
+          },
           { field: 'searchCount', label: '使用次数', from: current.searchCount, to: payload.searchCount },
           { field: 'status', label: '状态', from: statusLabel(current.status), to: statusLabel(payload.status) },
         ],

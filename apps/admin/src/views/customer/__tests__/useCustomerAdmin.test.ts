@@ -73,20 +73,18 @@ describe('useCustomerAdmin 分页与筛选', () => {
 })
 
 describe('updateCustomerPaymentInfo', () => {
-  it('非临时卡只提交收款方式、收款人姓名与收款账号，不改动团队名/状态等字段', async () => {
+  it('非临时卡只提交收款人姓名与支付宝号码，不改动团队名/状态等字段', async () => {
     put.mockResolvedValue(ok(null))
     const { updateCustomerPaymentInfo } = useCustomerAdmin()
 
     await updateCustomerPaymentInfo('cust_1', {
-      payMethod: 'wechat',
       contactName: '李四',
-      cardNo: 'wx_lisi_2026',
+      alipayAccount: 'lisi@alipay.com',
     })
 
     expect(put).toHaveBeenCalledWith('/admin/customers/cust_1', {
-      payMethod: 'wechat',
       contactName: '李四',
-      cardNo: 'wx_lisi_2026',
+      alipayAccount: 'lisi@alipay.com',
     })
   })
 })

@@ -108,12 +108,12 @@ export function useCustomerAdmin() {
   }
 
   /**
-   * 非临时收款卡：管理端只纠正收款方式、收款人姓名与收款账号，其余字段仍由团队自行维护。
-   * 后端按缺省字段沿用原值合并，这里只提交这三个字段。
+   * 非临时收款卡：管理端只纠正收款人姓名与支付宝号码，其余字段仍由团队自行维护。
+   * 后端按缺省字段沿用原值合并，这里只提交这两个字段。
    */
   const updateCustomerPaymentInfo = async (
     id: string,
-    payload: { payMethod: string; contactName: string; cardNo: string }
+    payload: { contactName: string; alipayAccount: string }
   ) => {
     await put(`/admin/customers/${id}`, payload)
   }

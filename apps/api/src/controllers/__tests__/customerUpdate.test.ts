@@ -1,5 +1,5 @@
 /**
- * 收款卡更新接口：已绑定团队的卡仅允许修改 payMethod，其余字段变更直接拒绝（403）。
+ * 收款卡更新接口：已绑定团队的卡仅允许修改收款人姓名与支付宝号码，其余字段变更直接拒绝（403）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NextFunction, Request, Response } from 'express'
@@ -55,7 +55,8 @@ const boundCard = {
   groupName: '10302032云帆科技',
   contactName: '张三',
   payMethod: 'alipay',
-  cardNo: '卡A',
+  cardNo: '备注A',
+  alipayAccount: 'zhangsan@alipay.com',
   searchCount: 8,
   status: 'active',
   source: 'manual',
@@ -83,44 +84,42 @@ beforeEach(() => {
 })
 
 describe('updateCustomerById · 非临时卡字段边界', () => {
-  it('只改 payMethod 时更新成功', async () => {
-    const { next, res } = await run({ payMethod: 'wechat' })
-
-    expect(next).not.toHaveBeenCalled()
-    expect(mockUpdateCustomer).toHaveBeenCalledWith(
-      'cust_1',
-      expect.objectContaining({ payMethod: 'wechat', groupName: '10302032云帆科技' })
-    )
-    expect(res.json).toHaveBeenCalled()
-  })
-
-  it('只传相同值（缺省字段沿用原值）不会被误判', async () => {
-    const { next } = await run({ groupName: '10302032云帆科技', payMethod: 'wechat' })
-
-    expect(next).not.toHaveBeenCalled()
-    expect(mockUpdateCustomer).toHaveBeenCalled()
-  })
-
-  it('同时修改收款方式、收款人姓名与收款账号时更新成功', async () => {
-    const { next } = await run({
-      payMethod: 'wechat',
+  it('修改收款人姓名与支付宝号码时更新成功', async () => {
+    const { next, res } = await run({
       contactName: '李四',
-      cardNo: 'wx_lisi_2026',
+      alipayAccount: 'lisi@alipay.com',
     })
 
     expect(next).not.toHaveBeenCalled()
     expect(mockUpdateCustomer).toHaveBeenCalledWith(
       'cust_1',
       expect.objectContaining({
-        payMethod: 'wechat',
         contactName: '李四',
-        cardNo: 'wx_lisi_2026',
+        alipayAccount: 'lisi@alipay.com',
+        // 未传的字段沿用库中原值
+        groupName: '10302032云帆科技',
+        payMethod: 'alipay',
+        cardNo: '备注A',
       })
     )
+    expect(res.json).toHaveBeenCalled()
+  })
+
+  it('只传相同值（缺省字段沿用原值）不会被误判', async () => {
+    const { next } = await run({
+      groupName: '10302032云帆科技',
+      contactName: '张三',
+      alipayAccount: 'zhangsan@alipay.com',
+    })
+
+    expect(next).not.toHaveBeenCalled()
+    expect(mockUpdateCustomer).toHaveBeenCalled()
   })
 
   it.each([
     ['groupName', { groupName: '另一个团队' }],
+    ['payMethod', { payMethod: 'wechat' }],
+    ['cardNo', { cardNo: '新备注' }],
     ['status', { status: 'disabled' }],
     ['searchCount', { searchCount: 99 }],
   ])('非临时卡修改 %s 被拒绝（403）', async (_field, body) => {
@@ -132,8 +131,20 @@ describe('updateCustomerById · 非临时卡字段边界', () => {
       message: string
       statusCode: number
     }
-    expect(err.message).toBe('已绑定团队的收款卡仅支持修改收款方式、收款人姓名与收款账号')
+    expect(err.message).toBe('已绑定团队的收款卡仅支持修改收款人姓名与支付宝号码')
     expect(err.statusCode).toBe(403)
+  })
+
+  it('支付宝号码超过 100 字被拒绝（400）', async () => {
+    const { next } = await run({ alipayAccount: 'a'.repeat(101) })
+
+    expect(mockUpdateCustomer).not.toHaveBeenCalled()
+    const err = (next as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][0] as {
+      message: string
+      statusCode: number
+    }
+    expect(err.message).toBe('支付宝号码最多 100 字')
+    expect(err.statusCode).toBe(400)
   })
 
   it('临时卡（未绑定团队）仍可修改其它字段', async () => {
