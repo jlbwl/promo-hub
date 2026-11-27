@@ -925,6 +925,18 @@
                 />
               </el-table>
             </template>
+            <div class="detail-section-header">
+              <h5 class="preview-note">
+                订单明细（{{ settlementDetail.items.length }} 笔）
+              </h5>
+              <el-button
+                size="small"
+                :loading="exportingSettlementDetail"
+                @click="handleExportSettlementDetail"
+              >
+                导出表格
+              </el-button>
+            </div>
             <el-table
               :data="settlementDetail.items"
               size="small"
@@ -1519,6 +1531,7 @@ import {
 import {
   batchStatusTag,
   batchStatusText,
+  buildTeamTailSettlementDetailCsv,
   canRegisterFunding,
   canRegisterPayout,
   canUploadVoucher,
@@ -1568,6 +1581,7 @@ const adjustTarget = ref<TeamTailSettlementRecord | null>(null)
 const settlementDetailVisible = ref(false)
 const settlementDetailLoading = ref(false)
 const settlementDetail = ref<TeamTailSettlementDetail | null>(null)
+const exportingSettlementDetail = ref(false)
 const backfillVisible = ref(false)
 const backfillLoading = ref(false)
 const backfillGenerating = ref(false)
@@ -2059,6 +2073,25 @@ const handleViewSettlementDetail = async (row: TeamTailSettlementRecord) => {
   }
 }
 
+/** 详情弹窗导出：逐订单/产品明细，前端已加载，无需再请求后端 */
+const handleExportSettlementDetail = () => {
+  if (exportingSettlementDetail.value || !settlementDetail.value) return
+  exportingSettlementDetail.value = true
+  try {
+    const { settlementNo, teamNameSnapshot } = settlementDetail.value.settlement
+    const csv = buildTeamTailSettlementDetailCsv(settlementDetail.value)
+    const safeTeam = (teamNameSnapshot || '团队').replace(/[\\/:*?"<>|]/g, '_')
+    saveBlob(
+      new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+      `${settlementNo || '团队尾款'}_${safeTeam}_明细.csv`
+    )
+  } catch (error) {
+    showSettlementError(error, '导出团队尾款明细失败')
+  } finally {
+    exportingSettlementDetail.value = false
+  }
+}
+
 const goBack = () => {
   router.push('/settlements')
 }
@@ -2346,6 +2379,18 @@ onMounted(() => {
   font-size: 12px;
   line-height: 1.6;
   color: #909399;
+}
+
+.detail-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 12px 0 8px;
+
+  .preview-note {
+    margin: 0;
+  }
 }
 
 .carryover-tag {
