@@ -78,6 +78,20 @@ describe('团队尾款预览（只读聚合口径）', () => {
     vi.clearAllMocks()
   })
 
+  it('完成时间按北京时间输出，不出现 8 小时偏差', () => {
+    // mysql2 以 +08:00 解析 DATETIME：北京时间 2026-11-27 15:32:48 对应 epoch 07:32:48Z
+    const result = run({
+      members: [
+        member({
+          orderId: 'o_tz',
+          completedAt: new Date('2026-11-27T07:32:48Z') as unknown as string,
+        }),
+      ],
+    })
+
+    expect(result.orders[0].completedAt).toBe('2026-11-27 15:32:48')
+  })
+
   it('合格单取快照尾款，已付尾款从应付中扣除', () => {
     const result = run({
       members: [

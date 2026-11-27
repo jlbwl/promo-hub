@@ -1,4 +1,5 @@
 import { query } from '../db.js'
+import { formatMySQLDateTime } from './utils.js'
 import { deriveStageState, type CommissionStageState } from './commissionSettlement.js'
 import type { SettlementBatchRow } from './settlement.js'
 
@@ -171,8 +172,9 @@ function toNumber(value: unknown): number {
 
 function toDateTimeString(value: unknown): string | null {
   if (!value) return null
-  if (value instanceof Date) return value.toISOString().slice(0, 19).replace('T', ' ')
-  return String(value)
+  // 统一按北京时间墙钟输出：mysql2 以 +08:00 解析 DATETIME，
+  // 直接 toISOString() 会得到 UTC，导致快照时间比订单实际时间早 8 小时。
+  return formatMySQLDateTime(value instanceof Date ? value : String(value))
 }
 
 function buildTeamKey(managerId: string, teamName: string): string {
@@ -463,7 +465,7 @@ export function computeTeamTailPreview(params: {
     teams,
     orders,
     totals,
-    generatedAt: params.now || new Date().toISOString(),
+    generatedAt: params.now || formatMySQLDateTime(new Date()) || '',
   }
 }
 

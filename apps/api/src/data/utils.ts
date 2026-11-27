@@ -33,6 +33,24 @@ function serialize(val: unknown): string {
   }
 }
 
+const MYSQL_DATETIME_PATTERN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
+
+/**
+ * 统一转换为 MySQL DATETIME（北京时间 UTC+8 墙钟）。
+ * - 已是 'YYYY-MM-DD HH:mm:ss' 的值原样返回，避免二次偏移；
+ * - Date / ISO 字符串按其真实时刻换算到北京时间。
+ * 仅供 formatMySQLDateTime 使用；产品上下架时间仍走 formatDateTime 的历史口径。
+ */
+function toBeijingDateTime(date: string | Date | null | undefined): string | null {
+  if (!date) return null
+  if (typeof date === 'string' && MYSQL_DATETIME_PATTERN.test(date)) return date
+  const d = new Date(date)
+  if (isNaN(d.getTime())) return null
+  // M4：数据库按北京时间（UTC+8）存 NOW()，这里同步偏移，避免审核/结算时间比实际早 8 小时
+  const beijing = new Date(d.getTime() + 8 * 60 * 60 * 1000)
+  return beijing.toISOString().replace('T', ' ').substring(0, 19)
+}
+
 function formatDateTime(dateStr: string | undefined | null): string | null {
   if (!dateStr) return null
   const date = new Date(dateStr)
@@ -44,12 +62,7 @@ function formatDateTime(dateStr: string | undefined | null): string | null {
  * 将 ISO 字符串或 Date 对象转换为 MySQL 接受的 DATETIME 格式
  */
 function formatMySQLDateTime(date: string | Date | null | undefined): string | null {
-  if (!date) return null
-  const d = new Date(date)
-  if (isNaN(d.getTime())) return null
-  // M4：数据库按北京时间（UTC+8）存 NOW()，这里同步偏移，避免审核/结算时间比实际早 8 小时
-  const beijing = new Date(d.getTime() + 8 * 60 * 60 * 1000)
-  return beijing.toISOString().replace('T', ' ').substring(0, 19)
+  return toBeijingDateTime(date)
 }
 
 export function deserialize<T = unknown>(val: unknown): T[] {
