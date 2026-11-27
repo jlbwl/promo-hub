@@ -4,7 +4,7 @@ import { getErrorMessage } from '@promo/shared'
 import type { Product, ProductOption } from '@promo/shared'
 import { query, queryOne } from '../db.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
-import { deserialize, serialize, formatDateTime, columnExists } from './utils.js'
+import { deserialize, serialize, formatMySQLDateTime, columnExists } from './utils.js'
 import { stockFromRow } from '../utils/stock.js'
 import { likeContains } from '../utils/like.js'
 import { isSaleOrderStatus } from '../utils/orderSales.js'
@@ -79,7 +79,7 @@ export async function writeProducts(products: Product[]): Promise<void> {
         p.title || '', p.description || '', p.coverImage || '', serialize(p.images),
         p.price || 0, toCents(p.price), p.originalPrice || 0, dbPrepayRatio(p.prepayRatio), p.category || '', p.status || 'draft',
         p.managerId || '', p.stock ?? -1, serialize(p.options), p.publishedBy || '',
-        formatDateTime(p.publishedAt), p.offlineReason || '', formatDateTime(p.offlineAt),
+        formatMySQLDateTime(p.publishedAt), p.offlineReason || '', formatMySQLDateTime(p.offlineAt),
         p.requireName ? 1 : 0, p.requirePhone ? 1 : 0, p.id
       ]
 
@@ -106,7 +106,7 @@ export async function writeProducts(products: Product[]): Promise<void> {
         p.id, p.title || '', p.description || '', p.coverImage || '', serialize(p.images),
         p.price || 0, toCents(p.price), p.originalPrice || 0, dbPrepayRatio(p.prepayRatio), p.category || '', p.status || 'draft',
         p.managerId || '', p.stock ?? -1, serialize(p.options), p.publishedBy || '',
-        formatDateTime(p.publishedAt), p.offlineReason || '', formatDateTime(p.offlineAt),
+        formatMySQLDateTime(p.publishedAt), p.offlineReason || '', formatMySQLDateTime(p.offlineAt),
         p.requireName ? 1 : 0, p.requirePhone ? 1 : 0
       ]
       let placeholders = Array<string>(insertValues.length).fill('?')
@@ -159,7 +159,7 @@ export async function insertProduct(p: Product): Promise<void> {
   }
 
   const productStatus = p.status || 'published'
-  const publishedAtValue = (productStatus === 'published' && p.publishedAt) ? formatDateTime(p.publishedAt) : null
+  const publishedAtValue = (productStatus === 'published' && p.publishedAt) ? formatMySQLDateTime(p.publishedAt) : null
 
   columns.push('status', 'managerId', 'stock', 'options', 'publishedBy', 'publishedAt', 'requireName', 'requirePhone', 'createdAt')
   values.push(
@@ -216,7 +216,7 @@ export async function updateProduct(id: string, fields: object): Promise<void> {
     if (key === 'images' || key === 'options') {
       values.push(serialize(val))
     } else if (key === 'publishedAt' || key === 'offlineAt') {
-      values.push(formatDateTime(val as string | null | undefined))
+      values.push(formatMySQLDateTime(val as string | null | undefined))
     } else if (key === 'prepayRatio') {
       // DECIMAL 列不能写空串；null 表示不预付，0 必须保留
       values.push(dbPrepayRatio(val))

@@ -26,6 +26,7 @@ import { normalizeStockInput } from '../utils/stock.js'
 import { PREPAY_RATIO_CAP, parsePrepayRatio } from '../utils/commissionSnapshot.js'
 import { likeContains } from '../utils/like.js'
 import { isSaleOrderStatus } from '../utils/orderSales.js'
+import { formatBeijingDateTime } from '../utils/timezone.js'
 
 /** 携带做单量的产品（列表场景） */
 export type ProductWithSales = Product & { sales: number }
@@ -363,7 +364,7 @@ export class ProductServiceImpl implements ProductService {
     }
 
     const now = new Date()
-    const nowStr = now.toISOString().replace('T', ' ').substring(0, 19)
+    const nowStr = formatBeijingDateTime(now)
     updatedFields.publishedAt = updatedFields.status === 'published' && !existing.publishedAt ? nowStr : existing.publishedAt
 
     await updateProduct(id, updatedFields)

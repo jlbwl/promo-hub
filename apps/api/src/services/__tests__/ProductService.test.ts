@@ -335,6 +335,23 @@ describe('ProductService', () => {
       expect(patch.prepayRatio).toBeUndefined()
     })
 
+    it('编辑商品时已有 publishedAt 原样透传，不被重算', async () => {
+      const existingPublishedAt = new Date('2026-11-27T13:30:00.000Z')
+      vi.mocked(queryOne).mockResolvedValueOnce({
+        id: 'p1',
+        managerId: 'm1',
+        status: 'published',
+        publishedAt: existingPublishedAt,
+        prepayRatio: 100,
+      })
+      vi.mocked(updateProduct).mockResolvedValue({ id: 'p1' } as never)
+
+      await productService.updateProduct('p1', 'm1', { title: '只改标题' }, 'manager')
+
+      const patch = vi.mocked(updateProduct).mock.calls[0][1] as Record<string, unknown>
+      expect(patch.publishedAt).toBe(existingPublishedAt)
+    })
+
     it('存量 >85% 产品显式下调到 85% 允许保存', async () => {
       vi.mocked(queryOne).mockResolvedValueOnce({
         id: 'p1',

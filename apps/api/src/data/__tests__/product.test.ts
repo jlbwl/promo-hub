@@ -77,15 +77,24 @@ describe('data/product.ts', () => {
       expect(lastParams()[1]).toBe(JSON.stringify([{ label: '红' }]))
     })
 
-    it('publishedAt/offlineAt 经 formatDateTime 转为 DATETIME 格式，null 保持 null', async () => {
+    it('publishedAt/offlineAt 经 formatMySQLDateTime 转为北京时间 DATETIME，null 保持 null', async () => {
       setupColumnExists()
       await updateProduct('p_1', {
         publishedAt: '2026-09-29T08:30:00.000Z',
         offlineAt: null,
       })
 
-      expect(lastParams()[0]).toBe('2026-09-29 08:30:00')
+      expect(lastParams()[0]).toBe('2026-09-29 16:30:00')
       expect(lastParams()[1]).toBeNull()
+    })
+
+    it('已有 publishedAt 往返写回保持原值，不再每次编辑减 8 小时', async () => {
+      setupColumnExists()
+      // mysql2 以 +08:00 读取 DATETIME '2026-11-27 21:30:00' 后得到该 Date 瞬时
+      const existingPublishedAt = new Date('2026-11-27T13:30:00.000Z')
+      await updateProduct('p_1', { publishedAt: existingPublishedAt })
+
+      expect(lastParams()[0]).toBe('2026-11-27 21:30:00')
     })
 
     it('prepayRatio 为空写 NULL，0 原样保留（DECIMAL 不能写空串）', async () => {
@@ -203,7 +212,7 @@ describe('data/product.ts', () => {
       expect(lastParams()).toContain('p_new')
     })
 
-    it('published 状态时 publishedAt 格式化为 DATETIME，draft 时为 null', async () => {
+    it('published 状态时 publishedAt 格式化为北京时间 DATETIME，draft 时为 null', async () => {
       setupColumnExists()
       await insertProduct({
         id: 'p_pub',
@@ -213,7 +222,7 @@ describe('data/product.ts', () => {
         images: [],
         options: [],
       } as unknown as Parameters<typeof insertProduct>[0])
-      expect(lastParams()).toContain('2026-09-29 08:00:00')
+      expect(lastParams()).toContain('2026-09-29 16:00:00')
 
       mockQuery.mockClear()
       await insertProduct({
