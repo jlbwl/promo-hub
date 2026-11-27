@@ -105,6 +105,13 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('../views/referral/ReferralCenterView.vue'),
     meta: { title: '邀请中心', requiresAuth: true, requiresUser: true }
   },
+  // 邀请奖励规则：节点奖励、分成、结算与风控完整说明
+  {
+    path: '/referral/rules',
+    name: 'ReferralRules',
+    component: () => import('../views/referral/ReferralRulesView.vue'),
+    meta: { title: '奖励规则', requiresAuth: true, requiresUser: true }
+  },
   // 我的收益：拉新钱包四余额与提现
   {
     path: '/referral/earnings',

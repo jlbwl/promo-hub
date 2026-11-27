@@ -19,6 +19,16 @@ export interface ReferralLevel {
   frozenReason?: string
 }
 
+export interface ReferralLevelRule {
+  levelCode: string
+  levelName: string
+  minInviteCount: number
+  minOrderCount: number
+  commissionRateBps: number
+  prepayBonusPoints: number
+  sortOrder: number
+}
+
 export interface ReferralOverview {
   inviteCode: string
   invitePath: string

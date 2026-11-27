@@ -147,8 +147,8 @@
                 节点 2
               </p>
               <p class="reward-desc">
-                好友绑定后 {{ overview.rewards.node2WindowDays }} 天内完成
-                {{ overview.rewards.node2OrderTarget }} 笔有效订单，你得
+                好友在节点 1 审核通过后 {{ overview.rewards.node2WindowDays }} 天内完成
+                {{ overview.rewards.node2OrderTarget }} 笔已结算订单，你得
                 ¥{{ centsToYuan(overview.rewards.node2Cents) }}
               </p>
             </div>
@@ -162,6 +162,14 @@
           <p class="reward-note">
             观察期 {{ overview.rewards.observationDays }} 天，无有效订单的邀请不计入有效人数。
           </p>
+          <button
+            type="button"
+            class="reward-more"
+            @click="router.push('/referral/rules')"
+          >
+            <span>查看完整邀请奖励规则</span>
+            <van-icon name="arrow" />
+          </button>
         </section>
 
         <!-- 我邀请的人 -->
@@ -588,6 +596,27 @@ const openPoster = async () => {
   font-size: 10px;
   line-height: 1.5;
   color: var(--faint);
+}
+
+.reward-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 12px;
+  font-family: inherit;
+  font-size: 10.5px;
+  color: var(--brand-deep);
+  background: var(--gold-soft);
+  border: 0;
+  border-radius: var(--r-md);
+  cursor: pointer;
+
+  &:active {
+    opacity: 0.8;
+  }
 }
 
 .relation-header {
