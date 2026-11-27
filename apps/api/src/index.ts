@@ -381,10 +381,22 @@ async function start() {
 
   if (process.env.DB_HOST && process.env.DB_NAME) {
     try {
-      const pool = (await import('./db.js')).default
-      const connection = await pool.getConnection()
-      connection.release()
-      logger.info('[DB] MySQL connection established')
+      const dbModule = await import('./db.js')
+      const timezone = await dbModule.getSessionTimezoneDiagnostics()
+      logger.info('[DB] MySQL connection established, timezone verified', { ...timezone })
+      if (!timezone.ok) {
+        logger.error('[DB] 数据库会话时区未固定为 +08:00，拒绝启动', { ...timezone })
+        process.exit(1)
+      }
+      if (!timezone.serverAligned) {
+        logger.warn(
+          '[DB] 服务器进程时区与北京时间不一致，业务代码中的本地时间取值可能与 DB 相差 8 小时',
+          { ...timezone }
+        )
+      }
+      if (!timezone.clockAligned) {
+        logger.warn('[DB] 数据库与服务器时钟偏差超过 120 秒，请检查 NTP', { ...timezone })
+      }
     } catch (err) {
       logger.error('[DB] MySQL connection failed', { error: err })
       process.exit(1)

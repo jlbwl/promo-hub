@@ -4,6 +4,13 @@ import { getErrorMessage } from '@promo/shared'
 import { join, dirname } from 'path'
 import { fileURLToPath } from 'url'
 import logger from './utils/logger.js'
+import {
+  DB_TIME_ZONE,
+  TIMEZONE_DIAGNOSTIC_SQL,
+  buildTimezoneDiagnostics,
+  type TimezoneDiagnostics,
+  type TimezoneRow,
+} from './utils/timezone.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 dotenv.config({ path: join(__dirname, '..', '.env') })
@@ -12,6 +19,8 @@ const SLOW_QUERY_THRESHOLD = 1000
 const isDev = process.env.NODE_ENV !== 'production'
 // M19：查询级超时（mysql2 触发后会销毁该连接，避免 Promise.race 只报错不释放连接）
 const QUERY_TIMEOUT_MS = 20000
+// 启动时的时区诊断要快速失败，避免部署卡在连库阶段
+const TIMEZONE_CHECK_TIMEOUT_MS = 5000
 // M19：等待队列上限，超限直接快速失败，避免请求无限堆积
 const POOL_QUEUE_LIMIT = 100
 
@@ -36,10 +45,44 @@ const pool = mysql.createPool({
   charset: 'utf8mb4',
   connectTimeout: 10000,
   // P3-3：显式约定 DATETIME 与 JS Date 的换算时区为 +08:00。
-  // 生产 MySQL 会话时区已核对为 +08:00，此处对齐后即使部署机 TZ 变化，
-  // 日期边界（'YYYY-MM-DD 00:00:00'）也不会发生偏移。
+  // 注意：该选项只影响 JS Date 换算，不改变 MySQL 会话时区；
+  // 会话时区由下方 pool.on('connection') 中的 SET SESSION 显式固定。
   timezone: '+08:00',
 })
+
+// 每个新建物理连接都显式固定会话时区：
+// - 不依赖 RDS 参数组 / 实例系统时区；
+// - SET 语句会先于该连接上的业务查询入队执行；
+// - 失败时记录错误，由启动校验和 /health 暴露，避免静默带病运行。
+pool.on('connection', connection => {
+  connection.query(`SET SESSION time_zone = '${DB_TIME_ZONE}'`).catch((error: unknown) => {
+    dbLogger.error('显式固定数据库会话时区失败', {
+      target: DB_TIME_ZONE,
+      error: getErrorMessage(error),
+    })
+  })
+})
+
+/**
+ * 读取当前连接的会话时区与服务器对照信息（只读）。
+ * 这里的连接来自连接池，因此同时验证了 pool.on('connection') 是否生效。
+ */
+export async function getSessionTimezoneDiagnostics(): Promise<TimezoneDiagnostics> {
+  const connection = await pool.getConnection()
+  try {
+    const [rows] = await connection.query({
+      sql: TIMEZONE_DIAGNOSTIC_SQL,
+      timeout: TIMEZONE_CHECK_TIMEOUT_MS,
+    })
+    const row = (rows as TimezoneRow[])[0]
+    if (!row) {
+      throw new Error('时区诊断查询返回空结果')
+    }
+    return buildTimezoneDiagnostics(row)
+  } finally {
+    connection.release()
+  }
+}
 
 export async function query(sql: string, params?: unknown[]): Promise<unknown> {
   const startTime = Date.now()

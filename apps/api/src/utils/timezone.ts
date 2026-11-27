@@ -1,0 +1,106 @@
+/**
+ * 数据库时间口径工具。
+ *
+ * 项目约定：MySQL DATETIME 存北京时间墙钟（UTC+08:00）。
+ * mysql2 的 `timezone` 选项只影响 JS Date 与字符串之间的换算，
+ * 不会改变连接上的会话时区，因此每个物理连接都必须显式
+ * `SET SESSION time_zone = '+08:00'`，不能依赖 RDS 参数组或服务器时区。
+ */
+
+export const DB_TIME_ZONE = '+08:00'
+export const DB_TIME_ZONE_OFFSET_SECONDS = 8 * 60 * 60
+
+/**
+ * 合并「连通性探测 + 会话时区诊断」的只读 SQL。
+ * NOW()/UTC_TIMESTAMP() 都以会话时区为准，可直接反映 SET SESSION 是否生效。
+ */
+export const TIMEZONE_DIAGNOSTIC_SQL = `
+  SELECT
+    1 AS ping,
+    @@session.time_zone AS sessionTimeZone,
+    @@global.time_zone AS globalTimeZone,
+    @@system_time_zone AS systemTimeZone,
+    DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s') AS dbNow,
+    DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d %H:%i:%s') AS dbUtcNow,
+    TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW()) AS dbOffsetSeconds
+`
+
+export interface TimezoneRow {
+  sessionTimeZone: string
+  globalTimeZone: string
+  systemTimeZone: string
+  dbNow: string
+  dbUtcNow: string
+  dbOffsetSeconds: number | string
+}
+
+export interface TimezoneDiagnostics {
+  /** 会话时区是否已被固定为 +08:00 */
+  ok: boolean
+  sessionTimeZone: string
+  globalTimeZone: string
+  systemTimeZone: string
+  dbNow: string
+  dbUtcNow: string
+  dbOffsetSeconds: number
+  /** 进程本地时间（用于暴露服务器 TZ，不是业务展示口径） */
+  serverLocalTime: string
+  serverTimeZone: string
+  serverOffsetSeconds: number
+  /** 服务器进程时区是否与北京时间一致 */
+  serverAligned: boolean
+  /** DB NOW()（按 +08:00 解释）与服务器绝对时间的差值，秒 */
+  dbNowVsServerSeconds: number
+  /** 数据库与服务器时钟是否基本同步（容忍 120 秒偏差） */
+  clockAligned: boolean
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+/** 按进程本地时区序列化，仅用于诊断服务器环境 */
+export function formatServerLocalTime(date: Date): string {
+  return [
+    `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`,
+    `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`,
+  ].join(' ')
+}
+
+function getServerTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown'
+  } catch {
+    return 'unknown'
+  }
+}
+
+/** DATETIME 是北京时间墙钟，显式按 +08:00 解析，避免受进程 TZ 影响 */
+function parseBeijingWallClock(value: string): number {
+  return Date.parse(`${value.replace(' ', 'T')}+08:00`)
+}
+
+export function buildTimezoneDiagnostics(row: TimezoneRow, now = new Date()): TimezoneDiagnostics {
+  const dbOffsetSeconds = Number(row.dbOffsetSeconds)
+  const serverOffsetSeconds = -now.getTimezoneOffset() * 60
+  const dbNowMs = parseBeijingWallClock(row.dbNow)
+  const dbNowVsServerSeconds = Number.isFinite(dbNowMs)
+    ? Math.round((dbNowMs - now.getTime()) / 1000)
+    : Number.NaN
+
+  return {
+    ok: row.sessionTimeZone === DB_TIME_ZONE && dbOffsetSeconds === DB_TIME_ZONE_OFFSET_SECONDS,
+    sessionTimeZone: row.sessionTimeZone,
+    globalTimeZone: row.globalTimeZone,
+    systemTimeZone: row.systemTimeZone,
+    dbNow: row.dbNow,
+    dbUtcNow: row.dbUtcNow,
+    dbOffsetSeconds,
+    serverLocalTime: formatServerLocalTime(now),
+    serverTimeZone: getServerTimeZone(),
+    serverOffsetSeconds,
+    serverAligned: serverOffsetSeconds === DB_TIME_ZONE_OFFSET_SECONDS,
+    dbNowVsServerSeconds,
+    clockAligned: Number.isFinite(dbNowVsServerSeconds) && Math.abs(dbNowVsServerSeconds) <= 120,
+  }
+}
