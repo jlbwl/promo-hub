@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { query, queryOne, withTransaction } from '../db.js'
 import { formatMySQLDateTime } from './utils.js'
+import { beijingCompactStamp } from '../utils/timezone.js'
 import { applyMarkPaidTx, deriveStageState } from './commissionSettlement.js'
 import type { SettlementBatchRow, TxConn } from './settlement.js'
 import { toYuan } from '../utils/moneyDualWrite.js'
@@ -543,12 +544,7 @@ function mapCarryoverLinkRow(row: Record<string, unknown>): TeamTailSettlementCa
 }
 
 function buildSettlementNo(now: Date, index: number): string {
-  const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
-    now.getDate()
-  ).padStart(2, '0')}${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(
-    2,
-    '0'
-  )}${String(now.getSeconds()).padStart(2, '0')}`
+  const stamp = beijingCompactStamp(now)
   const suffix = Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, '0')
   return `TTS${stamp}${String(index + 1).padStart(2, '0')}${suffix}`
 }

@@ -20,6 +20,7 @@ import {
 } from '../data/index.js'
 import { RECEIPT_STATUS } from '../data/platformReceipt.js'
 import { toVoucherApiUrl } from '../utils/settlementVoucherStorage.js'
+import { formatBeijingDateTime } from '../utils/timezone.js'
 import { toCents, type SettlementOperator } from './SettlementService.js'
 
 /**
@@ -106,11 +107,7 @@ function normalizeDate(value: string, label: string): string {
 }
 
 function formatNow(): string {
-  const date = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
-    date.getHours()
-  )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  return formatBeijingDateTime(new Date())
 }
 
 function buildReceiptNo(): string {

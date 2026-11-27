@@ -1,7 +1,6 @@
-/** 北京时间日期键（YYYY-MM-DD），用作每日任务 runKey */
-export function beijingDateKey(date: Date = new Date()): string {
-  return new Date(date.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10)
-}
+import { beijingDateKey } from './timezone.js'
+
+export { beijingDateKey }
 
 /** 北京时间 ISO 周键（YYYY-Www），用作每周任务 runKey */
 export function isoWeekKey(date: Date = new Date()): string {

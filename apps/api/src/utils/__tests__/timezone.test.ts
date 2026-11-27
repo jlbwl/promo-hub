@@ -2,7 +2,10 @@ import { describe, it, expect, vi } from 'vitest'
 import {
   DB_TIME_ZONE,
   applySessionTimeZone,
+  beijingCompactStamp,
+  beijingDateKey,
   buildTimezoneDiagnostics,
+  formatBeijingDateTime,
   type TimezoneRow,
 } from '../timezone.js'
 
@@ -16,6 +19,14 @@ const BASE_ROW: TimezoneRow = {
 }
 
 describe('timezone utils', () => {
+  it('北京时间格式化固定按 UTC+8，跨零点/跨年不偏移', () => {
+    expect(formatBeijingDateTime(new Date('2026-11-27T15:59:59.000Z'))).toBe('2026-11-27 23:59:59')
+    expect(formatBeijingDateTime(new Date('2026-11-27T16:00:00.000Z'))).toBe('2026-11-28 00:00:00')
+    expect(beijingDateKey(new Date('2026-11-27T15:59:59.000Z'))).toBe('2026-11-27')
+    expect(beijingDateKey(new Date('2026-11-27T16:00:00.000Z'))).toBe('2026-11-28')
+    expect(beijingCompactStamp(new Date('2026-12-31T16:30:00.000Z'))).toBe('20270101003000')
+  })
+
   it('会话时区为 +08:00 时判定 ok，且 DB NOW() 与绝对时间对齐', () => {
     const now = new Date('2026-11-27T13:30:00.000Z')
     const diag = buildTimezoneDiagnostics(BASE_ROW, now)

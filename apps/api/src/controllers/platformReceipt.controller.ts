@@ -5,6 +5,7 @@ import { basename } from 'node:path'
 import type { Request, Response } from 'express'
 import { AppError, getErrorMessage, throwNotFound } from '@promo/shared'
 import { sendSuccess, sendError, sendServerError } from '../utils/response.js'
+import { beijingDateKey } from '../utils/timezone.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { resolveSettlementVoucherPath } from '../utils/settlementVoucherStorage.js'
@@ -289,7 +290,7 @@ export const exportPlatformReceiptsCsv = async (req: Request, res: Response): Pr
     res.setHeader('Content-Type', 'text/csv; charset=utf-8')
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="platform-receipts-${new Date().toISOString().slice(0, 10)}.csv"`
+      `attachment; filename="platform-receipts-${beijingDateKey()}.csv"`
     )
     res.send(csv)
   } catch (error) {

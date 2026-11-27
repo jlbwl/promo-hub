@@ -10,6 +10,34 @@
 export const DB_TIME_ZONE = '+08:00'
 export const DB_TIME_ZONE_OFFSET_SECONDS = 8 * 60 * 60
 
+const BEIJING_OFFSET_MS = DB_TIME_ZONE_OFFSET_SECONDS * 1000
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+/**
+ * 北京时间墙钟（YYYY-MM-DD HH:mm:ss）。
+ * 始终按 UTC+8 计算，不受进程 TZ / 服务器系统时区影响。
+ */
+export function formatBeijingDateTime(date: Date = new Date()): string {
+  const shifted = new Date(date.getTime() + BEIJING_OFFSET_MS)
+  return [
+    `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}`,
+    `${pad2(shifted.getUTCHours())}:${pad2(shifted.getUTCMinutes())}:${pad2(shifted.getUTCSeconds())}`,
+  ].join(' ')
+}
+
+/** 北京时间日期键（YYYY-MM-DD），用于自然日边界、按日分组与任务 runKey */
+export function beijingDateKey(date: Date = new Date()): string {
+  return formatBeijingDateTime(date).slice(0, 10)
+}
+
+/** 北京时间紧凑时间戳（YYYYMMDDHHmmss），用于业务编号 */
+export function beijingCompactStamp(date: Date = new Date()): string {
+  return formatBeijingDateTime(date).replace(/[-: ]/g, '')
+}
+
 /**
  * 合并「连通性探测 + 会话时区诊断」的只读 SQL。
  * NOW()/UTC_TIMESTAMP() 都以会话时区为准，可直接反映 SET SESSION 是否生效。
@@ -53,10 +81,6 @@ export interface TimezoneDiagnostics {
   dbNowVsServerSeconds: number
   /** 数据库与服务器时钟是否基本同步（容忍 120 秒偏差） */
   clockAligned: boolean
-}
-
-function pad2(value: number): string {
-  return String(value).padStart(2, '0')
 }
 
 /** 按进程本地时区序列化，仅用于诊断服务器环境 */

@@ -1,4 +1,5 @@
 import { query, queryOne } from '../db.js'
+import { formatBeijingDateTime } from '../utils/timezone.js'
 
 export interface Category {
   id: string
@@ -65,13 +66,7 @@ export class CategoryService {
    */
   async createCategory(name: string, value: string, sort?: number): Promise<Category> {
     const id = generateId()
-    const now = new Date()
-    const mysqlNow = now.getFullYear() + '-' +
-      String(now.getMonth() + 1).padStart(2, '0') + '-' +
-      String(now.getDate()).padStart(2, '0') + ' ' +
-      String(now.getHours()).padStart(2, '0') + ':' +
-      String(now.getMinutes()).padStart(2, '0') + ':' +
-      String(now.getSeconds()).padStart(2, '0')
+    const mysqlNow = formatBeijingDateTime()
 
     await query(
       'INSERT INTO product_categories (id, name, value, sort, status, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -118,13 +113,7 @@ export class CategoryService {
       return category
     }
 
-    const now = new Date()
-    const mysqlNow = now.getFullYear() + '-' +
-      String(now.getMonth() + 1).padStart(2, '0') + '-' +
-      String(now.getDate()).padStart(2, '0') + ' ' +
-      String(now.getHours()).padStart(2, '0') + ':' +
-      String(now.getMinutes()).padStart(2, '0') + ':' +
-      String(now.getSeconds()).padStart(2, '0')
+    const mysqlNow = formatBeijingDateTime()
     updates.push('updatedAt = ?')
     params.push(mysqlNow)
     params.push(id)
@@ -143,13 +132,7 @@ export class CategoryService {
       return false
     }
 
-    const now = new Date()
-    const mysqlNow = now.getFullYear() + '-' +
-      String(now.getMonth() + 1).padStart(2, '0') + '-' +
-      String(now.getDate()).padStart(2, '0') + ' ' +
-      String(now.getHours()).padStart(2, '0') + ':' +
-      String(now.getMinutes()).padStart(2, '0') + ':' +
-      String(now.getSeconds()).padStart(2, '0')
+    const mysqlNow = formatBeijingDateTime()
 
     await query('UPDATE product_categories SET status = ?, updatedAt = ? WHERE id = ?', [
       'archived',

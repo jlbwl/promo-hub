@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express'
 import { AppError } from '@promo/shared'
 import { sendError, sendServerError, sendSuccess } from '../utils/response.js'
+import { beijingDateKey } from '../utils/timezone.js'
 import { platformLedgerService, type LedgerOperator } from '../services/PlatformLedgerService.js'
 
 /**
@@ -59,7 +60,7 @@ export const exportPlatformLedgerCsv = async (req: Request, res: Response): Prom
     res.setHeader('Content-Type', 'text/csv; charset=utf-8')
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="platform-ledger-${source}-${new Date().toISOString().slice(0, 10)}.csv"`
+      `attachment; filename="platform-ledger-${source}-${beijingDateKey()}.csv"`
     )
     res.send(csv)
   } catch (error) {
