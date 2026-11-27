@@ -849,6 +849,65 @@ export async function readTeamTailSettlementDetail(
   }
 }
 
+/** 导出用：一次取多张快照单的逐单明细（按团队、订单号排序） */
+export async function listTeamTailSettlementItemsBySettlementIds(
+  settlementIds: string[]
+): Promise<TeamTailSettlementItemRecord[]> {
+  if (settlementIds.length === 0) return []
+  const placeholders = settlementIds.map(() => '?').join(', ')
+  const rows = (await query(
+    `SELECT * FROM team_tail_settlement_items
+      WHERE teamSettlementId IN (${placeholders})
+      ORDER BY teamNameSnapshot ASC, orderId ASC`,
+    settlementIds
+  )) as Array<Record<string, unknown>>
+  return rows.map(mapItemRow)
+}
+
+/** 导出用订单补充信息；不过滤 deleted，导出需要保留并标注已删除订单 */
+export interface TeamTailExportOrderRow {
+  id: string
+  userName: string
+  userPhone: string
+  productName: string
+  optionLabel: string
+  productPrice: string | number | null
+  createdAt: string | Date | null
+  rejectReason: string
+  deleted: number | boolean | null
+}
+
+export async function readOrdersForTeamTailExport(
+  orderIds: string[]
+): Promise<TeamTailExportOrderRow[]> {
+  if (orderIds.length === 0) return []
+  const placeholders = orderIds.map(() => '?').join(', ')
+  return (await query(
+    `SELECT id, userName, userPhone, productName, optionLabel, productPrice,
+            createdAt, rejectReason, deleted
+       FROM orders WHERE id IN (${placeholders})`,
+    orderIds
+  )) as TeamTailExportOrderRow[]
+}
+
+/** 导出用佣金快照：预付应付金额（快照口径） */
+export interface TeamTailExportPrepayRow {
+  orderId: string
+  prepayAmountCents: number | string | null
+}
+
+export async function readCommissionSnapshotsForTeamTailExport(
+  orderIds: string[]
+): Promise<TeamTailExportPrepayRow[]> {
+  if (orderIds.length === 0) return []
+  const placeholders = orderIds.map(() => '?').join(', ')
+  return (await query(
+    `SELECT orderId, prepayAmountCents
+       FROM commission_snapshots WHERE orderId IN (${placeholders})`,
+    orderIds
+  )) as TeamTailExportPrepayRow[]
+}
+
 /** 团队尾款凭证：复用 settlement_vouchers，scope=team_tail_payout */
 export async function readTeamTailSettlementVouchers(
   id: string

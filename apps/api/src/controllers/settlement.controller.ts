@@ -817,7 +817,7 @@ export const uploadTeamTailSharedVoucher = async (
   }
 }
 
-/** 导出批次团队尾款结算明细（仅管理员；不含渠道信息） */
+/** 导出批次团队尾款结算明细（仅管理员；订单级明细，可按 settlementId 限定单团队） */
 export const exportTeamTailSettlements = async (
   req: Request,
   res: Response
@@ -825,7 +825,8 @@ export const exportTeamTailSettlements = async (
   try {
     const csv = await settlementService.exportTeamTailSettlementsCsv(
       pathParam(req.params.id),
-      currentOperator(req)
+      currentOperator(req),
+      { settlementId: optionalString(req.query.settlementId) }
     )
     res.setHeader('Content-Type', 'text/csv; charset=utf-8')
     res.setHeader(

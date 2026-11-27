@@ -175,7 +175,7 @@
               :disabled="!teamPreview"
               @click="handleExportTeamPreview"
             >
-              导出团队明细
+              导出团队汇总
             </el-button>
           </div>
         </div>
@@ -518,7 +518,7 @@
             :loading="exportingTeamSettlements"
             @click="handleExportTeamSettlements"
           >
-            批量导出
+            导出订单明细
           </el-button>
         </div>
 
@@ -1531,7 +1531,6 @@ import {
 import {
   batchStatusTag,
   batchStatusText,
-  buildTeamTailSettlementDetailCsv,
   canRegisterFunding,
   canRegisterPayout,
   canUploadVoucher,
@@ -2015,7 +2014,7 @@ const handleBatchPaySuccess = async () => {
   }
 }
 
-/** 批量导出：沿用团队明细字段，不含渠道/经理/账号信息 */
+/** 导出订单明细：整批逐单 + 团队小计 + 全批合计 */
 const handleExportTeamSettlements = async () => {
   if (exportingTeamSettlements.value) return
   exportingTeamSettlements.value = true
@@ -2073,18 +2072,15 @@ const handleViewSettlementDetail = async (row: TeamTailSettlementRecord) => {
   }
 }
 
-/** 详情弹窗导出：逐订单/产品明细，前端已加载，无需再请求后端 */
-const handleExportSettlementDetail = () => {
+/** 详情弹窗导出：复用批次订单级明细接口，按当前团队过滤（含团队小计、不含全批合计） */
+const handleExportSettlementDetail = async () => {
   if (exportingSettlementDetail.value || !settlementDetail.value) return
   exportingSettlementDetail.value = true
   try {
-    const { settlementNo, teamNameSnapshot } = settlementDetail.value.settlement
-    const csv = buildTeamTailSettlementDetailCsv(settlementDetail.value)
+    const { id, settlementNo, teamNameSnapshot } = settlementDetail.value.settlement
+    const blob = await exportTeamTailSettlementsCsv(batchId, id)
     const safeTeam = (teamNameSnapshot || '团队').replace(/[\\/:*?"<>|]/g, '_')
-    saveBlob(
-      new Blob([csv], { type: 'text/csv;charset=utf-8' }),
-      `${settlementNo || '团队尾款'}_${safeTeam}_明细.csv`
-    )
+    saveBlob(blob, `${settlementNo || '团队尾款'}_${safeTeam}_明细.csv`)
   } catch (error) {
     showSettlementError(error, '导出团队尾款明细失败')
   } finally {

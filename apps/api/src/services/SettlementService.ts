@@ -30,6 +30,9 @@ import {
   reopenTeamTailSettlement,
   adjustTeamTailSettlement,
   listTeamTailSettlementsByBatch,
+  listTeamTailSettlementItemsBySettlementIds,
+  readOrdersForTeamTailExport,
+  readCommissionSnapshotsForTeamTailExport,
   readTeamTailPreviewWithCarryIn,
   readTeamTailBackfillPreview,
   readTeamTailCarryoverHealth,
@@ -62,6 +65,9 @@ export const MAX_BATCH_ITEMS = 500
 
 /** 团队尾款批量确认/打款单次上限 */
 export const MAX_TEAM_TAIL_BATCH = 200
+
+/** 团队尾款订单明细导出单次上限（超限返回业务错误，不截断） */
+export const MAX_TEAM_TAIL_EXPORT_ROWS = 5000
 
 export const BATCH_STATUS = {
   PENDING_FUNDING: 'pending_funding',
@@ -1725,71 +1731,291 @@ export class SettlementService {
   }
 
   /**
-   * 导出批次团队尾款结算明细 CSV（P3）：沿用预览导出口径，不含渠道等内部信息。
+   * 导出批次团队尾款结算明细 CSV（P3）：订单级明细。
+   * 结构：团队块 → 逐单一行 → 团队小计 → 全批合计（传 settlementId 时只导出该团队，无全批合计）。
+   * 财务列优先取 team_tail_settlement_items 快照；客户姓名/手机号/订单金额/下单时间/驳回原因回查 orders。
    */
   async exportTeamTailSettlementsCsv(
     batchId: string,
-    operator: SettlementOperator
+    operator: SettlementOperator,
+    options: { settlementId?: string } = {}
   ): Promise<string> {
     assertAdmin(operator)
     const batch = await readSettlementBatch(batchId)
     if (!batch) throwNotFound('结算批次不存在')
-    const settlements = await listTeamTailSettlementsByBatch(batchId)
-    const header = [
-      '批次号',
-      '快照单号',
-      '结算状态',
-      '团队',
-      '订单数',
-      '合格单数',
-      '合格单尾款(元)',
-      '已付尾款扣减(元)',
-      '驳回单数',
-      '驳回单已付预付(元)',
-      '已退款(元)',
-      '抵扣回收(元)',
-      '驳回单扣减(元)',
-      '未到期笔数',
-      '异常笔数',
-      '调整额(元)',
-      '净额(元)',
-      '实付金额(元)',
-      '结算方向',
-    ]
+
+    const allSettlements = await listTeamTailSettlementsByBatch(batchId)
+    const settlementId = String(options.settlementId || '').trim()
+    let settlements = allSettlements
+    if (settlementId) {
+      settlements = allSettlements.filter((item) => item.id === settlementId)
+      if (settlements.length === 0) throwNotFound('团队尾款结算单不存在')
+    }
+
+    const items = await listTeamTailSettlementItemsBySettlementIds(
+      settlements.map((item) => item.id)
+    )
+    if (items.length > MAX_TEAM_TAIL_EXPORT_ROWS) {
+      throwBadRequest(
+        `单次导出订单数 ${items.length} 超过上限 ${MAX_TEAM_TAIL_EXPORT_ROWS}，请按团队分批导出`
+      )
+    }
+
+    const orderIds = [...new Set(items.map((item) => item.orderId).filter(Boolean))]
+    const orderRows = await readOrdersForTeamTailExport(orderIds)
+    const prepayRows = await readCommissionSnapshotsForTeamTailExport(orderIds)
+    const orderMap = new Map(orderRows.map((row) => [row.id, row]))
+    const prepayMap = new Map(
+      prepayRows.map((row) => [row.orderId, Number(row.prepayAmountCents) || 0])
+    )
+
+    const yuanFromCents = (cents: number | string | null | undefined): string =>
+      centsToYuan(Number(cents) || 0)
+    const yuanFromDecimal = (value: number | string | null | undefined): string => {
+      const amount = Number(value)
+      return Number.isFinite(amount) ? amount.toFixed(2) : ''
+    }
+    const dateTime = (value: string | Date | null | undefined): string => {
+      if (!value) return ''
+      if (value instanceof Date) return formatMySQLDateTime(value) || ''
+      return String(value).replace('T', ' ').slice(0, 19)
+    }
+    const maskPhone = (phone?: string): string => {
+      const value = String(phone || '')
+      if (value.length < 7) return '-'
+      return `${value.slice(0, 3)}****${value.slice(-4)}`
+    }
+    const kindText = (kind: string): string => {
+      if (kind === 'qualified') return '合格'
+      if (kind === 'rejected') return '驳回'
+      if (kind === 'pending') return '未到期'
+      if (kind === 'exception') return '异常'
+      return kind
+    }
+    const parseLabels = (value: string): string[] => {
+      if (!value) return []
+      try {
+        const parsed = JSON.parse(value) as unknown
+        return Array.isArray(parsed) ? parsed.map((item) => String(item)) : [value]
+      } catch {
+        return [value]
+      }
+    }
     const statusText = (status: string): string => {
       if (status === 'confirmed') return '已确认'
       if (status === 'paid') return '已打款'
       if (status === 'no_payment') return '无需打款'
       return '待确认'
     }
-    const directionText = (value: string): string =>
-      value === 'carryover' ? '挂账结转' : '应付团队'
-    const lines = settlements.map((settlement) =>
-      [
-        batch.batchNo,
-        settlement.settlementNo,
-        statusText(settlement.status),
-        settlement.teamNameSnapshot,
-        settlement.orderCount,
-        settlement.qualifiedCount,
-        centsToYuan(settlement.qualifiedTailCents),
-        centsToYuan(settlement.paidTailDeductionCents),
-        settlement.rejectedCount,
-        centsToYuan(settlement.rejectedPaidPrepayCents),
-        centsToYuan(settlement.refundedCents),
-        centsToYuan(settlement.offsetRecoveredCents),
-        centsToYuan(settlement.rejectedDeductionCents),
-        settlement.pendingCount,
-        settlement.exceptionCount,
-        centsToYuan(settlement.adjustmentCents),
-        centsToYuan(settlement.netAmountCents),
-        centsToYuan(settlement.paidAmountCents || 0),
-        directionText(settlement.settlementDirection),
-      ]
-        .map(escapeCsv)
-        .join(',')
+
+    const header = [
+      '批次号',
+      '快照单号',
+      '团队',
+      '订单号',
+      '产品/选项',
+      '客户姓名',
+      '脱敏手机号',
+      '下单时间',
+      '完成时间',
+      '审核结果',
+      '驳回原因',
+      '订单金额',
+      '预付金额',
+      '尾款金额',
+      '已付预付',
+      '已付尾款',
+      '已退款',
+      '抵扣回收',
+      '驳回扣减',
+      '本单净额',
+      '备注',
+    ]
+
+    const noteLine = escapeCsv(
+      '口径说明：客户信息与订单金额为导出时点回查订单表所得，金额类为快照口径；时间为北京时间（UTC+8）；空值表示无可取值。'
     )
-    return `\uFEFF${header.map(escapeCsv).join(',')}\n${lines.join('\n')}\n`
+
+    interface Bucket {
+      orderRows: string[][]
+      orderCount: number
+      qualifiedCount: number
+      rejectedCount: number
+      pendingCount: number
+      exceptionCount: number
+      productPrice: number
+      prepayCents: number
+      tailCents: number
+      paidPrepayCents: number
+      paidTailCents: number
+      refundedCents: number
+      offsetRecoveredCents: number
+      deductionCents: number
+      netCents: number
+    }
+    const emptyBucket = (): Bucket => ({
+      orderRows: [],
+      orderCount: 0,
+      qualifiedCount: 0,
+      rejectedCount: 0,
+      pendingCount: 0,
+      exceptionCount: 0,
+      productPrice: 0,
+      prepayCents: 0,
+      tailCents: 0,
+      paidPrepayCents: 0,
+      paidTailCents: 0,
+      refundedCents: 0,
+      offsetRecoveredCents: 0,
+      deductionCents: 0,
+      netCents: 0,
+    })
+    const total = emptyBucket()
+
+    const addItem = (bucket: Bucket, row: string[], item: (typeof items)[number], orderPrice: number): void => {
+      bucket.orderRows.push(row)
+      bucket.orderCount += 1
+      if (item.kind === 'qualified') bucket.qualifiedCount += 1
+      else if (item.kind === 'rejected') bucket.rejectedCount += 1
+      else if (item.kind === 'pending') bucket.pendingCount += 1
+      else bucket.exceptionCount += 1
+      bucket.productPrice += orderPrice
+      bucket.prepayCents += Number(prepayMap.get(item.orderId)) || 0
+      bucket.tailCents += Number(item.snapshotTailCents) || 0
+      bucket.paidPrepayCents += Number(item.paidPrepayCents) || 0
+      bucket.paidTailCents += Number(item.paidTailDeductionCents) || 0
+      bucket.refundedCents += Number(item.refundedCents) || 0
+      bucket.offsetRecoveredCents += Number(item.offsetRecoveredCents) || 0
+      bucket.deductionCents += Number(item.deductionCents) || 0
+      bucket.netCents += Number(item.netCents) || 0
+    }
+
+    const sumRow = (
+      bucket: Bucket,
+      cells: { batchNo: string; settlementNo: string; team: string; anchor: string; remark: string }
+    ): string[] => [
+      cells.batchNo,
+      cells.settlementNo,
+      cells.team,
+      cells.anchor,
+      `共 ${bucket.orderCount} 单`,
+      '',
+      '',
+      '',
+      '',
+      `合格 ${bucket.qualifiedCount} / 驳回 ${bucket.rejectedCount} / 未到期 ${bucket.pendingCount} / 异常 ${bucket.exceptionCount}`,
+      '',
+      yuanFromDecimal(bucket.productPrice),
+      yuanFromCents(bucket.prepayCents),
+      yuanFromCents(bucket.tailCents),
+      yuanFromCents(bucket.paidPrepayCents),
+      yuanFromCents(bucket.paidTailCents),
+      yuanFromCents(bucket.refundedCents),
+      yuanFromCents(bucket.offsetRecoveredCents),
+      yuanFromCents(bucket.deductionCents),
+      yuanFromCents(bucket.netCents),
+      cells.remark,
+    ]
+
+    const lines: string[] = [noteLine, header.map(escapeCsv).join(',')]
+
+    settlements.forEach((settlement) => {
+      const bucket = emptyBucket()
+      const teamItems = items.filter((item) => item.teamSettlementId === settlement.id)
+      teamItems.forEach((item) => {
+        const order = orderMap.get(item.orderId)
+        const prepayCents = Number(prepayMap.get(item.orderId)) || 0
+        const productName = item.productNameSnapshot || order?.productName || ''
+        const optionLabel = String(order?.optionLabel || '').trim()
+        const productText = optionLabel ? `${productName} / ${optionLabel}` : productName
+        const remarks = parseLabels(item.exceptionLabels)
+        if (!order) remarks.push('订单数据缺失')
+        else if (Number(order.deleted) === 1) remarks.push('订单已删除')
+        const orderPrice = Number(order?.productPrice) || 0
+        const row = [
+          batch.batchNo,
+          settlement.settlementNo,
+          item.teamNameSnapshot || settlement.teamNameSnapshot,
+          item.orderId,
+          productText,
+          order?.userName || '',
+          maskPhone(order?.userPhone),
+          dateTime(order?.createdAt),
+          item.completedAtSnapshot || '',
+          kindText(item.kind),
+          order?.rejectReason || '',
+          yuanFromDecimal(order?.productPrice),
+          yuanFromCents(prepayCents),
+          yuanFromCents(item.snapshotTailCents),
+          yuanFromCents(item.paidPrepayCents),
+          yuanFromCents(item.paidTailDeductionCents),
+          yuanFromCents(item.refundedCents),
+          yuanFromCents(item.offsetRecoveredCents),
+          yuanFromCents(item.deductionCents),
+          yuanFromCents(item.netCents),
+          remarks.join('、'),
+        ]
+        addItem(bucket, row, item, orderPrice)
+      })
+
+      bucket.orderRows.forEach((row) => lines.push(row.map(escapeCsv).join(',')))
+      const snapshotNetCents = Number(settlement.netAmountCents) || 0
+      const adjustmentCents = Number(settlement.adjustmentCents) || 0
+      const carryInCents = Number(settlement.carryInCents) || 0
+      const computedNetCents = bucket.netCents + adjustmentCents - carryInCents
+      const balanced = computedNetCents === snapshotNetCents
+      const remark = [
+        `结算状态 ${statusText(settlement.status)}`,
+        `明细净额 ${centsToYuan(bucket.netCents)}`,
+        `快照净额 ${centsToYuan(snapshotNetCents)}`,
+        `调整 ${centsToYuan(adjustmentCents)}`,
+        `抵扣往期 ${centsToYuan(carryInCents)}`,
+        `实付 ${centsToYuan(Number(settlement.paidAmountCents) || 0)}`,
+        `校验${balanced ? '通过' : `不一致（快照为 ${centsToYuan(snapshotNetCents)}）`}（明细 ${centsToYuan(bucket.netCents)} + 调整 ${centsToYuan(adjustmentCents)} - 抵扣往期 ${centsToYuan(carryInCents)} = ${centsToYuan(computedNetCents)}）`,
+      ].join('；')
+      lines.push(
+        sumRow(bucket, {
+          batchNo: batch.batchNo,
+          settlementNo: settlement.settlementNo,
+          team: settlement.teamNameSnapshot,
+          anchor: '团队小计',
+          remark,
+        })
+          .map(escapeCsv)
+          .join(',')
+      )
+
+      total.orderCount += bucket.orderCount
+      total.qualifiedCount += bucket.qualifiedCount
+      total.rejectedCount += bucket.rejectedCount
+      total.pendingCount += bucket.pendingCount
+      total.exceptionCount += bucket.exceptionCount
+      total.productPrice += bucket.productPrice
+      total.prepayCents += bucket.prepayCents
+      total.tailCents += bucket.tailCents
+      total.paidPrepayCents += bucket.paidPrepayCents
+      total.paidTailCents += bucket.paidTailCents
+      total.refundedCents += bucket.refundedCents
+      total.offsetRecoveredCents += bucket.offsetRecoveredCents
+      total.deductionCents += bucket.deductionCents
+      total.netCents += bucket.netCents
+    })
+
+    if (!settlementId) {
+      lines.push(
+        sumRow(total, {
+          batchNo: batch.batchNo,
+          settlementNo: '合计',
+          team: '全批合计',
+          anchor: '合计',
+          remark: '',
+        })
+          .map(escapeCsv)
+          .join(',')
+      )
+    }
+
+    return `\uFEFF${lines.join('\n')}\n`
   }
 
 

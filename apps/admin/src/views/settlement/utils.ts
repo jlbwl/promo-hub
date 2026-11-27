@@ -7,10 +7,6 @@ import {
   SETTLEMENT_ITEM_STATUS,
   type SettlementErrorAction,
 } from '@promo/shared/utils/constants'
-import type {
-  TeamTailSettlementDetail,
-  TeamTailSettlementItemRecord,
-} from '@promo/shared/types'
 
 interface SettlementErrorLike {
   code?: number
@@ -107,83 +103,4 @@ export function maskPhoneText(phone?: string): string {
   const value = String(phone || '')
   if (value.length < 7) return value || '-'
   return `${value.slice(0, 3)}****${value.slice(-4)}`
-}
-
-const ORDER_KIND_CSV_TEXT: Record<string, string> = {
-  qualified: '合格',
-  rejected: '驳回',
-  pending: '未到期',
-  exception: '异常',
-}
-
-function escapeCsvCell(value: unknown): string {
-  const text = value === null || value === undefined ? '' : String(value)
-  return `"${text.replace(/"/g, '""')}"`
-}
-
-function parseExceptionLabelsText(value: string): string {
-  if (!value) return ''
-  try {
-    const parsed = JSON.parse(value) as unknown
-    return Array.isArray(parsed) ? parsed.join('、') : value
-  } catch {
-    return value
-  }
-}
-
-/**
- * 团队尾款快照明细 → 逐订单/产品 CSV（含 BOM，Excel 直接打开不乱码）。
- * 合计行按明细求和；结算净额与调整、往期抵扣写入备注，避免与明细合计混淆。
- */
-export function buildTeamTailSettlementDetailCsv(detail: TeamTailSettlementDetail): string {
-  const { settlement, items } = detail
-  const header = [
-    '快照单号',
-    '团队',
-    '订单号',
-    '商品',
-    '类型',
-    '尾款',
-    '已付尾款',
-    '已付预付',
-    '已退款',
-    '抵扣回收',
-    '扣减',
-    '净额',
-    '备注',
-  ]
-  const rows: string[][] = items.map((item) => [
-    settlement.settlementNo,
-    item.teamNameSnapshot || settlement.teamNameSnapshot,
-    item.orderId,
-    item.productNameSnapshot,
-    ORDER_KIND_CSV_TEXT[item.kind] || item.kind,
-    formatCents(item.snapshotTailCents),
-    formatCents(item.paidTailDeductionCents),
-    formatCents(item.paidPrepayCents),
-    formatCents(item.refundedCents),
-    formatCents(item.offsetRecoveredCents),
-    formatCents(item.deductionCents),
-    formatCents(item.netCents),
-    parseExceptionLabelsText(item.exceptionLabels),
-  ])
-  const sum = (pick: (item: TeamTailSettlementItemRecord) => number): number =>
-    items.reduce((total, item) => total + (Number(pick(item)) || 0), 0)
-  rows.push([
-    '合计',
-    `${items.length} 笔`,
-    '',
-    '',
-    '',
-    formatCents(sum((item) => item.snapshotTailCents)),
-    formatCents(sum((item) => item.paidTailDeductionCents)),
-    formatCents(sum((item) => item.paidPrepayCents)),
-    formatCents(sum((item) => item.refundedCents)),
-    formatCents(sum((item) => item.offsetRecoveredCents)),
-    formatCents(sum((item) => item.deductionCents)),
-    formatCents(sum((item) => item.netCents)),
-    `结算净额 ${formatCents(settlement.netAmountCents)}；调整 ${formatCents(settlement.adjustmentCents)}；抵扣往期 ${formatCents(settlement.carryInCents)}`,
-  ])
-  const lines = [header, ...rows].map((row) => row.map(escapeCsvCell).join(','))
-  return `\ufeff${lines.join('\r\n')}\r\n`
 }

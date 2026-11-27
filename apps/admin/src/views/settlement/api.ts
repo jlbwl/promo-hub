@@ -253,9 +253,13 @@ export async function uploadTeamTailSharedVoucher(
   return res.data
 }
 
-/** 导出批次团队尾款结算明细（沿用预览字段） */
-export async function exportTeamTailSettlementsCsv(batchId: string): Promise<Blob> {
-  return getBlob(`/settlement/batches/${batchId}/team-tail-settlements/export`)
+/** 导出批次团队尾款结算明细（订单级；传 settlementId 时只导出该团队） */
+export async function exportTeamTailSettlementsCsv(
+  batchId: string,
+  settlementId?: string
+): Promise<Blob> {
+  const query = settlementId ? `?settlementId=${encodeURIComponent(settlementId)}` : ''
+  return getBlob(`/settlement/batches/${batchId}/team-tail-settlements/export${query}`)
 }
 
 /** 上传团队尾款打款凭证（复用 settlement_vouchers） */
