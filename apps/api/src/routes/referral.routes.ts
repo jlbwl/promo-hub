@@ -9,6 +9,7 @@ import {
   getMyReferral,
   getMyReferralFeatures,
   getMyVerification,
+  listMyReferralLevels,
   listMyReferralRelations,
   referralTouch,
   submitMyVerification,
@@ -34,6 +35,7 @@ router.post('/referral/touch', referralTouchLimiter, asyncHandler(referralTouch)
 // 用户端：邀请中心基础信息与实名认证
 router.get('/referral/features', requireAuth, asyncHandler(getMyReferralFeatures))
 router.get('/referral/me', requireAuth, asyncHandler(getMyReferral))
+router.get('/referral/levels', requireAuth, asyncHandler(listMyReferralLevels))
 router.get('/referral/relations', requireAuth, asyncHandler(listMyReferralRelations))
 router.get('/referral/verification', requireAuth, asyncHandler(getMyVerification))
 router.post(

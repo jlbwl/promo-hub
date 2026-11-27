@@ -203,8 +203,8 @@ async function insertRelation(params: {
   await dbQuery(
     `INSERT INTO invite_relation
        (id, inviterId, inviteeId, node1Status, node2Status, observeStatus, status, boundAt,
-        identityFingerprint, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), '', NOW(), NOW())`,
+        activatedAt, identityFingerprint, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), '', NOW(), NOW())`,
     [
       params.id,
       params.inviterId,

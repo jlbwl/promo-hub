@@ -29,6 +29,13 @@ export const getMyReferral = asyncHandler(async (req: Request, res: Response): P
   sendSuccess(res, data, '获取成功')
 })
 
+export const listMyReferralLevels = asyncHandler(
+  async (_req: Request, res: Response): Promise<void> => {
+    const data = await referralService.listMyLevels()
+    sendSuccess(res, data, '获取成功')
+  }
+)
+
 export const getMyReferralFeatures = asyncHandler(
   async (_req: Request, res: Response): Promise<void> => {
     sendSuccess(res, referralService.getFeatures(), '获取成功')

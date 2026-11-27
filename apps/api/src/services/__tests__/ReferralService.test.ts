@@ -41,6 +41,7 @@ const referralMocks = vi.hoisted(() => ({
   listDueObservations: vi.fn(),
   listAdminRelations: vi.fn(),
   listAllLevels: vi.fn(),
+  listEnabledLevels: vi.fn(),
   listRelationsOfInviter: vi.fn(),
   listSuspiciousObservations: vi.fn(),
   listVerifications: vi.fn(),
@@ -78,6 +79,7 @@ const RELATION = {
   channel: 'link',
   clickEventId: '',
   boundAt: new Date(),
+  activatedAt: null,
   bindIp: '',
   bindUserAgent: '',
   node1Status: 'pending' as const,
@@ -527,6 +529,60 @@ describe('邀请中心', () => {
       inviteCenterVisible: true,
       earningsVisible: false,
     })
+  })
+
+  it('等级对照只下发启用等级的阈值与分成率，不带后台字段', async () => {
+    referralMocks.listEnabledLevels.mockResolvedValue([
+      {
+        id: 'lvl_1',
+        levelCode: 'bronze',
+        levelName: '青铜',
+        minInviteCount: '0',
+        minOrderCount: '0',
+        commissionRateBps: '300',
+        prepayBonusPoints: '0',
+        enabled: 1,
+        sortOrder: '1',
+        updatedAt: '2026-11-01 00:00:00',
+      },
+      {
+        id: 'lvl_2',
+        levelCode: 'silver',
+        levelName: '白银',
+        minInviteCount: '5',
+        minOrderCount: '10',
+        commissionRateBps: '1200',
+        prepayBonusPoints: '2',
+        enabled: 1,
+        sortOrder: '2',
+        updatedAt: '2026-11-01 00:00:00',
+      },
+    ])
+
+    const data = await referralService.listMyLevels()
+
+    expect(data).toEqual([
+      {
+        levelCode: 'bronze',
+        levelName: '青铜',
+        minInviteCount: 0,
+        minOrderCount: 0,
+        commissionRateBps: 300,
+        prepayBonusPoints: 0,
+        sortOrder: 1,
+      },
+      {
+        levelCode: 'silver',
+        levelName: '白银',
+        minInviteCount: 5,
+        minOrderCount: 10,
+        commissionRateBps: 1200,
+        prepayBonusPoints: 2,
+        sortOrder: 2,
+      },
+    ])
+    expect(data[0]).not.toHaveProperty('enabled')
+    expect(data[0]).not.toHaveProperty('updatedAt')
   })
 
   it('关系列表只返回掩码手机号与进度状态', async () => {

@@ -50,6 +50,7 @@ import {
   listAdminRelations as listAdminRelationsData,
   listAllLevels,
   listDueObservations,
+  listEnabledLevels,
   listRelationsOfInviter,
   listSuspiciousObservations,
   listVerifications as listVerificationsData,
@@ -545,6 +546,7 @@ export const referralService = {
       channel,
       clickEventId,
       boundAt: new Date(),
+      activatedAt: null,
       bindIp: ip,
       bindUserAgent: userAgent,
       node1Status: 'pending',
@@ -663,6 +665,19 @@ export const referralService = {
       },
       features: buildReferralFeatures(),
     }
+  },
+
+  async listMyLevels(): Promise<Array<Record<string, unknown>>> {
+    const levels = await listEnabledLevels()
+    return levels.map((row) => ({
+      levelCode: row.levelCode,
+      levelName: row.levelName,
+      minInviteCount: Number(row.minInviteCount),
+      minOrderCount: Number(row.minOrderCount),
+      commissionRateBps: Number(row.commissionRateBps),
+      prepayBonusPoints: Number(row.prepayBonusPoints),
+      sortOrder: Number(row.sortOrder),
+    }))
   },
 
   getFeatures(): Record<string, unknown> {

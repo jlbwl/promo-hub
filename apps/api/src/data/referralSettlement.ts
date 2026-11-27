@@ -145,11 +145,12 @@ async function grantNode2IfReadyTx(
   }
 ): Promise<boolean> {
   if (input.relation.node2Status !== 'waiting') return false
+  if (!input.relation.activatedAt) return false
   if (input.settings.node2RewardCents <= 0) return false
   const settledCount = await countInviteeSettledOrdersTx(
     conn,
     input.order.userId,
-    input.relation.boundAt,
+    input.relation.activatedAt,
     input.settings.node2WindowDays
   )
   if (settledCount < input.settings.node2OrderTarget) return false
@@ -193,7 +194,7 @@ async function grantNode2IfReadyTx(
 /**
  * 订单进入 settled 后的拉新入账钩子，必须由调用方在同一事务内执行。
  * - 分成：关系 active 且下单人为被邀请人时，按邀请人锁定分成率写 pending 流水；
- * - 节点 2：90 天窗口内结算单量达到目标且仍 waiting 时写 pending 奖励并置 granted；
+ * - 节点 2：节点 1 审核通过后 90 天窗口内结算单量达到目标且仍 waiting 时写 pending 奖励并置 granted；
  * - shadow 模式仅写流水，不改余额、不推进节点 2 关系状态。
  */
 export async function settleReferralForOrderTx(conn: TxConn, orderId: string): Promise<void> {

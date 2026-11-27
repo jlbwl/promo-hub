@@ -35,6 +35,7 @@ const relation = {
   status: 'active',
   node2Status: 'granted',
   boundAt: '2026-11-01 00:00:00',
+  activatedAt: '2026-11-10 00:00:00',
 }
 
 const settings = {
@@ -182,6 +183,32 @@ describe('订单结算拉新入账', () => {
     })
     expect(referralMocks.addWalletPendingTx).toHaveBeenCalledWith(conn, 'inviter1', 10000)
     expect(referralMocks.grantNode2Tx).toHaveBeenCalledWith(conn, 'rel1', 10000, 'o1')
+    expect(referralMocks.countInviteeSettledOrdersTx).toHaveBeenCalledWith(
+      conn,
+      'invitee1',
+      '2026-11-10 00:00:00',
+      90
+    )
+  })
+
+  it('节点 2 窗口从节点 1 审核通过时间起算，未激活关系不发奖励', async () => {
+    enableLive()
+    conn.query.mockResolvedValueOnce([[order]])
+    referralMocks.findRelationByInviteeForUpdateTx.mockResolvedValue({
+      ...relation,
+      node2Status: 'waiting',
+      activatedAt: null,
+    })
+
+    await settleReferralForOrderTx(conn as never, 'o1')
+
+    expect(referralMocks.countInviteeSettledOrdersTx).not.toHaveBeenCalled()
+    expect(
+      referralMocks.insertWalletRecordIgnoreTx.mock.calls.some(
+        (call) => (call[1] as { type: string }).type === 'invite_node2'
+      )
+    ).toBe(false)
+    expect(referralMocks.grantNode2Tx).not.toHaveBeenCalled()
   })
 
   it('节点 2 单量未达标时不发奖励', async () => {

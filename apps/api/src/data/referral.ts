@@ -40,6 +40,7 @@ export interface InviteRelationRow {
   channel: string
   clickEventId: string
   boundAt: string | Date
+  activatedAt: string | Date | null
   bindIp: string
   bindUserAgent: string
   node1Status: string
@@ -409,7 +410,9 @@ export async function activateRelationTx(
 ): Promise<boolean> {
   const [result] = (await conn.query(
     `UPDATE invite_relation
-        SET status = 'active', updatedAt = NOW()
+        SET status = 'active',
+            activatedAt = COALESCE(activatedAt, NOW()),
+            updatedAt = NOW()
       WHERE id = ? AND status = 'pending_verify'`,
     [relationId]
   )) as unknown as [{ affectedRows: number }]
@@ -526,19 +529,20 @@ export async function getUserLevelTx(
   return ((rows as UserLevelRow[])[0] as UserLevelRow | undefined) || null
 }
 
-/** 被邀请人在绑定后、窗口期内已结算的订单数（含当前订单） */
+/** 被邀请人在节点 1 审核通过后的固定窗口内已结算的订单数（含当前订单） */
 export async function countInviteeSettledOrdersTx(
   conn: PoolConnection,
   inviteeId: string,
-  boundAt: string | Date,
+  activatedAt: string | Date | null,
   windowDays: number
 ): Promise<number> {
+  if (!activatedAt) return 0
   const [rows] = await conn.query(
     `SELECT COUNT(*) AS total FROM orders
       WHERE userId = ? AND deleted = 0 AND status = 'settled'
         AND COALESCE(settledAt, updatedAt) >= ?
-        AND COALESCE(settledAt, updatedAt) >= DATE_SUB(NOW(), INTERVAL ? DAY)`,
-    [inviteeId, boundAt, windowDays]
+        AND COALESCE(settledAt, updatedAt) < DATE_ADD(?, INTERVAL ? DAY)`,
+    [inviteeId, activatedAt, activatedAt, windowDays]
   )
   return Number((rows as Array<{ total?: number | string }>)[0]?.total) || 0
 }
@@ -559,14 +563,21 @@ export async function grantNode2Tx(
   return Number(result.affectedRows ?? 0) > 0
 }
 
-/** 节点 2 窗口到期：仅处理仍在等待且绑定时间超窗的关系 */
+/** 节点 2 窗口到期：从节点 1 审核通过起算；未激活关系不计入 */
 export async function expireNode2Waiting(windowDays: number): Promise<number> {
   const result = (await query(
     `UPDATE invite_relation
         SET node2Status = 'expired', updatedAt = NOW()
       WHERE node2Status = 'waiting'
-        AND boundAt < DATE_SUB(NOW(), INTERVAL ? DAY)`,
-    [windowDays]
+        AND (
+          (activatedAt IS NOT NULL AND activatedAt < DATE_SUB(NOW(), INTERVAL ? DAY))
+          OR (
+            activatedAt IS NULL
+            AND status IN ('active', 'frozen')
+            AND boundAt < DATE_SUB(NOW(), INTERVAL ? DAY)
+          )
+        )`,
+    [windowDays, windowDays]
   )) as { affectedRows?: number }
   return Number(result?.affectedRows ?? 0)
 }
