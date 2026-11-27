@@ -29,10 +29,17 @@
           />
         </el-select>
       </el-form-item>
+      <el-form-item :label="accountLabel" required>
+        <el-input
+          v-model="form.cardNo"
+          maxlength="64"
+          :placeholder="accountPlaceholder"
+        />
+      </el-form-item>
     </el-form>
 
     <p class="dialog-hint">
-      仅调整该团队的收款方式与收款人姓名；团队名称、卡号与收款码仍由团队在用户端自行维护。
+      仅调整该团队的收款方式、收款人姓名与收款账号；团队名称、收款码与状态仍由团队在用户端自行维护。
     </p>
 
     <template #footer>
@@ -47,13 +54,23 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { PAY_METHOD_OPTIONS, type CustomerItem } from '../utils'
 
+/** 收款账号在不同收款方式下的叫法，与用户端填写口径保持一致 */
+const ACCOUNT_LABELS: Record<string, { label: string; placeholder: string }> = {
+  alipay: { label: '支付宝账号', placeholder: '请输入支付宝账号（手机号或邮箱）' },
+  wechat: { label: '微信号', placeholder: '请输入微信号' },
+  usdt: { label: 'USDT 钱包地址', placeholder: '请输入 USDT 钱包地址' },
+}
+
 const props = defineProps<{
-  save: (id: string, payload: { payMethod: string; contactName: string }) => Promise<void>
+  save: (
+    id: string,
+    payload: { payMethod: string; contactName: string; cardNo: string }
+  ) => Promise<void>
 }>()
 
 const emit = defineEmits<{ success: [] }>()
@@ -66,13 +83,22 @@ const form = reactive({
   groupName: '',
   contactName: '',
   payMethod: 'alipay',
+  cardNo: '',
 })
+
+const accountLabel = computed(
+  () => ACCOUNT_LABELS[form.payMethod]?.label || '收款账号'
+)
+const accountPlaceholder = computed(
+  () => ACCOUNT_LABELS[form.payMethod]?.placeholder || '请输入收款账号'
+)
 
 const open = (row: CustomerItem) => {
   editingId.value = row.id
   form.groupName = row.groupName || ''
   form.contactName = row.contactName || ''
   form.payMethod = row.payMethod || 'alipay'
+  form.cardNo = row.cardNo || ''
   visible.value = true
 }
 
@@ -87,11 +113,17 @@ const handleSubmit = async () => {
     ElMessage.error('请填写收款人姓名')
     return
   }
+  const cardNo = form.cardNo.trim()
+  if (!cardNo) {
+    ElMessage.error(`请填写${accountLabel.value}`)
+    return
+  }
   saving.value = true
   try {
     await props.save(editingId.value, {
       payMethod: form.payMethod,
       contactName,
+      cardNo,
     })
     ElMessage.success('收款信息已更新')
     visible.value = false

@@ -101,19 +101,26 @@ describe('updateCustomerById · 非临时卡字段边界', () => {
     expect(mockUpdateCustomer).toHaveBeenCalled()
   })
 
-  it('同时修改收款方式与收款人姓名时更新成功', async () => {
-    const { next } = await run({ payMethod: 'wechat', contactName: '李四' })
+  it('同时修改收款方式、收款人姓名与收款账号时更新成功', async () => {
+    const { next } = await run({
+      payMethod: 'wechat',
+      contactName: '李四',
+      cardNo: 'wx_lisi_2026',
+    })
 
     expect(next).not.toHaveBeenCalled()
     expect(mockUpdateCustomer).toHaveBeenCalledWith(
       'cust_1',
-      expect.objectContaining({ payMethod: 'wechat', contactName: '李四' })
+      expect.objectContaining({
+        payMethod: 'wechat',
+        contactName: '李四',
+        cardNo: 'wx_lisi_2026',
+      })
     )
   })
 
   it.each([
     ['groupName', { groupName: '另一个团队' }],
-    ['cardNo', { cardNo: '卡B' }],
     ['status', { status: 'disabled' }],
     ['searchCount', { searchCount: 99 }],
   ])('非临时卡修改 %s 被拒绝（403）', async (_field, body) => {
@@ -125,7 +132,7 @@ describe('updateCustomerById · 非临时卡字段边界', () => {
       message: string
       statusCode: number
     }
-    expect(err.message).toBe('已绑定团队的收款卡仅支持修改收款方式与收款人姓名')
+    expect(err.message).toBe('已绑定团队的收款卡仅支持修改收款方式、收款人姓名与收款账号')
     expect(err.statusCode).toBe(403)
   })
 

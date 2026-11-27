@@ -304,7 +304,7 @@ export const updateCustomerById = asyncHandler(
       }
     }
 
-    // 已绑定团队的收款卡：管理端只允许纠正收款方式与收款人姓名，其余字段由团队自行维护
+    // 已绑定团队的收款卡：管理端只允许纠正收款方式、收款人姓名与收款账号，其余字段由团队自行维护
     const teamNames = await readTeamNamesByIds([current.teamUserId || ''])
     const temporary = isTemporaryCard(
       current,
@@ -313,12 +313,11 @@ export const updateCustomerById = asyncHandler(
     if (!temporary) {
       const changedOtherFields =
         payload.groupName !== current.groupName ||
-        payload.cardNo !== current.cardNo ||
         payload.status !== current.status ||
         payload.searchCount !== current.searchCount
       if (changedOtherFields) {
         throw new AppError(
-          '已绑定团队的收款卡仅支持修改收款方式与收款人姓名',
+          '已绑定团队的收款卡仅支持修改收款方式、收款人姓名与收款账号',
           ErrorCode.FORBIDDEN,
           HttpStatus.FORBIDDEN
         )

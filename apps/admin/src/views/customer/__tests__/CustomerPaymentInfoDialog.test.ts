@@ -33,6 +33,15 @@ const ElButtonStub = defineComponent({
   },
 })
 
+const FormItemStub = defineComponent({
+  name: 'FormItemStub',
+  props: { label: { type: String, default: '' } },
+  setup(props, { slots }) {
+    return () =>
+      h('div', [h('span', { class: 'form-label' }, props.label), slots.default?.()])
+  },
+})
+
 const ElInputStub = defineComponent({
   name: 'ElInput',
   props: { modelValue: { type: String, default: '' } },
@@ -64,7 +73,10 @@ const makeCustomer = (patch: Partial<CustomerItem> = {}): CustomerItem => ({
   ...patch,
 })
 
-type SaveFn = (id: string, payload: { payMethod: string; contactName: string }) => Promise<void>
+type SaveFn = (
+  id: string,
+  payload: { payMethod: string; contactName: string; cardNo: string }
+) => Promise<void>
 
 const mountDialog = (save: SaveFn) =>
   mount(CustomerPaymentInfoDialog, {
@@ -73,7 +85,7 @@ const mountDialog = (save: SaveFn) =>
       stubs: {
         ElDialog: DialogPassThrough,
         ElForm: DialogPassThrough,
-        ElFormItem: DialogPassThrough,
+        ElFormItem: FormItemStub,
         ElSelect: DialogPassThrough,
         ElOption: DialogPassThrough,
         ElButton: ElButtonStub,
@@ -102,26 +114,40 @@ beforeEach(() => {
 })
 
 describe('CustomerPaymentInfoDialog', () => {
-  it('打开时回填团队名（只读）与可编辑的收款人姓名', async () => {
+  it('打开时回填团队名（只读）、收款人姓名与收款账号，账号标签按收款方式显示', async () => {
     const wrapper = mountDialog(vi.fn().mockResolvedValue(undefined))
 
     await openDialog(wrapper, makeCustomer())
 
     expect(wrapper.text()).toContain('10302032云帆科技')
-    expect((wrapper.find('input.input-stub').element as HTMLInputElement).value).toBe('张三')
+    expect(wrapper.text()).toContain('支付宝账号')
+    const inputs = wrapper.findAll('input.input-stub')
+    expect((inputs[0].element as HTMLInputElement).value).toBe('张三')
+    expect((inputs[1].element as HTMLInputElement).value).toBe('卡A')
   })
 
-  it('保存时只提交 id + 收款方式 + 收款人姓名', async () => {
+  it('微信收款时账号标签切换为「微信号」', async () => {
+    const wrapper = mountDialog(vi.fn().mockResolvedValue(undefined))
+
+    await openDialog(wrapper, makeCustomer({ payMethod: 'wechat' }))
+
+    expect(wrapper.text()).toContain('微信号')
+  })
+
+  it('保存时只提交 id + 收款方式 + 收款人姓名 + 收款账号', async () => {
     const save = vi.fn().mockResolvedValue(undefined)
     const wrapper = mountDialog(save)
 
     await openDialog(wrapper, makeCustomer({ payMethod: 'wechat' }))
-    await wrapper.find('input.input-stub').setValue('李四')
+    const inputs = wrapper.findAll('input.input-stub')
+    await inputs[0].setValue('李四')
+    await inputs[1].setValue('wx_lisi_2026')
     await clickSave(wrapper)
 
     expect(save).toHaveBeenCalledWith('cust_1', {
       payMethod: 'wechat',
       contactName: '李四',
+      cardNo: 'wx_lisi_2026',
     })
     expect(msgSuccess).toHaveBeenCalled()
   })
@@ -131,7 +157,19 @@ describe('CustomerPaymentInfoDialog', () => {
     const wrapper = mountDialog(save)
 
     await openDialog(wrapper, makeCustomer())
-    await wrapper.find('input.input-stub').setValue('   ')
+    await wrapper.findAll('input.input-stub')[0].setValue('   ')
+    await clickSave(wrapper)
+
+    expect(save).not.toHaveBeenCalled()
+    expect(msgError).toHaveBeenCalled()
+  })
+
+  it('收款账号为空时拦截，不发起请求', async () => {
+    const save = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mountDialog(save)
+
+    await openDialog(wrapper, makeCustomer())
+    await wrapper.findAll('input.input-stub')[1].setValue('  ')
     await clickSave(wrapper)
 
     expect(save).not.toHaveBeenCalled()
