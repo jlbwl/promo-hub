@@ -584,7 +584,7 @@ export async function refreshWithdrawBatchTotalsTx(
   const itemCount = toInt(row?.itemCount)
   await conn.query(
     `UPDATE withdraw_batch
-        SET totalCents = ?, userCount = ?, updatedAt = NOW()
+        SET totalCents = ?, userCount = ?
       WHERE id = ?`,
     [totalCents, userCount, batchId]
   )
