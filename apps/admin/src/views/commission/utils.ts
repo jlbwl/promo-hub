@@ -67,3 +67,15 @@ export const commissionStageTagType = (
   if (status === 'canceled' || status === 'offset') return 'info'
   return 'warning'
 }
+
+/** 触发浏览器下载 Blob（Safari 下延迟释放 URL，避免立即释放导致下载中断） */
+export const saveBlob = (blob: Blob, fileName: string): void => {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}

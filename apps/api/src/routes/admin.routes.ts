@@ -15,6 +15,7 @@ import {
   adminUpdateProductPrepayRatio,
 } from '../controllers/admin.controller.js'
 import { exportOperationLogs } from '../controllers/operationLogExport.controller.js'
+import { exportCommissionOrders } from '../controllers/commissionExport.controller.js'
 import {
   getDispatchExportBaseline,
   saveDispatchExportSnapshot,
@@ -63,6 +64,8 @@ router.get('/admin/operation-logs', requireAdmin, getOperationLogs)
 router.get('/admin/operation-logs/admins', requireAdmin, getOperationLogAdmins)
 // 导出必须与列表使用同一套筛选参数；requireAdmin 保证权限一致
 router.get('/admin/operation-logs/export', requireAdmin, exportOperationLogs)
+// 佣金管理「一键导出」：固定导出全部佣金数据（服务端流式 CSV，用于定期备份）
+router.get('/admin/orders/export', requireAdmin, exportCommissionOrders)
 router.put('/admin/products/:id/offline', requireAdmin, adminOfflineProduct)
 // 预付比例统一由管理后台维护，经理端不再提供编辑入口
 router.put('/admin/products/:id/prepay-ratio', requireAdmin, adminUpdateProductPrepayRatio)

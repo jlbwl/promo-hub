@@ -101,6 +101,16 @@
       >
         重置
       </el-button>
+      <el-button
+        type="primary"
+        plain
+        icon="Download"
+        :loading="exporting"
+        style="margin-left: 12px;"
+        @click="emit('export')"
+      >
+        一键导出
+      </el-button>
     </div>
 
     <!-- 移动端：筛选收进抽屉，条件变更统一由「确定」触发 -->
@@ -112,6 +122,16 @@
           @click="openDrawer"
         >
           筛选
+        </el-button>
+        <el-button
+          type="primary"
+          plain
+          icon="Download"
+          class="mobile-filter-btn"
+          :loading="exporting"
+          @click="emit('export')"
+        >
+          一键导出
         </el-button>
       </div>
       <MobileFilterDrawer
@@ -227,6 +247,7 @@ const props = defineProps<{
   reviewDate: string[] | null
   managers: Manager[]
   teamOptions: { key: string; label: string }[]
+  exporting: boolean
 }>()
 
 const emit = defineEmits<{
@@ -237,6 +258,7 @@ const emit = defineEmits<{
   'update:reviewDate': [value: string[] | null]
   change: []
   reset: []
+  export: []
 }>()
 
 const { isMobile } = useIsMobile()
@@ -270,6 +292,17 @@ const handleReset = () => {
 
 <style lang="scss" scoped>
 .search-bar { margin-bottom: 16px; }
+
+// 移动端「筛选 / 一键导出」并排等宽
+.mobile-filter-bar {
+  display: flex;
+  gap: 12px;
+
+  .el-button {
+    flex: 1;
+    margin-left: 0;
+  }
+}
 
 @media (max-width: 768px) {
   .filter-bar-wrapper {

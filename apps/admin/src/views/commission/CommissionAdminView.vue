@@ -15,8 +15,10 @@
       v-model:review-date="filterReviewDate"
       :managers="managers"
       :team-options="teamOptions"
+      :exporting="exporting"
       @change="fetchData"
       @reset="handleReset"
+      @export="exportAll"
     />
 
     <!-- 加载失败：无数据时整块失败态，有旧数据时顶部提示可重试 -->
@@ -113,6 +115,8 @@ const {
   fetchData,
   handleReset,
   refreshAll,
+  exporting,
+  exportAll,
 } = useCommissionAdmin()
 
 const deleteDialogRef = ref<{ open: (row: Order) => void } | null>(null)

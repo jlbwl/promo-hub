@@ -1,8 +1,10 @@
 import { logger } from '@promo/shared/utils/logger'
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { get } from '@promo/shared/utils/request'
+import { get, getBlob } from '@promo/shared/utils/request'
+import { formatDate } from '@promo/shared/utils/helpers'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { saveBlob } from '../utils'
 import type { Manager, Order, OrderStats, PaginatedResponse } from '@promo/shared/types'
 
 // 团队筛选选项：订单中 teamName 去重后的列表项
@@ -102,6 +104,23 @@ export function useCommissionAdmin() {
   // 订单删除后统一刷新列表、统计与团队选项
   const refreshAll = () => { fetchData(); fetchStats(); fetchTeamOptions() }
 
+  // 一键导出：服务端流式 CSV 导出全部佣金数据，不受当前筛选影响（定期备份用）
+  const exporting = ref(false)
+  const exportAll = async () => {
+    if (exporting.value) return
+    exporting.value = true
+    try {
+      // 全量备份可能耗时较长，单独放宽超时，避免默认 30s 被中断
+      const blob = await getBlob('/admin/orders/export', undefined, { timeout: 120000 })
+      saveBlob(blob, `佣金数据备份_${formatDate(new Date(), 'YYYY-MM-DD_HHmmss')}.csv`)
+      ElMessage.success('导出完成')
+    } catch (e) {
+      ElMessage.error(getErrorMessage(e, '导出失败'))
+    } finally {
+      exporting.value = false
+    }
+  }
+
   onMounted(() => { fetchStats(); fetchData(); fetchManagers(); fetchTeamOptions() })
 
   return {
@@ -120,5 +139,7 @@ export function useCommissionAdmin() {
     fetchData,
     handleReset,
     refreshAll,
+    exporting,
+    exportAll,
   }
 }

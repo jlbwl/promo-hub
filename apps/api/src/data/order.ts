@@ -42,6 +42,38 @@ export async function readOrders(): Promise<OrderRow[]> {
   return rows.map(normalizeOrderRow)
 }
 
+/**
+ * 佣金数据备份导出：keyset（createdAt + id 游标）倒序分页读取全部有效订单。
+ * 不做 OFFSET、不重复统计总数，避免深分页与全表载入内存；
+ * teamName 缺失的历史订单用 users.teamName 兜底，与列表口径保持一致。
+ */
+export async function readOrdersForExport(
+  cursor?: { createdAt: string | Date; id: string },
+  limit = 200
+): Promise<Array<OrderRow & { userTeamName?: string | null }>> {
+  const conditions = ['o.deleted = 0', "o.status <> 'merged'"]
+  const values: unknown[] = []
+  if (cursor) {
+    conditions.push('(o.createdAt < ? OR (o.createdAt = ? AND o.id < ?))')
+    values.push(cursor.createdAt, cursor.createdAt, cursor.id)
+  }
+
+  const rows = (await query(
+    `SELECT o.*, u.teamName AS userTeamName
+     FROM orders o
+     LEFT JOIN users u ON u.id = o.userId
+     WHERE ${conditions.join(' AND ')}
+     ORDER BY o.createdAt DESC, o.id DESC
+     LIMIT ?`,
+    [...values, limit]
+  )) as Array<OrderDbRow & { userTeamName?: string | null }>
+
+  return rows.map((row) => ({
+    ...normalizeOrderRow(row),
+    userTeamName: row.userTeamName,
+  }))
+}
+
 // 订单中"用户+团队名称"去重组合（用于后台筛选用户下拉选项）
 export interface OrderUserOption {
   userId: string
