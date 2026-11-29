@@ -18,6 +18,7 @@ import {
   getOrderStats,
   getOrdersPaginated,
   findPendingOrderByDedupeKey,
+  findRecentOrderForCompoundWindow,
   incrementOrderMergedCount,
   applyOrderMerge,
 } from '../order.js'
@@ -397,8 +398,8 @@ describe('data/order.ts', () => {
 
       const master = await findPendingOrderByDedupeKey('key_1')
 
-      // DECIMAL 读取后统一归一为 number
-      expect(master).toEqual({ id: 'o_master', productPrice: 88.5 })
+      // DECIMAL 读取后统一归一为 number；复合码标记归一为布尔
+      expect(master).toEqual({ id: 'o_master', productPrice: 88.5, isCompoundCode: false })
       const sql = String(mockQueryOne.mock.calls[0][0])
       expect(sql).toContain('dedupeKey = ?')
       expect(sql).toContain(`status = 'pending'`)
@@ -408,6 +409,31 @@ describe('data/order.ts', () => {
     it('空去重键不查询数据库', async () => {
       expect(await findPendingOrderByDedupeKey('')).toBeNull()
       expect(mockQueryOne).not.toHaveBeenCalled()
+    })
+
+    it('复合码订单读取时归一为布尔 true', async () => {
+      mockQueryOne.mockResolvedValue({ id: 'o_compound', productPrice: '9.00', isCompoundCode: 1 })
+
+      const master = await findPendingOrderByDedupeKey('key_2')
+
+      expect(master).toEqual({ id: 'o_compound', productPrice: 9, isCompoundCode: true })
+    })
+
+    it('复合码 180 秒窗口按账号 + 产品 + 选项查询', async () => {
+      mockQueryOne.mockResolvedValue(null)
+
+      const result = await findRecentOrderForCompoundWindow({
+        userId: 'u1',
+        productId: 'p1',
+        optionLabel: '中行三方一拖三数据单',
+        withinSeconds: 180,
+      })
+
+      expect(result).toBeNull()
+      const sql = String(mockQueryOne.mock.calls[0][0])
+      expect(sql).toContain('INTERVAL ? SECOND')
+      expect(sql).toContain(`status <> 'merged'`)
+      expect(mockQueryOne.mock.calls[0][1]).toEqual(['u1', 'p1', '中行三方一拖三数据单', 180])
     })
 
     it('主记录合并计数 +1', async () => {

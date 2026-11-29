@@ -41,6 +41,13 @@
               >
                 {{ record.optionLabel }}
               </van-tag><van-tag
+                v-if="record.isCompoundCode"
+                type="warning"
+                size="medium"
+                style="vertical-align: middle; margin-left: 4px;"
+              >
+                复合码
+              </van-tag><van-tag
                 v-if="record.fundAccount && !record.priceMasked"
                 type="primary"
                 plain

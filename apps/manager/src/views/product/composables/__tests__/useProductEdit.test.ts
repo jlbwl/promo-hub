@@ -48,11 +48,11 @@ describe('isEdit 与选项行操作', () => {
     api.addOption()
     api.updateOptionField(0, 'label', '套餐A')
     api.updateOptionField(0, 'limit', '限量100')
-    expect(api.form.options[0]).toEqual({ label: '套餐A', limit: '限量100', redirectUrl: '' })
+    expect(api.form.options[0]).toEqual({ label: '套餐A', limit: '限量100', redirectUrl: '', compoundCode: false })
 
     api.copyOption(0)
     expect(api.form.options).toHaveLength(2)
-    expect(api.form.options[1]).toEqual({ label: '套餐A', limit: '限量100', redirectUrl: '' })
+    expect(api.form.options[1]).toEqual({ label: '套餐A', limit: '限量100', redirectUrl: '', compoundCode: false })
 
     api.deleteOption(0)
     expect(api.form.options.map((o) => o.label)).toEqual(['套餐A'])
@@ -65,8 +65,8 @@ describe('isEdit 与选项行操作', () => {
       { label: 'b' }
     ])
     expect(api.form.options).toHaveLength(2)
-    expect(api.form.options[0]).toEqual({ label: 'a', limit: '', redirectUrl: 'https://example.com/a' })
-    expect(api.form.options[1]).toEqual({ label: 'b', limit: '', redirectUrl: '' })
+    expect(api.form.options[0]).toEqual({ label: 'a', limit: '', redirectUrl: 'https://example.com/a', compoundCode: false })
+    expect(api.form.options[1]).toEqual({ label: 'b', limit: '', redirectUrl: '', compoundCode: false })
   })
 
   it('路由带 id 时为编辑模式', () => {
@@ -116,6 +116,33 @@ describe('保存产品的发布人', () => {
     const payload = vi.mocked(post).mock.calls[0][1] as Record<string, unknown>
     expect(payload.publishedBy).toBe('mgr1')
     expect(JSON.stringify(payload)).not.toContain('secret-token')
+  })
+})
+
+describe('复合码标记保存', () => {
+  it('保存 payload 保留选项的 compoundCode', async () => {
+    localStorage.setItem('manager_info', JSON.stringify({ id: 'mgr1', name: '经理A' }))
+    vi.mocked(post).mockResolvedValueOnce({ code: 0, data: {} } as never)
+
+    const api = useProductEdit()
+    api.formRef.value = { validate: vi.fn().mockResolvedValue(true) } as never
+    api.form.title = '测试产品'
+    api.form.description = '<p>hello</p>'
+    api.form.price = 10
+    api.form.stock = 1
+    api.addOption()
+    api.updateOptionField(0, 'label', '中行三方一拖三数据单')
+    api.updateOptionField(0, 'compoundCode', true)
+
+    await api.handleSave()
+
+    const payload = vi.mocked(post).mock.calls[0][1] as { options: Array<Record<string, unknown>> }
+    expect(payload.options[0]).toEqual({
+      label: '中行三方一拖三数据单',
+      limit: '',
+      redirectUrl: '',
+      compoundCode: true,
+    })
   })
 })
 

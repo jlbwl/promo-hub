@@ -62,6 +62,26 @@ export async function findPendingOrderByDedupeKey(dedupeKey: string): Promise<Or
   return orders.find((o) => !o.deleted && o.status === 'pending' && o.dedupeKey === dedupeKey) || null
 }
 
+/** 复合码 180 秒窗口：同账号 + 同产品 + 同选项在窗口内是否已有订单 */
+export async function findRecentOrderForCompoundWindow(params: {
+  userId: string
+  productId: string
+  optionLabel: string
+  withinSeconds: number
+}): Promise<OrderRow | null> {
+  const orders = await readFileData<OrderRow>('orders')
+  const threshold = Date.now() - params.withinSeconds * 1000
+  const matches = orders
+    .filter((o) => !o.deleted
+      && o.status !== 'merged'
+      && o.userId === params.userId
+      && o.productId === params.productId
+      && (o.optionLabel || '') === params.optionLabel
+      && new Date(o.createdAt).getTime() >= threshold)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  return matches[0] || null
+}
+
 /** 主记录合并计数 +1 */
 export async function incrementOrderMergedCount(id: string): Promise<void> {
   const orders = await readFileData<OrderRow>('orders')

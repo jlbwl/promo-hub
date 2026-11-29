@@ -19,12 +19,17 @@ const ORDER_COLUMNS =
   'id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, ' +
   'userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, ' +
   'settledAt, transferredFromManager, transferredAt, managedBy, createdAt, updatedAt, deleted, ' +
-  'deletedAt, dedupeKey, mergedIntoId, mergedAt, mergedCount, payoutBatchId, stockDeducted, completedAt'
+  'deletedAt, dedupeKey, mergedIntoId, mergedAt, mergedCount, payoutBatchId, stockDeducted, completedAt, isCompoundCode'
 const ORDER_SELECT = `SELECT ${ORDER_COLUMNS} FROM orders`
 
 function normalizeOrderRow(row: OrderDbRow): OrderRow {
   const { productPriceCents, ...rest } = row
-  return { ...rest, productPrice: readYuan(productPriceCents, row.productPrice) }
+  const rawCompound = (row as { isCompoundCode?: unknown }).isCompoundCode
+  return {
+    ...rest,
+    productPrice: readYuan(productPriceCents, row.productPrice),
+    isCompoundCode: rawCompound === 1 || rawCompound === true,
+  }
 }
 
 /** 动态 SET 时同步维护分镜像列 */
@@ -218,21 +223,21 @@ export async function writeOrders(orders: OrderRow[]): Promise<void> {
     const existing = await queryOne('SELECT id FROM orders WHERE id = ?', [o.id])
     if (existing) {
       await query(
-        `UPDATE orders SET productId=?, userId=?, managerId=?, employeeId=?, productName=?, productPrice=?, productPriceCents=?, optionLabel=?, redirectUrl=?, userName=?, userPhone=?, teamName=?, fundAccount=?, status=?, reviewedAt=?, rejectReason=?, addedToPaymentAt=?, settledAt=?, transferredFromManager=?, transferredAt=?, managedBy=?, stockDeducted=? WHERE id=?`,
-        [o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.stockDeducted ?? null, o.id]
+        `UPDATE orders SET productId=?, userId=?, managerId=?, employeeId=?, productName=?, productPrice=?, productPriceCents=?, optionLabel=?, redirectUrl=?, userName=?, userPhone=?, teamName=?, fundAccount=?, status=?, reviewedAt=?, rejectReason=?, addedToPaymentAt=?, settledAt=?, transferredFromManager=?, transferredAt=?, managedBy=?, stockDeducted=?, isCompoundCode=? WHERE id=?`,
+        [o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.stockDeducted ?? null, o.isCompoundCode ? 1 : 0, o.id]
       )
     } else {
       await query(
-        `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, settledAt, transferredFromManager, transferredAt, managedBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-        [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager']
+        `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, settledAt, transferredFromManager, transferredAt, managedBy, isCompoundCode, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.isCompoundCode ? 1 : 0]
       )
     }
   }
 }
 
 export async function insertOrder(o: OrderRow, conn?: TxConn): Promise<void> {
-  const sql = `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, status, dedupeKey, mergedIntoId, mergedAt, mergedCount, stockDeducted, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`
-  const params = [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.status || 'pending', o.dedupeKey || null, o.mergedIntoId || null, o.mergedAt || null, o.mergedCount || 0, o.stockDeducted ?? 0]
+  const sql = `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, status, dedupeKey, mergedIntoId, mergedAt, mergedCount, stockDeducted, isCompoundCode, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`
+  const params = [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.status || 'pending', o.dedupeKey || null, o.mergedIntoId || null, o.mergedAt || null, o.mergedCount || 0, o.stockDeducted ?? 0, o.isCompoundCode ? 1 : 0]
   if (conn) {
     await conn.query(sql, params)
     return
@@ -248,6 +253,29 @@ export async function findPendingOrderByDedupeKey(dedupeKey: string): Promise<Or
   const row = await queryOne<OrderRow>(
     `${ORDER_SELECT} WHERE dedupeKey = ? AND status = 'pending' AND deleted = 0 LIMIT 1`,
     [dedupeKey]
+  )
+  return row ? normalizeOrderRow(row) : null
+}
+
+/**
+ * 复合码 180 秒窗口：同账号 + 同产品 + 同选项在窗口内是否已有订单。
+ * 用于防止「提交成功后」的重复点击，与客户端幂等键互补。
+ */
+export async function findRecentOrderForCompoundWindow(params: {
+  userId: string
+  productId: string
+  optionLabel: string
+  withinSeconds: number
+}): Promise<OrderRow | null> {
+  const row = await queryOne<OrderDbRow>(
+    `${ORDER_SELECT}
+     WHERE deleted = 0
+       AND status <> 'merged'
+       AND userId = ? AND productId = ? AND optionLabel = ?
+       AND createdAt >= DATE_SUB(NOW(), INTERVAL ? SECOND)
+     ORDER BY createdAt DESC
+     LIMIT 1`,
+    [params.userId, params.productId, params.optionLabel, params.withinSeconds]
   )
   return row ? normalizeOrderRow(row) : null
 }
@@ -308,7 +336,7 @@ const ORDER_MUTABLE_FIELDS = new Set([
   'productId', 'userId', 'managerId', 'employeeId', 'productName', 'productPrice',
   'optionLabel', 'redirectUrl', 'userName', 'userPhone', 'teamName', 'fundAccount',
   'status', 'reviewedAt', 'rejectReason', 'addedToPaymentAt', 'settledAt',
-  'transferredFromManager', 'transferredAt', 'managedBy',
+  'transferredFromManager', 'transferredAt', 'managedBy', 'isCompoundCode',
 ])
 
 export async function updateOrder(id: string, fields: object): Promise<void> {

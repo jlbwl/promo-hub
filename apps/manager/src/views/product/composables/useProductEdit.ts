@@ -14,6 +14,8 @@ export interface ProductOptionItem {
   label: string
   limit: string
   redirectUrl: string
+  /** 复合码：一次点击可完成多个任务，下单不做四要素合并 */
+  compoundCode: boolean
   _qrLoading?: boolean
 }
 
@@ -90,12 +92,20 @@ export function useProductEdit() {
 
   // ====== 单选框组操作 ======
   const addOption = () => {
-    form.options.push({ label: '', limit: '', redirectUrl: '' })
+    form.options.push({ label: '', limit: '', redirectUrl: '', compoundCode: false })
   }
 
   // 更新选项单元格
-  const updateOptionField = (idx: number, field: 'label' | 'limit' | 'redirectUrl', value: string) => {
-    form.options[idx][field] = value
+  const updateOptionField = (
+    idx: number,
+    field: 'label' | 'limit' | 'redirectUrl' | 'compoundCode',
+    value: string | boolean
+  ) => {
+    if (field === 'compoundCode') {
+      form.options[idx].compoundCode = value === true
+      return
+    }
+    form.options[idx][field] = String(value)
   }
 
   // 上传二维码识别链接
@@ -169,7 +179,8 @@ export function useProductEdit() {
       form.options.push({
         label: row.label || '',
         limit: '',
-        redirectUrl: row.redirectUrl || ''
+        redirectUrl: row.redirectUrl || '',
+        compoundCode: false,
       })
     })
   }
@@ -231,10 +242,11 @@ export function useProductEdit() {
         price: form.price,
         stock: form.stock ?? -1,
         coverImage: form.cover,
-        options: form.options.filter(o => o.label.trim()).map(({ label, limit, redirectUrl }) => ({
+        options: form.options.filter(o => o.label.trim()).map(({ label, limit, redirectUrl, compoundCode }) => ({
           label,
           limit,
-          redirectUrl: (redirectUrl || '').replace(/`/g, '') // 清理反引号
+          redirectUrl: (redirectUrl || '').replace(/`/g, ''), // 清理反引号
+          compoundCode: compoundCode === true,
         })), // 只保存有名称的选项
         status: 'published',
         managerId: managerInfo.id,
@@ -311,7 +323,12 @@ export function useProductEdit() {
           price: p.price || 0,
           stock: p.stock ?? -1,
           cover: p.coverImage || '',
-          options: p.options || [],
+          options: (p.options || []).map((option) => ({
+            label: option.label || '',
+            limit: option.limit || '',
+            redirectUrl: option.redirectUrl || '',
+            compoundCode: option.compoundCode === true,
+          })),
           requireName: p.requireName || false,
           requirePhone: p.requirePhone || false
         })

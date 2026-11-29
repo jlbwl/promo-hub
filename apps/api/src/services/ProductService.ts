@@ -16,7 +16,7 @@ import {
 } from '../data/index.js'
 import { CacheService, CacheKeys, CacheTTL, getCacheService as getGlobalCacheService } from './cache/index.js'
 import { DatabaseService } from './DatabaseService.js'
-import { ErrorCode, throwNotFound, throwBadRequest, throwForbidden, throwConflict, type Product } from '@promo/shared'
+import { ErrorCode, throwNotFound, throwBadRequest, throwForbidden, throwConflict, type Product, type ProductOption } from '@promo/shared'
 import {
   MANAGER_WRITABLE_STATUSES,
   isValidProductStatus,
@@ -44,6 +44,31 @@ function assertPrepayRatioWritable(raw: unknown): void {
 
 /** 产品详情（允许写入 sales 供响应组装） */
 export type ProductDetail = Product & { sales?: number }
+
+/**
+ * 选项归一化：只保留已知字段，compoundCode 仅严格 true 生效。
+ * 同一产品内选项名必须唯一，否则下单时按 label 匹配「复合码」标记会错位。
+ */
+function normalizeProductOptions(raw?: unknown[]): ProductOption[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const seen = new Set<string>()
+  return raw.map((item) => {
+    const record = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
+    const label = String(record.label ?? '').trim()
+    if (label) {
+      if (seen.has(label)) {
+        throwBadRequest('选项名称不能重复')
+      }
+      seen.add(label)
+    }
+    return {
+      label,
+      limit: record.limit === undefined || record.limit === null ? '' : String(record.limit).trim(),
+      redirectUrl: record.redirectUrl === undefined || record.redirectUrl === null ? '' : String(record.redirectUrl).trim(),
+      compoundCode: record.compoundCode === true,
+    }
+  })
+}
 
 export interface ProductListParams {
   page?: number
@@ -268,6 +293,7 @@ export class ProductServiceImpl implements ProductService {
     const product = {
       id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       ...productData,
+      options: normalizeProductOptions(productData.options),
       managerId: managerId,
       stock,
       categoryId: categoryInfo?.id || productData.categoryId || '',
@@ -339,6 +365,9 @@ export class ProductServiceImpl implements ProductService {
     }
 
     let updatedFields: ProductUpdateData = { ...updateData }
+    if (Object.prototype.hasOwnProperty.call(updateData, 'options')) {
+      updatedFields.options = normalizeProductOptions(updateData.options)
+    }
     if (actorRole === 'manager') {
       delete updatedFields.publishedBy
     }

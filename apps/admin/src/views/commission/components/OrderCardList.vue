@@ -37,6 +37,14 @@
               >
                 {{ row.optionLabel }}
               </el-tag>
+              <el-tag
+                v-if="row.isCompoundCode"
+                size="small"
+                type="warning"
+                effect="plain"
+              >
+                复合码
+              </el-tag>
             </div>
             <el-tag
               :type="statusTagType(row.status)"

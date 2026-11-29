@@ -16,6 +16,8 @@ export interface ProductOption {
   label: string
   limit?: string
   redirectUrl?: string
+  /** 复合码：一次点击可完成多个任务，下单不做四要素合并 */
+  compoundCode?: boolean
 }
 
 /**
@@ -167,6 +169,8 @@ export interface Order {
   payoutBatchId?: string | null
   /** 待审核去重键（仅 pending 主记录持有，审核/驳回/删除后清空） */
   dedupeKey?: string | null
+  /** 复合码订单快照：下单选项被标记为复合码时为 true，做单记录展示标签 */
+  isCompoundCode?: boolean
   deleted?: boolean
   deletedAt?: string
   /** 每日收单页「已收单」标记：按订单明细逐条标记，独立表持久化 */

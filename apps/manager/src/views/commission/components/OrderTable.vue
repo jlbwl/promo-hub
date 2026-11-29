@@ -66,6 +66,14 @@
               >
                 {{ row.optionLabel }}
               </el-tag>
+              <el-tag
+                v-if="row.isCompoundCode"
+                size="small"
+                type="warning"
+                effect="plain"
+              >
+                复合码
+              </el-tag>
               <!-- 已合并去重：可点击查看被合并的原始记录（只读） -->
               <button
                 v-if="isMergedOrder(row)"
@@ -191,6 +199,15 @@
             style="margin-left: 6px;"
           >
             {{ row.optionLabel }}
+          </el-tag>
+          <el-tag
+            v-if="row.isCompoundCode"
+            size="small"
+            type="warning"
+            effect="plain"
+            style="margin-left: 6px;"
+          >
+            复合码
           </el-tag>
           <!-- 已合并去重：可点击查看被合并的原始记录（只读） -->
           <button

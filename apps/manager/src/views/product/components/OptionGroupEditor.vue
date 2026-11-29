@@ -29,6 +29,7 @@
         <colgroup>
           <col class="col-label">
           <col class="col-limit">
+          <col class="col-compound">
           <col class="col-redirect">
           <col class="col-actions">
         </colgroup>
@@ -39,6 +40,9 @@
             </th>
             <th>
               限制做单量
+            </th>
+            <th title="一次点击可做多个任务，不合并做单记录">
+              复合码
             </th>
             <th>
               提交后跳转
@@ -67,6 +71,13 @@
                 placeholder="请输入"
                 size="small"
                 @update:model-value="emit('update-field', idx, 'limit', $event)"
+              />
+            </td>
+            <td data-label="复合码">
+              <el-switch
+                :model-value="opt.compoundCode === true"
+                size="small"
+                @update:model-value="emit('update-field', idx, 'compoundCode', $event === true)"
               />
             </td>
             <td data-label="提交后跳转">
@@ -154,7 +165,7 @@ const emit = defineEmits<{
   remove: [idx: number]
   clear: []
   'batch-add': [rows: BatchOptionRow[]]
-  'update-field': [idx: number, field: 'label' | 'limit' | 'redirectUrl', value: string]
+  'update-field': [idx: number, field: 'label' | 'limit' | 'redirectUrl' | 'compoundCode', value: string | boolean]
   'qr-upload': [file: UploadFile, idx: number]
 }>()
 
@@ -205,6 +216,10 @@ const openBatchAdd = () => {
 
     .col-limit {
       width: 120px;
+    }
+
+    .col-compound {
+      width: 80px;
     }
 
     .col-actions {

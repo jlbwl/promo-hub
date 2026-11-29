@@ -140,7 +140,7 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
       return sendError(res, '请先登录后再下单', 401)
     }
 
-    const { order, remainingStock } = await orderService.createOrder({
+    const { order, remainingStock, dedupedByWindow } = await orderService.createOrder({
       productId,
       userId: realUserId,
       employeeId: realEmployeeId,
@@ -156,8 +156,12 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
     // 做单响应也会回传订单对象，同样按员工继承的隐藏状态裁剪
     sendSuccess(
       res,
-      { order: await maskOrderForEmployee(currentUser, order), remainingStock },
-      '做单成功'
+      {
+        order: await maskOrderForEmployee(currentUser, order),
+        remainingStock,
+        ...(dedupedByWindow ? { dedupedByWindow: true } : {}),
+      },
+      dedupedByWindow ? '180 秒内请勿重复提交，已保留首次提交的做单记录' : '做单成功'
     )
   } catch (error) {
     // 业务错误需要保留 HTTP 语义与 details（如价格变动时指明具体产品）

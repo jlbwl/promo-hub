@@ -23,6 +23,8 @@ vi.mock('../../data/index.js', () => ({
   applyOrderSettlement: vi.fn(),
   updateOrderIfStatus: vi.fn(),
   findPendingOrderByDedupeKey: vi.fn().mockResolvedValue(null),
+  findRecentOrderForCompoundWindow: vi.fn().mockResolvedValue(null),
+  findDuplicateOrder: vi.fn().mockResolvedValue(null),
   incrementOrderMergedCount: vi.fn(),
   applyOrderMerge: vi.fn().mockResolvedValue(undefined),
   insertCommissionSnapshotTx: vi.fn().mockResolvedValue(undefined),
@@ -55,6 +57,8 @@ import {
   rejectOrderSettlementTx,
   updateOrderIfStatus,
   findPendingOrderByDedupeKey,
+  findRecentOrderForCompoundWindow,
+  findDuplicateOrder,
   incrementOrderMergedCount,
   readMergedOrders
 } from '../../data/index.js'
@@ -251,6 +255,88 @@ describe('OrderService', () => {
         orderService.reviewOrder('o_dup', { action: 'approve', operator: { id: 'm1', role: 'manager' } })
       ).rejects.toMatchObject({ code: 400 })
       expect(applyOrderReview).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('复合码订单不做四要素合并', () => {
+    const compoundProduct = {
+      id: 'p1',
+      status: 'published',
+      managerId: 'm1',
+      title: '中行三方-数据',
+      price: 9,
+      stock: undefined,
+      prepayRatio: 60,
+      options: [{ label: '中行三方一拖三数据单', compoundCode: true }],
+    }
+    const base = {
+      productId: 'p1',
+      userId: 'u1',
+      userName: '柯紫钰',
+      userPhone: '13507027621',
+      optionLabel: '中行三方一拖三数据单',
+    }
+
+    beforeEach(() => {
+      vi.mocked(readProduct).mockResolvedValue(compoundProduct as never)
+      vi.mocked(readUser).mockResolvedValue({ teamName: '测试团队' } as never)
+      vi.mocked(findRecentOrderForCompoundWindow).mockResolvedValue(null)
+      vi.mocked(findPendingOrderByDedupeKey).mockResolvedValue(null)
+      vi.mocked(insertOrder).mockResolvedValue(undefined)
+    })
+
+    it('180 秒窗口命中时返回已有订单，不新建、不扣库存', async () => {
+      vi.mocked(findRecentOrderForCompoundWindow).mockResolvedValue({
+        id: 'o_exist',
+        status: 'pending',
+        productId: 'p1',
+        userId: 'u1',
+        isCompoundCode: true,
+      } as never)
+
+      const result = await orderService.createOrder({ ...base })
+
+      expect(result.order.id).toBe('o_exist')
+      expect(result.dedupedByWindow).toBe(true)
+      expect(insertOrder).not.toHaveBeenCalled()
+      expect(query).not.toHaveBeenCalled()
+      expect(findPendingOrderByDedupeKey).not.toHaveBeenCalled()
+      expect(findRecentOrderForCompoundWindow).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'u1',
+          productId: 'p1',
+          optionLabel: '中行三方一拖三数据单',
+          withinSeconds: 180,
+        })
+      )
+    })
+
+    it('未命中窗口时新建独立订单，dedupeKey 为空且带复合码标记', async () => {
+      const result = await orderService.createOrder({ ...base })
+
+      expect(result.order.status).toBe('pending')
+      expect(vi.mocked(insertOrder).mock.calls[0][0]).toEqual(
+        expect.objectContaining({ status: 'pending', isCompoundCode: true })
+      )
+      expect(vi.mocked(insertOrder).mock.calls[0][0].dedupeKey).toBeNull()
+      expect(findPendingOrderByDedupeKey).not.toHaveBeenCalled()
+      expect(incrementOrderMergedCount).not.toHaveBeenCalled()
+    })
+
+    it('复合码订单审核豁免同客户同产品重单提醒', async () => {
+      vi.mocked(readOrder).mockResolvedValue({
+        id: 'o1',
+        managerId: 'm1',
+        status: 'pending',
+        isCompoundCode: true,
+        userPhone: '13507027621',
+        productId: 'p1',
+      } as never)
+      vi.mocked(applyOrderReview).mockResolvedValue(true)
+
+      await orderService.reviewOrder('o1', { action: 'approve', operator: { id: 'm1', role: 'manager' } })
+
+      expect(findDuplicateOrder).not.toHaveBeenCalled()
     })
   })
 

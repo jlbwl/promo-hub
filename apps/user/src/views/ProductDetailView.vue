@@ -594,7 +594,7 @@ const submitGoOrder = async (userName: string, userPhone: string): Promise<void>
   const idempotencySignature = buildOrderIdempotencySignature(payload)
   try {
     // 先提交订单，成功后再跳转；幂等键让重试/重提落到同一订单
-    const res = await post('/orders', payload, {
+    const res = await post<{ dedupedByWindow?: boolean }>('/orders', payload, {
       headers: { 'Idempotency-Key': resolveOrderIdempotencyKey(idempotencySignature) },
     })
     // 成功响应已拿到：立即轮换幂等键，下一次做单生成新键（允许同客户同产品再次购买）
@@ -615,6 +615,12 @@ const submitGoOrder = async (userName: string, userPhone: string): Promise<void>
       const restQuery = { ...route.query }
       delete restQuery.sharerId
       router.replace({ query: restQuery })
+    }
+
+    // 复合码 180 秒窗口命中：未新建订单，提示后留在当前页
+    if (res.data?.dedupedByWindow) {
+      showToast('180 秒内请勿重复提交，已保留首次提交的做单记录')
+      return
     }
 
     // 订单提交成功后执行跳转

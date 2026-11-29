@@ -24,6 +24,15 @@
           {{ row.optionLabel }}
         </el-tag>
         <el-tag
+          v-if="row.isCompoundCode"
+          size="small"
+          type="warning"
+          effect="plain"
+          style="margin-left: 6px;"
+        >
+          复合码
+        </el-tag>
+        <el-tag
           v-if="row.fundAccount"
           size="small"
           type="primary"
