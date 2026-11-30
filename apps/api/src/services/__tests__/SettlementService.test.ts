@@ -571,7 +571,7 @@ describe('SettlementService', () => {
         settleStage: 'prepay',
         amountCents: 540,
         payeeNameSnapshot: '张三',
-        payeePhoneSnapshot: '138****0000',
+        payeePhoneSnapshot: '13400000000',
         productNameSnapshot: '产品A',
         managerNameSnapshot: '一队',
         teamName: '金卢比22',
@@ -593,10 +593,10 @@ describe('SettlementService', () => {
     )
 
     expect(csv).toContain(
-      '打款日期","类型","经理","团队","订单号","收款人","手机号","产品","金额(元)","操作人","备注'
+      '打款日期","类型","经理","团队","订单号","客户","手机号","产品","金额(元)","操作人","备注'
     )
     expect(csv).toContain(
-      '"预付","一队","金卢比22","o1","张三","138****0000","产品A","5.40","管理员A"'
+      '"预付","一队","金卢比22","o1","张三","134****0000","产品A","5.40","管理员A"'
     )
   })
 })

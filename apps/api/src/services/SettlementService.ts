@@ -59,6 +59,7 @@ import {
 } from '../data/index.js'
 import { formatMySQLDateTime, toBeijingText } from '../data/utils.js'
 import { toVoucherApiUrl } from '../utils/settlementVoucherStorage.js'
+import { maskPhone } from '../utils/phone.js'
 
 /** 单批最多订单数，避免一次事务过大 */
 export const MAX_BATCH_ITEMS = 500
@@ -2205,7 +2206,7 @@ export class SettlementService {
       '经理',
       '团队',
       '订单号',
-      '收款人',
+      '客户',
       '手机号',
       '产品',
       '金额(元)',
@@ -2220,7 +2221,7 @@ export class SettlementService {
         row.teamName,
         row.orderId,
         row.payeeNameSnapshot,
-        row.payeePhoneSnapshot,
+        maskPhone(row.payeePhoneSnapshot),
         row.productNameSnapshot,
         centsToYuan(Number(row.amountCents) || 0),
         row.operatorName,
