@@ -2178,7 +2178,7 @@ export class SettlementService {
         settleStageText: row.settleStage === 'tail' ? '尾款' : '预付',
         amountCents: Number(row.amountCents) || 0,
         payeeNameSnapshot: row.payeeNameSnapshot,
-        payeePhoneSnapshot: row.payeePhoneSnapshot,
+        payeePhoneSnapshot: maskPhone(row.payeePhoneSnapshot),
         productNameSnapshot: row.productNameSnapshot,
         managerNameSnapshot: row.managerNameSnapshot,
         teamName: row.teamName,

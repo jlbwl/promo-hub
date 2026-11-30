@@ -1030,7 +1030,7 @@
         />
         <el-table-column
           prop="payeeNameSnapshot"
-          label="收款人"
+          label="客户"
           min-width="100"
           show-overflow-tooltip
         />
