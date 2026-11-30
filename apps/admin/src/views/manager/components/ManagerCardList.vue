@@ -59,6 +59,13 @@
             改名
           </button>
           <button
+            type="button"
+            class="swipe-action is-payment"
+            @click="handleImpersonate(row)"
+          >
+            代维护
+          </button>
+          <button
             v-if="row.status !== 'active'"
             type="button"
             class="swipe-action is-success"
@@ -107,6 +114,7 @@ const emit = defineEmits<{
   'toggle-status': [row: ManagerItem, status: 'active' | 'inactive']
   delete: [row: ManagerItem]
   'edit-name': [row: ManagerItem]
+  impersonate: [row: ManagerItem]
 }>()
 
 const formatTime = (iso?: string | null) => formatTimeBase(iso || undefined, '--')
@@ -126,6 +134,12 @@ const handleSwipeOpen = (row: ManagerItem, open: boolean) => {
 const handleEditName = (row: ManagerItem) => {
   openId.value = null
   emit('edit-name', row)
+}
+
+// 代维护：与桌面端同一密码校验弹窗流程，先收起菜单再通知父级
+const handleImpersonate = (row: ManagerItem) => {
+  openId.value = null
+  emit('impersonate', row)
 }
 
 // 先收起菜单，再触发页面原有确认流程

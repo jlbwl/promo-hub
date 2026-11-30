@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import { Request, Response } from 'express'
 import { AppError, getErrorMessage, type Manager } from '@promo/shared'
 import { sendSuccess, sendError } from '../utils/response.js'
@@ -24,6 +25,13 @@ import logger from '../utils/logger.js'
 import { hashPassword, verifyPassword } from '../utils/password.js'
 import { renameTeamName } from '../services/TeamNameService.js'
 import { managerService } from '../services/ManagerService.js'
+import { getCacheService } from '../services/cache/index.js'
+
+// 代维护票据：管理端校验渠道经理密码后签发，经理端凭票换取登录态。
+// 票据一次性、60 秒内有效，只存在于缓存中，不进入 URL 日志之外的持久存储。
+const IMPERSONATE_TICKET_PREFIX = 'manager_impersonate:'
+const IMPERSONATE_TICKET_TTL = 60
+const IMPERSONATE_TICKET_PATTERN = /^[a-f0-9]{48}$/
 
 /** 经理状态展示文案 */
 const managerStatusLabel = (status?: string): string => (status === 'active' ? '启用' : status ? '禁用' : '-')
@@ -389,6 +397,98 @@ export const managerLogin = async (req: Request, res: Response): Promise<void> =
   const user = { id: manager.id, phone: manager.phone, role: 'manager' as const, nickname: manager.name, teamName: manager.teamName }
   const tokens = await generateTokens(user)
   
+  const { password: _, ...safeManager } = manager
+  sendSuccess(res, { token: tokens.token, refreshToken: tokens.refreshToken, manager: safeManager }, '登录成功')
+}
+
+/**
+ * 管理后台代维护：校验渠道经理登录密码后签发一次性票据
+ *
+ * 密码校验在服务端完成，票据只保存经理 ID，不含任何令牌；
+ * 经理端凭票据换取登录态（见 exchangeImpersonateTicket），避免令牌出现在 URL 中。
+ */
+export const impersonateManager = async (req: Request, res: Response): Promise<void> => {
+  const managerId = req.params.id as string
+  const password = (req.body as { password?: string } | undefined)?.password
+  if (!password) {
+    return sendError(res, '请输入渠道经理登录密码', 400)
+  }
+
+  const manager = await readManager(managerId)
+  if (!manager) {
+    return sendError(res, '经理不存在', 404)
+  }
+  if (manager.status !== 'active') {
+    return sendError(res, '该渠道已被禁用，无法进入经理后台', 400)
+  }
+
+  const passwordValid = await verifyPassword(password, manager.password as string)
+  if (!passwordValid) {
+    return sendError(res, '登录密码错误', 400)
+  }
+
+  const ticket = crypto.randomBytes(24).toString('hex')
+  await getCacheService().set(
+    `${IMPERSONATE_TICKET_PREFIX}${ticket}`,
+    { managerId: manager.id },
+    IMPERSONATE_TICKET_TTL
+  )
+
+  const managerLabel = manager.teamName || manager.name || manager.id
+  await logAdminOperation(req, {
+    operationType: 'view',
+    targetType: 'manager',
+    targetId: manager.id,
+    targetName: managerLabel,
+    reason: '管理员验证渠道经理登录密码后进入经理后台代维护',
+    detail: buildAuditDetail({
+      summary: `代维护登录：以渠道经理「${managerLabel}」身份进入经理后台`,
+      meta: {
+        经理ID: manager.id,
+        渠道名称: managerLabel,
+        手机号: maskPhone(manager.phone),
+        票据有效期: `${IMPERSONATE_TICKET_TTL}秒`,
+      },
+    }),
+  })
+
+  sendSuccess(res, { ticket, expiresIn: IMPERSONATE_TICKET_TTL }, '验证成功')
+}
+
+/**
+ * 经理端凭一次性票据换取登录态（代维护入口）
+ *
+ * 票据校验后立即删除，保证只能用一次；换取时再次确认账号仍然存在且启用。
+ */
+export const exchangeImpersonateTicket = async (req: Request, res: Response): Promise<void> => {
+  const ticket = (req.body as { ticket?: string } | undefined)?.ticket
+  if (!ticket || !IMPERSONATE_TICKET_PATTERN.test(ticket)) {
+    return sendError(res, '代维护凭证无效或已过期，请重新从管理后台进入', 400)
+  }
+
+  const cacheService = getCacheService()
+  const cacheKey = `${IMPERSONATE_TICKET_PREFIX}${ticket}`
+  const record = await cacheService.get<{ managerId?: string }>(cacheKey)
+  // 一次性票据：无论后续校验结果如何都先删除，避免重放
+  await cacheService.delete(cacheKey)
+
+  if (!record?.managerId) {
+    return sendError(res, '代维护凭证无效或已过期，请重新从管理后台进入', 400)
+  }
+
+  const manager = await readManager(record.managerId)
+  if (!manager || manager.status !== 'active') {
+    return sendError(res, '账号已被删除或禁用，无法进入', 401)
+  }
+
+  const tokens = await generateTokens({
+    id: manager.id,
+    phone: manager.phone,
+    role: 'manager',
+    nickname: manager.name,
+    teamName: manager.teamName,
+  })
+
   const { password: _, ...safeManager } = manager
   sendSuccess(res, { token: tokens.token, refreshToken: tokens.refreshToken, manager: safeManager }, '登录成功')
 }

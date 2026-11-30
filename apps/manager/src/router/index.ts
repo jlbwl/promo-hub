@@ -119,7 +119,8 @@ router.beforeEach((to, _from, next) => {
 
   if (to.name === 'Login') {
     const token = localStorage.getItem('manager_token')
-    if (token) {
+    // 代维护入口携带一次性票据，即使本机已存在其它经理登录态也要先完成票据换取
+    if (token && !to.query.impersonate) {
       next({ name: 'Dashboard' })
       return
     }

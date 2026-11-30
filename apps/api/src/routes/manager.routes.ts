@@ -11,6 +11,8 @@ import {
   updateManagerById,
   updateManagerTeamName,
   managerLogin,
+  impersonateManager,
+  exchangeImpersonateTicket,
   sendManagerSmsCode,
   managerSmsLogin,
   verifyManagerById,
@@ -50,6 +52,10 @@ router.put(
 
 // 经理登录相关
 router.post('/managers/login', loginLimiter, managerLogin)
+// 经理端凭管理后台签发的一次性票据换取登录态（代维护）；票据不可猜测且一次性，无需限流
+router.post('/managers/impersonate/exchange', exchangeImpersonateTicket)
+// 管理后台代维护入口：校验渠道经理登录密码后签发一次性票据
+router.post('/managers/:id/impersonate', requireAdmin, loginLimiter, impersonateManager)
 router.post('/managers/sms/send', smsLimiter, smsSendLimiter, sendManagerSmsCode)
 router.post('/managers/sms/login', loginLimiter, managerSmsLogin)
 

@@ -9,11 +9,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import LoginView from '../LoginView.vue'
 import { post } from '@promo/shared/utils/request'
 
-const { msgSuccess, msgError, msgWarning, push, queryState } = vi.hoisted(() => ({
+const { msgSuccess, msgError, msgWarning, push, replace, queryState } = vi.hoisted(() => ({
   msgSuccess: vi.fn(),
   msgError: vi.fn(),
   msgWarning: vi.fn(),
   push: vi.fn(),
+  replace: vi.fn(),
   queryState: { query: {} as Record<string, string> },
 }))
 
@@ -32,7 +33,7 @@ vi.mock('element-plus', () => ({
 }))
 
 vi.mock('vue-router', () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, replace }),
   useRoute: () => ({ query: queryState.query }),
 }))
 
@@ -158,8 +159,7 @@ describe('经理端密码登录', () => {
   })
 })
 
-describe('经理端短信登录', () => {
-  it('接口未返回 token 时不写伪 token，按登录失败提示且不跳转', async () => {
+describe('经理端短信登录', () => {  it('接口未返回 token 时不写伪 token，按登录失败提示且不跳转', async () => {
     vi.mocked(post).mockResolvedValue({
       code: 0,
       message: 'ok',
@@ -196,5 +196,41 @@ describe('经理端短信登录', () => {
     expect(msgSuccess).toHaveBeenCalled()
     expect(msgError).not.toHaveBeenCalled()
     expect(push).toHaveBeenCalledWith('/dashboard')
+  })
+})
+
+describe('管理后台代维护入口', () => {
+  it('携带一次性票据进入：自动换取登录态并跳转仪表盘', async () => {
+    queryState.query = { impersonate: 'tk-abc' }
+    vi.mocked(post).mockResolvedValue({
+      code: 0,
+      message: 'ok',
+      data: {
+        manager: { id: 'm1', name: '李经理', phone: '13911112222' },
+        token: 'imp-token',
+        refreshToken: 'imp-refresh',
+      },
+    } as never)
+
+    mountLogin()
+    await flushPromises()
+
+    expect(post).toHaveBeenCalledWith('/managers/impersonate/exchange', { ticket: 'tk-abc' })
+    expect(localStorage.getItem('manager_token')).toBe('imp-token')
+    expect(localStorage.getItem('manager_refresh_token')).toBe('imp-refresh')
+    expect(msgSuccess).toHaveBeenCalled()
+    expect(replace).toHaveBeenCalledWith('/dashboard')
+  })
+
+  it('票据无效：提示错误、不写登录态并停留登录页', async () => {
+    queryState.query = { impersonate: 'bad-ticket' }
+    vi.mocked(post).mockRejectedValue(new Error('代维护凭证无效或已过期，请重新从管理后台进入'))
+
+    mountLogin()
+    await flushPromises()
+
+    expect(localStorage.getItem('manager_token')).toBeNull()
+    expect(msgError).toHaveBeenCalled()
+    expect(replace).toHaveBeenCalledWith({ path: '/login' })
   })
 })

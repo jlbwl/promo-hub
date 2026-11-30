@@ -94,6 +94,8 @@ export function csrfVerify(req: Request, res: Response, next: NextFunction) {
     '/managers/login',
     '/managers/sms/send',
     '/managers/sms/login',
+    // 代维护票据换取登录态：票据本身即一次性凭证，调用时尚无登录态
+    '/managers/impersonate/exchange',
 
     // 用户注册、登录和短信验证码
     '/user/login',

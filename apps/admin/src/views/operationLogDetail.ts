@@ -24,6 +24,7 @@ export const operationTypeLabels: Record<string, string> = {
   update: '更新',
   delete: '删除',
   offline: '下架',
+  view: '查看',
 }
 
 export const targetTypeLabels: Record<string, string> = {

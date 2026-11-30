@@ -119,7 +119,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { post } from '@promo/shared/utils/request'
@@ -186,6 +186,48 @@ const smsRules: FormRules = {
 
 const smsCooldown = ref(0)
 let smsTimer: ReturnType<typeof setInterval> | null = null
+
+const saveLoginState = (data?: ManagerLoginData) => {
+  if (!data?.token) return false
+  if (data.manager) {
+    localStorage.setItem('manager_info', JSON.stringify(data.manager))
+  }
+  localStorage.setItem('manager_token', data.token)
+  if (data.refreshToken) {
+    localStorage.setItem('manager_refresh_token', data.refreshToken)
+  }
+  return true
+}
+
+/**
+ * 管理后台代维护入口：凭一次性票据换取经理登录态。
+ * 票据用后失效，换取成功后清掉 URL 中的票据参数，避免被复制或留在历史记录。
+ */
+const consumeImpersonateTicket = async (ticket: string) => {
+  loading.value = true
+  try {
+    const res = await post<ManagerLoginData>('/managers/impersonate/exchange', { ticket })
+    if (!saveLoginState(res.data)) {
+      ElMessage.error('代维护登录失败：未获取到登录凭证，请重新从管理后台进入')
+      await router.replace({ path: '/login' })
+      return
+    }
+    ElMessage.success('已进入渠道经理后台（代维护）')
+    await router.replace((route.query.redirect as string) || '/dashboard')
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '代维护登录失败，请重新从管理后台进入'))
+    await router.replace({ path: '/login' })
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(() => {
+  const ticket = route.query.impersonate
+  if (typeof ticket === 'string' && ticket) {
+    void consumeImpersonateTicket(ticket)
+  }
+})
 
 const handlePasswordLogin = async () => {
   if (!pwdFormRef.value) return

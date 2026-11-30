@@ -81,6 +81,10 @@ vi.mock('../../composables/useManagerList', () => ({
     smsCode: ref('123456'),
     smsLoading: ref(false),
     smsCooldown: ref(0),
+    impersonateDialogVisible: ref(false),
+    impersonateLoading: ref(false),
+    impersonatePassword: ref(''),
+    impersonateRow: ref(null),
     loadData: vi.fn(),
     handleSearch: vi.fn(),
     showAddDialog: vi.fn(),
@@ -92,6 +96,8 @@ vi.mock('../../composables/useManagerList', () => ({
     confirmDelete: handlers.confirmDelete,
     handleEditTeamName: vi.fn(),
     handleSaveTeamName: handlers.saveTeamName,
+    handleImpersonate: vi.fn(),
+    handleImpersonateSubmit: vi.fn(),
   }),
 }))
 

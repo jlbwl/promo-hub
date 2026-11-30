@@ -1,7 +1,7 @@
 /**
  * useManagerList 单元测试：列表加载、搜索过滤、新增经理、启停切换、删除短信确认、团队名编辑
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useManagerList } from '../useManagerList'
 import { UserRole, type Manager } from '@promo/shared/types'
 import type { FormInstance } from 'element-plus'
@@ -317,5 +317,73 @@ describe('团队名编辑', () => {
     expect(msgError).toHaveBeenCalledWith('该渠道名称已存在')
     expect(teamNameDialogVisible.value).toBe(true)
     expect(teamNameForm.teamName).toBe('已存在的名字')
+  })
+})
+
+describe('代维护进入渠道经理后台', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('已禁用渠道不允许进入：只提示不打开密码弹窗', () => {
+    const { handleImpersonate, impersonateDialogVisible } = useManagerList()
+
+    handleImpersonate(makeManager({ status: 'inactive' }))
+
+    expect(msgWarning).toHaveBeenCalledWith('该渠道已被禁用，无法进入经理后台')
+    expect(impersonateDialogVisible.value).toBe(false)
+  })
+
+  it('未输入密码：提示且不请求接口', async () => {
+    const { handleImpersonate, handleImpersonateSubmit } = useManagerList()
+    handleImpersonate(makeManager())
+
+    await handleImpersonateSubmit()
+
+    expect(msgWarning).toHaveBeenCalledWith('请输入渠道经理登录密码')
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('密码校验通过：携带票据打开经理端登录页并关闭弹窗', async () => {
+    post.mockResolvedValue({ code: 0, message: 'ok', data: { ticket: 'tk-123' } })
+    const fakeWindow = {
+      opener: {},
+      location: { href: '' },
+      close: vi.fn(),
+    }
+    vi.spyOn(window, 'open').mockReturnValue(fakeWindow as unknown as Window)
+
+    const { handleImpersonate, handleImpersonateSubmit, impersonatePassword, impersonateDialogVisible } =
+      useManagerList()
+    handleImpersonate(makeManager({ id: 'm1' }))
+    impersonatePassword.value = 'manager123'
+
+    await handleImpersonateSubmit()
+
+    expect(post).toHaveBeenCalledWith('/managers/m1/impersonate', { password: 'manager123' })
+    expect(fakeWindow.location.href).toContain('/manager/login')
+    expect(fakeWindow.location.href).toContain('impersonate=tk-123')
+    expect(impersonateDialogVisible.value).toBe(false)
+  })
+
+  it('密码错误：提示错误、关闭新标签页且弹窗保持打开', async () => {
+    post.mockRejectedValue(new Error('登录密码错误'))
+    const fakeWindow = {
+      opener: {},
+      location: { href: '' },
+      close: vi.fn(),
+    }
+    vi.spyOn(window, 'open').mockReturnValue(fakeWindow as unknown as Window)
+
+    const { handleImpersonate, handleImpersonateSubmit, impersonatePassword, impersonateDialogVisible } =
+      useManagerList()
+    handleImpersonate(makeManager())
+    impersonatePassword.value = 'wrong'
+
+    await handleImpersonateSubmit()
+
+    expect(msgError).toHaveBeenCalledWith('登录密码错误')
+    expect(fakeWindow.close).toHaveBeenCalled()
+    expect(impersonateDialogVisible.value).toBe(true)
   })
 })

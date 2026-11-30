@@ -6,6 +6,7 @@ import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 import type { Manager } from '@promo/shared/types'
 import { useSmsConfirm } from './useSmsConfirm'
 import { useTeamNameEdit } from './useTeamNameEdit'
+import { buildManagerImpersonateUrl } from '../views/manager/impersonateUrl'
 
 // 渠道数据类型：在共享 Manager 基础上附带删除可用性（由服务端判定）
 export type ManagerItem = Manager & {
@@ -165,6 +166,58 @@ export function useManagerList() {
     onDeleted: () => { void loadData() }
   })
 
+  // 代维护：验证渠道经理登录密码后，以该经理身份进入经理后台
+  const impersonateDialogVisible = ref(false)
+  const impersonateLoading = ref(false)
+  const impersonatePassword = ref('')
+  const impersonateRow = ref<ManagerItem | null>(null)
+
+  const handleImpersonate = (row: ManagerItem) => {
+    if (row.status !== 'active') {
+      ElMessage.warning('该渠道已被禁用，无法进入经理后台')
+      return
+    }
+    impersonateRow.value = row
+    impersonatePassword.value = ''
+    impersonateDialogVisible.value = true
+  }
+
+  const handleImpersonateSubmit = async () => {
+    const row = impersonateRow.value
+    if (!row) return
+    const password = impersonatePassword.value
+    if (!password) {
+      ElMessage.warning('请输入渠道经理登录密码')
+      return
+    }
+
+    // 先同步打开新标签页：密码校验是异步请求，点击后再打开会被浏览器当作弹窗拦截
+    const targetWindow = typeof window !== 'undefined' ? window.open('', '_blank') : null
+    impersonateLoading.value = true
+    try {
+      const res = await post<{ ticket: string }>(`/managers/${row.id}/impersonate`, { password })
+      const ticket = res.data?.ticket
+      if (!ticket) throw new Error('验证失败：未获取到代维护凭证')
+
+      const url = buildManagerImpersonateUrl(ticket)
+      if (targetWindow) {
+        targetWindow.opener = null
+        targetWindow.location.href = url
+      } else {
+        window.location.href = url
+      }
+      ElMessage.success('验证通过，正在进入渠道经理后台')
+      impersonateDialogVisible.value = false
+      impersonatePassword.value = ''
+      impersonateRow.value = null
+    } catch (error) {
+      targetWindow?.close()
+      ElMessage.error(getErrorMessage(error, '验证失败'))
+    } finally {
+      impersonateLoading.value = false
+    }
+  }
+
   return {
     searchKeyword,
     loading,
@@ -183,6 +236,10 @@ export function useManagerList() {
     smsCode,
     smsLoading,
     smsCooldown,
+    impersonateDialogVisible,
+    impersonateLoading,
+    impersonatePassword,
+    impersonateRow,
     loadData,
     handleSearch,
     showAddDialog,
@@ -193,6 +250,8 @@ export function useManagerList() {
     sendSmsCode,
     confirmDelete,
     handleEditTeamName,
-    handleSaveTeamName
+    handleSaveTeamName,
+    handleImpersonate,
+    handleImpersonateSubmit
   }
 }

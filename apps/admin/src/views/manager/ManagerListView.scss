@@ -5,6 +5,13 @@
     }
   }
 
+  .impersonate-tip {
+    margin-bottom: 12px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--el-text-color-secondary);
+  }
+
   :deep(.el-table) {
     min-width: 768px;
   }

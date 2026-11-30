@@ -150,10 +150,18 @@
             </el-table-column>
             <el-table-column
               label="操作"
-              min-width="180"
+              min-width="260"
               fixed="right"
             >
               <template #default="{ row }">
+                <el-button
+                  type="primary"
+                  text
+                  size="small"
+                  @click="handleImpersonate(row)"
+                >
+                  进入后台
+                </el-button>
                 <el-button
                   type="warning"
                   text
@@ -181,6 +189,7 @@
           :data="filteredData"
           :loading="loading"
           @edit-name="handleEditTeamName"
+          @impersonate="handleImpersonate"
           @toggle-status="handleToggleManagerStatus"
           @delete="handleDelete"
         />
@@ -293,6 +302,42 @@
       </template>
     </el-dialog>
 
+    <!-- 代维护：进入渠道经理后台 -->
+    <el-dialog
+      v-model="impersonateDialogVisible"
+      title="进入渠道经理后台"
+      width="420px"
+      append-to-body
+      @closed="impersonatePassword = ''"
+    >
+      <p class="impersonate-tip">
+        将以渠道「{{ impersonateRow?.teamName || '--' }}」的身份进入经理后台进行代维护，请先输入该渠道经理的登录密码。
+      </p>
+      <el-input
+        v-model="impersonatePassword"
+        type="password"
+        placeholder="请输入渠道经理登录密码"
+        show-password
+        :disabled="impersonateLoading"
+        @keyup.enter="handleImpersonateSubmit"
+      />
+      <template #footer>
+        <el-button
+          :disabled="impersonateLoading"
+          @click="impersonateDialogVisible = false"
+        >
+          取消
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="impersonateLoading"
+          @click="handleImpersonateSubmit"
+        >
+          验证并进入
+        </el-button>
+      </template>
+    </el-dialog>
+
     <!-- 删除确认弹窗 -->
     <el-dialog
       v-model="deleteSmsDialogVisible"
@@ -372,6 +417,10 @@ const {
   smsCode,
   smsLoading,
   smsCooldown,
+  impersonateDialogVisible,
+  impersonateLoading,
+  impersonatePassword,
+  impersonateRow,
   loadData,
   handleSearch,
   showAddDialog,
@@ -382,7 +431,9 @@ const {
   sendSmsCode,
   confirmDelete,
   handleEditTeamName,
-  handleSaveTeamName
+  handleSaveTeamName,
+  handleImpersonate,
+  handleImpersonateSubmit
 } = useManagerList()
 
 onMounted(() => {
