@@ -311,6 +311,7 @@ function mapBatch(row: SettlementBatchRow): Record<string, unknown> {
 function mapItem(row: SettlementItemRow): Record<string, unknown> {
   return {
     ...row,
+    payeePhoneSnapshot: maskPhone(row.payeePhoneSnapshot),
     grossAmountCents: Number(row.grossAmountCents) || 0,
     feeCents: Number(row.feeCents) || 0,
     payableAmountCents: Number(row.payableAmountCents) || 0,
@@ -991,7 +992,7 @@ export class SettlementService {
     const header = [
       '批次号',
       '订单号',
-      '收款人',
+      '客户',
       '手机号',
       '收款账号',
       '产品',
@@ -1009,7 +1010,7 @@ export class SettlementService {
         row.batchNo,
         row.orderId,
         row.payeeNameSnapshot,
-        row.payeePhoneSnapshot,
+        maskPhone(row.payeePhoneSnapshot),
         row.payeeAccountSnapshot,
         row.productNameSnapshot,
         centsToYuan(Number(row.grossAmountCents) || 0),

@@ -51,7 +51,7 @@
         </el-select>
         <el-input
           v-model="filters.keyword"
-          placeholder="订单号 / 收款人 / 手机号 / 产品"
+          placeholder="订单号 / 客户 / 手机号 / 产品"
           clearable
           class="filter-keyword"
           @keyup.enter="handleSearch"
@@ -162,7 +162,7 @@
       </el-select>
       <el-input
         v-model="filters.keyword"
-        placeholder="订单号 / 收款人 / 手机号 / 产品"
+        placeholder="订单号 / 客户 / 手机号 / 产品"
         clearable
         class="mobile-filter-field"
       />
@@ -458,7 +458,7 @@
           </template>
         </el-table-column>
         <el-table-column
-          label="收款人"
+          label="客户"
           min-width="180"
         >
           <template #default="{ row }">
@@ -610,7 +610,7 @@
             </el-tag>
           </div>
           <div class="card-field">
-            <span class="card-label">收款人</span>
+            <span class="card-label">客户</span>
             <span class="card-value">{{ row.payeeNameSnapshot || '-' }}</span>
           </div>
           <div class="card-field">
@@ -725,7 +725,7 @@
         </el-select>
         <el-input
           v-model="refundFilters.keyword"
-          placeholder="订单号 / 收款人 / 手机号 / 产品"
+          placeholder="订单号 / 客户 / 手机号 / 产品"
           clearable
           style="width: 260px"
           @keyup.enter="handleRefundSearch"
@@ -752,7 +752,7 @@
           show-overflow-tooltip
         />
         <el-table-column
-          label="收款人"
+          label="客户"
           min-width="170"
         >
           <template #default="{ row }">
@@ -865,7 +865,7 @@
             <span class="sub">应退</span>
           </div>
           <div class="card-field">
-            <span class="card-label">收款人</span>
+            <span class="card-label">客户</span>
             <span class="card-value">{{ row.payeeName || '-' }}</span>
           </div>
           <div class="card-field">
@@ -937,7 +937,7 @@
         <el-descriptions-item label="订单号">
           {{ currentRefund.orderId }}
         </el-descriptions-item>
-        <el-descriptions-item label="收款人">
+        <el-descriptions-item label="客户">
           {{ currentRefund.payeeName || '-' }}
           {{ currentRefund.payeePhone || '' }}
         </el-descriptions-item>
@@ -1017,7 +1017,7 @@
         <el-descriptions-item label="金额">
           {{ formatAmount(currentRow.amountCents) }}
         </el-descriptions-item>
-        <el-descriptions-item label="收款人">
+        <el-descriptions-item label="客户">
           {{ currentRow.payeeNameSnapshot || '-' }}
           {{ currentRow.payeePhoneSnapshot }}
         </el-descriptions-item>
@@ -1186,12 +1186,12 @@
         <el-descriptions-item label="整额抵扣">
           {{ formatAmount(currentRow.amountCents) }}
         </el-descriptions-item>
-        <el-descriptions-item label="收款人">
+        <el-descriptions-item label="客户">
           {{ currentRow.payeeNameSnapshot || '-' }} {{ currentRow.payeePhoneSnapshot }}
         </el-descriptions-item>
       </el-descriptions>
       <el-alert
-        title="欠款订单必须与当前收款人手机号一致，且已登记退款；抵扣后当前流水不能再打款。"
+        title="欠款订单必须与当前客户手机号一致，且已登记退款；抵扣后当前流水不能再打款。"
         type="warning"
         :closable="false"
         class="action-tip"

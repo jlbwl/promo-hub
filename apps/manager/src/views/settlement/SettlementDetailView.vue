@@ -256,7 +256,7 @@
           />
           <el-table-column
             prop="payeeNameSnapshot"
-            label="收款人"
+            label="客户"
             width="110"
             show-overflow-tooltip
           />

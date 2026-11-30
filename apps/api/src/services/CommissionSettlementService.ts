@@ -46,6 +46,7 @@ import {
   type SettlementStageActionResult,
 } from '../data/index.js'
 import { formatMySQLDateTime } from '../data/utils.js'
+import { maskPhone } from '../utils/phone.js'
 
 /**
  * 佣金分阶段结算业务层（M2：快照 + 预付；M3：尾款 + settled 语义）。
@@ -137,7 +138,7 @@ function toPrepayRefundTaskView(
     createdBy: row.createdBy || '',
     createdAt: toDateTime(row.createdAt),
     payeeName: row.payeeName || '',
-    payeePhone: row.payeePhone || '',
+    payeePhone: maskPhone(row.payeePhone),
     payeeAccount: row.payeeAccount || '',
     productName: row.productName || '',
   }
@@ -295,7 +296,14 @@ export class CommissionSettlementService {
   async listSettlements(
     filters: CommissionSettlementListFilters
   ): Promise<CommissionSettlementListResult> {
-    return listCommissionSettlements(filters)
+    const result = await listCommissionSettlements(filters)
+    return {
+      ...result,
+      list: result.list.map((row) => ({
+        ...row,
+        payeePhoneSnapshot: maskPhone(row.payeePhoneSnapshot),
+      })),
+    }
   }
 
   /** 净额报表：按阶段/关键词/日期汇总各状态金额，退款登记独立口径 */
@@ -630,7 +638,7 @@ function mapSettlementDetail(data: CommissionSettlementDetailData): CommissionSe
     status: data.status as CommissionSettlementDetail['status'],
     productNameSnapshot: settlement.productNameSnapshot,
     payeeNameSnapshot: settlement.payeeNameSnapshot,
-    payeePhoneSnapshot: settlement.payeePhoneSnapshot,
+    payeePhoneSnapshot: maskPhone(settlement.payeePhoneSnapshot),
     payeeAccountSnapshot: settlement.payeeAccountSnapshot,
     idempotencyKey: settlement.idempotencyKey,
     createdBy: settlement.createdBy,
@@ -644,7 +652,7 @@ function mapSettlementDetail(data: CommissionSettlementDetailData): CommissionSe
           completedAt: toDateTime(order.completedAt),
           createdAt: toDateTime(order.createdAt),
           userName: order.userName || '',
-          userPhone: order.userPhone || '',
+          userPhone: maskPhone(order.userPhone),
           fundAccount: order.fundAccount || '',
           productName: order.productName || '',
           optionLabel: order.optionLabel || '',
