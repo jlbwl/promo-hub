@@ -1375,7 +1375,7 @@
           />
           <el-table-column
             prop="payeeNameSnapshot"
-            label="客户"
+            label="用户姓名"
             width="105"
             show-overflow-tooltip
           />

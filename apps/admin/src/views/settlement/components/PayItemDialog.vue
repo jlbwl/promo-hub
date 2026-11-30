@@ -15,7 +15,7 @@
         {{ item.productNameSnapshot }}
       </p>
       <p class="pay-payee">
-        客户：{{ item.payeeNameSnapshot || '-' }} · {{ maskPhoneText(item.payeePhoneSnapshot) }} · {{ item.payeeAccountSnapshot || '-' }}
+        用户姓名：{{ item.payeeNameSnapshot || '-' }} · {{ maskPhoneText(item.payeePhoneSnapshot) }} · {{ item.payeeAccountSnapshot || '-' }}
       </p>
       <div class="pay-amounts">
         <span>应付 {{ formatCentsWithSymbol(item.payableAmountCents) }}</span>

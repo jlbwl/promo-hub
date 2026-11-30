@@ -992,7 +992,7 @@ export class SettlementService {
     const header = [
       '批次号',
       '订单号',
-      '客户',
+      '用户姓名',
       '手机号',
       '收款账号',
       '产品',
@@ -2207,7 +2207,7 @@ export class SettlementService {
       '经理',
       '团队',
       '订单号',
-      '客户',
+      '用户姓名',
       '手机号',
       '产品',
       '金额(元)',
