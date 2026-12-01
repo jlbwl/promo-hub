@@ -91,6 +91,11 @@ export interface PrepayView {
 export interface MarkOrderReceivedInput {
   orderId: string
   received: boolean
+  /**
+   * 收单备注（仅标记已收单时写入）。
+   * 悬挂在订单本身，取消收单不删除；undefined 表示本次不改备注。
+   */
+  remark?: string
   adminId: string
   adminName: string
   operatorRole: string
@@ -465,6 +470,11 @@ export async function markOrderReceivedTx(
       const order = (orderRows as MarkableOrderTxRow[])[0]
       if (!order) {
         return { ok: false, reason: 'ORDER_NOT_MARKABLE' }
+      }
+
+      // 收单备注与收单标记同事务写入：要么都成功，要么都不生效
+      if (input.received && input.remark !== undefined) {
+        await conn.query('UPDATE orders SET remark = ? WHERE id = ?', [input.remark, input.orderId])
       }
 
       const prepay = await readPrepayTx(conn, input.orderId)

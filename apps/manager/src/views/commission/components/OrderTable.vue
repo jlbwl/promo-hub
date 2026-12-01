@@ -98,6 +98,10 @@
             </div>
             <span class="card-time">{{ formatTime(row.createdAt) }}</span>
             <span
+              v-if="row.remark"
+              class="card-remark"
+            >备注：{{ row.remark }}</span>
+            <span
               v-if="row.status === 'rejected'"
               class="card-reject"
             >驳回原因：{{ auditResultText(row) }}</span>
@@ -224,6 +228,16 @@
               {{ formatMergedOrderTag(row.mergedCount) }}
             </el-tag>
           </button>
+        </template>
+      </el-table-column>
+      <el-table-column
+        prop="remark"
+        label="备注"
+        min-width="160"
+        show-overflow-tooltip
+      >
+        <template #default="{ row }">
+          <span>{{ row.remark || '--' }}</span>
         </template>
       </el-table-column>
       <el-table-column
@@ -502,6 +516,16 @@ const scrollListToTop = () => {
     font-size: 12px;
     line-height: 1.4;
     color: #a8abb2;
+  }
+
+  /* 收单备注：管理后台为复合码订单补充的子任务名称 */
+  .card-remark {
+    display: block;
+    margin-top: 2px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: #606266;
+    word-break: break-all;
   }
 
   .card-reject {

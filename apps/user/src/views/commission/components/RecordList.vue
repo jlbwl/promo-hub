@@ -88,6 +88,10 @@
               >手机：{{ maskPhone(record.userPhone) }}</span>
             </div>
             <span class="record-time">{{ formatTime(record.createdAt) }}</span>
+            <span
+              v-if="record.remark"
+              class="record-remark"
+            >备注：{{ record.remark }}</span>
             <!-- 预付信息：比例取下单快照，金额区分已打款与待打款 -->
             <div
               v-if="prepayCardInfo(record.commission).ratioText || prepayCardInfo(record.commission).amountText"
@@ -672,6 +676,15 @@ const handleDelete = async (record: Order) => {
   color: var(--faint);
   display: block;
   margin-bottom: 2px;
+}
+
+// 收单备注：管理后台为复合码订单补充的子任务名称，隶属该条做单数据
+.record-remark {
+  font-size: 11px;
+  color: var(--muted);
+  display: block;
+  margin-top: 2px;
+  word-break: break-all;
 }
 
 // 预付信息：整行独占，空间不足时在两项之间换行，单项不折行、不截断

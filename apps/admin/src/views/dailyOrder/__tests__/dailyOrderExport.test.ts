@@ -149,7 +149,7 @@ describe('每日收单导出', () => {
     // 金额只写入小计行：团队、经理、当日均为 150（驳回单按 0，与查询结果一致）
     const subtotalAmounts = rows
       .filter((row) => row.includes('小计') || row.includes('总计'))
-      .map((row) => row.split('|')[9])
+      .map((row) => row.split('|')[10])
     expect(subtotalAmounts).toEqual(['150', '150', '150'])
   })
 
@@ -177,7 +177,7 @@ describe('每日收单导出', () => {
 
     const subtotalAmounts = rows
       .filter((row) => row.includes('小计') || row.includes('总计'))
-      .map((row) => row.split('|')[9])
+      .map((row) => row.split('|')[10])
     expect(subtotalAmounts).toEqual(['100', '100', '100'])
   })
 
@@ -247,7 +247,7 @@ describe('每日收单导出', () => {
     // 小计金额仍取接口聚合值，不随行筛选变化
     const subtotalAmounts = rows
       .filter((row) => row.includes('小计（') || row.includes('总计（'))
-      .map((row) => row.split('|')[9])
+      .map((row) => row.split('|')[10])
     expect(subtotalAmounts).toEqual(['150', '150', '150'])
   })
 

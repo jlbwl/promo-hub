@@ -368,11 +368,15 @@ const mountView = async () => {
         ElDrawer: ElDrawerStub,
         ElDialog: defineComponent({
           name: 'ElDialog',
-          props: { modelValue: Boolean },
+          props: { modelValue: Boolean, title: { type: String, default: '' }, width: { type: String, default: '' } },
           setup(props, { slots }) {
             return () =>
               props.modelValue
-                ? h('div', { class: 'el-dialog-stub' }, slots.default?.())
+                ? h('div', { class: 'el-dialog-stub' }, [
+                    h('div', { class: 'el-dialog-title-stub' }, props.title),
+                    slots.default?.(),
+                    slots.footer?.(),
+                  ])
                 : null
           },
         }),
@@ -543,12 +547,13 @@ describe('每日收单页面', () => {
     expect(wrapper.find('.el-table-stub').exists()).toBe(true)
   })
 
-  it('桌面表格提供已收单列与行内标记入口', async () => {
+  it('桌面表格提供已收单列、备注列与行内标记入口', async () => {
     const wrapper = await mountView()
     const labels = wrapper
       .findAllComponents(ElTableColumnStub)
       .map((column) => column.props('label'))
 
+    expect(labels).toContain('备注')
     expect(labels).toContain('已收单')
     expect(labels).toContain('当天预付比例')
     expect(labels).toContain('操作')
@@ -602,7 +607,7 @@ describe('每日收单页面', () => {
     expect(wrapper.find('.order-card').text()).toContain('未开启')
   })
 
-  it('移动端左滑菜单标记已收单后即时刷新角标与计数，可再次取消', async () => {
+  it('移动端左滑菜单标记已收单：弹窗填写备注后提交，并可再次取消', async () => {
     state.mobile = true
     const wrapper = await mountView()
     await wrapper.find('.collapse-header').trigger('click')
@@ -612,10 +617,21 @@ describe('每日收单页面', () => {
     expect(action.text()).toBe('标记已收单')
     expect(wrapper.findAll('.swipe-action')[0].classes()).toContain('is-received')
 
+    // 标记已收单先弹出备注弹窗，不会直接提交
     await action.trigger('click')
     await flushPromises()
+    expect(put).not.toHaveBeenCalled()
+    expect(wrapper.find('.el-dialog-stub').exists()).toBe(true)
 
-    expect(put).toHaveBeenCalledWith('/admin/daily-orders/o_1/received', { received: true })
+    await wrapper.find('textarea.remark-input').setValue('复合码子任务A')
+    await wrapper.find('.remark-save-btn').trigger('click')
+    await flushPromises()
+
+    expect(put).toHaveBeenCalledWith('/admin/daily-orders/o_1/received', {
+      received: true,
+      remark: '复合码子任务A',
+    })
+    expect(wrapper.find('.el-dialog-stub').exists()).toBe(false)
     expect(wrapper.find('.summary-card').text()).toContain('1 / 2 单')
     expect(wrapper.find('.mobile-team-header').text()).toContain('已收单 1 单')
     expect(wrapper.find('.order-card').text()).toContain('已收单')
@@ -628,6 +644,32 @@ describe('每日收单页面', () => {
     expect(wrapper.find('.summary-card').text()).toContain('0 / 2 单')
     expect(wrapper.find('.mobile-team-header').text()).toContain('已收单 0 单')
     expect(wrapper.findAll('.swipe-action')[0].text()).toBe('标记已收单')
+  })
+
+  it('移动端卡片可单独编辑备注，走备注接口且不改变收单状态', async () => {
+    state.mobile = true
+    state.response = (() => {
+      const result = makeResult()
+      result.groups[0].teams[0].orders[0].remark = '旧备注'
+      return result
+    })()
+    const wrapper = await mountView()
+    await wrapper.find('.collapse-header').trigger('click')
+    await nextTick()
+
+    expect(wrapper.find('.card-remark-btn').text()).toBe('旧备注')
+    await wrapper.find('.card-remark-btn').trigger('click')
+    await flushPromises()
+
+    const textarea = wrapper.find('textarea.remark-input')
+    expect((textarea.element as HTMLTextAreaElement).value).toBe('旧备注')
+    await textarea.setValue('新备注')
+    await wrapper.find('.remark-save-btn').trigger('click')
+    await flushPromises()
+
+    expect(put).toHaveBeenCalledWith('/admin/daily-orders/o_1/remark', { remark: '新备注' })
+    expect(wrapper.find('.card-remark-btn').text()).toBe('新备注')
+    expect(wrapper.find('.summary-card').text()).toContain('0 / 2 单')
   })
 
   it('桌面团队筛选互斥切换且只影响列表行，不改变小计与应发合计', async () => {

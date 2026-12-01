@@ -20,6 +20,7 @@ vi.mock('../../data/index.js', () => ({
   readManagers: vi.fn(),
   readAdminById: vi.fn(),
   readMarkableOrder: vi.fn(),
+  updateOrderRemark: vi.fn(),
   insertOperationLog: vi.fn(),
 }))
 
@@ -43,6 +44,7 @@ import {
   readManagers,
   readMarkableOrder,
   readOrdersByCreatedDate,
+  updateOrderRemark,
 } from '../../data/index.js'
 import { commissionSettlementService } from '../../services/index.js'
 import { getOrdersPaginated } from '../../data-memory.js'
@@ -50,6 +52,7 @@ import {
   batchMarkDailyPrepayPaid,
   getDailyOrders,
   updateDailyOrderReceived,
+  updateDailyOrderRemark,
 } from '../dailyOrder.controller.js'
 import type { DailyOrderResult } from '../../utils/dailyOrders.js'
 import { AppError, ErrorCode, HttpStatus } from '@promo/shared'
@@ -258,13 +261,18 @@ describe('dailyOrder.controller', () => {
       res
     )
 
-    expect(commissionSettlementService.markOrderReceived).toHaveBeenCalledWith('o_1', true, {
-      id: 'a_1',
-      name: '管理员甲',
-      role: 'admin',
-      ip: '127.0.0.1',
-      userAgent: 'vitest',
-    })
+    expect(commissionSettlementService.markOrderReceived).toHaveBeenCalledWith(
+      'o_1',
+      true,
+      {
+        id: 'a_1',
+        name: '管理员甲',
+        role: 'admin',
+        ip: '127.0.0.1',
+        userAgent: 'vitest',
+      },
+      undefined
+    )
     expect(jsonPayload(res).data).toEqual({
       orderId: 'o_1',
       received: true,
@@ -304,7 +312,8 @@ describe('dailyOrder.controller', () => {
     expect(commissionSettlementService.markOrderReceived).toHaveBeenCalledWith(
       'o_1',
       false,
-      expect.objectContaining({ id: 'a_1', role: 'admin' })
+      expect.objectContaining({ id: 'a_1', role: 'admin' }),
+      undefined
     )
     expect(jsonPayload(res).data).toEqual({
       orderId: 'o_1',
@@ -353,6 +362,117 @@ describe('dailyOrder.controller', () => {
     )
     expect(missingRes.status).toHaveBeenCalledWith(404)
     expect(commissionSettlementService.markOrderReceived).not.toHaveBeenCalled()
+  })
+
+  it('标记已收单时提交备注：备注去空白后随收单一次写入', async () => {
+    vi.mocked(readMarkableOrder).mockResolvedValue({ id: 'o_1', productName: '产品A' })
+    vi.mocked(readAdminById).mockResolvedValue({ id: 'a_1', name: '管理员甲' } as never)
+    vi.mocked(commissionSettlementService.markOrderReceived).mockResolvedValue({
+      orderId: 'o_1',
+      received: true,
+      receivedAt: '2026-11-17 10:00:00',
+      receivedByName: '管理员甲',
+      prepay: null,
+    })
+
+    const res = makeRes()
+    await updateDailyOrderReceived(
+      makeReq({}, {
+        params: { orderId: 'o_1' },
+        body: { received: true, remark: '  复合码子任务A  ' },
+        user: { id: 'a_1', role: 'admin' },
+      }),
+      res
+    )
+
+    expect(commissionSettlementService.markOrderReceived).toHaveBeenCalledWith(
+      'o_1',
+      true,
+      expect.objectContaining({ id: 'a_1' }),
+      '复合码子任务A'
+    )
+    expect(jsonPayload(res).data).toEqual(
+      expect.objectContaining({ orderId: 'o_1', received: true, remark: '复合码子任务A' })
+    )
+  })
+
+  it('取消标记不提交备注，备注保留在订单上', async () => {
+    vi.mocked(readMarkableOrder).mockResolvedValue({ id: 'o_1', productName: '产品A' })
+    vi.mocked(commissionSettlementService.markOrderReceived).mockResolvedValue({
+      orderId: 'o_1',
+      received: false,
+      receivedAt: null,
+      receivedByName: '',
+      prepay: null,
+    })
+
+    const res = makeRes()
+    await updateDailyOrderReceived(
+      makeReq({}, {
+        params: { orderId: 'o_1' },
+        body: { received: false, remark: '不应写入' },
+        user: { id: 'a_1', role: 'admin' },
+      }),
+      res
+    )
+
+    expect(commissionSettlementService.markOrderReceived).toHaveBeenCalledWith(
+      'o_1',
+      false,
+      expect.objectContaining({ id: 'a_1' }),
+      undefined
+    )
+    expect(updateOrderRemark).not.toHaveBeenCalled()
+  })
+
+  it('备注格式非法或超长返回 400', async () => {
+    const notStringRes = makeRes()
+    await updateDailyOrderReceived(
+      makeReq({}, { params: { orderId: 'o_1' }, body: { received: true, remark: 123 } }),
+      notStringRes
+    )
+    expect(notStringRes.status).toHaveBeenCalledWith(400)
+
+    const tooLongRes = makeRes()
+    await updateDailyOrderRemark(
+      makeReq({}, { params: { orderId: 'o_1' }, body: { remark: 'a'.repeat(501) } }),
+      tooLongRes
+    )
+    expect(tooLongRes.status).toHaveBeenCalledWith(400)
+    expect(updateOrderRemark).not.toHaveBeenCalled()
+  })
+
+  it('单独更新备注：只改订单备注，不影响收单与结算', async () => {
+    vi.mocked(readMarkableOrder).mockResolvedValue({ id: 'o_1', productName: '产品A' })
+    vi.mocked(updateOrderRemark).mockResolvedValue(true)
+
+    const res = makeRes()
+    await updateDailyOrderRemark(
+      makeReq({}, {
+        params: { orderId: 'o_1' },
+        body: { remark: '子任务B' },
+        user: { id: 'a_1', role: 'admin' },
+      }),
+      res
+    )
+
+    expect(updateOrderRemark).toHaveBeenCalledWith('o_1', '子任务B')
+    expect(commissionSettlementService.markOrderReceived).not.toHaveBeenCalled()
+    expect(jsonPayload(res).data).toEqual({ orderId: 'o_1', remark: '子任务B' })
+    expect(jsonPayload(res).message).toContain('备注已保存')
+  })
+
+  it('单独更新备注：订单不存在返回 404', async () => {
+    vi.mocked(readMarkableOrder).mockResolvedValue(null)
+
+    const res = makeRes()
+    await updateDailyOrderRemark(
+      makeReq({}, { params: { orderId: 'o_missing' }, body: { remark: '子任务B' } }),
+      res
+    )
+
+    expect(res.status).toHaveBeenCalledWith(404)
+    expect(updateOrderRemark).not.toHaveBeenCalled()
   })
 
   it('订单经理不在经理表时用 managerId 兜底，不丢数据', async () => {

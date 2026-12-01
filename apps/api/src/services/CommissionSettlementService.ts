@@ -148,15 +148,18 @@ export class CommissionSettlementService {
   /**
    * 标记/取消已收单，并按快照生成或作废预付流水。
    * 已打款后取消会被拒绝（409），其余情况重复调用保持幂等。
+   * remark：标记已收单时同事务写入订单备注；不传表示不改备注。
    */
   async markOrderReceived(
     orderId: string,
     received: boolean,
-    actor: CommissionActor
+    actor: CommissionActor,
+    remark?: string
   ): Promise<MarkReceivedResponse> {
     const result: MarkOrderReceivedResult = await markOrderReceivedTx({
       orderId,
       received,
+      remark,
       adminId: actor.id,
       adminName: actor.name,
       operatorRole: actor.role,

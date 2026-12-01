@@ -436,6 +436,16 @@
                   </template>
                 </el-table-column>
                 <el-table-column
+                  prop="remark"
+                  label="备注"
+                  min-width="160"
+                  show-overflow-tooltip
+                >
+                  <template #default="{ row }">
+                    <span :class="{ 'remark-empty': !row.remark }">{{ row.remark || '--' }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column
                   prop="userName"
                   label="用户姓名"
                   width="110"
@@ -559,19 +569,29 @@
                 </el-table-column>
                 <el-table-column
                   label="操作"
-                  width="110"
+                  width="150"
                   align="center"
                 >
                   <template #default="{ row }">
-                    <el-button
-                      link
-                      type="primary"
-                      class="received-action"
-                      :loading="togglingId === row.id"
-                      @click="handleToggleReceived(row, block.team, block.group)"
-                    >
-                      {{ row.received ? '取消标记' : '标记已收单' }}
-                    </el-button>
+                    <div class="row-actions">
+                      <el-button
+                        link
+                        type="primary"
+                        class="received-action"
+                        :loading="togglingId === row.id"
+                        @click="handleToggleReceived(row, block.team, block.group)"
+                      >
+                        {{ row.received ? '取消标记' : '标记已收单' }}
+                      </el-button>
+                      <el-button
+                        link
+                        type="primary"
+                        class="remark-action"
+                        @click="openRemarkDialog(row, block.team, block.group)"
+                      >
+                        备注
+                      </el-button>
+                    </div>
                   </template>
                 </el-table-column>
                 <el-table-column
@@ -818,6 +838,17 @@
                       <span class="card-value">{{ order.optionLabel || '--' }}</span>
                     </div>
                     <div class="card-row">
+                      <span class="card-label">备注</span>
+                      <button
+                        type="button"
+                        class="card-remark-btn"
+                        :class="{ 'is-empty': !order.remark }"
+                        @click="openRemarkDialog(order, block.team, block.group)"
+                      >
+                        {{ order.remark || '填写备注' }}
+                      </button>
+                    </div>
+                    <div class="card-row">
                       <span class="card-label">客户</span>
                       <span class="card-value">{{ order.userName || '-' }} · {{ maskPhone(order.userPhone) }}</span>
                     </div>
@@ -907,6 +938,57 @@
         </template>
       </div>
     </template>
+
+    <!-- 收单备注：收单确认时填写，也可随时修正；备注隶属该条做单数据，全局展示 -->
+    <el-dialog
+      v-model="remarkDialogVisible"
+      :title="remarkMode === 'receive' ? '收单确认 · 填写备注' : '编辑备注'"
+      width="420px"
+      class="remark-dialog"
+      append-to-body
+    >
+      <div class="remark-dialog-body">
+        <p class="remark-dialog-product">
+          {{ remarkTargetOrder?.productName || '-' }}
+          <span v-if="remarkTargetOrder?.optionLabel">· {{ remarkTargetOrder.optionLabel }}</span>
+        </p>
+        <p class="remark-dialog-tip">
+          备注归属该条做单数据，用于区分复合码内的子任务名称；保存后在各端做单记录中展示。
+        </p>
+        <textarea
+          v-model="remarkDraft"
+          class="remark-input"
+          rows="3"
+          :maxlength="REMARK_MAX_LENGTH"
+          placeholder="填写子任务名称或其它说明（选填）"
+        />
+        <div class="remark-counter">
+          {{ remarkDraft.length }} / {{ REMARK_MAX_LENGTH }}
+        </div>
+        <p
+          v-if="remarkMode === 'receive'"
+          class="remark-dialog-tip"
+        >
+          确认后将同时把该条做单数据标记为已收单。
+        </p>
+      </div>
+      <template #footer>
+        <div class="remark-dialog-footer">
+          <el-button @click="remarkDialogVisible = false">
+            取消
+          </el-button>
+          <el-button
+            type="primary"
+            class="remark-save-btn"
+            :loading="remarkSaving"
+            :disabled="remarkSaving"
+            @click="handleConfirmRemark"
+          >
+            {{ remarkMode === 'receive' ? '确认收单' : '保存备注' }}
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -969,6 +1051,20 @@ const batchPayingKey = ref<string | null>(null)
 // 移动端底部日期抽屉
 const dateDrawerVisible = ref(false)
 const calendarDate = ref(new Date(`${date.value}T00:00:00`))
+
+// 收单备注最大长度（与服务端 orders.remark 列一致）
+const REMARK_MAX_LENGTH = 500
+// 收单备注弹窗：receive=收单确认时填写，edit=单独修正备注
+const remarkDialogVisible = ref(false)
+const remarkSaving = ref(false)
+const remarkMode = ref<'receive' | 'edit'>('receive')
+const remarkDraft = ref('')
+const remarkTarget = ref<{
+  order: Order
+  team: DailyOrderTeamGroup
+  group: DailyOrderManagerGroup
+} | null>(null)
+const remarkTargetOrder = computed(() => remarkTarget.value?.order || null)
 
 const groups = computed<DailyOrderManagerGroup[]>(() => data.value?.groups || [])
 const hasData = computed(() => (data.value?.total.orderCount || 0) > 0)
@@ -1272,16 +1368,48 @@ const handleSwipeOpen = (orderId: string, open: boolean) => {
 }
 
 /**
- * 标记/取消标记「已收单」：服务端持久化后即时更新本地状态与已收单计数，
- * 金额口径不变（仅 receivedCount 增减）。
+ * 标记/取消标记「已收单」：
+ * - 标记：先弹出备注弹窗，确认时把备注与收单标记一次提交；
+ * - 取消：直接提交，备注保留在订单上（备注隶属做单数据，不随标记删除）。
+ * 服务端持久化后即时更新本地状态与已收单计数，金额口径不变（仅 receivedCount 增减）。
  */
-const handleToggleReceived = async (
+const handleToggleReceived = (
   order: Order,
   team: DailyOrderTeamGroup,
   group: DailyOrderManagerGroup
 ) => {
   if (togglingId.value) return
-  const nextReceived = !order.received
+  if (order.received) {
+    void submitReceived(order, team, group, false)
+    return
+  }
+  remarkTarget.value = { order, team, group }
+  remarkMode.value = 'receive'
+  remarkDraft.value = order.remark || ''
+  remarkDialogVisible.value = true
+}
+
+/** 打开备注弹窗（单独修正备注，不改变收单状态） */
+const openRemarkDialog = (
+  order: Order,
+  team: DailyOrderTeamGroup,
+  group: DailyOrderManagerGroup
+) => {
+  if (togglingId.value || remarkSaving.value) return
+  remarkTarget.value = { order, team, group }
+  remarkMode.value = 'edit'
+  remarkDraft.value = order.remark || ''
+  remarkDialogVisible.value = true
+}
+
+const submitReceived = async (
+  order: Order,
+  team: DailyOrderTeamGroup,
+  group: DailyOrderManagerGroup,
+  nextReceived: boolean,
+  remark?: string
+): Promise<boolean> => {
+  if (togglingId.value) return false
   togglingId.value = order.id
   try {
     const res = await put<{
@@ -1289,12 +1417,18 @@ const handleToggleReceived = async (
       received: boolean
       receivedAt?: string | null
       receivedByName?: string
-    }>(`/admin/daily-orders/${order.id}/received`, { received: nextReceived })
+      remark?: string
+    }>(
+      `/admin/daily-orders/${order.id}/received`,
+      // 收单确认总是随标记提交备注（空串表示清空），取消标记不动备注
+      nextReceived ? { received: true, remark: remark ?? '' } : { received: false }
+    )
 
     const delta = nextReceived ? 1 : -1
     order.received = nextReceived
     order.receivedAt = res.data?.receivedAt || undefined
     order.receivedByName = res.data?.receivedByName || ''
+    if (typeof res.data?.remark === 'string') order.remark = res.data.remark
     team.receivedCount = Math.max(0, (team.receivedCount || 0) + delta)
     group.receivedCount = Math.max(0, (group.receivedCount || 0) + delta)
     if (data.value) {
@@ -1302,12 +1436,51 @@ const handleToggleReceived = async (
     }
 
     ElMessage.success(nextReceived ? '已标记为已收单' : '已取消已收单标记')
+    openOrderId.value = null
+    return true
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '操作失败，请重试'))
+    return false
   } finally {
     togglingId.value = null
-    openOrderId.value = null
   }
+}
+
+/** 只更新备注：不触发收单/预付逻辑，保存后同步本地订单行 */
+const submitRemark = async (order: Order, remark: string) => {
+  if (remarkSaving.value) return
+  remarkSaving.value = true
+  try {
+    const res = await put<{ orderId: string; remark: string }>(
+      `/admin/daily-orders/${order.id}/remark`,
+      { remark }
+    )
+    order.remark = res.data?.remark ?? remark
+    remarkDialogVisible.value = false
+    ElMessage.success(remark ? '备注已保存' : '备注已清空')
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '保存备注失败，请重试'))
+  } finally {
+    remarkSaving.value = false
+  }
+}
+
+/** 备注弹窗确认：收单模式下同时标记已收单，编辑模式只保存备注 */
+const handleConfirmRemark = async () => {
+  const target = remarkTarget.value
+  if (!target || remarkSaving.value) return
+  const remark = remarkDraft.value.trim()
+  if (remark.length > REMARK_MAX_LENGTH) {
+    ElMessage.warning(`备注不能超过 ${REMARK_MAX_LENGTH} 个字符`)
+    return
+  }
+
+  if (remarkMode.value === 'receive') {
+    const ok = await submitReceived(target.order, target.team, target.group, true, remark)
+    if (ok) remarkDialogVisible.value = false
+    return
+  }
+  await submitRemark(target.order, remark)
 }
 
 /**
@@ -2066,6 +2239,87 @@ onMounted(() => {
     gap: 2px;
     align-items: flex-end;
   }
+}
+
+/* 桌面前做单备注：空值弱化展示 */
+.remark-empty {
+  color: #c0c4cc;
+}
+
+.row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 移动端备注：整行可点，空值弱化并提示「填写备注」 */
+.card-remark-btn {
+  min-width: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: 12px;
+  color: #606266;
+  text-align: right;
+  cursor: pointer;
+  background: none;
+  border: 0;
+
+  &.is-empty {
+    color: #409eff;
+  }
+}
+
+.remark-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.remark-dialog-product {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.remark-dialog-tip {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #909399;
+}
+
+.remark-input {
+  width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #303133;
+  resize: vertical;
+  border: 1px solid #dcdfe6;
+  border-radius: 6px;
+  outline: none;
+
+  &:focus {
+    border-color: #409eff;
+  }
+}
+
+.remark-counter {
+  font-size: 12px;
+  color: #c0c4cc;
+  text-align: right;
+}
+
+.remark-dialog-footer {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
 }
 
 .commission-chip {

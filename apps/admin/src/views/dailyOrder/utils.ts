@@ -57,6 +57,7 @@ export const DAILY_ORDER_EXPORT_HEADERS = [
   '做单时间',
   '产品名称',
   '规格',
+  '备注',
   '客户姓名',
   '手机号',
   '推广费(元)',
@@ -368,6 +369,7 @@ export async function buildDailyOrdersWorkbook(
           formatTime(order.createdAt, '--'),
           order.productName || '-',
           order.optionLabel || '',
+          order.remark || '',
           order.userName || '-',
           maskPhone(order.userPhone),
           displayProductPrice(order),
@@ -387,6 +389,7 @@ export async function buildDailyOrdersWorkbook(
         block.teamName,
         '',
         `${blockLabel}（${block.orderCount} 单）${subtotalHint}`,
+        '',
         '',
         '',
         '',
@@ -411,6 +414,7 @@ export async function buildDailyOrdersWorkbook(
       '',
       '',
       '',
+      '',
       section.amount,
       '',
       '',
@@ -431,6 +435,7 @@ export async function buildDailyOrdersWorkbook(
     '',
     '',
     '',
+    '',
     exportResult.total.amount,
     '',
     '',
@@ -441,7 +446,7 @@ export async function buildDailyOrdersWorkbook(
   ])
   applySubtotalStyle(totalRow)
 
-  const widths = [12, 16, 20, 18, 28, 12, 12, 14, 12, 16, 10, 16, 10, 18, 16]
+  const widths = [12, 16, 20, 18, 28, 12, 20, 12, 14, 12, 16, 10, 16, 10, 18, 16]
   widths.forEach((width, index) => {
     worksheet.getColumn(index + 1).width = width
   })

@@ -13,6 +13,7 @@ import {
   readManagers,
   readMarkableOrder,
   readOrdersByCreatedDate,
+  updateOrderRemark,
 } from '../data/index.js'
 import { commissionSettlementService } from '../services/index.js'
 import { getOrdersPaginated } from '../data-memory.js'
@@ -30,6 +31,18 @@ import { logAdminOperation } from '../utils/auditLog.js'
 import logger from '../utils/logger.js'
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+/** 订单备注最大长度（与 orders.remark 列一致） */
+const MAX_REMARK_LENGTH = 500
+
+/**
+ * 解析收单备注：只接受字符串，去掉首尾空白；未提交时返回 undefined（不改备注）。
+ * 返回 null 表示格式不合法。
+ */
+function parseRemark(value: unknown): string | undefined | null {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') return null
+  return value.trim()
+}
 
 /** 严格校验 YYYY-MM-DD（含真实日历日期，拒绝 2026-13-40 这类值） */
 function isValidDate(value: string): boolean {
@@ -148,10 +161,12 @@ export const getDailyOrders = async (req: Request, res: Response): Promise<void>
 /**
  * PUT /admin/daily-orders/:orderId/received
  * 逐条标记/取消标记「已收单」；状态持久化到 daily_order_receipts，并记录操作日志。
+ * 可选 remark：标记已收单时同事务写入订单备注（复合码子任务名称），取消标记不删除备注。
  */
 export const updateDailyOrderReceived = async (req: Request, res: Response): Promise<void> => {
   const orderId = typeof req.params.orderId === 'string' ? req.params.orderId.trim() : ''
   const received = req.body?.received
+  const remark = parseRemark(req.body?.remark)
 
   if (!orderId) {
     sendError(res, '订单号不能为空', 400)
@@ -159,6 +174,14 @@ export const updateDailyOrderReceived = async (req: Request, res: Response): Pro
   }
   if (typeof received !== 'boolean') {
     sendError(res, 'received 必须为布尔值', 400)
+    return
+  }
+  if (remark === null) {
+    sendError(res, '备注必须为字符串', 400)
+    return
+  }
+  if (remark && remark.length > MAX_REMARK_LENGTH) {
+    sendError(res, `备注不能超过 ${MAX_REMARK_LENGTH} 个字符`, 400)
     return
   }
 
@@ -174,20 +197,28 @@ export const updateDailyOrderReceived = async (req: Request, res: Response): Pro
     const adminName = admin?.name || req.user?.nickname || req.user?.phone || req.user?.id || ''
 
     // 收单标记与预付流水在同一事务内完成；已打款时取消会被服务层拒绝（409）
-    const result = await commissionSettlementService.markOrderReceived(orderId, received, {
-      id: req.user?.id || '',
-      name: adminName,
-      role: req.user?.role || '',
-      ip: req.ip || '',
-      userAgent: String(req.headers['user-agent'] || '').slice(0, 500),
-    })
+    const result = await commissionSettlementService.markOrderReceived(
+      orderId,
+      received,
+      {
+        id: req.user?.id || '',
+        name: adminName,
+        role: req.user?.role || '',
+        ip: req.ip || '',
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 500),
+      },
+      // 备注仅在标记已收单时写入，取消标记保留原备注
+      received ? remark : undefined
+    )
 
     await logAdminOperation(req, {
       operationType: 'update',
       targetType: 'order',
       targetId: orderId,
       targetName: order.productName || orderId,
-      detail: received ? `标记已收单（订单 ${orderId}）` : `取消已收单标记（订单 ${orderId}）`,
+      detail: received
+        ? `标记已收单（订单 ${orderId}）${remark ? `，备注：${remark}` : ''}`
+        : `取消已收单标记（订单 ${orderId}）`,
     })
 
     sendSuccess(
@@ -197,6 +228,7 @@ export const updateDailyOrderReceived = async (req: Request, res: Response): Pro
         received: result.received,
         receivedAt: result.receivedAt,
         receivedByName: result.receivedByName,
+        remark: received ? remark : undefined,
         prepay: result.prepay,
         prepaySkipReason: result.prepaySkipReason,
       },
@@ -205,6 +237,57 @@ export const updateDailyOrderReceived = async (req: Request, res: Response): Pro
     return
   } catch (error) {
     sendServerError(res, error, '更新已收单标记失败')
+  }
+}
+
+/**
+ * PUT /admin/daily-orders/:orderId/remark
+ * 单独维护订单备注：收单前/后可随时修正，只改 orders.remark，不影响收单与结算口径。
+ */
+export const updateDailyOrderRemark = async (req: Request, res: Response): Promise<void> => {
+  const orderId = typeof req.params.orderId === 'string' ? req.params.orderId.trim() : ''
+  const remark = parseRemark(req.body?.remark)
+
+  if (!orderId) {
+    sendError(res, '订单号不能为空', 400)
+    return
+  }
+  if (remark === null || remark === undefined) {
+    sendError(res, '备注必须为字符串', 400)
+    return
+  }
+  if (remark.length > MAX_REMARK_LENGTH) {
+    sendError(res, `备注不能超过 ${MAX_REMARK_LENGTH} 个字符`, 400)
+    return
+  }
+
+  try {
+    const order = await readMarkableOrder(orderId)
+    if (!order) {
+      sendError(res, '订单不存在或不可编辑', 404)
+      return
+    }
+
+    const updated = await updateOrderRemark(orderId, remark)
+    if (!updated) {
+      sendError(res, '订单不存在或不可编辑', 404)
+      return
+    }
+
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'order',
+      targetId: orderId,
+      targetName: order.productName || orderId,
+      detail: remark
+        ? `更新订单备注（订单 ${orderId}）：${remark}`
+        : `清空订单备注（订单 ${orderId}）`,
+    })
+
+    sendSuccess(res, { orderId, remark }, remark ? '备注已保存' : '备注已清空')
+    return
+  } catch (error) {
+    sendServerError(res, error, '更新订单备注失败')
   }
 }
 

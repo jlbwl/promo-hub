@@ -24,6 +24,7 @@ import {
   batchMarkDailyPrepayPaid,
   getDailyOrders,
   updateDailyOrderReceived,
+  updateDailyOrderRemark,
 } from '../controllers/dailyOrder.controller.js'
 import {
   getCustomers,
@@ -76,6 +77,8 @@ router.post('/admin/dispatch-export/snapshots', requireAdmin, saveDispatchExport
 router.get('/admin/daily-orders', requireAdmin, getDailyOrders)
 // 每日收单「已收单」逐条标记/取消（独立表持久化，记录标记人与时间）
 router.put('/admin/daily-orders/:orderId/received', requireAdmin, updateDailyOrderReceived)
+// 每日收单订单备注：收单确认时填写，也可随时修正（隶属订单数据，全局展示）
+router.put('/admin/daily-orders/:orderId/remark', requireAdmin, updateDailyOrderRemark)
 // 每日收单：按团队批量标记预付已打款（逐笔复用核销规则，单事务）
 router.post('/admin/daily-orders/prepay-batch-paid', requireAdmin, batchMarkDailyPrepayPaid)
 

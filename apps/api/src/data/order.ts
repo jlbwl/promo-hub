@@ -16,7 +16,7 @@ type OrderDbRow = OrderRow & { productPriceCents?: number | string | null }
 // 显式列名：避免 SELECT * 随迁移新增列被动改变返回结构；
 // productPrice 为 DECIMAL，mysql2 默认返回字符串，读取时统一归一为 number。
 const ORDER_COLUMNS =
-  'id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, ' +
+  'id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, remark, redirectUrl, ' +
   'userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, ' +
   'settledAt, transferredFromManager, transferredAt, managedBy, createdAt, updatedAt, deleted, ' +
   'deletedAt, dedupeKey, mergedIntoId, mergedAt, mergedCount, payoutBatchId, stockDeducted, completedAt, isCompoundCode'
@@ -583,6 +583,18 @@ export async function readOrdersByCreatedDate(date: string): Promise<OrderRow[]>
       receivedByName: receivedMarkedByName || '',
     }
   })
+}
+
+/**
+ * 更新订单备注（管理端收单备注）。
+ * 备注悬挂在订单本身，只改这一列，不影响状态、金额与收单标记。
+ */
+export async function updateOrderRemark(orderId: string, remark: string): Promise<boolean> {
+  const result = (await query(
+    'UPDATE orders SET remark = ? WHERE id = ? AND deleted = 0',
+    [remark, orderId]
+  )) as { affectedRows?: number }
+  return (Number(result?.affectedRows) || 0) > 0
 }
 
 export async function getOrdersPaginated(params: {
