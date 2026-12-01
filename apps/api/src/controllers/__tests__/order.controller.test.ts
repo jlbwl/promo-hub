@@ -48,7 +48,7 @@ vi.mock('../../data-memory.js', () => ({
 }))
 
 import { commissionSettlementService, orderService } from '../../services/index.js'
-import { insertOperationLog, readOrderReceiptsByOrderIds, readUserPriceHidden } from '../../data/index.js'
+import { insertOperationLog, readOrderReceiptsByOrderIds, readUser, readUserPriceHidden } from '../../data/index.js'
 import { getOrdersPaginated, type OrderRow } from '../../data-memory.js'
 import { AppError } from '@promo/shared'
 import {
@@ -215,6 +215,42 @@ describe('order.controller', () => {
 
       expect(res.status).toHaveBeenCalledWith(401)
       expect(jsonPayload(res).message).toBe('请先登录后再下单')
+      expect(jsonPayload(res).data).toMatchObject({ reason: 'NO_ATTRIBUTION' })
+      expect(orderService.createOrder).not.toHaveBeenCalled()
+    })
+
+    it('访客 sharerId 为空字符串时同样 401，不落库', async () => {
+      const res = makeRes()
+      const req = makeReq({ body: { productId: 'p_1', sharerId: '' } })
+
+      await createOrder(req, res)
+
+      expect(res.status).toHaveBeenCalledWith(401)
+      expect(jsonPayload(res).message).toBe('请先登录后再下单')
+      expect(orderService.createOrder).not.toHaveBeenCalled()
+    })
+
+    it('访客分享人不存在时返回 400，不落库', async () => {
+      vi.mocked(readUser).mockResolvedValueOnce(null)
+      const res = makeRes()
+      const req = makeReq({ body: { productId: 'p_1', sharerId: 'u_missing' } })
+
+      await createOrder(req, res)
+
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(jsonPayload(res).message).toBe('分享人不存在或已失效')
+      expect(orderService.createOrder).not.toHaveBeenCalled()
+    })
+
+    it('访客分享人已禁用时返回 400，不落库', async () => {
+      vi.mocked(readUser).mockResolvedValueOnce({ id: 'u_disabled', status: 'disabled' } as never)
+      const res = makeRes()
+      const req = makeReq({ body: { productId: 'p_1', sharerId: 'u_disabled' } })
+
+      await createOrder(req, res)
+
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(jsonPayload(res).message).toBe('分享人不存在或已失效')
       expect(orderService.createOrder).not.toHaveBeenCalled()
     })
 
@@ -241,7 +277,22 @@ describe('order.controller', () => {
       await createOrder(req, makeRes())
 
       expect(orderService.createOrder).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: 'u_sharer' })
+        expect.objectContaining({ userId: 'u_sharer', employeeId: undefined })
+      )
+      expect(vi.mocked(readUser)).toHaveBeenCalledWith('u_sharer')
+    })
+
+    it('已登录用户带 sharerId 时仍归属登录人，分享归因不覆盖登录态', async () => {
+      vi.mocked(orderService.createOrder).mockResolvedValue(orderResult)
+      const req = makeReq({
+        body: { productId: 'p_1', sharerId: 'u_sharer' },
+        user: { id: 'u_self', role: 'user' },
+      })
+
+      await createOrder(req, makeRes())
+
+      expect(orderService.createOrder).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'u_self', employeeId: undefined })
       )
     })
 

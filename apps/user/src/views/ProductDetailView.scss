@@ -4,6 +4,31 @@
   padding-bottom: calc(60px + env(safe-area-inset-bottom));
 }
 
+// 访客无价格成交后的软提示：轻量、不打断
+.guest-login-tip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 8px 12px 0;
+  padding: 7px 12px;
+  font-size: 12px;
+  color: var(--mast-ink);
+  background: var(--mast);
+  border: 1px solid var(--mast-bottom);
+  border-radius: 999px;
+
+  &__action {
+    padding: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--brand);
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+}
+
 // 浅色主视觉
 .detail-mast {
   position: relative;

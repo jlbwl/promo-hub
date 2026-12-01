@@ -105,7 +105,8 @@ export interface OrderCreateData {
   idempotencyKey?: string
   /**
    * 前端展示价，仅用于与服务端标价比对，不参与金额计算。
-   * 缺省时不做比对（兼容不传价格的旧客户端）
+   * 缺省时视为客户端无价格信息（如价格脱敏的访客分享单、旧客户端），
+   * 跳过比对并按服务端标价成交。
    */
   expectedPrice?: number
 }

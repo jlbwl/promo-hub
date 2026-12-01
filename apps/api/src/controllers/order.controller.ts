@@ -1,6 +1,6 @@
 import logger from '../utils/logger.js'
 import { Request, Response } from 'express'
-import { AppError, getErrorMessage } from '@promo/shared'
+import { AppError, ErrorCode, HttpStatus, getErrorMessage } from '@promo/shared'
 import { sendSuccess, sendError, sendPagination, sendServerError } from '../utils/response.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
 import { commissionSettlementService, orderService } from '../services/index.js'
@@ -29,6 +29,62 @@ function resolveOrderUserId(req: Request): string | undefined {
   if (!u || !u.id) return undefined
   if (u.role === 'employee') return u.userId
   return u.id
+}
+
+interface OrderAttribution {
+  userId: string
+  employeeId?: string
+  /** 无登录态、仅靠分享链接归因的访客单 */
+  isGuestShareOrder: boolean
+}
+
+/**
+ * 下单归属裁决（产品口径，必须严格保持）：
+ * - 分享链接下单归属分享者：无登录态 + 有 sharerId，且分享人存在并启用
+ * - 游客无分享者不生成订单：无登录态且无 sharerId 必须 401，严禁落库
+ * - 登录用户/员工/管理员按会话身份归属（员工归主账号）；经理账号禁止做单
+ * 客户端传入的 userId 一律忽略，防止业绩污染。
+ */
+async function resolveOrderAttribution(
+  currentUser: Request['user'],
+  sharerId: string | undefined
+): Promise<OrderAttribution> {
+  if (currentUser && currentUser.id) {
+    if (currentUser.role === 'employee') {
+      if (!currentUser.userId) {
+        throw new AppError('员工账户未关联用户，无法做单', ErrorCode.FORBIDDEN, HttpStatus.FORBIDDEN)
+      }
+      return { userId: currentUser.userId, employeeId: currentUser.id, isGuestShareOrder: false }
+    }
+    if (currentUser.role === 'manager') {
+      throw new AppError(
+        '经理账号不可直接做单，请使用推广人员账号下单',
+        ErrorCode.FORBIDDEN,
+        HttpStatus.FORBIDDEN
+      )
+    }
+    if (currentUser.role === 'user' || currentUser.role === 'admin') {
+      return { userId: currentUser.id, isGuestShareOrder: false }
+    }
+    throw new AppError('不支持的用户角色', ErrorCode.FORBIDDEN, HttpStatus.FORBIDDEN)
+  }
+
+  if (sharerId) {
+    // 访客 + 分享链接：归属分享的推广人员（H12：分享人必须真实存在且启用）
+    const sharer = await readUser(sharerId)
+    if (!sharer || sharer.status !== 'active') {
+      throw new AppError('分享人不存在或已失效', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
+    }
+    return { userId: sharerId, isGuestShareOrder: true }
+  }
+
+  // 游客无分享者不生成订单：显式拒绝并带上可识别的 reason
+  throw new AppError(
+    '请先登录后再下单',
+    ErrorCode.UNAUTHORIZED,
+    HttpStatus.UNAUTHORIZED,
+    { reason: 'NO_ATTRIBUTION' }
+  )
 }
 
 /**
@@ -71,6 +127,8 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
       }
       expectedPrice = rawProductPrice
     }
+    // 未传价格视为客户端没有价格信息（访客价格被脱敏）：不做比价，按服务端标价成交
+    const priceProvided = expectedPrice !== undefined
 
     // H12：对齐数据库列宽做长度/类型校验，避免超长字段写入失败或截断
     if (sharerId !== undefined && sharerId !== null) {
@@ -108,37 +166,11 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
 
     // 归属裁决：userId 一律由服务端按登录态/分享归因生成，绝不取自请求体
     const currentUser = req.user
-    let realUserId: string | undefined
-    let realEmployeeId: string | undefined
-
-    if (currentUser && currentUser.id) {
-      if (currentUser.role === 'employee') {
-        // 员工代做单：业绩归属员工关联的主用户
-        realEmployeeId = currentUser.id
-        realUserId = currentUser.userId
-        if (!realUserId) {
-          return sendError(res, '员工账户未关联用户，无法做单', 403)
-        }
-      } else if (currentUser.role === 'manager') {
-        // H10：经理账号不得做单，避免“自建产品 → 自做单 → 自审 → 自打款”闭环
-        return sendError(res, '经理账号不可直接做单，请使用推广人员账号下单', 403)
-      } else if (currentUser.role === 'user' || currentUser.role === 'admin') {
-        // 推广人员做单：业绩强制归属当前登录人
-        realUserId = currentUser.id
-      } else {
-        return sendError(res, '不支持的用户角色', 403)
-      }
-    } else if (sharerId) {
-      // 访客 + 分享链接：归属分享的推广人员（H12：分享人必须真实存在且启用）
-      const sharer = await readUser(sharerId)
-      if (!sharer || sharer.status !== 'active') {
-        return sendError(res, '分享人不存在或已失效', 400)
-      }
-      realUserId = sharerId
-    } else {
-      // 无归属人不允许下单
-      return sendError(res, '请先登录后再下单', 401)
-    }
+    const {
+      userId: realUserId,
+      employeeId: realEmployeeId,
+      isGuestShareOrder,
+    } = await resolveOrderAttribution(currentUser, sharerId)
 
     const { order, remainingStock, dedupedByWindow } = await orderService.createOrder({
       productId,
@@ -154,11 +186,23 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
     })
 
     // 做单响应也会回传订单对象，同样按员工继承的隐藏状态裁剪
+    // 访客未携带价格（价格被脱敏）时订单已按服务端标价成交，附上独立提示码与登录引导
+    const priceUnverified = isGuestShareOrder && !priceProvided
     sendSuccess(
       res,
       {
         order: await maskOrderForEmployee(currentUser, order),
         remainingStock,
+        ...(priceUnverified
+          ? {
+              priceUnverified: true,
+              priceNotice: {
+                code: ErrorCode.GUEST_PRICE_UNVERIFIED,
+                message: '想查看订单进度？登录一下',
+                currentPrice: Number(order.productPrice) || 0,
+              },
+            }
+          : {}),
         ...(dedupedByWindow ? { dedupedByWindow: true } : {}),
       },
       dedupedByWindow ? '180 秒内请勿重复提交，已保留首次提交的做单记录' : '做单成功'

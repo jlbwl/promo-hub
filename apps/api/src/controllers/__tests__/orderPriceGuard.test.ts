@@ -128,5 +128,29 @@ describe('order.controller 前端价格仅作一致性比对', () => {
     expect(orderService.createOrder).toHaveBeenCalledWith(
       expect.objectContaining({ expectedPrice: undefined })
     )
+    // 已登录用户缺省价格不附加访客提示
+    expect(jsonPayload(res).data?.priceUnverified).toBeUndefined()
+  })
+
+  it('访客分享下单未带价格：按服务端标价成交并返回独立提示码', async () => {
+    vi.mocked(orderService.createOrder).mockResolvedValue({
+      order: { id: 'o1', productPrice: 8 },
+      remainingStock: 1,
+    } as never)
+
+    const res = makeRes()
+    await createOrder(makeReq({ ...baseBody, sharerId: 'u1' }), res)
+
+    expect(res.status).not.toHaveBeenCalledWith(409)
+    const payload = jsonPayload(res)
+    expect(payload.code).toBe(0)
+    expect(payload.data).toMatchObject({
+      priceUnverified: true,
+      priceNotice: {
+        code: ErrorCode.GUEST_PRICE_UNVERIFIED,
+        message: '想查看订单进度？登录一下',
+        currentPrice: 8,
+      },
+    })
   })
 })

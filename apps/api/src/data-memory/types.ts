@@ -3,7 +3,9 @@ import type { Order } from '@promo/shared'
 // ============ 内存行类型（与 DB 版数据层结构保持一致） ============
 
 // 文件存储中订单的 deleted 使用 0/1 标记，deletedAt 可能为 null
-// employeeId/sharerId 为订单表实际存在但 shared Order 类型未覆盖的字段
+// employeeId 为订单表实际存在、但 shared Order 类型未覆盖的字段。
+// sharerId 不是订单表字段：它只用于下单时的服务端归属裁决（访客分享归因），
+// 不落库，也不参与订单读取；归属结果体现在 userId 上。
 // （导出供 DB 版数据层 data/*.ts 复用，import type 不产生运行时耦合）
 export type OrderRow = Omit<Order, 'deleted' | 'deletedAt'> & {
   employeeId?: string

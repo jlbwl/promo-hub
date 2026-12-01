@@ -7,6 +7,7 @@ import { defineComponent, h, nextTick, reactive, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { showToast, showDialog } from 'vant'
 import { post } from '@promo/shared/utils/request'
+import { ErrorCode } from '@promo/shared/utils/errors'
 import ProductDetailView from '../ProductDetailView.vue'
 import {
   ORDER_CONTACTS_TTL_MS,
@@ -276,6 +277,7 @@ beforeEach(() => {
   visibilityState.canToggle = true
   detailState.posterTexts.length = 0
   detailState.priceMasked.value = false
+  productState.price = '9.90'
   mockPost.mockReset()
   mockToast.mockReset()
   mockDialog.mockReset()
@@ -352,6 +354,108 @@ describe('访客价格脱敏', () => {
     await flushPromises()
 
     expect(wrapper.find('.price-row .price--guest').text()).toBe('登录后查看')
+  })
+
+  it('priceMasked 时提交做单不带 productPrice，由服务端按标价成交', async () => {
+    detailState.priceMasked.value = true
+    mockPost.mockResolvedValueOnce({ code: 0, data: { priceUnverified: true } } as never)
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    await wrapper.find('input[name="name"]').setValue('张三')
+    await wrapper.find('input[name="phone"]').setValue('13800138000')
+    await submitForm(wrapper)
+
+    const payload = mockPost.mock.calls[0][1] as Record<string, unknown>
+    expect(payload).not.toHaveProperty('productPrice')
+  })
+
+  it('访客无价格成交后只展示软提示，不弹窗、不强制跳转', async () => {
+    detailState.priceMasked.value = true
+    mockPost.mockResolvedValueOnce({
+      code: 0,
+      data: {
+        priceUnverified: true,
+        priceNotice: {
+          code: ErrorCode.GUEST_PRICE_UNVERIFIED,
+          message: '想查看订单进度？登录一下',
+          currentPrice: 8,
+        },
+      },
+    } as never)
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    await wrapper.find('input[name="name"]').setValue('张三')
+    await wrapper.find('input[name="phone"]').setValue('13800138000')
+    await submitForm(wrapper)
+
+    // 不弹登录拦截框，也不自动跳转
+    expect(mockDialog).not.toHaveBeenCalled()
+    expect(routerMock.push).not.toHaveBeenCalled()
+    expect(wrapper.find('.guest-login-tip').text()).toContain('想查看订单进度')
+  })
+
+  it('点击软提示中的登录入口才跳转登录页', async () => {
+    detailState.priceMasked.value = true
+    mockPost.mockResolvedValueOnce({
+      code: 0,
+      data: { priceUnverified: true },
+    } as never)
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    await wrapper.find('input[name="name"]').setValue('张三')
+    await wrapper.find('input[name="phone"]').setValue('13800138000')
+    await submitForm(wrapper)
+    await wrapper.find('.guest-login-tip__action').trigger('click')
+
+    expect(routerMock.push).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Login' })
+    )
+  })
+})
+
+describe('价格变动确认', () => {
+  it('展示新旧价格，确认后按新价重提同一单', async () => {
+    mockPost.mockRejectedValueOnce({
+      code: ErrorCode.PRICE_CHANGED,
+      data: { currentPrice: 12.5, submittedPrice: 9.9 },
+    } as never)
+    mockPost.mockResolvedValueOnce({ code: 0, data: {} } as never)
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    await wrapper.find('input[name="name"]').setValue('张三')
+    await wrapper.find('input[name="phone"]').setValue('13800138000')
+    await submitForm(wrapper)
+
+    expect(mockDialog).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('¥9.90') })
+    )
+    expect(mockDialog).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('¥12.50') })
+    )
+    expect(mockPost).toHaveBeenCalledTimes(2)
+    expect((mockPost.mock.calls[1][1] as Record<string, unknown>).productPrice).toBe(12.5)
+  })
+
+  it('取消后不重提，保持弹窗与已填内容', async () => {
+    mockPost.mockRejectedValueOnce({
+      code: ErrorCode.PRICE_CHANGED,
+      data: { currentPrice: 12.5, submittedPrice: 9.9 },
+    } as never)
+    mockDialog.mockRejectedValueOnce(new Error('cancel'))
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    await wrapper.find('input[name="name"]').setValue('张三')
+    await wrapper.find('input[name="phone"]').setValue('13800138000')
+    await submitForm(wrapper)
+
+    expect(mockPost).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.van-popup-stub').exists()).toBe(true)
+    expect((wrapper.find('input[name="name"]').element as HTMLInputElement).value).toBe('张三')
   })
 })
 

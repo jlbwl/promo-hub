@@ -9,6 +9,21 @@
       @click-left="router.back()"
     />
 
+    <!-- 访客无价格成交后的软提示：不弹窗、不阻断操作 -->
+    <div
+      v-if="guestLoginHintVisible"
+      class="guest-login-tip"
+    >
+      <span>想查看订单进度？</span>
+      <button
+        type="button"
+        class="guest-login-tip__action"
+        @click="handleGuestLogin"
+      >
+        登录一下
+      </button>
+    </div>
+
     <!-- 产品轮播图已隐藏 -->
 
     <!-- 产品基本信息 -->
@@ -321,7 +336,7 @@ import { computed, reactive, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { showToast, showDialog, showImagePreview } from 'vant'
 import { post } from '@promo/shared/utils/request'
-import { getErrorMessage } from '@promo/shared/utils/errors'
+import { getErrorMessage, ErrorCode } from '@promo/shared/utils/errors'
 import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 import {
   beginShareVisit,
@@ -570,7 +585,70 @@ const submitInfoForm = () => {
 }
 
 // 执行做单
-const submitGoOrder = async (userName: string, userPhone: string): Promise<void> => {
+interface OrderSubmitData {
+  dedupedByWindow?: boolean
+  priceUnverified?: boolean
+  priceNotice?: { code?: number; message?: string; currentPrice?: number }
+}
+
+// 访客无价格成交后的软提示：不弹窗、不阻断跳转，仅在产品页顶部留一个登录入口
+const guestLoginHintVisible = ref(false)
+const handleGuestLogin = () => {
+  router.push({ name: 'Login', query: { redirect: route.fullPath } })
+}
+
+/**
+ * 真实价格变动：展示新旧价格供确认，确认后带新价格重试同一单。
+ * 返回 true 表示已按价格变动流程处理（含用户取消），外层不再展示普通错误。
+ */
+const confirmPriceChangeAndRetry = async (
+  error: unknown,
+  userName: string,
+  userPhone: string
+): Promise<boolean> => {
+  const err = error as {
+    code?: number
+    data?: { currentPrice?: unknown; submittedPrice?: unknown }
+  }
+  if (err?.code !== ErrorCode.PRICE_CHANGED) return false
+
+  const currentPrice = Number(err.data?.currentPrice)
+  if (!Number.isFinite(currentPrice)) return false
+  const submitted = Number(err.data?.submittedPrice)
+  const oldPrice = Number.isFinite(submitted) ? submitted : Number(product.price) || 0
+  const fmt = (value: number) => `¥${value.toFixed(2)}`
+
+  try {
+    await showDialog({
+      title: '价格已变动',
+      message: `原价 ${fmt(oldPrice)}，现价 ${fmt(currentPrice)}，是否按新价格提交？`,
+      showCancelButton: true,
+      confirmButtonText: '按新价提交',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return true
+  }
+
+  // 按用户确认的新价格重试，页面展示价同步更新
+  product.price = String(currentPrice)
+  await submitGoOrder(userName, userPhone, currentPrice)
+  return true
+}
+
+const submitGoOrder = async (
+  userName: string,
+  userPhone: string,
+  priceOverride?: number
+): Promise<void> => {
+  // 价格被脱敏时不提交展示价：服务端跳过比价、按标价成交并返回登录提示；
+  // 价格变动确认后重试时，使用用户确认的新价格。
+  const submittedPrice = priceOverride !== undefined
+    ? priceOverride
+    : priceMasked.value
+      ? undefined
+      : Number(product.price) || 0
+
   const { payload, jumpUrl } = buildOrderPayload({
     productId: product.id,
     options: product.options,
@@ -579,7 +657,7 @@ const submitGoOrder = async (userName: string, userPhone: string): Promise<void>
     userPhone,
     userId: getUserId(),
     sharerId: resolveSharerId(product.id),
-    productPrice: Number(product.price) || 0,
+    productPrice: submittedPrice,
   })
 
   // 与后端归属规则一致：未登录且无分享归因（sharerId）时不允许下单
@@ -594,7 +672,7 @@ const submitGoOrder = async (userName: string, userPhone: string): Promise<void>
   const idempotencySignature = buildOrderIdempotencySignature(payload)
   try {
     // 先提交订单，成功后再跳转；幂等键让重试/重提落到同一订单
-    const res = await post<{ dedupedByWindow?: boolean }>('/orders', payload, {
+    const res = await post<OrderSubmitData>('/orders', payload, {
       headers: { 'Idempotency-Key': resolveOrderIdempotencyKey(idempotencySignature) },
     })
     // 成功响应已拿到：立即轮换幂等键，下一次做单生成新键（允许同客户同产品再次购买）
@@ -623,19 +701,31 @@ const submitGoOrder = async (userName: string, userPhone: string): Promise<void>
       return
     }
 
+    // 访客价格被脱敏、未携带展示价：订单已按服务端标价成交。
+    // 仅展示不打扰的软提示（产品页顶部登录入口 + 一句 toast），不弹窗、不阻断跳转
+    const priceUnverified =
+      res.data?.priceUnverified ||
+      res.data?.priceNotice?.code === ErrorCode.GUEST_PRICE_UNVERIFIED
+    if (priceUnverified) {
+      guestLoginHintVisible.value = true
+    }
+
     // 订单提交成功后执行跳转
     if (jumpUrl) {
       logger.debug('[做单] 订单提交成功，准备跳转:', jumpUrl)
+      if (priceUnverified) showToast('想查看订单进度？登录一下')
       jumpToUrl(jumpUrl)
     } else {
       // 没有跳转链接时刷新详情
       fetchProductDetail()
-      showToast('做单成功')
+      showToast(priceUnverified ? '做单成功，想查看订单进度？登录一下' : '做单成功')
     }
   } catch (error) {
     logger.error('[做单] 失败:', error)
-    // 弹窗内提示，弹窗保持打开、输入保留
-    submitError.value = getErrorMessage(error, '做单失败')
+    // 真实价格变动：带新旧价格确认，确认后按新价重试；其余错误在弹窗内原地提示
+    if (!(await confirmPriceChangeAndRetry(error, userName, userPhone))) {
+      submitError.value = getErrorMessage(error, '做单失败')
+    }
   } finally {
     submitting.value = false
   }

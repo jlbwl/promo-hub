@@ -42,8 +42,10 @@ export enum ErrorCode {
   // 业务错误 (3xxx)
   PRODUCT_NOT_FOUND = 3001,
   INSUFFICIENT_STOCK = 3002,
-  /** 前端展示价与服务端标价不一致，需刷新后重新确认 */
+  /** 前端展示价与服务端标价不一致，需用户确认后按新价重新提交 */
   PRICE_CHANGED = 3003,
+  /** 访客价格被脱敏、请求未携带展示价：订单已按服务端标价成交，需提示登录查看实际价格 */
+  GUEST_PRICE_UNVERIFIED = 3004,
 }
 
 /**
