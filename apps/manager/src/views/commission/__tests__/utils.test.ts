@@ -51,7 +51,7 @@ describe('toOrderListStatusParam', () => {
 describe('脱敏与时间格式化（shared 再导出）', () => {
   it('maskPhone 保留前 3 后 4，短号与空值兜底', () => {
     expect(maskPhone('13812345678')).toBe('138****5678')
-    expect(maskPhone('123')).toBe('123')
+    expect(maskPhone('123')).toBe('***')
     expect(maskPhone(undefined)).toBe('--')
   })
 
