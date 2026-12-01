@@ -461,6 +461,7 @@ export const PREPAY_PAID_EXPORT_HEADERS = [
   '做单时间',
   '产品名称',
   '规格',
+  '备注',
   '客户姓名',
   '手机号',
   '推广费(元)',
@@ -534,6 +535,7 @@ export async function buildPrepayPaidWorkbook(
       order ? formatTime(order.createdAt, '--') : '--',
       order?.productName || '-',
       order?.optionLabel || '',
+      order?.remark || '',
       order?.userName || '-',
       order ? maskPhone(order.userPhone) : '-',
       order ? displayProductPrice(order) : '',
@@ -553,12 +555,13 @@ export async function buildPrepayPaidWorkbook(
     '',
     '',
     '',
+    '',
     formatCents(totalCents),
     '',
   ])
   applySubtotalStyle(subtotalRow)
 
-  const widths = [12, 20, 18, 28, 12, 12, 14, 12, 16, 18, 18]
+  const widths = [12, 20, 18, 28, 12, 20, 12, 14, 12, 16, 18, 18]
   widths.forEach((width, index) => {
     worksheet.getColumn(index + 1).width = width
   })

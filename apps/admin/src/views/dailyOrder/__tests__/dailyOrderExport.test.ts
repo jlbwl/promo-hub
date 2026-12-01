@@ -279,7 +279,7 @@ describe('每日收单导出', () => {
         },
       ],
       orders: [
-        makeOrder({ id: 'o_1', received: true }),
+        makeOrder({ id: 'o_1', received: true, remark: '国投[卡322496]' }),
         makeOrder({ id: 'o_2', userName: '李四', received: true }),
       ],
       exportedAt: new Date('2026-11-22T10:10:00+08:00'),
@@ -303,6 +303,9 @@ describe('每日收单导出', () => {
     // 表头与正文都不出现渠道维度
     const header = rows.find((row) => row.includes('本次预付打款(元)')) || ''
     expect(header).toContain('团队名称')
+    // 订单备注随明细一起导出
+    expect(header).toContain('备注')
+    expect(text).toContain('国投[卡322496]')
     expect(text).not.toContain('渠道')
     expect(text).not.toContain('经理甲')
   })
