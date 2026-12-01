@@ -60,6 +60,8 @@ export interface CommissionSettlementRow {
   idempotencyKey: string
   createdBy: string
   createdAt: string | Date | null
+  /** 最后一笔核销动作为 mark_paid 时的打款时间；其他动作会清空 */
+  paidAt: string | Date | null
 }
 
 export interface CommissionOperationRow {
@@ -236,16 +238,20 @@ function toDateTimeString(value: unknown): string {
 }
 
 /**
- * 由核销动作推导单阶段状态：冲正/抵扣是终态，优先于历史打款动作；
- * 其余流水已打款优先，cancel 多于 restore 视为已取消。
+ * 由核销动作推导单阶段状态，统一以「最后一笔动作」为准：
+ * reverse/offset 为终态；mark_paid 为已打款；cancel 为已取消；restore 或无动作视为待打款。
+ *
+ * 注意：actions 必须按 createdAt ASC, id ASC 排序（与查询口径一致）。
+ * 该口径与 commission_settlements.paidAt 的不变式一致：
+ * paidAt 非空 ⇔ 最后一笔动作是 mark_paid。
  */
 export function deriveStageState(actions: readonly string[]): CommissionStageState {
-  if (actions.includes('reverse')) return 'reversed'
-  if (actions.includes('offset')) return 'offset'
-  if (actions.includes('mark_paid')) return 'paid'
-  const canceled = actions.filter((action) => action === 'cancel').length
-  const restored = actions.filter((action) => action === 'restore').length
-  return canceled > restored ? 'canceled' : 'pending'
+  const last = actions.length > 0 ? actions[actions.length - 1] : ''
+  if (last === 'reverse') return 'reversed'
+  if (last === 'offset') return 'offset'
+  if (last === 'mark_paid') return 'paid'
+  if (last === 'cancel') return 'canceled'
+  return 'pending'
 }
 
 /** 预付状态推导（保留原导出名，内部复用 deriveStageState） */
@@ -368,6 +374,18 @@ async function insertOperationTx(
       input.remark,
     ]
   )
+  // 统一状态口径：paidAt 非空 ⇔ 最后一笔动作是 mark_paid
+  if (input.action === 'mark_paid') {
+    await conn.query(
+      `UPDATE commission_settlements SET paidAt = NOW() WHERE id = ?`,
+      [input.settlementId]
+    )
+  } else {
+    await conn.query(
+      `UPDATE commission_settlements SET paidAt = NULL WHERE id = ?`,
+      [input.settlementId]
+    )
+  }
 }
 
 async function upsertReceiptTx(
@@ -1429,12 +1447,13 @@ function toSettlementListItem(
   paidOperation: CommissionOperationRow | undefined,
   voucherCount: number
 ): CommissionSettlementListItemData {
+  const status = deriveStageState(actions)
   return {
     settlementId: String(row.id || ''),
     orderId: String(row.orderId || ''),
     settleStage: String(row.settleStage) === 'tail' ? 'tail' : 'prepay',
     amountCents: Number(row.amountCents) || 0,
-    status: deriveStageState(actions),
+    status,
     productNameSnapshot: String(row.productNameSnapshot || ''),
     payeeNameSnapshot: String(row.payeeNameSnapshot || ''),
     payeePhoneSnapshot: String(row.payeePhoneSnapshot || ''),
@@ -1442,8 +1461,8 @@ function toSettlementListItem(
     orderStatus: String(row.orderStatus || ''),
     orderCompletedAt: toDateTimeString(row.orderCompletedAt),
     createdAt: toDateTimeString(row.createdAt),
-    paidAt: paidOperation ? toDateTimeString(paidOperation.createdAt) : '',
-    paidByName: paidOperation?.operatorName || '',
+    paidAt: toDateTimeString(row.paidAt),
+    paidByName: status === 'paid' ? paidOperation?.operatorName || '' : '',
     voucherCount,
   }
 }
@@ -1521,28 +1540,20 @@ export async function listCommissionSettlements(
 ): Promise<CommissionSettlementListResult> {
   const { where, params } = buildSettlementBaseWhere(filters)
 
-  const paidExists =
-    "EXISTS (SELECT 1 FROM commission_settlement_operations op WHERE op.settlementId = cs.id AND op.action = 'mark_paid')"
-  const reversedExists =
-    "EXISTS (SELECT 1 FROM commission_settlement_operations op WHERE op.settlementId = cs.id AND op.action = 'reverse')"
-  const offsetExists =
-    "EXISTS (SELECT 1 FROM commission_settlement_operations op WHERE op.settlementId = cs.id AND op.action = 'offset')"
-  const cancelCount =
-    "(SELECT COUNT(*) FROM commission_settlement_operations op WHERE op.settlementId = cs.id AND op.action = 'cancel')"
-  const restoreCount =
-    "(SELECT COUNT(*) FROM commission_settlement_operations op WHERE op.settlementId = cs.id AND op.action = 'restore')"
-  const notTerminal = `(NOT ${reversedExists} AND NOT ${offsetExists})`
+  // 统一口径：状态只看最后一笔动作（与 deriveStageState / paidAt 一致）
+  const lastAction =
+    "(SELECT op.action FROM commission_settlement_operations op WHERE op.settlementId = cs.id ORDER BY op.createdAt DESC, op.id DESC LIMIT 1)"
 
   if (filters.status === 'reversed') {
-    where.push(reversedExists)
+    where.push(`${lastAction} = 'reverse'`)
   } else if (filters.status === 'offset') {
-    where.push(`(NOT ${reversedExists} AND ${offsetExists})`)
+    where.push(`${lastAction} = 'offset'`)
   } else if (filters.status === 'paid') {
-    where.push(`(${notTerminal} AND ${paidExists})`)
+    where.push(`${lastAction} = 'mark_paid'`)
   } else if (filters.status === 'canceled') {
-    where.push(`(${notTerminal} AND NOT ${paidExists} AND ${cancelCount} > ${restoreCount})`)
+    where.push(`${lastAction} = 'cancel'`)
   } else if (filters.status === 'pending') {
-    where.push(`(${notTerminal} AND NOT ${paidExists} AND ${cancelCount} <= ${restoreCount})`)
+    where.push(`(${lastAction} IS NULL OR ${lastAction} = 'restore')`)
   }
 
   const whereSql = where.join(' AND ')
@@ -1556,7 +1567,7 @@ export async function listCommissionSettlements(
   const rows = (await query(
     `SELECT cs.id, cs.orderId, cs.settleStage, cs.amountCents, cs.productNameSnapshot,
             cs.payeeNameSnapshot, cs.payeePhoneSnapshot, cs.payeeAccountSnapshot, cs.createdAt,
-            o.status AS orderStatus, o.completedAt AS orderCompletedAt
+            cs.paidAt, o.status AS orderStatus, o.completedAt AS orderCompletedAt
      FROM commission_settlements cs
      LEFT JOIN orders o ON o.id = cs.orderId
      WHERE ${whereSql}
@@ -1630,15 +1641,11 @@ export async function readCommissionSettlementReport(
 
   const rows = (await query(
     `SELECT cs.id, cs.settleStage, cs.amountCents,
-            SUM(CASE WHEN op.action = 'mark_paid' THEN 1 ELSE 0 END) AS paidCount,
-            SUM(CASE WHEN op.action = 'cancel' THEN 1 ELSE 0 END) AS cancelCount,
-            SUM(CASE WHEN op.action = 'restore' THEN 1 ELSE 0 END) AS restoreCount,
-            SUM(CASE WHEN op.action = 'reverse' THEN 1 ELSE 0 END) AS reverseCount,
-            SUM(CASE WHEN op.action = 'offset' THEN 1 ELSE 0 END) AS offsetCount
+            (SELECT op.action FROM commission_settlement_operations op
+              WHERE op.settlementId = cs.id
+              ORDER BY op.createdAt DESC, op.id DESC LIMIT 1) AS lastAction
      FROM commission_settlements cs
-     LEFT JOIN commission_settlement_operations op ON op.settlementId = cs.id
-     WHERE ${whereSql}
-     GROUP BY cs.id, cs.settleStage, cs.amountCents`,
+     WHERE ${whereSql}`,
     params
   )) as Array<Record<string, unknown>>
 
@@ -1654,13 +1661,9 @@ export async function readCommissionSettlementReport(
     const stage: 'prepay' | 'tail' = row.settleStage === 'tail' ? 'tail' : 'prepay'
     const amountCents = Number(row.amountCents) || 0
 
-    // 复用统一状态推导，避免报表与列表对 cancel/restore 的口径漂移
-    const actions: string[] = []
-    if (Number(row.paidCount) > 0) actions.push('mark_paid')
-    if (Number(row.reverseCount) > 0) actions.push('reverse')
-    if (Number(row.offsetCount) > 0) actions.push('offset')
-    if (Number(row.cancelCount) > Number(row.restoreCount)) actions.push('cancel')
-    const status = deriveStageState(actions)
+    // 统一口径：只看最后一笔动作，避免报表与列表/详情口径漂移
+    const lastAction = row.lastAction ? String(row.lastAction) : ''
+    const status = deriveStageState(lastAction ? [lastAction] : [])
 
     applyReportAmount(summary, status, amountCents)
     const bucket = stageBuckets.get(stage)
@@ -1732,8 +1735,8 @@ export async function readCommissionSettlementDetailData(
   return {
     settlement,
     status: deriveStageState(actions),
-    paidAt: paidOperation ? toDateTimeString(paidOperation.createdAt) : '',
-    paidByName: paidOperation?.operatorName || '',
+    paidAt: toDateTimeString(settlement.paidAt),
+    paidByName: settlement.paidAt ? paidOperation?.operatorName || '' : '',
     order,
     snapshot,
     operations,
@@ -1899,9 +1902,7 @@ export async function applyMarkPaidTx(
   })
 
   const [paidRows] = await conn.query(
-    `SELECT createdAt FROM commission_settlement_operations
-     WHERE settlementId = ? AND action = 'mark_paid'
-     ORDER BY createdAt DESC, id DESC LIMIT 1`,
+    'SELECT paidAt FROM commission_settlements WHERE id = ? LIMIT 1',
     [settlement.id]
   )
   // 只有订单已确认完成才可能进入结算；预付先打款、订单未完成时不能提前置为 settled
@@ -1914,7 +1915,7 @@ export async function applyMarkPaidTx(
     orderId: settlement.orderId,
     status: 'paid',
     paidAt: toDateTimeString(
-      (paidRows as Array<{ createdAt?: unknown }>)[0]?.createdAt || new Date()
+      (paidRows as Array<{ paidAt?: unknown }>)[0]?.paidAt || new Date()
     ),
     settled,
   } as const

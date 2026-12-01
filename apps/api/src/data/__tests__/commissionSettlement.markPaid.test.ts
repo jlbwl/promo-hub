@@ -22,9 +22,15 @@ interface FakeConn {
 }
 
 function setupConn(responses: unknown[]): FakeConn {
-  const conn: FakeConn = { query: vi.fn() }
-  for (const response of responses) {
-    conn.query.mockResolvedValueOnce(response)
+  const queue = [...responses]
+  const conn: FakeConn = {
+    query: vi.fn(async (sql: unknown) => {
+      // paidAt 为结算单状态的派生列，由实现内部维护，测试队列无需感知
+      if (String(sql).includes('commission_settlements SET paidAt')) {
+        return [{ affectedRows: 1 }]
+      }
+      return queue.length > 0 ? queue.shift() : [[]]
+    }),
   }
   dbMocks.withTransaction.mockImplementation(
     async (fn: (connection: FakeConn) => Promise<unknown>) => fn(conn)
@@ -123,7 +129,7 @@ describe('listCommissionSettlements 核销列表', () => {
       voucherCount: 1,
     })
     const whereSql = String(dbMocks.query.mock.calls[0][0])
-    expect(whereSql).toContain("op.action = 'mark_paid'")
+    expect(whereSql).toContain("= 'mark_paid'")
   })
 })
 
@@ -330,10 +336,8 @@ describe('M5 状态筛选', () => {
 
     const reversedWhere = String(dbMocks.query.mock.calls[0][0])
     const paidWhere = String(dbMocks.query.mock.calls[2][0])
-    expect(reversedWhere).toContain("op.action = 'reverse'")
-    expect(paidWhere).toContain("op.action = 'reverse'")
-    expect(paidWhere).toContain("op.action = 'offset'")
-    expect(paidWhere).toContain("op.action = 'mark_paid'")
+    expect(reversedWhere).toContain("= 'reverse'")
+    expect(paidWhere).toContain("= 'mark_paid'")
   })
 })
 

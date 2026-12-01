@@ -254,6 +254,9 @@ function makeState(overrides: Partial<FakeState> = {}): FakeState {
     if (text.startsWith('SELECT createdAt FROM commission_settlement_operations')) {
       return [[{ createdAt: '2026-11-23 11:00:00' }]]
     }
+    if (text.startsWith('SELECT paidAt FROM commission_settlements')) {
+      return [[{ paidAt: '2026-11-23 11:00:00' }]]
+    }
     if (text.startsWith('SELECT id, settleStage FROM commission_settlements')) {
       return [
         state.tails

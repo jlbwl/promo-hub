@@ -339,7 +339,8 @@ export async function readSettlementCandidates(
   params: SettlementCandidateParams
 ): Promise<{ list: SettlementCandidateRow[]; total: number }> {
   // 经理审核过的订单全部可入批：已通过 / 待发放 / 已结算 / 已驳回；
-  // 经理结算独立于团队结算，不再检查收款账号或 commission_settlements 流水
+  // 经理结算独立于团队结算，不检查 commission_settlements 流水：
+  // 同一订单先后走经理渠道结算与平台团队结算属于正常业务，不在此排除。
   const where: string[] = [
     'o.deleted = 0',
     "o.status IN ('approved', 'pending_payment', 'settled', 'rejected')",
@@ -492,6 +493,8 @@ function buildCommissionPaidWhere(params: CommissionPaidBatchListParams): {
   values: unknown[]
 } {
   const where: string[] = [
+    // 统一口径：只读 paidAt（非空 ⇔ 最后一笔核销动作是 mark_paid）
+    'cs.paidAt IS NOT NULL',
     "op.action = 'mark_paid'",
     "cs.settleStage IN ('prepay', 'tail')",
     `NOT EXISTS (
@@ -511,11 +514,11 @@ function buildCommissionPaidWhere(params: CommissionPaidBatchListParams): {
     values.push(params.managerId)
   }
   if (params.startDate) {
-    where.push('op.createdAt >= ?')
+    where.push('cs.paidAt >= ?')
     values.push(`${params.startDate} 00:00:00`)
   }
   if (params.endDate) {
-    where.push('op.createdAt < DATE_ADD(?, INTERVAL 1 DAY)')
+    where.push('cs.paidAt < DATE_ADD(?, INTERVAL 1 DAY)')
     values.push(`${params.endDate} 00:00:00`)
   }
   return { whereClause: where.join(' AND '), values }
@@ -531,7 +534,7 @@ export async function listCommissionPaidBatches(
   params: CommissionPaidBatchListParams
 ): Promise<{ list: CommissionPaidBatchRow[]; total: number }> {
   const { whereClause, values } = buildCommissionPaidWhere(params)
-  const groupBy = `GROUP BY DATE_FORMAT(op.createdAt, '%Y-%m-%d'), cs.settleStage, o.managerId, o.teamName`
+  const groupBy = `GROUP BY DATE_FORMAT(cs.paidAt, '%Y-%m-%d'), cs.settleStage, o.managerId, o.teamName`
   const havingValues: unknown[] = []
   let having = ''
   if (params.keyword) {
@@ -563,20 +566,20 @@ export async function listCommissionPaidBatches(
 
   const list = (await query(
     `SELECT
-       DATE_FORMAT(op.createdAt, '%Y-%m-%d') AS payDate,
+       DATE_FORMAT(cs.paidAt, '%Y-%m-%d') AS payDate,
        cs.settleStage AS settleStage,
        COALESCE(o.managerId, '') AS managerId,
        MAX(COALESCE(m.name, m.teamName, o.managerId, '')) AS managerNameSnapshot,
        COALESCE(o.teamName, '') AS teamName,
        COUNT(DISTINCT cs.id) AS itemCount,
        SUM(CAST(cs.amountCents AS SIGNED)) AS amountCents,
-       MAX(op.createdAt) AS paidAt,
+       MAX(cs.paidAt) AS paidAt,
        GROUP_CONCAT(DISTINCT op.operatorName) AS operatorNames
      ${COMMISSION_PAID_FROM}
      WHERE ${whereClause}
      ${groupBy}
      ${having}
-     ORDER BY MAX(op.createdAt) DESC
+     ORDER BY MAX(cs.paidAt) DESC
      LIMIT ? OFFSET ?`,
     [...values, ...havingValues, pageSize, (page - 1) * pageSize]
   )) as CommissionPaidBatchRow[]
@@ -607,12 +610,13 @@ export async function listCommissionPaidBatchItems(
        op.operatorName AS operatorName,
        op.operatorRole AS operatorRole,
        op.remark AS remark,
-       op.createdAt AS paidAt
+       cs.paidAt AS paidAt
      ${COMMISSION_PAID_FROM}
-     WHERE op.action = 'mark_paid'
+     WHERE cs.paidAt IS NOT NULL
+       AND op.action = 'mark_paid'
        AND cs.settleStage IN ('prepay', 'tail')
        AND cs.settleStage = ?
-       AND DATE(op.createdAt) = ?
+       AND DATE(cs.paidAt) = ?
        AND COALESCE(o.managerId, '') = ?
        AND COALESCE(o.teamName, '') = ?
        AND NOT EXISTS (

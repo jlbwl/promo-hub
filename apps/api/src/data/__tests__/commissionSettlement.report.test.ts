@@ -14,11 +14,7 @@ function row(overrides: Record<string, unknown>): Record<string, unknown> {
   return {
     settleStage: 'prepay',
     amountCents: 0,
-    paidCount: '0',
-    cancelCount: '0',
-    restoreCount: '0',
-    reverseCount: '0',
-    offsetCount: '0',
+    lastAction: '',
     ...overrides,
   }
 }
@@ -31,11 +27,11 @@ describe('readCommissionSettlementReport 净额报表', () => {
   it('按状态汇总金额并计算阶段净支付', async () => {
     dbMocks.query
       .mockResolvedValueOnce([
-        row({ amountCents: 5970, paidCount: '1' }),
-        row({ amountCents: 4200, paidCount: '1', reverseCount: '1' }),
-        row({ amountCents: 3000, cancelCount: '2' }),
-        row({ amountCents: 1000, cancelCount: '1', restoreCount: '1' }),
-        row({ settleStage: 'tail', amountCents: 7000, offsetCount: '1' }),
+        row({ amountCents: 5970, lastAction: 'mark_paid' }),
+        row({ amountCents: 4200, lastAction: 'reverse' }),
+        row({ amountCents: 3000, lastAction: 'cancel' }),
+        row({ amountCents: 1000, lastAction: 'restore' }),
+        row({ settleStage: 'tail', amountCents: 7000, lastAction: 'offset' }),
       ])
       .mockResolvedValueOnce([{ refundCount: '2', refundAmountCents: '5000' }])
 
@@ -82,8 +78,8 @@ describe('readCommissionSettlementReport 净额报表', () => {
   it('冲正优先于已打款、抵扣优先于待打款', async () => {
     dbMocks.query
       .mockResolvedValueOnce([
-        row({ amountCents: 100, paidCount: '1', reverseCount: '1', offsetCount: '1' }),
-        row({ amountCents: 200, cancelCount: '1', offsetCount: '1' }),
+        row({ amountCents: 100, lastAction: 'reverse' }),
+        row({ amountCents: 200, lastAction: 'offset' }),
       ])
       .mockResolvedValueOnce([{ refundCount: 0, refundAmountCents: 0 }])
 
@@ -99,7 +95,7 @@ describe('readCommissionSettlementReport 净额报表', () => {
   it('待打款尾款退款作废只计已作废和退款，不产生负净支付', async () => {
     dbMocks.query
       .mockResolvedValueOnce([
-        row({ settleStage: 'tail', amountCents: 7000, cancelCount: '1' }),
+        row({ settleStage: 'tail', amountCents: 7000, lastAction: 'cancel' }),
       ])
       .mockResolvedValueOnce([{ refundCount: '1', refundAmountCents: '5000' }])
 
@@ -146,7 +142,7 @@ describe('readCommissionSettlementReport 净额报表', () => {
 
   it('阶段筛选只返回所选阶段', async () => {
     dbMocks.query
-      .mockResolvedValueOnce([row({ settleStage: 'tail', amountCents: 500, paidCount: '1' })])
+      .mockResolvedValueOnce([row({ settleStage: 'tail', amountCents: 500, lastAction: 'mark_paid' })])
       .mockResolvedValueOnce([{ refundCount: 0, refundAmountCents: 0 }])
 
     const result = await readCommissionSettlementReport({ stage: 'tail' })

@@ -89,10 +89,17 @@ export function formatTime(iso?: string, emptyText = ''): string {
   return formatDate(iso, 'YYYY-MM-DD HH:mm')
 }
 
-/** 手机号脱敏（空值返回占位符，不足 7 位原样返回） */
-export function maskPhone(phone: string | undefined): string {
-  if (!phone || phone.length < 7) return phone || '--'
-  return phone.slice(0, 3) + '****' + phone.slice(-4)
+/**
+ * 手机号统一脱敏（三端与 API 共用）：
+ * - 空值返回 '--'；
+ * - 长度不超过 7 位的短号/异常号返回 '***'；
+ * - 其余保留前 3 位与后 4 位，中间以 4 个 * 代替。
+ */
+export function maskPhone(phone?: string | null): string {
+  const value = String(phone ?? '').trim()
+  if (!value) return '--'
+  if (value.length <= 7) return '***'
+  return value.slice(0, 3) + '****' + value.slice(-4)
 }
 
 /** 姓名脱敏：保留首尾字符，中间以 * 代替（单字符原样，空值返回占位符） */

@@ -154,11 +154,14 @@ interface ResourcePermissionConfig {
    - DELETE /users/:id - 删除（资源级权限）
    - PUT /users/:id/team-name - 更新团队名称（资源级权限）
 
+3. **经理路由** (`/api/managers`)
+   - GET /managers/:id - 查看详情（资源级权限）
+   - PUT /managers/:id/team-name - 更新团队名称（资源级权限）
+
 ### 待实现
 
-- **订单路由** - 订单资源权限验证
-- **分类路由** - 分类资源权限验证
-- **经理路由** - 经理资源权限验证
+- **订单路由** - 订单资源权限验证（检查函数 `checkOrderPermission` 已实现，路由尚未接入 `resourcePermission`）
+- **分类路由** - 分类资源权限验证（检查逻辑已实现，路由尚未接入；分类读操作公开、写操作仅管理员）
 
 ## 扩展方法
 

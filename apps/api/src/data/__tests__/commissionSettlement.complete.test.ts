@@ -15,9 +15,15 @@ interface FakeConn {
 }
 
 function setupConn(responses: unknown[]): FakeConn {
-  const conn: FakeConn = { query: vi.fn() }
-  for (const response of responses) {
-    conn.query.mockResolvedValueOnce(response)
+  const queue = [...responses]
+  const conn: FakeConn = {
+    query: vi.fn(async (sql: unknown) => {
+      // paidAt 为结算单状态的派生列，由实现内部维护，测试队列无需感知
+      if (String(sql).includes('commission_settlements SET paidAt')) {
+        return [{ affectedRows: 1 }]
+      }
+      return queue.length > 0 ? queue.shift() : [[]]
+    }),
   }
   dbMocks.withTransaction.mockImplementation(
     async (fn: (connection: FakeConn) => Promise<unknown>) => fn(conn)
@@ -95,7 +101,7 @@ describe('deriveStageState 阶段状态推导', () => {
   it('冲正/抵扣终态优先于已打款；cancel 多于 restore 视为取消', () => {
     expect(deriveStageState(['mark_paid', 'reverse'])).toBe('reversed')
     expect(deriveStageState(['mark_paid', 'offset'])).toBe('offset')
-    expect(deriveStageState(['mark_paid', 'cancel'])).toBe('paid')
+    expect(deriveStageState(['mark_paid', 'cancel'])).toBe('canceled')
     expect(deriveStageState([])).toBe('pending')
     expect(deriveStageState(['cancel'])).toBe('canceled')
     expect(deriveStageState(['cancel', 'restore'])).toBe('pending')

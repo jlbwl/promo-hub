@@ -1,7 +1,13 @@
+import { maskPhone } from '@promo/shared'
+
 /**
  * 审计日志 detail 的结构化构造与敏感信息脱敏工具。
  * detail 统一存 JSON：{ summary, meta?, changes? }，前端按结构渲染，历史自由文本仍兼容。
  */
+
+// 手机号脱敏统一复用 @promo/shared，保证审计日志与三端展示口径一致；
+// 非 11 位号码同样会被遮挡（短号 '***'、其余前 3 后 4），不再原样输出。
+export { maskPhone }
 
 export interface AuditChangeInput {
   field: string
@@ -16,16 +22,9 @@ export interface AuditDetailInput {
   changes?: AuditChangeInput[]
 }
 
-/** 手机号脱敏：11 位号码保留前 3 后 4，如 138****0000 */
-export function maskPhone(phone?: string | null): string {
-  const value = String(phone ?? '').trim()
-  if (!value) return '-'
-  return /^\d{11}$/.test(value) ? `${value.slice(0, 3)}****${value.slice(-4)}` : value
-}
-
-/** 历史日志可能存有完整手机号，导出等展示场景统一兜底脱敏（11 位号码保留前 3 后 4） */
+/** 历史日志可能存有完整手机号，导出等展示场景统一兜底脱敏 */
 export function maskPhonesInText(text: string): string {
-  return text.replace(/\b1[3-9]\d{9}\b/g, (phone) => `${phone.slice(0, 3)}****${phone.slice(-4)}`)
+  return text.replace(/\b1[3-9]\d{9}\b/g, (phone) => maskPhone(phone))
 }
 
 /**

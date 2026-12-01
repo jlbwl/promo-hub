@@ -281,7 +281,7 @@ describe('settlement data layer', () => {
 
     const sql = String(dbMocks.query.mock.calls[0][0])
     expect(sql).toContain("op.action = 'mark_paid'")
-    expect(sql).toContain('DATE(op.createdAt) = ?')
+    expect(sql).toContain('DATE(cs.paidAt) = ?')
     expect(sql).toContain("COALESCE(o.managerId, '') = ?")
     expect(sql).toContain("COALESCE(o.teamName, '') = ?")
     expect(sql).toContain('NOT EXISTS')

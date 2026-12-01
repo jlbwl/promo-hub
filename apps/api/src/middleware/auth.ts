@@ -728,7 +728,7 @@ export async function revokeRefreshToken(refreshToken: string): Promise<boolean>
  * 可选鉴权：尽力解析请求身份，解析失败不阻断请求（不返回 401）
  * 解析顺序：Bearer JWT → X-Refresh-Token 兜底刷新（Plan C 已移除 Session）
  *
- * 用于公开路由（如 POST /orders 允许访客下单）：
+ * 用于公开路由（如 POST /orders：允许登录用户下单，或访客携带 sharerId 下单）：
  * 前端已登录用户的身份携带在 Bearer Token 中；若公开路由不解析 Bearer，
  * 请求会被误判为访客，导致订单归属错误（userId = sharerId/guest），
  * 用户端"我的订单"看不到自己的订单。

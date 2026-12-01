@@ -3,6 +3,7 @@ import type { PoolConnection } from 'mysql2/promise'
 import { referralFlags } from '../config/referral.js'
 import { nextWithdrawBatchDateKey } from '../utils/referralTime.js'
 import {
+  addWalletAvailableTx,
   addWalletPendingTx,
   countInviteeSettledOrdersTx,
   ensureWalletRowTx,
@@ -252,12 +253,8 @@ export async function reverseReferralOnOrderRejectedTx(
       [share.id]
     )
     if (!shadow) {
-      await conn.query(
-        `UPDATE user_wallet
-            SET pendingCents = pendingCents - ?, version = version + 1, updatedAt = NOW()
-          WHERE userId = ?`,
-        [amountCents, share.userId]
-      )
+      // 统一走 referral 层余额入口（内部委托 wallet.ts，带 userId 条件并递增 version）
+      await addWalletPendingTx(conn, share.userId, -amountCents)
     }
     return
   }
@@ -287,11 +284,7 @@ export async function reverseReferralOnOrderRejectedTx(
     createdBy: 'system',
   })
   if (inserted && !shadow) {
-    await conn.query(
-      `UPDATE user_wallet
-          SET availableCents = availableCents - ?, version = version + 1, updatedAt = NOW()
-        WHERE userId = ?`,
-      [amountCents, share.userId]
-    )
+    // 统一走 referral 层余额入口（内部委托 wallet.ts，带 userId 条件并递增 version）
+    await addWalletAvailableTx(conn, share.userId, -amountCents)
   }
 }

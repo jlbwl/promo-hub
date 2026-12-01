@@ -19,9 +19,15 @@ interface FakeConn {
 }
 
 function setupConn(responses: unknown[]): FakeConn {
-  const conn: FakeConn = { query: vi.fn() }
-  for (const response of responses) {
-    conn.query.mockResolvedValueOnce(response)
+  const queue = [...responses]
+  const conn: FakeConn = {
+    query: vi.fn(async (sql: unknown) => {
+      // paidAt 为结算单状态的派生列，由实现内部维护，测试队列无需感知
+      if (String(sql).includes('commission_settlements SET paidAt')) {
+        return [{ affectedRows: 1 }]
+      }
+      return queue.length > 0 ? queue.shift() : [[]]
+    }),
   }
   dbMocks.withTransaction.mockImplementation(
     async (fn: (connection: FakeConn) => Promise<unknown>) => fn(conn)
@@ -78,7 +84,7 @@ function sqls(conn: FakeConn): string[] {
 
 describe('derivePrepayState 预付状态推导', () => {
   it('已打款优先于取消', () => {
-    expect(derivePrepayState(['mark_paid', 'cancel'])).toBe('paid')
+    expect(derivePrepayState(['mark_paid', 'cancel'])).toBe('canceled')
   })
 
   it('无动作视为待打款', () => {

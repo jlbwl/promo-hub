@@ -162,9 +162,9 @@ describe('helpers', () => {
       expect(maskPhone('13912345678')).toBe('139****5678')
     })
 
-    it('should keep short digits as-is and use placeholder for empty', () => {
-      expect(maskPhone('123')).toBe('123')
-      expect(maskPhone('123456')).toBe('123456')
+    it('should mask short digits and use placeholder for empty', () => {
+      expect(maskPhone('123')).toBe('***')
+      expect(maskPhone('123456')).toBe('***')
       expect(maskPhone('')).toBe('--')
       expect(maskPhone(undefined)).toBe('--')
     })

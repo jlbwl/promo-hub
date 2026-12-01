@@ -75,8 +75,9 @@ const toInt = (value: unknown): number => {
 }
 
 /**
- * 钱包余额只通过本模块的增量语句变更，禁止「先读后写整值」。
+ * 所有钱包余额变更统一走本模块的增量语句，禁止「先读后写整值」。
  * 每个 UPDATE 都带 userId 条件并递增 version，便于对账与后续乐观锁扩展。
+ * referral.ts / referralSettlement.ts 的余额增减也已委托到本模块，不再直接 UPDATE user_wallet。
  */
 async function bumpWalletTx(
   conn: TxConn,
@@ -177,6 +178,14 @@ export async function adjustWalletAvailableTx(
   deltaCents: number
 ): Promise<void> {
   await bumpWalletTx(conn, userId, 'availableCents = availableCents + ?', [deltaCents])
+}
+
+export async function adjustWalletPendingTx(
+  conn: TxConn,
+  userId: string,
+  deltaCents: number
+): Promise<void> {
+  await bumpWalletTx(conn, userId, 'pendingCents = pendingCents + ?', [deltaCents])
 }
 
 type WalletRecordFilters = {

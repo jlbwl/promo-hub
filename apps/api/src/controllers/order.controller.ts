@@ -670,8 +670,9 @@ export const reviewOrder = async (req: Request, res: Response): Promise<void> =>
 }
 
 /**
- * 订单结算（添加到待发放/已付款）
- * 渠道经理将订单添加到待发放列表，或标记为已付款
+ * 订单结算（仅添加到待发放）
+ * 渠道经理将订单添加到待发放列表。发放（已付款）统一由结算批次完成，
+ * 传 action === 'paid' 时固定返回 409（USE_SETTLEMENT_BATCH），不会流转到已付款。
  * @param req - HTTP请求对象，包含订单ID（req.params.id）和结算参数（action）
  * @param res - HTTP响应对象
  * @returns 结算结果
@@ -685,7 +686,8 @@ export const settleOrder = async (req: Request, res: Response): Promise<void> =>
       return sendError(res, '无效的结算操作', 400)
     }
 
-    // 发放统一走结算批次：逐笔「确认结算」会让订单绕过批次、凭证与到账确认，故直接拒绝
+    // 保留 action='paid' 的入口校验与 409 分支（有意保留、当前不启用）：
+    // 发放统一走结算批次，逐笔「确认结算」会绕过批次、凭证与到账确认，故直接拒绝。
     if (action === 'paid') {
       return sendError(res, '请通过结算批次完成发放', 409, 409, {
         reason: 'USE_SETTLEMENT_BATCH',

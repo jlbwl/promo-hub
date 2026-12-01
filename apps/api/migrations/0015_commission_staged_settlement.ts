@@ -195,7 +195,7 @@ export async function up(knex: Knex): Promise<void> {
   // 产品预付比例：NULL = 未配置 = 不预付，0 = 明确不预付
   if (!(await hasColumn(knex, 'products', 'prepayRatio'))) {
     await knex.raw(
-      "ALTER TABLE `products` ADD COLUMN `prepayRatio` DECIMAL(5,2) NULL COMMENT '预付比例 0-100，NULL=不预付'"
+      "ALTER TABLE `products` ADD COLUMN `prepayRatio` DECIMAL(5,2) NULL COMMENT '预付比例 0-100（新产品/显式修改上限 85），NULL=不预付'"
     )
   }
 

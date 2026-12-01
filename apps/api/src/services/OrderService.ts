@@ -137,6 +137,7 @@ export interface OrderReviewParams {
 }
 
 export interface OrderSettleParams {
+  /** 'paid' 仅保留类型位，当前控制器固定拦截（409），实际发放统一走结算批次 */
   action: 'pending_payment' | 'paid'
   operator?: OrderOperator
 }
@@ -952,6 +953,8 @@ export class OrderServiceImpl implements OrderService {
       }
       return { ...order, status: transition.to, addedToPaymentAt: nowMySQL }
     } else if (action === 'paid') {
+      // 保留分支但当前不启用：控制器对 action='paid' 固定返回 409 走结算批次，
+      // 正常请求不会进入这里；若后续恢复逐笔发放，必须与结算批次互斥。
       // M2：订单状态与佣金状态必须同事务提交，避免「订单已结算但佣金未发放」的不一致
       const commission = await readCommissionByOrderId(orderId)
       const updated = await applyOrderSettlement(orderId, nowMySQL, commission?.id, nowMySQL)

@@ -33,7 +33,7 @@ import {
   UPLOAD_DIR,
 } from './utils/imageProcessor.js'
 
-// ✅ 启动时检查必要环境变量 - 放宽要求，允许服务启动但输出警告
+// 确保数据目录存在（环境变量/数据库连接的强制校验在 auth.ts 与下方 DB 初始化处）
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DATA_DIR = process.env.DATA_DIR || join(__dirname, '..', 'data')
 

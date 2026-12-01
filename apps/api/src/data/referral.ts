@@ -6,6 +6,7 @@
  */
 import type { PoolConnection } from 'mysql2/promise'
 import { query, queryOne } from '../db.js'
+import { adjustWalletAvailableTx, adjustWalletPendingTx } from './wallet.js'
 
 export interface InviteCodeRow {
   id: string
@@ -493,14 +494,7 @@ export async function addWalletAvailableTx(
   userId: string,
   amountCents: number
 ): Promise<void> {
-  await conn.query(
-    `UPDATE user_wallet
-        SET availableCents = availableCents + ?,
-            version = version + 1,
-            updatedAt = NOW()
-      WHERE userId = ?`,
-    [amountCents, userId]
-  )
+  await adjustWalletAvailableTx(conn, userId, amountCents)
 }
 
 export async function addWalletPendingTx(
@@ -508,14 +502,7 @@ export async function addWalletPendingTx(
   userId: string,
   amountCents: number
 ): Promise<void> {
-  await conn.query(
-    `UPDATE user_wallet
-        SET pendingCents = pendingCents + ?,
-            version = version + 1,
-            updatedAt = NOW()
-      WHERE userId = ?`,
-    [amountCents, userId]
-  )
+  await adjustWalletPendingTx(conn, userId, amountCents)
 }
 
 export async function getUserLevelTx(

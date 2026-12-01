@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const referralMocks = vi.hoisted(() => ({
+  addWalletAvailableTx: vi.fn(),
   addWalletPendingTx: vi.fn(),
   countInviteeSettledOrdersTx: vi.fn(),
   ensureWalletRowTx: vi.fn(),
@@ -273,10 +274,7 @@ describe('订单驳回冲正', () => {
       expect.stringContaining("status = 'canceled'"),
       ['wr_share']
     )
-    expect(conn.query).toHaveBeenCalledWith(
-      expect.stringContaining('pendingCents = pendingCents - ?'),
-      [12000, 'inviter1']
-    )
+    expect(referralMocks.addWalletPendingTx).toHaveBeenCalledWith(conn, 'inviter1', -12000)
     expect(referralMocks.insertWalletRecordIgnoreTx).not.toHaveBeenCalled()
   })
 
@@ -297,10 +295,7 @@ describe('订单驳回冲正', () => {
         idempotencyKey: 'reversal:o1',
       })
     )
-    expect(conn.query).toHaveBeenCalledWith(
-      expect.stringContaining('availableCents = availableCents - ?'),
-      [12000, 'inviter1']
-    )
+    expect(referralMocks.addWalletAvailableTx).toHaveBeenCalledWith(conn, 'inviter1', -12000)
   })
 
   it('shadow 分成的冲正只写记录，不动余额', async () => {

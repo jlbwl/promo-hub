@@ -19,7 +19,7 @@ import {
 
 const router: Router = Router()
 
-// 订单创建 - 支持登录用户和访客模式
+// 订单创建 - 登录用户下单，或访客携带分享链接（sharerId）下单；无归属依据返回 401
 router.post('/orders', orderCreateLimiter, createOrder)
 // 订单列表 - 所有已登录用户均可（controller 层根据 role 强制过滤）
 router.get('/orders', requireAuth, getOrders)

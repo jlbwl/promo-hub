@@ -55,7 +55,8 @@ export function validateProductFields(body: Record<string, unknown>): string | n
     return '商品状态不合法'
   }
 
-  // 预付比例：0-100、最多两位小数；空值表示未配置（不预付）
+  // 预付比例：格式上按 0-100、最多两位小数解析；空值表示未配置（不预付）。
+  // 注意：新产品/显式修改在 ProductService 层另有 85% 上限（PREPAY_RATIO_CAP=85），存量 >85 仅允许保持或下调。
   if (Object.prototype.hasOwnProperty.call(body, 'prepayRatio')) {
     const parsed = parsePrepayRatio(body.prepayRatio)
     if (!parsed.ok) return parsed.message
