@@ -14,23 +14,29 @@ interface CompressConfig {
   mimeType: string
 }
 
-/** 压缩配置 - 根据设备类型优化 */
+/**
+ * 压缩配置 - 根据设备类型优化。
+ * 只限制渲染宽度；高度上限给足，避免长截图（整页截图）被压成极窄的缩略条。
+ */
 const COMPRESS_CONFIG: Record<'desktop' | 'mobile', CompressConfig> = {
   desktop: {
     maxWidth: 1920,
-    maxHeight: 1920,
+    maxHeight: 16000,
     quality: 0.85,
     maxFileSize: 10 * 1024 * 1024,
     mimeType: 'image/jpeg'
   },
   mobile: {
     maxWidth: 1080,
-    maxHeight: 1080,
+    maxHeight: 16000,
     quality: 0.7,
     maxFileSize: 5 * 1024 * 1024,
     mimeType: 'image/jpeg'
   }
 }
+
+/** Canvas 单张位图总像素上限，兼顾 iOS Safari 约 1670 万像素的面积限制 */
+const MAX_CANVAS_PIXELS = 16_000_000
 
 export const compressConfig: CompressConfig = isMobile ? COMPRESS_CONFIG.mobile : COMPRESS_CONFIG.desktop
 
@@ -43,19 +49,15 @@ export const compressImage = async (file: File, config: CompressConfig = compres
     img.onload = () => {
       URL.revokeObjectURL(url)
 
-      // 计算缩放比例
-      let width = img.width
-      let height = img.height
-
-      if (width > config.maxWidth) {
-        height = (height * config.maxWidth) / width
-        width = config.maxWidth
-      }
-
-      if (height > config.maxHeight) {
-        width = (width * config.maxHeight) / height
-        height = config.maxHeight
-      }
+      // 宽、高、总像素三个上限共同决定缩放比例，保证长图完整且不超出 Canvas 能力
+      const scale = Math.min(
+        1,
+        config.maxWidth / img.width,
+        config.maxHeight / img.height,
+        Math.sqrt(MAX_CANVAS_PIXELS / (img.width * img.height))
+      )
+      const width = Math.max(1, Math.round(img.width * scale))
+      const height = Math.max(1, Math.round(img.height * scale))
 
       // 创建 canvas
       const canvas = document.createElement('canvas')

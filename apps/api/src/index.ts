@@ -27,6 +27,7 @@ import { resolve } from './container.js'
 import type { ConfigService } from './services/ConfigService.js'
 import {
   processCoverImage,
+  processContentImage,
   processPromoImage,
   validateImageFile,
   COVER_IMAGE_CONFIG,
@@ -259,8 +260,8 @@ app.post(
       // 生成输出文件名
       const outputFilename = `img_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.jpg`
 
-      // 处理图片（复用封面处理逻辑）
-      const result = await processCoverImage(req.file.path, outputFilename)
+      // 处理图片：等比缩放保留完整长图，不能复用封面 800×400 裁剪
+      const result = await processContentImage(req.file.path, outputFilename)
 
       // 删除临时文件
       await removeTempUpload(req.file.path)

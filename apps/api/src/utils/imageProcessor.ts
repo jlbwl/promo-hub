@@ -186,6 +186,68 @@ export async function processPromoImage(
 }
 
 /**
+ * 正文内容图片配置（富文本编辑器插入的产品描述图片）
+ * 不能用封面的 800×400 居中裁剪，否则长截图上下会被裁掉；
+ * 只限制最大宽高，等比缩放、不裁剪、不放大。
+ */
+export const CONTENT_IMAGE_CONFIG = {
+  maxWidth: 1200,
+  maxHeight: 20000,
+  quality: 85,
+}
+
+/**
+ * 处理正文内容图片：按最大宽高等比缩放，完整保留长图
+ * @param inputPath 原始图片路径
+ * @param outputFilename 输出文件名
+ */
+export async function processContentImage(
+  inputPath: string,
+  outputFilename: string
+): Promise<{
+  path: string
+  filename: string
+  url: string
+  size: number
+  width: number
+  height: number
+}> {
+  try {
+    const outputPath = join(UPLOAD_DIR, outputFilename)
+
+    await sharp(inputPath)
+      .resize({
+        width: CONTENT_IMAGE_CONFIG.maxWidth,
+        height: CONTENT_IMAGE_CONFIG.maxHeight,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .jpeg({ quality: CONTENT_IMAGE_CONFIG.quality, mozjpeg: true })
+      .toFile(outputPath)
+
+    const processedMetadata = await sharp(outputPath).metadata()
+    const fsPromises = (await import('fs/promises')).default
+    const stats = await fsPromises.stat(outputPath)
+
+    logger.info('[ImageProcessor] 正文图片处理成功', {
+      processed: { width: processedMetadata.width, height: processedMetadata.height },
+    })
+
+    return {
+      path: outputPath,
+      filename: outputFilename,
+      url: `/uploads/${outputFilename}`,
+      size: stats?.size || 0,
+      width: processedMetadata.width || 0,
+      height: processedMetadata.height || 0,
+    }
+  } catch (error) {
+    logger.error('[ImageProcessor] 正文图片处理失败', { error })
+    throw new Error('图片处理失败')
+  }
+}
+
+/**
  * 验证图片文件
  * @param file Multer 文件对象
  * @returns 是否有效
