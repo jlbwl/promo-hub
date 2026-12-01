@@ -220,4 +220,15 @@ describe('团队尾款 draft 快照', () => {
     expect(numbers.every((no) => no.startsWith('TTS'))).toBe(true)
     expect(new Set(numbers).size).toBe(numbers.length)
   })
+
+  it('明细完成时间按 MySQL 墙钟写入，ISO 输入不会原样落库', () => {
+    const data = preview()
+    data.orders[0] = { ...data.orders[0], completedAt: '2026-11-20T04:00:00.000Z' }
+    const drafts = buildTeamTailSettlementDrafts(data, { id: 'admin1', name: '管理员A' })
+    const items = drafts[0].items
+    expect(items.find((item) => item.orderId === 'o1')?.completedAtSnapshot).toBe(
+      '2026-11-20 12:00:00'
+    )
+    expect(items.find((item) => item.orderId === 'p1')?.completedAtSnapshot).toBeNull()
+  })
 })
