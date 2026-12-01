@@ -424,7 +424,7 @@ const writeClipboard = async (text: string): Promise<boolean> => {
 
 const handleCopyRecommend = async () => {
   // 复用分享弹窗同一份 URL（含 sharerId 归因），不额外拼接参数
-  const text = `${product.title}。点开直接下单👉\n${buildShareUrl()}`
+  const text = `「${product.title}」点开直接下单👉\n${buildShareUrl()}`
   const copied = await writeClipboard(text)
   showToast(copied ? '推荐语已复制，发给朋友就能下单' : '复制失败，请长按选择文字')
 }
