@@ -211,7 +211,11 @@ jobs:
             const rangeScoped = [];
             for (const [key, value] of Object.entries(pnpmOverrides)) {
               if (key.includes('@', 1)) { rangeScoped.push(key); continue; }
-              npmOverrides[key] = value;
+              // npm 不允许直接依赖的 override 与依赖本身版本区间不一致；
+              // 直接依赖（已在上一步钉成精确版本）改用 $name 引用，传递依赖沿用安全下限。
+              npmOverrides[key] = Object.prototype.hasOwnProperty.call(pkg.dependencies || {}, key)
+                ? '$' + key
+                : value;
             }
             if (Object.keys(npmOverrides).length > 0) {
               pkg.overrides = Object.assign({}, pkg.overrides, npmOverrides);
