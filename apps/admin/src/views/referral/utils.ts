@@ -125,8 +125,13 @@ export function parseSignedYuan(input: string): number | null {
   return negative ? -cents : cents
 }
 
+// Excel/Sheets 会把以 = + - @ 或制表/回车开头的单元格当公式执行，导出前统一加 ' 前缀
+const CSV_FORMULA_PREFIX = /^[=+\-@\t\r]/
+
 function escapeCsvCell(value: unknown): string {
-  return `"${String(value ?? '').replace(/"/g, '""')}"`
+  let text = String(value ?? '')
+  if (CSV_FORMULA_PREFIX.test(text)) text = `'${text}`
+  return `"${text.replace(/"/g, '""')}"`
 }
 
 export function saveCsv(fileName: string, rows: Array<Array<unknown>>): void {

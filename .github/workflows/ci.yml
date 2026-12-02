@@ -58,6 +58,49 @@ jobs:
       - name: Test & Coverage
         run: pnpm test:coverage
 
+  # 构建门：所有 PR 都必须证明「能构建出完整产物」，
+  # 避免构建失败/产物缺失的提交只靠部署工作流才暴露。
+  build:
+    name: 构建校验
+    needs: quality-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build all apps
+        env:
+          VITE_API_BASE_URL: /api
+        run: pnpm build
+
+      - name: Verify build artifacts
+        run: |
+          set -euo pipefail
+          missing=0
+          for f in apps/admin/dist/index.html apps/manager/dist/index.html apps/user/dist/index.html apps/api/dist/index.js; do
+            if [ ! -f "$f" ]; then
+              echo "❌ 构建产物缺失：$f"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+          echo "✅ 构建产物齐全"
+
   # 真实 MySQL 集成测试：先把 B1 的财务域用例与空库迁移冒烟接入，
   # 以非阻塞方式观察稳定性；稳定后再讨论是否转为阻塞门禁。
   db-integration:
@@ -201,6 +244,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # 需要与 base 分支做完整 diff，默认浅克隆取不到公共祖先
+          fetch-depth: 0
 
       - name: 检查敏感信息
         run: |
@@ -210,3 +256,18 @@ jobs:
             exit 1
           fi
           echo "✅ 未检测到敏感信息文件"
+
+      # 防止就地部署/手工改表脚本重新进入仓库：只检查本次 PR 新增的行，
+      # 历史归档脚本（scripts/legacy/）与既有修复脚本不参与判定。
+      - name: 禁止新增就地部署 / 手工改表命令
+        run: |
+          set -euo pipefail
+          base="origin/${{ github.base_ref }}"
+          if git diff --unified=0 "$base...HEAD" -- \
+              'scripts/*.sh' 'scripts/**/*.sh' ':(exclude)scripts/legacy/**' \
+              | grep -E '^\+[^+].*(pm2[[:space:]]+start([[:space:]]|$)|ALTER[[:space:]]+TABLE)'; then
+            echo "❌ 检测到新增的就地部署/改表命令"
+            echo "   发布请走 scripts/deploy-remote.sh，表结构变更请写 apps/api/migrations"
+            exit 1
+          fi
+          echo "✅ 未新增就地部署/改表命令"

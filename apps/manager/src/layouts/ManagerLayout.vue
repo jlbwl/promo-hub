@@ -224,17 +224,21 @@ const readManagerSnapshot = (): Record<string, string> => {
 
 // 轮询间隔：部署为 PM2 单实例 + Nginx 静态站，单条详情查询开销极小；
 // 5s 内即可感知管理端改名，已打开的经理端页面无需刷新
-const PROFILE_POLL_INTERVAL = 5000
+// 失败退避：5s → 15s → 30s，成功后恢复 5s，避免服务端故障时形成请求风暴
+const PROFILE_POLL_BACKOFF = [5000, 15000, 30000]
 
-let pollTimer: ReturnType<typeof setInterval> | undefined
+let pollTimer: ReturnType<typeof setTimeout> | undefined
 let syncStopped = false
+let pollFailureCount = 0
 
 const stopProfileSync = () => {
   if (pollTimer) {
-    clearInterval(pollTimer)
+    clearTimeout(pollTimer)
     pollTimer = undefined
   }
 }
+
+const nextPollDelay = () => PROFILE_POLL_BACKOFF[Math.min(pollFailureCount, PROFILE_POLL_BACKOFF.length - 1)]
 
 /**
  * 走统一请求层轮询：silentAuth 让 401/续期失败只拒绝本次请求，
@@ -249,8 +253,10 @@ const requestLatestManager = async (managerId: string): Promise<{ status: number
     )
     return { status: 200, data: res.data }
   } catch (error) {
-    const code = (error as { code?: number }).code
-    return { status: code === 401 ? 401 : 0 }
+    // HTTP 401 在 AxiosError 中位于 response.status（请求层也会补 code=401）
+    const e = error as { response?: { status?: number }; status?: number; code?: number }
+    const status = e?.response?.status ?? e?.status ?? e?.code
+    return { status: status === 401 ? 401 : 0 }
   }
 }
 
@@ -271,31 +277,43 @@ const applyLatestProfile = (latest: Manager, snapshot: Record<string, string>) =
   }))
 }
 
-const fetchLatestProfile = async () => {
-  if (syncStopped) return
+const fetchLatestProfile = async (): Promise<boolean> => {
+  if (syncStopped) return false
   const snapshot = readManagerSnapshot()
   const managerId = snapshot.id
-  if (!managerId) return
+  if (!managerId) return true
 
   try {
     const { status, data } = await requestLatestManager(managerId)
     if (status === 401) {
+      pollFailureCount = 0
       stopProfileSync()
-      return
+      return false
     }
-    if (!data || syncStopped) return
+    if (status !== 200 || !data) {
+      pollFailureCount += 1
+      return true
+    }
+    pollFailureCount = 0
+    if (syncStopped) return false
     // 已登出或切换账号后，丢弃上一个经理的迟到响应
-    if (readManagerSnapshot().id !== managerId) return
+    if (readManagerSnapshot().id !== managerId) return true
     applyLatestProfile(data, snapshot)
+    return true
   } catch {
     // 网络异常：保留当前名称，不打断页面
+    pollFailureCount += 1
+    return true
   }
 }
 
 const startProfileSync = () => {
   stopProfileSync()
   if (syncStopped || document.hidden) return
-  pollTimer = setInterval(fetchLatestProfile, PROFILE_POLL_INTERVAL)
+  pollTimer = setTimeout(async () => {
+    pollTimer = undefined
+    if (await fetchLatestProfile()) startProfileSync()
+  }, nextPollDelay())
 }
 
 // 页面切到后台不轮询；恢复可见立即拉一次并重新计时

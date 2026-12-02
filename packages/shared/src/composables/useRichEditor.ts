@@ -1,6 +1,6 @@
 import { logger } from '@promo/shared/utils/logger'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { ref, computed, watch, onMounted, nextTick } from 'vue'
+import { ref, watch, onMounted, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
 import { sanitizeHtml, stripFormatting } from '../components/rich-editor/sanitizeHtml.js'
 import { isMobile, compressConfig, compressImage, uploadToServer } from '../components/rich-editor/imageUpload.js'
@@ -17,11 +17,12 @@ export function useRichEditor(props: RichEditorProps, emitUpdate: (html: string)
   const editorRef = ref<HTMLDivElement>()
   const fileInputRef = ref<HTMLInputElement>()
   const uploading = ref(false)
-  const currentLength = computed(() => {
-    if (!editorRef.value) return 0
-    const textContent = editorRef.value.textContent || ''
-    return textContent.length
-  })
+  // 字数统计必须由 handleInput 显式更新：computed 读取 DOM textContent 没有响应式依赖，
+  // 首次求值后会被永久缓存，模板里的字数不会随输入变化
+  const currentLength = ref(0)
+  const syncCurrentLength = () => {
+    currentLength.value = editorRef.value?.textContent?.length || 0
+  }
 
   // 初始化编辑器
   const initEditor = () => {
@@ -31,6 +32,7 @@ export function useRichEditor(props: RichEditorProps, emitUpdate: (html: string)
     if (props.modelValue) {
       editorRef.value.innerHTML = props.modelValue
     }
+    syncCurrentLength()
 
     // 监听内容变化
     const observer = new MutationObserver(() => {
@@ -241,7 +243,8 @@ export function useRichEditor(props: RichEditorProps, emitUpdate: (html: string)
           }
           currentLength += node.textContent?.length || 0
         } else if (node.hasChildNodes()) {
-          for (let i = node.childNodes.length - 1; i >= 0; i--) {
+          // 正序遍历：保留开头内容，超出上限后清空后续节点
+          for (let i = 0; i < node.childNodes.length; i++) {
             truncateNode(node.childNodes[i])
           }
         }
@@ -250,6 +253,7 @@ export function useRichEditor(props: RichEditorProps, emitUpdate: (html: string)
       html = editorRef.value.innerHTML
     }
 
+    syncCurrentLength()
     emitUpdate(html)
   }
 
@@ -257,6 +261,7 @@ export function useRichEditor(props: RichEditorProps, emitUpdate: (html: string)
   watch(() => props.modelValue, (newValue) => {
     if (editorRef.value && editorRef.value.innerHTML !== newValue) {
       editorRef.value.innerHTML = newValue || ''
+      syncCurrentLength()
     }
   })
 
@@ -269,6 +274,7 @@ export function useRichEditor(props: RichEditorProps, emitUpdate: (html: string)
   const clear = () => {
     if (editorRef.value) {
       editorRef.value.innerHTML = ''
+      currentLength.value = 0
       emitUpdate('')
     }
   }

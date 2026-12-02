@@ -171,16 +171,21 @@ nginx -t
 nginx -s reload
 ```
 
-## 六、环境变量（敏感信息，CI/CD 使用 Secrets 管理）
+## 六、环境变量（服务器 `.env` 与 GitHub Secrets 分离）
 
-### 必需的环境变量
+> 实际部署链路：CI 只通过 GitHub Secrets 获取「连接服务器 + 从 OSS 拉取产物」所需的凭据；
+> 业务密钥（数据库、JWT、管理员、短信、OCR、Redis 等）**不经过 GitHub Secrets**。
+> 服务器上的 `releases/<ts>_<sha>/.env` 从上一版继承，`scripts/deploy-remote.sh` 还会主动
+> `unset` CI 透传的同名变量，避免 dotenv 覆盖服务器配置。
+
+### 服务器 `.env`（业务配置，首次部署写入，发布不覆盖）
 
 ```bash
 # 数据库配置
 DB_HOST=rm-2zed47q2696h20ai9.mysql.rds.aliyuncs.com
 DB_PORT=3306
 DB_USER=promo_admin
-DB_PASSWORD=<从 Secrets 获取>
+DB_PASSWORD=<在服务器 .env 中填写>
 DB_NAME=promo_hub
 
 # 应用配置
@@ -189,23 +194,23 @@ NODE_ENV=production
 CORS_ORIGIN=https://www.jlbtg.cn,https://jlbtg.cn
 
 # 鉴权密钥（必填，缺失时 API 启动失败）
-JWT_SECRET=<从 Secrets 获取>
+JWT_SECRET=<在服务器 .env 中填写>
 
 # 阿里云 OCR 配置（可选，未配置则回退本地识别）
-ALIYUN_OCR_ACCESS_KEY_ID=<从 Secrets 获取，可选>
-ALIYUN_OCR_ACCESS_KEY_SECRET=<从 Secrets 获取，可选>
+ALIYUN_OCR_ACCESS_KEY_ID=<在服务器 .env 中填写，可选>
+ALIYUN_OCR_ACCESS_KEY_SECRET=<在服务器 .env 中填写，可选>
 ALIYUN_OCR_ENDPOINT=
 
 # 阿里云 SMS 配置
-ALIBABA_CLOUD_ACCESS_KEY_ID=<从 Secrets 获取>
-ALIBABA_CLOUD_ACCESS_KEY_SECRET=<从 Secrets 获取>
-ALIBABA_CLOUD_SMS_SIGN_NAME=<从 Secrets 获取>
-ALIBABA_CLOUD_SMS_TEMPLATE_CODE=<从 Secrets 获取>
+ALIBABA_CLOUD_ACCESS_KEY_ID=<在服务器 .env 中填写>
+ALIBABA_CLOUD_ACCESS_KEY_SECRET=<在服务器 .env 中填写>
+ALIBABA_CLOUD_SMS_SIGN_NAME=<在服务器 .env 中填写>
+ALIBABA_CLOUD_SMS_TEMPLATE_CODE=<在服务器 .env 中填写>
 
 # Redis 配置（可选）
-REDIS_HOST=<从 Secrets 获取，可选>
+REDIS_HOST=<在服务器 .env 中填写，可选>
 REDIS_PORT=6379
-REDIS_PASSWORD=<从 Secrets 获取，可选>
+REDIS_PASSWORD=<在服务器 .env 中填写，可选>
 REDIS_DB=0
 DATA_DIR=/www/wwwroot/promo-hub/data
 
@@ -214,39 +219,35 @@ DATA_DIR=/www/wwwroot/promo-hub/data
 # REFERRAL_HMAC_KEY=<openssl rand -base64 32>
 ```
 
-### GitHub Secrets 配置
+### GitHub Secrets（仅部署通道与 OSS 凭据）
 
-在 GitHub 仓库的 `Settings → Secrets and variables → Actions` 中配置以下 Secrets：
+在 GitHub 仓库的 `Settings → Secrets and variables → Actions` 中配置。下表中的值只用于
+连接服务器、分发与拉取构建产物，**不包含数据库/JWT/短信等业务密钥**。
 
 | Secret 名称 | 说明 | 是否必需 |
 |------------|------|----------|
-| `DB_HOST` | 数据库主机 | ✅ |
-| `DB_PORT` | 数据库端口 | ✅ |
-| `DB_USER` | 数据库用户名 | ✅ |
-| `DB_PASSWORD` | 数据库密码 | ✅ |
-| `DB_NAME` | 数据库名称 | ✅ |
-| `JWT_SECRET` | 鉴权密钥（缺失时 API 启动失败） | ✅ |
-| `ADMIN_PHONE` | 管理员手机号 | ✅ |
-| `ADMIN_PASSWORD` | 管理员密码 | ✅ |
-| `ALIBABA_CLOUD_ACCESS_KEY_ID` | 阿里云访问密钥 ID | ✅ |
-| `ALIBABA_CLOUD_ACCESS_KEY_SECRET` | 阿里云访问密钥 Secret | ✅ |
-| `ALIBABA_CLOUD_SMS_SIGN_NAME` | 短信签名名称 | ✅ |
-| `ALIBABA_CLOUD_SMS_TEMPLATE_CODE` | 短信模板码 | ✅ |
 | `SERVER_HOST` | 部署服务器 IP | ✅ |
 | `SERVER_USER` | 部署用户名 | ✅ |
 | `SERVER_SSH_KEY` | SSH 私钥 | ✅ |
 | `SERVER_PORT` | SSH 端口 | ❌（默认 22） |
-| `DOMAIN_NAMES` | 域名列表（空格分隔） | ❌ |
-| `SSL_CERT_PATH` | SSL 证书路径 | ❌ |
-| `SSL_KEY_PATH` | SSL 密钥路径 | ❌ |
-| `ACME_ROOT` | ACME 验证路径 | ❌ |
-| `API_URL` | API 地址 | ❌ |
-| `REDIS_HOST` | Redis 主机 | ❌ |
-| `REDIS_PORT` | Redis 端口 | ❌ |
-| `REDIS_PASSWORD` | Redis 密码 | ❌ |
-| `REDIS_DB` | Redis 数据库 | ❌ |
-| `DATA_DIR` | 数据存储目录 | ❌ |
-| `VITE_ICP_NUMBER` | ICP 备案号 | ❌ |
+| `OSS_BUCKET` | 发布产物所在 OSS Bucket | ✅ |
+| `OSS_INTERNAL_ENDPOINT` | ECS 内网 OSS endpoint（必须含 `-internal`） | ✅ |
+| `OSS_ECS_RAM_ROLE` | ECS 实例 RAM 角色名 | ❌（默认 `EcsOssReadRole`） |
+| `OSS_ENDPOINT` | OSS 公网 endpoint，仅失败清理时使用 | ❌ |
+| `OSS_PREFIX` | OSS 对象前缀 | ❌（默认 `deploy`） |
+| `ALIBABA_CLOUD_ACCESS_KEY_ID` | 阿里云 AK，仅失败清理时使用 | ❌ |
+| `ALIBABA_CLOUD_ACCESS_KEY_SECRET` | 阿里云 AK Secret，仅失败清理时使用 | ❌ |
+| `VITE_ICP_NUMBER` | ICP 备案号（构建期注入） | ❌ |
+| `DATA_DIR` | 服务器数据目录覆盖值 | ❌ |
+| `DOMAIN_NAMES` | 域名列表（空格分隔） | ❌（默认见 `deploy.yml`） |
+| `SSL_CERT_PATH` | SSL 证书路径 | ❌（默认见 `deploy.yml`） |
+| `SSL_KEY_PATH` | SSL 密钥路径 | ❌（默认见 `deploy.yml`） |
+| `ACME_ROOT` | ACME 验证路径 | ❌（默认见 `deploy.yml`） |
+| `API_URL` | 本机 API 地址 | ❌（默认见 `deploy.yml`） |
+
+> 不要把 `DB_*`、`JWT_SECRET`、`ADMIN_*`、`ALIBABA_CLOUD_SMS_*`、`ALIYUN_OCR_*`、`REDIS_*`
+> 配成 GitHub Secrets：部署工作流不会下发它们，`deploy-remote.sh` 还会主动 `unset`，
+> 配了也不会生效。这些值只写在服务器 `.env` 中。
 
 ## 七、PM2 进程配置
 
@@ -373,13 +374,13 @@ bash deploy/deploy-remote.sh --drill migrate # 演练：迁移失败 → 阻断�
 
 - ✅ Node.js 版本必须为 **22.x**（CI、`.nvmrc`、`engines`、服务器一致）
 - ✅ 使用 **pnpm** 安装依赖（有 `pnpm-lock.yaml`，CI 走 `--frozen-lockfile`）；服务器产物依赖用 `npm ci`
-- ✅ 环境变量必须正确配置（CI 由 GitHub Secrets 注入）
+- ✅ 业务环境变量必须在服务器 release 的 `.env` 中配置（不经 GitHub Secrets 注入）
 - ✅ SSL 证书路径不能改变
 - ✅ PM2 进程名保持 `promo-api`
 - ✅ 数据库连接信息正确
 - ✅ CORS 配置包含所有域名
 - ✅ Nginx 配置以 `/etc/nginx/conf.d/promo-hub.conf` 为准；模板只在首次建站时使用，**不会覆盖已有配置**
-- ✅ 敏感信息仅存储在 GitHub Secrets 中，不上传 Git
+- ✅ 业务密钥只保存在服务器 `.env`，GitHub Secrets 只存部署通道凭据，均不上传 Git
 - ✅ 发布必须走 `releases/` + `current` 符号链接，禁止改回就地覆盖
 
 ## 十一、回滚方案

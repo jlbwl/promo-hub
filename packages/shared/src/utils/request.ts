@@ -214,7 +214,11 @@ function createRequest(): AxiosInstance {
 
     if (!canRefresh) {
       if (!silent) handleSessionExpired()
-      return Promise.reject(new Error('未登录或会话已过期'))
+      // 静默轮询依赖 code 判断会话是否已失效；HTTP 401 在 AxiosError 里只体现在 response.status，
+      // 这里统一补上 code，避免调用方拿到「无状态」的错误后无限重试
+      const expiredError = new Error('未登录或会话已过期') as Error & { code?: number }
+      expiredError.code = 401
+      return Promise.reject(expiredError)
     }
 
     if (isRefreshing) {
@@ -238,6 +242,8 @@ function createRequest(): AxiosInstance {
     }, (error: Error) => {
       // 只有凭证明确失效才登出；网络/超时/5xx 保留登录态，交给调用方提示重试
       if (isRefreshTokenInvalid(error)) {
+        // 统一补 401，供静默轮询区分「会话失效」与「临时失败」
+        ;(error as Error & { code?: number }).code = 401
         processQueue('', error)
         if (!silent) handleSessionExpired()
         return Promise.reject(error)

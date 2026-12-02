@@ -147,7 +147,7 @@ export async function exportItemsCsv(params: {
   return getBlob('/settlement/items/export', params)
 }
 
-/** 触发浏览器下载并释放 blob URL */
+/** 触发浏览器下载并释放 blob URL（延迟释放，避免 Safari 下载中断） */
 export function saveBlob(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
@@ -156,7 +156,7 @@ export function saveBlob(blob: Blob, fileName: string): void {
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 // ============ 应缴平台（应收收款单，platform_receipts） ============

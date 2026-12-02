@@ -2293,7 +2293,12 @@ const loadReconciliation = async () => {
 /** 对账汇总导出（前端按当前汇总结果生成 CSV，金额用元且保留两位小数） */
 const handleExportReconciliation = () => {
   const header = ['经理/团队', '批次数', '明细数', '应付总额(元)', '经理已付到账(元)', '平台已打款(元)', '推广者已到账(元)']
-  const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`
+  const escape = (value: unknown) => {
+    let text = String(value ?? '')
+    // 防 CSV 公式注入：Excel/Sheets 会执行以这些字符开头的单元格
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`
+    return `"${text.replace(/"/g, '""')}"`
+  }
   const rows = byManager.value.map((row) => [
     row.managerNameSnapshot || row.managerId,
     row.batchCount,
