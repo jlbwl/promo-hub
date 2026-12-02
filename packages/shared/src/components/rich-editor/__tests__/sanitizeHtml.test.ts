@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
 /**
  * sanitizeHtml 单元测试：粘贴内容 XSS 防护
  * stripFormatting 单元测试：粘贴内容剥离颜色/背景/加粗等格式
+ *
+ * DOMPurify 仅官方支持 jsdom（happy-dom 下解析行为不一致），因此本文件单独指定 jsdom 环境。
  */
 import { describe, it, expect } from 'vitest'
 import { sanitizeHtml, stripFormatting } from '../sanitizeHtml'
@@ -30,6 +33,32 @@ describe('sanitizeHtml', () => {
   it('大小写变体的事件属性同样移除', () => {
     const out = sanitizeHtml('<div OnClick="x()">t</div>')
     expect(out.toLowerCase()).not.toContain('onclick')
+  })
+
+  it('移除 javascript/vbscript/data 等非白名单协议', () => {
+    const out = sanitizeHtml(
+      '<a href="javascript:alert(1)">a</a><a href="vbscript:msgbox(1)">b</a><img src="data:text/html;base64,PHNjcmlwdD4=">'
+    )
+    expect(out).not.toContain('javascript:')
+    expect(out).not.toContain('vbscript:')
+    expect(out).not.toContain('data:text/html')
+  })
+
+  it('保留 http/https/mailto 与相对地址', () => {
+    const out = sanitizeHtml(
+      '<a href="https://a.com/x">a</a><a href="http://b.com">b</a><a href="mailto:c@d.com">c</a><img src="/uploads/e.png">'
+    )
+    expect(out).toContain('https://a.com/x')
+    expect(out).toContain('http://b.com')
+    expect(out).toContain('mailto:c@d.com')
+    expect(out).toContain('/uploads/e.png')
+  })
+
+  it('移除 iframe/object/embed 等可执行嵌入标签', () => {
+    const out = sanitizeHtml(
+      '<p>ok</p><iframe src="https://evil.com"></iframe><object data="x"></object><embed src="y">'
+    )
+    expect(out).toBe('<p>ok</p>')
   })
 })
 

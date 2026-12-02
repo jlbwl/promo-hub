@@ -134,7 +134,7 @@ server {
     location /user/ { alias ${PROJECT_ROOT}/user/; index index.html; try_files $uri $uri/ /user/index.html; }
 
     # API 反向代理
-    location /api/ { proxy_pass ${API_URL}/; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; }
+    location /api/ { proxy_pass ${API_URL}/; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Proto $scheme; }
 
     # 根路径精确匹配 - 跳转到 /user/
     location = / { return 302 /user/; }
@@ -401,6 +401,15 @@ bash deploy/deploy-remote.sh --rollback <release目录名>  # 回滚到指定版
 ```
 
 部署过程中任何一步失败时，`deploy-remote.sh` 的 `trap` 会自动执行同样的回滚，无需人工介入。
+
+### 配置与密钥不会随回滚倒退
+
+每次发布都会把当前 `current/api/.env` 复制到新 release；`--rollback` 也会用**回滚前正在使用的那份 `.env`** 覆盖目标 release。因此回滚只回代码，不会把数据库密码、`JWT_SECRET`、短信/拉新密钥一起回退到历史值。
+
+- 回滚后继续沿用当前密钥：无需额外操作（脚本已保留）。
+- 已轮换密钥再回滚：先确认旧 release 的代码兼容新配置，再执行 `--rollback`；脚本会保留新 `.env`。
+- 必须回退某个密钥：只能人工编辑 `current/api/.env`，再 `pm2 reload promo-api`。
+- 轮换 `JWT_SECRET` 会让所有已签发的 access token 立即失效，用户需要重新登录，这是预期行为；轮换后请用健康检查与一次真实登录验证。
 
 ### 数据库不回滚
 

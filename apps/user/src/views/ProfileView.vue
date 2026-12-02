@@ -158,7 +158,7 @@ import { logger } from '@promo/shared/utils/logger'
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { showDialog, showToast } from 'vant'
-import { post, clearAuthStorage } from '@promo/shared/utils/request'
+import { post, clearAuthStorage, getRefreshToken } from '@promo/shared/utils/request'
 import { clearOrderContacts } from '../composables/useOrderContacts'
 import { resetPriceVisibility } from '../composables/usePriceVisibility'
 import UserHeader from './profile/components/UserHeader.vue'
@@ -281,7 +281,9 @@ const logoutDialogVisible = ref(false)
 const doLogout = async () => {
   try {
     // 调用后端登出接口（销毁 session、吊销 refresh token）
-    await post('/users/logout')
+    // 请求层不再默认携带 X-Refresh-Token，登出需显式在请求体传入
+    const refreshToken = getRefreshToken()
+    await post('/users/logout', refreshToken ? { refreshToken } : {})
   } catch (e) {
     // 即使后端调用失败，也继续清除本地数据
     logger.warn('后端登出失败:', e)

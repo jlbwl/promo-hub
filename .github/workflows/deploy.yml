@@ -50,40 +50,7 @@ jobs:
     name: 代码质量检查
     needs: pre-check
     if: needs.pre-check.outputs.should-deploy == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
-        with:
-          version: 10
-
-      - name: Setup Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # 只审计生产依赖：picomatch ReDoS（GHSA-fc5q-39xc-vjpf）目前无修复版本，
-      # 且仅出现在 vite / eslint 插件等构建期 devDependency 链中；它不应阻断部署，
-      # 生产依赖仍按 high 及以上失败（不是忽略漏洞，而是收窄审计范围）。
-      - name: Audit production dependencies (fail on high severity)
-        run: pnpm audit --prod --audit-level=high
-
-      - name: Type Check
-        run: pnpm type-check
-
-      - name: Run ESLint
-        run: pnpm lint
-
-      - name: Run Tests
-        run: pnpm test
+    uses: ./.github/workflows/quality-gate.yml
 
   build:
     name: 构建应用
@@ -558,6 +525,7 @@ jobs:
             echo "✅ 预部署备份：$BK"
 
       - name: 部署业务代码（保护已有配置）
+        id: deploy_remote
         timeout-minutes: 30
         uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17 # v1.2.0
         # 敏感值只进入本步骤的进程环境，由 ssh-action 的 envs 透传到远端 shell，
@@ -647,13 +615,19 @@ jobs:
             set -Eeuo pipefail
             RELEASE="$(head -n1 "$DEPLOY_DIR/RELEASE")"
             [ "$RELEASE" = "$GIT_SHA" ] || { echo "❌ RELEASE=$RELEASE 与提交 $GIT_SHA 不一致"; exit 1; }
-            curl -sf -m 5 "http://127.0.0.1:3000/api/health" >/dev/null
-            pm2 jlist | python3 -c "import json,sys; d=json.load(sys.stdin); p=[x for x in d if x['name']=='promo-api']; assert p and p[0]['pm2_env']['status']=='online', 'promo-api 不在线'; print('✅ RELEASE=%s health=ok promo-api=online restarts=%s' % ('$RELEASE', p[0]['pm2_env']['restart_time']))"
+            # 端口以实际 release 的 .env 为准，支持非 3000 部署；缺失时回退 3000
+            PORT="$(grep -E '^PORT=' "$DEPLOY_DIR/current/api/.env" | head -n1 | cut -d= -f2- | tr -d '\r')"
+            PORT="${PORT:-3000}"
+            curl -sf -m 5 "http://127.0.0.1:${PORT}/api/health" >/dev/null
+            pm2 jlist | python3 -c "import json,sys; d=json.load(sys.stdin); p=[x for x in d if x['name']=='promo-api']; assert p and p[0]['pm2_env']['status']=='online', 'promo-api 不在线'; print('✅ RELEASE=%s port=%s health=ok promo-api=online restarts=%s' % ('$RELEASE', '$PORT', p[0]['pm2_env']['restart_time']))"
 
       # 失败清理：本次提交的产物没有形成有效发布时，删除 OSS 上的 6 个对象，避免脏包被后续误用。
       # 成功路径的产物由下方「保留最近 5 个 sha」步骤回收，不做单次删除。
+      #
+      # 未上线判断：只有「部署脚本本身失败」才删除产物；若部署脚本成功、仅部署后校验失败
+      # （如端口/探活命令自身问题），新版本可能已经上线，此时保留产物，避免误删已上线版本。
       - name: 清理失败构建的 OSS 产物
-        if: failure() && steps.publish.outcome == 'success'
+        if: failure() && steps.publish.outcome == 'success' && steps.deploy_remote.outcome != 'success'
         timeout-minutes: 10
         continue-on-error: true
         env:

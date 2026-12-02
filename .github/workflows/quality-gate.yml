@@ -1,0 +1,47 @@
+name: 质量门（复用）
+
+# CI 与部署共用的唯一质量门：审计生产依赖、类型检查、Lint、带覆盖率的单测。
+# 任一检查项调整只改这里，避免 .github/workflows/ci.yml 与 deploy.yml 各自维护一套后漂移。
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: 代码质量检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 只审计生产依赖：devDependency 构建链中的已知项不应阻断发布，
+      # 生产依赖仍按 high 及以上失败。
+      - name: Audit production dependencies (fail on high severity)
+        run: pnpm audit --prod --audit-level=high
+
+      - name: Type Check
+        run: pnpm type-check
+
+      - name: Lint
+        run: pnpm lint
+
+      # 必须带覆盖率：部署门禁与 CI 使用同一入口，避免覆盖率跌破阈值仍可上线。
+      - name: Test & Coverage
+        run: pnpm test:coverage

@@ -147,14 +147,15 @@ export const setUserPassword = asyncHandler(
 
 /**
  * 用户登出
- * 清除 Session，并吊销请求携带的 Refresh Token（X-Refresh-Token 头）
+ * 吊销请求携带的 Refresh Token（优先请求体，兼容历史 X-Refresh-Token 头）
  */
 export const userLogout = asyncHandler(
   async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
     logger.info('User logout', { userId: req.user?.id })
 
-    // 吊销 Refresh Token（请求层统一通过 X-Refresh-Token 头携带）
-    const refreshToken = req.headers?.['x-refresh-token'] as string | undefined
+    // 吊销 Refresh Token：请求层已不再逐请求外发该头，登出由请求体显式传入
+    const refreshToken = (req.body?.refreshToken as string | undefined)
+      || (req.headers?.['x-refresh-token'] as string | undefined)
     if (refreshToken) {
       await revokeRefreshToken(refreshToken)
     }

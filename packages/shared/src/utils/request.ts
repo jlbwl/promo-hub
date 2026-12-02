@@ -31,6 +31,30 @@ function readRefreshToken(): string | null {
   return localStorage.getItem('employee_refresh_token') || localStorage.getItem('user_refresh_token')
 }
 
+/**
+ * 供登出等场景读取当前应用的 refresh token（不用于业务请求头）
+ */
+export function getRefreshToken(): string | null {
+  return readRefreshToken()
+}
+
+/**
+ * 判断 Access Token 是否已过期（只解析 payload 的 exp，不做签名校验）。
+ * 无法解析时按已过期处理，保留服务端刷新兜底能力。
+ */
+function isAccessTokenExpired(token: string): boolean {
+  try {
+    const payload = token.split('.')[1]
+    if (!payload || typeof atob !== 'function') return true
+    const normalized = payload.replace(/-/g, '+').replace(/_/g, '/')
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4)
+    const parsed = JSON.parse(atob(padded)) as { exp?: number }
+    return typeof parsed.exp === 'number' ? parsed.exp * 1000 <= Date.now() : true
+  } catch {
+    return true
+  }
+}
+
 // 按应用作用域确定 token 存储 key
 function readTokenKey(): string {
   const scope = getAuthScope()
@@ -272,9 +296,14 @@ function createRequest(): AxiosInstance {
           config.headers.Authorization = `Bearer ${token}`
         }
 
-        const refreshToken = readRefreshToken()
-        if (refreshToken) {
-          config.headers['X-Refresh-Token'] = refreshToken
+        // 长期刷新令牌只在 Access Token 已过期时外发：
+        // 公开路由（访客下单、产品价格可见性等）依赖 attachUser 用刷新令牌兜底识别身份；
+        // Access Token 有效期间绝不上送，避免长期凭证出现在每一个请求头与访问日志中。
+        if (token && isAccessTokenExpired(token)) {
+          const refreshToken = readRefreshToken()
+          if (refreshToken) {
+            config.headers['X-Refresh-Token'] = refreshToken
+          }
         }
       }
 

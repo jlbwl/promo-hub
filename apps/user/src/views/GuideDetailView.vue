@@ -63,6 +63,7 @@ import { get } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { logger } from '@promo/shared/utils/logger'
 import { autoLinkHtml } from '../composables/useAutoLink'
+import { sanitizeHtml } from '@promo/shared/components/rich-editor/sanitizeHtml'
 import type { PromoMaterial } from '@promo/shared/types'
 
 /**
@@ -77,7 +78,7 @@ const loading = ref(false)
 const loadError = ref('')
 
 /** 正文渲染前做裸网址可点击处理，正文其他结构原样保留 */
-const renderedContent = computed(() => autoLinkHtml(guide.value?.content || ''))
+const renderedContent = computed(() => sanitizeHtml(autoLinkHtml(guide.value?.content || '')))
 
 const goBack = () => {
   if (window.history.length > 1) {

@@ -186,6 +186,30 @@ describe('注册与登录接口的手机号枚举防护', () => {
     expect(sendSmsCode).toHaveBeenCalledTimes(1)
   })
 
+  it('管理员已登录发码：忽略请求体手机号，按会话手机号发送', async () => {
+    vi.mocked(readAdminByPhone).mockResolvedValueOnce({
+      id: 'a_1',
+      phone: '13800138100',
+      name: '管理员',
+      password: 'hashed',
+      status: 'active',
+    } as never)
+    const req = {
+      body: { phone: '13900000000' },
+      query: {},
+      params: {},
+      headers: {},
+      user: { id: 'a_1', role: 'admin', phone: '13800138100' },
+    } as unknown as Request
+    const res = makeRes()
+
+    await sendAdminSmsCode(req, res, vi.fn())
+
+    expect(readAdminByPhone).toHaveBeenCalledWith('13800138100')
+    expect(vi.mocked(sendSmsCode).mock.calls[0]?.[0]).toBe('13800138100')
+    expect(sendSmsCode).not.toHaveBeenCalledWith('13900000000', expect.anything())
+  })
+
   it('管理员短信登录：号码不存在与验证码错误无法区分', async () => {
     vi.mocked(verifySmsCode).mockReturnValueOnce(false)
     const badCode = await run(adminSmsLogin, { phone: '13800138200', code: '000000' })

@@ -34,7 +34,10 @@ const productStatusLabel = (status?: string): string => {
  * 管理员短信验证码发送
  */
 export const sendAdminSmsCode = async (req: Request, res: Response): Promise<void> => {
-  const { phone } = req.body
+  // 已登录时以会话身份为准：忽略 body.phone，避免篡改本地存储后向任意号码发送短信；
+  // 未登录（管理员短信登录）才允许按请求体手机号发送。
+  const sessionPhone = req.user?.role === 'admin' ? req.user.phone : undefined
+  const phone = sessionPhone || (req.body as { phone?: string } | undefined)?.phone
   if (!phone || !/^1[3-9]\d{9}$/.test(phone)) {
     return sendError(res, '请输入正确的手机号', 400)
   }

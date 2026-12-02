@@ -250,6 +250,7 @@ verify_static() { # $1=release 绝对路径
 
 rollback_to() { # $1=目标 release 绝对路径；失败时不再递归回滚
   local target="$1"
+  local env_source
   if [ ! -d "$target" ]; then
     echo "❌ 回滚目标不存在：$target" >&2
     return 1
@@ -258,7 +259,15 @@ rollback_to() { # $1=目标 release 绝对路径；失败时不再递归回滚
   echo "=============================================="
   echo "🔙 回滚：$(basename "$(current_abs)") -> $(basename "$target")"
   echo "=============================================="
+  # 回滚只回代码，不回退配置：先记住回滚前正在使用的 .env，切换后覆盖到目标 release，
+  # 避免轮换过的 DB 密码/JWT/短信/拉新密钥被旧 release 里的历史值带走。
+  env_source="$(current_abs)"
   switch_current "$target" || true
+  if [ -n "$env_source" ] && [ -f "$env_source/api/.env" ] && [ "$env_source" != "$target" ]; then
+    cp -a "$env_source/api/.env" "$target/api/.env"
+    chmod 600 "$target/api/.env"
+    log "🔐 已保留回滚前的 .env（配置与密钥不随代码回退）"
+  fi
   # 回滚用 live：DB 外部故障时也要能把代码切回旧版本，不能把「DB 不可用」误报成「回滚失败」
   if ! pm2_start_api "$target" "index.js" "live"; then
     echo "❌ 回滚后 API 仍无法启动，请立即人工介入（release: $target）" >&2
@@ -655,7 +664,9 @@ fi
 step "6. canary 探活（ready：DB 必须可用，不影响线上进程）"
 PM2="$(find_pm2)"
 "$PM2" delete "$CANARY_NAME" >/dev/null 2>&1 || true
-PORT="$CANARY_PORT" "$PM2" start "$REL_ABS/api/index.js" --name "$CANARY_NAME" --cwd "$REL_ABS/api" >/dev/null
+# canary 只做健康探测：显式关闭后台调度器，避免探活窗口与线上实例并发执行
+# 观察期检查/等级重算/钱包结算/提现批次等资金类任务
+PORT="$CANARY_PORT" REFERRAL_JOBS_ENABLED=false "$PM2" start "$REL_ABS/api/index.js" --name "$CANARY_NAME" --cwd "$REL_ABS/api" >/dev/null
 if ! wait_health "$CANARY_PORT" 20; then
   echo "--- canary 错误日志 ---" >&2
   tail -30 /root/.pm2/logs/${CANARY_NAME}-error.log 2>/dev/null >&2 || true

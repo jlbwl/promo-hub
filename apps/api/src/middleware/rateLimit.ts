@@ -1,4 +1,15 @@
-import rateLimit from 'express-rate-limit'
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit'
+import type { Request } from 'express'
+
+/**
+ * 登录类接口的计数维度：优先按手机号，避免攻击者更换 X-Forwarded-For/IP 绕过爆破限制；
+ * 未携带手机号的接口（如管理员代登录）退回按 IP 计数。
+ */
+const loginKeyGenerator = (req: Request): string => {
+  const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : ''
+  if (phone) return `login:phone:${phone}`
+  return `login:ip:${ipKeyGenerator(req.ip ?? '')}`
+}
 
 export const smsLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -20,6 +31,7 @@ export const loginLimiter = rateLimit({
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: loginKeyGenerator,
   message: {
     code: 429,
     message: '登录尝试次数过多，请15分钟后再试'

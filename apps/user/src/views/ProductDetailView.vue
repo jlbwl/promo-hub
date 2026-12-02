@@ -83,7 +83,7 @@
           ref="descContentRef"
           class="desc-content"
           @click="handleDescContentClick"
-          v-html="product.description"
+          v-html="safeDescription"
         />
       </div>
 
@@ -336,6 +336,7 @@ import { computed, reactive, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { showToast, showDialog, showImagePreview } from 'vant'
 import { post } from '@promo/shared/utils/request'
+import { sanitizeHtml } from '@promo/shared/components/rich-editor/sanitizeHtml'
 import { getErrorMessage, ErrorCode } from '@promo/shared/utils/errors'
 import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 import {
@@ -432,6 +433,9 @@ const handleCopyRecommend = async () => {
 // 价格可见性按账号存服务端，详情页与大厅/收藏共用同一份状态；访客脱敏优先，两者不叠加成两套占位
 const { priceHidden, load: loadPriceVisibility } = usePriceVisibility()
 const priceHiddenByUser = computed(() => priceHidden.value && !priceMasked.value)
+
+// 服务端已净化，渲染前再做一次客户端兜底，避免服务端净化回归后直接形成存储型 XSS
+const safeDescription = computed(() => sanitizeHtml(product.description || ''))
 
 // 描述图片：容器内自适应展示，点击后全屏预览（多图左右切换）
 const descContentRef = ref<HTMLDivElement>()

@@ -247,25 +247,16 @@ describe('团队名编辑', () => {
 })
 
 describe('发送短信验证码', () => {
-  it('本地缺少管理员手机号：提示重新登录且不请求', async () => {
-    const { sendSmsCode } = useUserList()
-
-    await sendSmsCode()
-
-    expect(msgError).toHaveBeenCalledWith('未获取到管理员手机号，请重新登录')
-    expect(post).not.toHaveBeenCalled()
-  })
-
   it('发送成功：进入冷却状态', async () => {
     vi.useFakeTimers()
-    localStorage.setItem('admin_info', JSON.stringify({ phone: '13700000000' }))
     localStorage.setItem('token', 't1')
     post.mockResolvedValue({ code: 0, message: 'ok', data: null })
     const { sendSmsCode, smsCooldown } = useUserList()
 
     await sendSmsCode()
 
-    expect(post).toHaveBeenCalledWith('/admin/sms/send', { phone: '13700000000' })
+    // 手机号由服务端从会话读取，前端不再随请求体传递
+    expect(post).toHaveBeenCalledWith('/admin/sms/send')
     expect(msgSuccess).toHaveBeenCalledWith('验证码已发送')
     expect(smsCooldown.value).toBe(60)
 

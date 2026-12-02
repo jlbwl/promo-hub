@@ -79,19 +79,13 @@ export function useSmsConfirm(options: SmsConfirmOptions) {
   }
 
   // 发送验证码（60s 冷却）
+  // 手机号由服务端从登录会话读取，前端不再传递，避免篡改 localStorage 后向任意号码发短信
   const sendSmsCode = async () => {
     if (smsCooldown.value > 0) return
 
-    const adminInfo = JSON.parse(localStorage.getItem('admin_info') || '{}')
-
-    if (!adminInfo.phone) {
-      ElMessage.error('未获取到管理员手机号，请重新登录')
-      return
-    }
-
     smsLoading.value = true
     try {
-      const res = await post('/admin/sms/send', { phone: adminInfo.phone })
+      const res = await post('/admin/sms/send')
       if (res.code === 0) {
         ElMessage.success('验证码已发送')
         startCooldown()

@@ -71,7 +71,7 @@ import { reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { showToast } from 'vant'
 import { formatTime, maskPhone } from '@promo/shared/utils/helpers'
-import { clearAuthStorage, post } from '@promo/shared/utils/request'
+import { clearAuthStorage, getRefreshToken, post } from '@promo/shared/utils/request'
 import { clearOrderContacts } from '../composables/useOrderContacts'
 import { resetPriceVisibility } from '../composables/usePriceVisibility'
 import UserAvatar from '@/components/UserAvatar.vue'
@@ -130,7 +130,8 @@ onMounted(() => {
 const doLogout = async () => {
   try {
     // 调用后端登出：销毁 session、吊销 refresh token（员工也走 /users/logout）
-    await post('/users/logout')
+    const refreshToken = getRefreshToken()
+    await post('/users/logout', refreshToken ? { refreshToken } : {})
   } catch (e) {
     // 后端失败也继续清理本地
   } finally {

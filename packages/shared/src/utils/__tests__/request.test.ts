@@ -159,6 +159,41 @@ describe('request module', () => {
       expect(result.params?._t).toBeUndefined()
     })
 
+    it('should not leak refresh token while access token is still valid', async () => {
+      const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))
+        .replace(/=/g, '')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+      const validToken = `header.${payload}.signature`
+      vi.mocked(localStorage.getItem).mockImplementation((key: string) => {
+        if (key === 'user_token') return validToken
+        if (key === 'user_refresh_token') return 'refresh-token'
+        return null
+      })
+
+      const result = await requestInterceptor({ method: 'get', url: '/products', headers: {} })
+
+      expect(result.headers.Authorization).toBe(`Bearer ${validToken}`)
+      expect(result.headers['X-Refresh-Token']).toBeUndefined()
+    })
+
+    it('should send refresh token only when access token is expired', async () => {
+      const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 60 }))
+        .replace(/=/g, '')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+      const expiredToken = `header.${payload}.signature`
+      vi.mocked(localStorage.getItem).mockImplementation((key: string) => {
+        if (key === 'user_token') return expiredToken
+        if (key === 'user_refresh_token') return 'refresh-token'
+        return null
+      })
+
+      const result = await requestInterceptor({ method: 'post', url: '/orders', headers: {} })
+
+      expect(result.headers['X-Refresh-Token']).toBe('refresh-token')
+    })
+
     it('should pass through request errors', async () => {
       const testError = new Error('Test request error')
 

@@ -44,8 +44,10 @@ if (!existsSync(DATA_DIR)) {
 
 const app = express()
 
-// 设置 trust proxy 支持 rate limit 正确识别客户端 IP
-app.set('trust proxy', 1)
+// 只信任本机反向代理（nginx）这一跳：客户端自带的 X-Forwarded-For 一律视为不可信，
+// 避免用数字 1 时被伪造头绕过按 IP 的限流与审计留痕
+const TRUSTED_PROXIES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
+app.set('trust proxy', (ip: string) => TRUSTED_PROXIES.has(ip))
 
 // Helmet 安全头中间件（应放在其他中间件之前）
 app.use(helmet())
