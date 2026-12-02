@@ -111,7 +111,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { showToast } from 'vant'
 import { post } from '@promo/shared/utils/request'
@@ -143,6 +143,14 @@ function readAuthorizationCode(): string {
 }
 
 const initialCode = readAuthorizationCode()
+
+// 授权码读取后立即从地址栏移除，避免一次性凭据留在浏览器历史/截图里
+onMounted(() => {
+  if (!initialCode) return
+  const rest = { ...route.query }
+  delete rest.code
+  void router.replace({ path: route.path, query: rest })
+})
 
 const loading = ref(false)
 // 带授权码链接、或本设备尚未授权时，默认展示授权码页

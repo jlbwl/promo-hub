@@ -6,6 +6,16 @@ import { resolve } from 'path'
 
 export default defineConfig({
   base: '/user/',
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          // 与后台两端保持一致：移动端 UI 依赖单独成块，改善缓存命中
+          vant: ['vant'],
+        },
+      },
+    },
+  },
   plugins: [
     vue(),
     Components({

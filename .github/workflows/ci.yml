@@ -69,6 +69,37 @@ jobs:
           [ "$missing" -eq 0 ] || exit 1
           echo "✅ 构建产物齐全"
 
+  # PR 变更行覆盖率：只要求本次改动新增的可执行语句达到阈值，
+  # 避免“存量覆盖率达标、新增代码零测试”长期累积。
+  diff-coverage:
+    name: 变更行覆盖率（PR）
+    if: github.event_name == 'pull_request'
+    needs: quality-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # 需要与 base 分支做完整 diff，默认浅克隆取不到公共祖先
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+
+      - name: Download coverage report
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: coverage-report
+          path: coverage
+
+      - name: 计算变更行覆盖率
+        env:
+          DIFF_BASE: origin/${{ github.base_ref }}
+        run: node scripts/ci/diff-coverage.mjs --base "$DIFF_BASE" --threshold 50
+
   # 真实 MySQL 集成测试：财务域用例先以非阻塞方式观察稳定性，
   # 空库迁移冒烟已拆为独立阻塞作业（migration-smoke）。
   db-integration:
@@ -252,6 +283,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -268,6 +302,13 @@ jobs:
           fi
           echo "✅ 未检测到敏感信息文件"
 
+      # 密钥/凭证内容扫描：gitleaks 默认只扫描本次 PR 的提交差异，
+      # 与上面的“文件名检查”互补，避免密钥被改名为普通代码文件带进来。
+      - name: gitleaks 扫描变更内容
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       # 防止就地部署/手工改表脚本重新进入仓库：只检查本次 PR 新增的行，
       # 历史归档脚本（scripts/legacy/）与既有修复脚本不参与判定。
       - name: 禁止新增就地部署 / 手工改表命令
@@ -282,3 +323,39 @@ jobs:
             exit 1
           fi
           echo "✅ 未新增就地部署/改表命令"
+
+      # 迁移命名规范：新增迁移必须是 14 位时间戳前缀（YYYYMMDDHHmmss_描述.ts）。
+      # 历史数字前缀（0000~0049）已被 knex_migrations 记录，重命名会被当成新迁移重复执行，
+      # 因此只约束新增文件，不动历史迁移。
+      - name: 新增迁移必须使用时间戳前缀
+        run: |
+          set -euo pipefail
+          base="origin/${{ github.base_ref }}"
+          added="$(git diff --name-only --diff-filter=A "$base...HEAD" -- 'apps/api/migrations/*.ts')"
+          if [ -z "$added" ]; then
+            echo "✅ 无新增迁移"
+            exit 0
+          fi
+          bad="$(printf '%s\n' "$added" | grep -vE '^apps/api/migrations/[0-9]{14}_[a-z0-9_]+\.ts$' || true)"
+          if [ -n "$bad" ]; then
+            echo "❌ 新增迁移必须使用 14 位时间戳前缀（YYYYMMDDHHmmss_描述.ts）："
+            echo "$bad"
+            exit 1
+          fi
+          echo "✅ 新增迁移命名符合规范"
+
+      # 禁止在迁移目录之外新增手工修表 SQL（ALTER/DROP/TRUNCATE TABLE）。
+      # 历史脚本已归档到 scripts/legacy/，不参与判定。
+      - name: 禁止新增手工修表 SQL
+        run: |
+          set -euo pipefail
+          base="origin/${{ github.base_ref }}"
+          if git diff --unified=0 "$base...HEAD" -- \
+              '*.sh' '*.js' '*.mjs' '*.ts' '*.sql' '*.py' \
+              ':(exclude)apps/api/migrations/**' ':(exclude)scripts/legacy/**' \
+              | grep -E '^\+[^+].*\b(ALTER|DROP|TRUNCATE)[[:space:]]+TABLE\b'; then
+            echo "❌ 检测到迁移目录之外新增手工修表 SQL"
+            echo "   表结构变更请写 apps/api/migrations/<时间戳>_<描述>.ts"
+            exit 1
+          fi
+          echo "✅ 未新增手工修表 SQL"

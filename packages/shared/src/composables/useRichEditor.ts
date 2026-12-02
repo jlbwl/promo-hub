@@ -1,6 +1,6 @@
 import { logger } from '@promo/shared/utils/logger'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { ref, watch, onMounted, nextTick } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
 import { sanitizeHtml, stripFormatting } from '../components/rich-editor/sanitizeHtml.js'
 import { isMobile, compressConfig, compressImage, uploadToServer } from '../components/rich-editor/imageUpload.js'
@@ -24,6 +24,9 @@ export function useRichEditor(props: RichEditorProps, emitUpdate: (html: string)
     currentLength.value = editorRef.value?.textContent?.length || 0
   }
 
+  // 编辑器内容监听器：卸载时断开，避免组件销毁后仍持有 DOM 引用
+  let observer: MutationObserver | null = null
+
   // 初始化编辑器
   const initEditor = () => {
     if (!editorRef.value) return
@@ -35,7 +38,8 @@ export function useRichEditor(props: RichEditorProps, emitUpdate: (html: string)
     syncCurrentLength()
 
     // 监听内容变化
-    const observer = new MutationObserver(() => {
+    observer?.disconnect()
+    observer = new MutationObserver(() => {
       handleInput()
     })
 
@@ -283,6 +287,11 @@ export function useRichEditor(props: RichEditorProps, emitUpdate: (html: string)
     nextTick(() => {
       initEditor()
     })
+  })
+
+  onBeforeUnmount(() => {
+    observer?.disconnect()
+    observer = null
   })
 
   return {

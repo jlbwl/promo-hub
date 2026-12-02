@@ -17,7 +17,7 @@ vi.mock('../../utils/logger.js', () => ({
 }))
 
 vi.mock('../../data/index.js', () => ({
-  readUsers: vi.fn(),
+  readUser: vi.fn(),
   readUsersPaged: vi.fn(),
   readManagers: vi.fn(),
   readManager: vi.fn(),
@@ -66,7 +66,7 @@ vi.mock('../../services/DeletionGuardService.js', async (importOriginal) => {
   }
 })
 
-import { readUsers, readUsersPaged, readManagers, readManager, withTransaction } from '../../data/index.js'
+import { readUser, readUsersPaged, readManagers, readManager, withTransaction } from '../../data/index.js'
 import { withTransaction as dbWithTransaction } from '../../db.js'
 import { verifySmsCode } from '../../utils/sms.js'
 import { getManagerDeletionBlockers, getUserDeletionBlockers } from '../../services/DeletionGuardService.js'
@@ -104,9 +104,9 @@ beforeEach(() => {
 
 describe('渠道/团队删除受「有效业务数据」约束', () => {
   it('deleteUser：有有效业务数据时拒绝删除并给出可读原因', async () => {
-    vi.mocked(readUsers).mockResolvedValueOnce([
-      { id: 'u_1', nickname: '张三', phone: '13800138000', teamName: '华东一区', status: 'active' },
-    ] as never)
+    vi.mocked(readUser).mockResolvedValueOnce(
+      { id: 'u_1', nickname: '张三', phone: '13800138000', teamName: '华东一区', status: 'active' } as never
+    )
     vi.mocked(getUserDeletionBlockers).mockResolvedValueOnce(new Map([
       ['u_1', [{ label: '有效订单', count: 2 }, { label: '佣金记录', count: 1 }]],
     ]))
@@ -124,9 +124,9 @@ describe('渠道/团队删除受「有效业务数据」约束', () => {
   })
 
   it('deleteUser：无关联数据时仍按原流程删除', async () => {
-    vi.mocked(readUsers).mockResolvedValueOnce([
-      { id: 'u_1', nickname: '张三', phone: '13800138000', teamName: '华东一区', status: 'active' },
-    ] as never)
+    vi.mocked(readUser).mockResolvedValueOnce(
+      { id: 'u_1', nickname: '张三', phone: '13800138000', teamName: '华东一区', status: 'active' } as never
+    )
 
     const res = makeRes()
     await deleteUser(adminRequest('u_1'), res, vi.fn())

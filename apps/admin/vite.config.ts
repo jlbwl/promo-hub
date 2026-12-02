@@ -14,6 +14,18 @@ export default defineConfig({
     }),
   ],
   base: '/admin/',
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          // 与经理端保持一致：第三方 UI 依赖单独成块，改善缓存命中
+          'element-plus': ['element-plus'],
+          'element-plus-icons': ['@element-plus/icons-vue'],
+          exceljs: ['exceljs'],
+        },
+      },
+    },
+  },
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),

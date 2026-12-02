@@ -146,12 +146,15 @@ const router = createRouter({
   routes
 })
 
-// 处理动态导入失败（部署后缓存问题）
+// 处理动态导入失败（部署后缓存问题）：同一会话 10 秒内只自动刷新一次，避免死循环
+const CHUNK_RETRY_KEY = 'chunk-retry-at'
 router.onError((error: unknown) => {
   const pattern = /Failed to fetch dynamically imported module/i
-  if (error instanceof Error && pattern.test(error.message)) {
-    window.location.reload()
-  }
+  if (!(error instanceof Error) || !pattern.test(error.message)) return
+  const lastRetryAt = Number(sessionStorage.getItem(CHUNK_RETRY_KEY) || 0)
+  if (Date.now() - lastRetryAt < 10_000) return
+  sessionStorage.setItem(CHUNK_RETRY_KEY, String(Date.now()))
+  window.location.reload()
 })
 
 // 全局前置守卫（导出供单测直接验证）

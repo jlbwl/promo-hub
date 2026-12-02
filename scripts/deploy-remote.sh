@@ -427,7 +427,7 @@ TS
 
   step "演练：执行必失败迁移"
   # 放在 if 条件里执行：ERR trap 不会把「预期内的失败」当成部署失败
-  if (cd "$DREL/api" && npx --yes tsx node_modules/knex/bin/cli.js migrate:latest --env production) \
+  if (cd "$DREL/api" && ./node_modules/.bin/tsx node_modules/knex/bin/cli.js migrate:latest --env production) \
     > /tmp/drill-migrate.log 2>&1; then
     MIG_RC=0
   else
@@ -659,9 +659,9 @@ fi
 SNAP_DAY="$(date -r "$SNAP_FILE" +%Y%m%d 2>/dev/null || true)"
 [ "$SNAP_DAY" = "$(date +%Y%m%d)" ] || die "迁移前快照不是当日备份（$SNAP_FILE），已阻断迁移"
 if [ -f "knexfile.ts" ] && [ -d "migrations" ]; then
-  npx --yes tsx node_modules/knex/bin/cli.js migrate:list --env production || true
+  ./node_modules/.bin/tsx node_modules/knex/bin/cli.js migrate:list --env production || true
   # 迁移命令硬编码为 migrate:latest；任何 down/rollback 指令在上方已被拒绝
-  npx --yes tsx node_modules/knex/bin/cli.js migrate:latest --env production \
+  ./node_modules/.bin/tsx node_modules/knex/bin/cli.js migrate:latest --env production \
     || die "数据库迁移失败（发布已阻断，线上未切换；恢复快照：$SNAP_FILE）"
   log "✅ 迁移完成（注意：数据库迁移不可回滚）"
 else

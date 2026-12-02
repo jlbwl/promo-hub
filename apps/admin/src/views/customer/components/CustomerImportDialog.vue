@@ -20,7 +20,7 @@
       <el-upload
         :auto-upload="false"
         :show-file-list="false"
-        accept=".xlsx,.xls"
+        accept=".xlsx"
         :on-change="handleFileChange"
       >
         <el-button icon="FolderOpened" :loading="parsing">
@@ -180,9 +180,20 @@ const reset = () => {
   preview.value = null
 }
 
+const MAX_IMPORT_FILE_SIZE = 5 * 1024 * 1024
+
 const handleFileChange = async (uploadFile: UploadFile) => {
   const file = uploadFile.raw
   if (!file) return
+
+  if (!/\.xlsx$/i.test(file.name)) {
+    ElMessage.error('仅支持 .xlsx 文件，请另存为 Excel 工作簿后重试')
+    return
+  }
+  if (file.size > MAX_IMPORT_FILE_SIZE) {
+    ElMessage.error('文件过大（上限 5MB），请拆分后重试')
+    return
+  }
 
   parsing.value = true
   preview.value = null

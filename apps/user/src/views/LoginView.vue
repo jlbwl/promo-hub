@@ -227,6 +227,7 @@ import { showToast } from 'vant'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { PHONE_PATTERN } from '@promo/shared/utils/constants'
+import { resolveAppRedirect } from '@promo/shared/utils/navigation'
 import type { User } from '@promo/shared/types'
 import {
   clearStoredReferralInvite,
@@ -291,7 +292,8 @@ interface UserLoginResult {
 }
 
 // 登录后的回跳路径（守卫跳登录页时通过 query 携带；无则回首页）
-const getRedirectTarget = () => (route.query.redirect as string) || '/home'
+const getRedirectTarget = () =>
+  resolveAppRedirect(route.query.redirect, '/home', import.meta.env.BASE_URL)
 
 // 通用登录成功处理
 const onLoginSuccess = (data: UserLoginResult) => {

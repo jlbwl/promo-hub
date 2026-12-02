@@ -14,7 +14,10 @@ import {
 } from './utils/timezone.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-dotenv.config({ path: join(__dirname, '..', '.env') })
+// 测试态禁止加载本机 .env：单测只使用 test-setup 固定的环境变量
+if (process.env.NODE_ENV !== 'test') {
+  dotenv.config({ path: join(__dirname, '..', '.env') })
+}
 
 const SLOW_QUERY_THRESHOLD = 1000
 const isDev = process.env.NODE_ENV !== 'production'

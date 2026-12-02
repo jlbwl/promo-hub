@@ -493,14 +493,5 @@ export async function exportPlatformLedgerCsv(
   return getBlob('/settlement/ledger/export', params)
 }
 
-export function saveBlob(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = fileName
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  // Safari 在点击后立即释放 blob URL 可能中断下载，延迟释放
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
+// 统一下载实现下沉到 shared，避免各端重复实现导致 Safari 行为差异
+export { saveBlob } from '@promo/shared'

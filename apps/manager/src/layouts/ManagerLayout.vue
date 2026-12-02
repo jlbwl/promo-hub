@@ -223,9 +223,9 @@ const readManagerSnapshot = (): Record<string, string> => {
 }
 
 // 轮询间隔：部署为 PM2 单实例 + Nginx 静态站，单条详情查询开销极小；
-// 5s 内即可感知管理端改名，已打开的经理端页面无需刷新
-// 失败退避：5s → 15s → 30s，成功后恢复 5s，避免服务端故障时形成请求风暴
-const PROFILE_POLL_BACKOFF = [5000, 15000, 30000]
+// 30s 内即可感知管理端改名，已打开的经理端页面无需刷新
+// 失败退避：30s → 60s → 120s，成功后恢复 30s，避免服务端故障时形成请求风暴
+const PROFILE_POLL_BACKOFF = [30000, 60000, 120000]
 
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let syncStopped = false

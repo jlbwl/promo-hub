@@ -679,7 +679,19 @@ jobs:
             PORT="$(grep -E '^PORT=' "$DEPLOY_DIR/current/api/.env" | head -n1 | cut -d= -f2- | tr -d '\r')"
             PORT="${PORT:-3000}"
             curl -sf -m 5 "http://127.0.0.1:${PORT}/api/health" >/dev/null
-            pm2 jlist | python3 -c "import json,sys; d=json.load(sys.stdin); p=[x for x in d if x['name']=='promo-api']; assert p and p[0]['pm2_env']['status']=='online', 'promo-api 不在线'; print('✅ RELEASE=%s port=%s health=ok promo-api=online restarts=%s' % ('$RELEASE', '$PORT', p[0]['pm2_env']['restart_time']))"
+            # 用 Node 解析 pm2 jlist，避免服务器额外依赖 python3
+            pm2 jlist | RELEASE="$RELEASE" PORT="$PORT" node -e '
+const chunks = []
+process.stdin.on("data", (d) => chunks.push(d))
+process.stdin.on("end", () => {
+  const data = JSON.parse(Buffer.concat(chunks).toString("utf8"))
+  const app = data.find((x) => x.name === "promo-api")
+  if (!app || app.pm2_env.status !== "online") {
+    console.error("promo-api 不在线")
+    process.exit(1)
+  }
+  console.log(`✅ RELEASE=${process.env.RELEASE} port=${process.env.PORT} health=ok promo-api=online restarts=${app.pm2_env.restart_time}`)
+})'
 
       # 失败清理：本次提交的产物没有形成有效发布时，删除 OSS 上的 6 个对象，避免脏包被后续误用。
       # 成功路径的产物由下方「保留最近 5 个 sha」步骤回收，不做单次删除。

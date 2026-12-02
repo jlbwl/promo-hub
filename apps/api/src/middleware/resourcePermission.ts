@@ -11,10 +11,6 @@ interface ManagerIdRow {
   managerId?: string
 }
 
-interface TeamNameRow {
-  teamName?: string
-}
-
 declare global {
   namespace Express {
     interface Request {
@@ -232,25 +228,13 @@ async function checkUserPermission(
     return { hasPermission: true }
   }
 
-  // 2.4：用户资料的写操作（改名/删除等）只允许管理员。
-  // 团队名当前跨 users/managers 全局唯一，经理分支在正常数据下不可达；
-  // 一旦为兼容历史脏数据放宽唯一性，update=read 会让经理直接拿到用户改名权。
-  // 读操作仍保留归属判断（用户本人 / 同团队经理）。
+  // 用户资料的写操作（改名/删除等）只允许管理员
   if (action !== 'read' && action !== 'list') {
     return { hasPermission: false, message: '只有管理员可以修改用户资料' }
   }
 
-  // 经理可以操作自己团队的用户
+  // 产品口径：经理不管理用户，读操作同样拒绝
   if (user.role === 'manager') {
-    const targetUser = await queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [userId])
-    // M21：JWT 中不含 teamName，需按当前经理 ID 实时查团队名再比较
-    const manager = await queryOne<TeamNameRow>('SELECT teamName FROM managers WHERE id = ?', [user.id])
-    // B5：空 teamName 不做归属匹配（否则所有无团队用户会互相可见）
-    const targetTeam = (targetUser?.teamName || '').trim()
-    const managerTeam = (manager?.teamName || '').trim()
-    if (targetTeam && managerTeam && targetTeam === managerTeam) {
-      return { hasPermission: true, resourceOwnerId: user.id }
-    }
     return { hasPermission: false, message: '您没有权限操作此用户' }
   }
 
@@ -362,23 +346,13 @@ export const ResourcePermissionChecker = {
       return { allowed: true }
     }
 
-    // 2.4：与中间件保持一致，用户资料的写操作只允许管理员
+    // 与中间件保持一致，用户资料的写操作只允许管理员
     if (action !== 'read' && action !== 'list') {
       return { allowed: false, message: '只有管理员可以修改用户资料' }
     }
 
+    // 产品口径：经理不管理用户，读操作同样拒绝
     if (userRole === 'manager') {
-      const targetUser = await queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [targetUserId])
-      if (!targetUser) {
-        return { allowed: false, message: '用户不存在' }
-      }
-      const manager = await queryOne<TeamNameRow>('SELECT teamName FROM managers WHERE id = ?', [userId])
-      // B5：空 teamName 不做归属匹配
-      const targetTeam = (targetUser.teamName || '').trim()
-      const managerTeam = (manager?.teamName || '').trim()
-      if (targetTeam && managerTeam && targetTeam === managerTeam) {
-        return { allowed: true, user: targetUser }
-      }
       return { allowed: false, message: '您没有权限操作此用户' }
     }
 

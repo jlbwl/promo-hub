@@ -45,3 +45,13 @@ jobs:
       # 必须带覆盖率：部署门禁与 CI 使用同一入口，避免覆盖率跌破阈值仍可上线。
       - name: Test & Coverage
         run: pnpm test:coverage
+
+      # 供 PR 的变更行覆盖率作业复用，避免重复跑全量测试。
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-report
+          path: coverage/coverage-final.json
+          if-no-files-found: ignore
+          retention-days: 7

@@ -17,7 +17,7 @@ vi.mock('../../utils/logger.js', () => ({
 }))
 
 vi.mock('../../data/index.js', () => ({
-  readUsers: vi.fn(),
+  readUser: vi.fn(),
   readUsersPaged: vi.fn(),
   updateUser: vi.fn(),
   readManagers: vi.fn(),
@@ -65,7 +65,7 @@ vi.mock('../../services/DeletionGuardService.js', async (importOriginal) => {
   }
 })
 
-import { readUsers, readManager, withTransaction } from '../../data/index.js'
+import { readUser, readManager, withTransaction } from '../../data/index.js'
 import { withTransaction as dbWithTransaction } from '../../db.js'
 import { verifySmsCode } from '../../utils/sms.js'
 import { deleteUser } from '../user-admin.controller.js'
@@ -87,9 +87,9 @@ beforeEach(() => {
 
 describe('删除操作的一次性验证码改由请求体传递', () => {
   it('deleteUser：从请求体读取验证码并校验', async () => {
-    vi.mocked(readUsers).mockResolvedValueOnce([
-      { id: 'u_1', nickname: '张三', phone: '13800138000', status: 'active' },
-    ] as never)
+    vi.mocked(readUser).mockResolvedValueOnce(
+      { id: 'u_1', nickname: '张三', phone: '13800138000', status: 'active' } as never
+    )
     const req = {
       body: { smsCode: '123456' },
       query: {},
@@ -107,9 +107,9 @@ describe('删除操作的一次性验证码改由请求体传递', () => {
   })
 
   it('deleteUser：验证码只放在 query 时不再接受', async () => {
-    vi.mocked(readUsers).mockResolvedValueOnce([
-      { id: 'u_1', nickname: '张三', phone: '13800138000', status: 'active' },
-    ] as never)
+    vi.mocked(readUser).mockResolvedValueOnce(
+      { id: 'u_1', nickname: '张三', phone: '13800138000', status: 'active' } as never
+    )
     const req = {
       body: {},
       query: { smsCode: '123456' },

@@ -11,7 +11,8 @@ import { serialize, deserialize, columnExists } from './utils.js'
 export interface UserRow {
   id: string
   phone?: string
-  password: string
+  /** 仅鉴权查询（readUserByPhone）会返回；其余查询不 SELECT 该列 */
+  password?: string
   nickname?: string
   teamName?: string
   status?: string
@@ -29,10 +30,13 @@ export interface UserRecord extends UserRow {
   loginMethods: string[]
 }
 
-// 显式列名：避免 SELECT * 随迁移新增列被动改变返回结构
+// 显式列名：避免 SELECT * 随迁移新增列被动改变返回结构。
+// 非鉴权查询不读取 password，降低口令哈希在业务层的暴露面。
 const USER_COLUMNS =
-  'id, phone, password, nickname, teamName, role, status, alipayUserId, wechatOpenId, ' +
+  'id, phone, nickname, teamName, role, status, alipayUserId, wechatOpenId, ' +
   'loginMethods, createdAt, lastLoginAt, updatedAt'
+// 鉴权专用：只有登录/改密校验才允许读取 password
+const USER_AUTH_COLUMNS = `${USER_COLUMNS}, password`
 const USER_SELECT = `SELECT ${USER_COLUMNS} FROM users`
 
 export async function readUsers(): Promise<UserRecord[]> {
@@ -99,9 +103,9 @@ export async function readUser(id: string): Promise<UserRecord | null> {
   return { ...row, loginMethods: deserialize<string>(row.loginMethods) || ['sms'] }
 }
 
-/** 按手机号读取普通用户（用于员工手机号与普通用户手机号的一致性校验） */
+/** 按手机号读取普通用户（鉴权专用：包含 password） */
 export async function readUserByPhone(phone: string): Promise<UserRecord | null> {
-  const row = (await queryOne(`${USER_SELECT} WHERE phone = ? LIMIT 1`, [phone])) as UserRow | null
+  const row = (await queryOne(`SELECT ${USER_AUTH_COLUMNS} FROM users WHERE phone = ? LIMIT 1`, [phone])) as UserRow | null
   if (!row) return null
   return { ...row, loginMethods: deserialize<string>(row.loginMethods) || ['sms'] }
 }

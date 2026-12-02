@@ -1,10 +1,7 @@
 <template>
   <div
+    ref="pageRef"
     class="daily-orders"
-    @touchstart="onTouchStart"
-    @touchmove="onTouchMove"
-    @touchend="onTouchEnd"
-    @touchcancel="onTouchEnd"
   >
     <!-- 查询工具条：日期切换即重新取数 -->
     <div class="toolbar">
@@ -144,11 +141,9 @@
     <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
     <div
       class="pull-refresh"
-      :style="{ height: `${distance}px` }"
+      :style="{ height: `${offset}px` }"
     >
-      <span v-if="refreshing || distance > 0">
-        {{ refreshing ? '正在刷新…' : distance >= PULL_THRESHOLD ? '松开刷新' : '下拉刷新' }}
-      </span>
+      <span v-if="offset > 0">{{ hintText }}</span>
     </div>
 
     <!-- 移动端日期选择：底部抽屉 + 月历，选中即重新取数 -->
@@ -1003,7 +998,7 @@ import LoadFailed from '../../components/LoadFailed.vue'
 import SwipeActionCell from '@promo/shared/components/SwipeActionCell.vue'
 import TeamPaymentSummary from './components/TeamPaymentSummary.vue'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
-import { PULL_THRESHOLD, usePullRefresh } from '../promo/composables/usePullRefresh'
+import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import {
   auditResultText,
   commissionStageTagType,
@@ -1359,9 +1354,11 @@ const fetchData = async ({ preserveView = false } = {}) => {
   }
 }
 
-// 下拉刷新沿用当前日期、视角与团队筛选重新取数，不重置这些条件
-const { distance, refreshing, onTouchStart, onTouchMove, onTouchEnd } = usePullRefresh(() =>
-  fetchData({ preserveView: true })
+// 下拉刷新沿用当前日期、视角与团队筛选重新取数，不重置这些条件（共享实现）
+const pageRef = ref<HTMLElement | null>(null)
+const { offset, hintText } = usePullToRefresh(() =>
+  fetchData({ preserveView: true }),
+  pageRef
 )
 
 const handleDateChange = (value?: string | null) => {

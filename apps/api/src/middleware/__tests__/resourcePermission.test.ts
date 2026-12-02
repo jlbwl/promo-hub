@@ -360,16 +360,9 @@ describe('resourcePermission middleware', () => {
       expect(res.status).toHaveBeenCalledWith(403)
     })
 
-    it('should allow manager to access team user', async () => {
+    it('should deny manager to access team user (managers do not manage users)', async () => {
       req.user = authUser('manager1', 'manager', { teamName: 'team1' })
       req.params = { id: 'user1' }
-
-      // M21：JWT 无 teamName，代码会按经理 ID 再查一次 managers.teamName
-      vi.mocked(queryOne).mockImplementation(async (sql: unknown) => (
-        String(sql).includes('managers')
-          ? { teamName: 'team1' }
-          : { id: 'user1', teamName: 'team1' }
-      ))
 
       const middleware = resourcePermission({
         resourceType: 'user',
@@ -378,7 +371,8 @@ describe('resourcePermission middleware', () => {
 
       await middleware(req as Request, res as Response, next)
 
-      expect(next).toHaveBeenCalled()
+      expect(res.status).toHaveBeenCalledWith(403)
+      expect(next).not.toHaveBeenCalled()
     })
 
     it('should deny manager to access non-team user', async () => {
@@ -762,16 +756,7 @@ describe('ResourcePermissionChecker', () => {
       expect(result.allowed).toBe(false)
     })
 
-    it('should allow manager to access team user', async () => {
-      vi.mocked(queryOne)
-        .mockResolvedValueOnce({
-          id: 'user1',
-          teamName: 'team1',
-        })
-        .mockResolvedValueOnce({
-          teamName: 'team1',
-        })
-
+    it('should deny manager to access team user (managers do not manage users)', async () => {
       const result = await ResourcePermissionChecker.checkUser(
         'manager1',
         'manager',
@@ -779,19 +764,11 @@ describe('ResourcePermissionChecker', () => {
         'read'
       )
 
-      expect(result.allowed).toBe(true)
+      expect(result.allowed).toBe(false)
+      expect(result.message).toBe('您没有权限操作此用户')
     })
 
     it('should deny manager to access non-team user', async () => {
-      vi.mocked(queryOne)
-        .mockResolvedValueOnce({
-          id: 'user1',
-          teamName: 'team2',
-        })
-        .mockResolvedValueOnce({
-          teamName: 'team1',
-        })
-
       const result = await ResourcePermissionChecker.checkUser(
         'manager1',
         'manager',
@@ -802,9 +779,7 @@ describe('ResourcePermissionChecker', () => {
       expect(result.allowed).toBe(false)
     })
 
-    it('should return false for non-existent user', async () => {
-      vi.mocked(queryOne).mockResolvedValue(null)
-
+    it('should deny manager to read any user even if the user does not exist', async () => {
       const result = await ResourcePermissionChecker.checkUser(
         'manager1',
         'manager',
@@ -813,7 +788,7 @@ describe('ResourcePermissionChecker', () => {
       )
 
       expect(result.allowed).toBe(false)
-      expect(result.message).toBe('用户不存在')
+      expect(result.message).toBe('您没有权限操作此用户')
     })
 
     it('should deny manager to update team user', async () => {

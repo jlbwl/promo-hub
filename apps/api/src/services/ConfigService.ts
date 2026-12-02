@@ -1,8 +1,9 @@
 /**
  * ConfigService - 统一配置管理服务
- * 管理应用配置，包括环境变量和默认配置
+ * 配置的唯一来源是 config/env.ts 校验后的结果，本服务只做类型化读取，不再自行回退。
  */
 import { injectable } from 'tsyringe'
+import { env } from '../config/env.js'
 
 export interface AppConfig {
   port: number
@@ -16,28 +17,12 @@ export class ConfigService {
   private config: AppConfig
 
   constructor() {
-    this.config = this.loadConfig()
-  }
-
-  /**
-   * 加载配置
-   * 优先级：环境变量 > 默认值
-   */
-  private loadConfig(): AppConfig {
-    return {
-      port: parseInt(process.env.PORT || '3000', 10),
-      nodeEnv: process.env.NODE_ENV || 'development',
-      // SESSION_SECRET 已废弃，仅保留一个版本周期作为历史环境的回退来源
-      jwtSecret: process.env.JWT_SECRET || process.env.SESSION_SECRET || this.generateFallbackSecret(),
-      dataDir: process.env.DATA_DIR || '',
+    this.config = {
+      port: env.port,
+      nodeEnv: env.nodeEnv,
+      jwtSecret: env.jwtSecret,
+      dataDir: env.dataDir,
     }
-  }
-
-  /**
-   * 生成临时备用密钥（仅用于开发）
-   */
-  private generateFallbackSecret(): string {
-    return `fallback-secret-${Date.now()}-${Math.random().toString(36).substring(2, 15)}`
   }
 
   /**

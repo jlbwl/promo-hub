@@ -1,10 +1,7 @@
 <template>
   <div
+    ref="pageRef"
     class="banner-tab"
-    @touchstart="onTouchStart"
-    @touchmove="onTouchMove"
-    @touchend="onTouchEnd"
-    @touchcancel="onTouchEnd"
   >
     <div class="toolbar">
       <el-button
@@ -26,11 +23,9 @@
     <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
     <div
       class="pull-refresh"
-      :style="{ height: `${distance}px` }"
+      :style="{ height: `${offset}px` }"
     >
-      <span v-if="refreshing || distance > 0">
-        {{ refreshing ? '正在刷新…' : distance >= PULL_THRESHOLD ? '松开刷新' : '下拉刷新' }}
-      </span>
+      <span v-if="offset > 0">{{ hintText }}</span>
     </div>
 
     <el-table
@@ -278,7 +273,7 @@ import { getErrorMessage } from '@promo/shared/utils/errors'
 import { formatDate } from '@promo/shared/utils/helpers'
 import BannerEditDialog from './BannerEditDialog.vue'
 import SwipeActionCell from '@promo/shared/components/SwipeActionCell.vue'
-import { PULL_THRESHOLD, usePullRefresh } from '../composables/usePullRefresh'
+import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import {
   archiveBanner,
   fetchBanners,
@@ -324,8 +319,9 @@ const loadList = async () => {
   }
 }
 
-// 下拉刷新沿用同一套列表加载逻辑
-const { distance, refreshing, onTouchStart, onTouchMove, onTouchEnd } = usePullRefresh(loadList)
+// 下拉刷新沿用同一套列表加载逻辑（共享实现，桌面端不注册手势）
+const pageRef = ref<HTMLElement | null>(null)
+const { offset, hintText } = usePullToRefresh(loadList, pageRef)
 
 const openCreate = () => {
   editing.value = null

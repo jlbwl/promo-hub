@@ -86,7 +86,7 @@ ssh root@你的服务器IP "bash /tmp/setup-server.sh"
 
 ### GitHub Secrets
 
-部署所需的 Secrets（数据库、JWT、OSS、服务器 SSH、短信/OCR 等）清单见 [DEPLOY.md](./DEPLOY.md#六环境变量敏感信息cicd-使用-secrets-管理) 第六节。敏感信息只存放在 GitHub Secrets 与服务器 `.env`，**不得提交到仓库**。
+部署工作流只使用 **CI Secrets**（服务器 SSH、OSS、域名/SSL 等，见 [DEPLOY.md](./DEPLOY.md) 第六节）。数据库、JWT、短信/OCR 等运行时配置存放在服务器 `current/api/.env`，由人工维护并在每次发布时自动继承，**不通过 GitHub Secrets 注入**；敏感信息不得提交到仓库。
 
 ### 访问地址
 
@@ -106,7 +106,7 @@ bash deploy/deploy-remote.sh --rollback <release>  # 回到指定版本
 
 ## 🔧 环境变量
 
-前端各应用通过 `config/environments/.env.frontend.*.template` 生成 `.env.local`，常用项：
+前端各应用通过 `config/environments/.env.frontend.*.template` 生成各自的 `apps/<app>/.env`，常用项：
 
 ```env
 VITE_API_BASE_URL=/api

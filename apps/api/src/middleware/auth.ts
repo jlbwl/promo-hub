@@ -13,18 +13,11 @@ import {
   readActiveEmployeeDeviceById,
 } from '../data/index.js'
 
-// 安全验证：确保必需的密钥环境变量已设置
-// 只强制 JWT_SECRET；SESSION_SECRET 已废弃（改为无状态 JWT + CSRF Double-Submit）
-if (!process.env.JWT_SECRET) {
-  throw new Error('致命错误：JWT_SECRET 环境变量未设置')
-}
+import { env } from '../config/env.js'
 
-const JWT_SECRET = process.env.JWT_SECRET
-
-// 验证 JWT_SECRET 强度
-if (JWT_SECRET.length < 32) {
-  logger.warn('[Security] JWT_SECRET 长度不足（建议至少32字符）', { currentLength: JWT_SECRET.length })
-}
+// 密钥校验统一在 config/env.ts 完成：生产环境缺失会直接阻断启动，
+// 开发/测试环境使用固定占位密钥并输出告警。
+const JWT_SECRET = env.jwtSecret
 
 export interface AuthUser {
   id: string

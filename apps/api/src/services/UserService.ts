@@ -144,6 +144,9 @@ export const userService: UserService = {
       throwUnauthorized('手机号或密码错误，或账号已被禁用', ErrorCode.INVALID_CREDENTIALS)
     }
 
+    if (!user.password) {
+      throwUnauthorized('手机号或密码错误，或账号已被禁用', ErrorCode.INVALID_CREDENTIALS)
+    }
     const passwordValid = await verifyPassword(password, user.password)
     if (!passwordValid) {
       throwUnauthorized('手机号或密码错误，或账号已被禁用', ErrorCode.INVALID_CREDENTIALS)

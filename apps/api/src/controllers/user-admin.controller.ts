@@ -1,15 +1,14 @@
 import { Request, Response, NextFunction } from 'express'
-import type { Manager } from '@promo/shared'
 import { getErrorMessage } from '@promo/shared'
 import { sendSuccess, AppError, ErrorCode, HttpStatus, asyncHandler } from '../utils/response.js'
 import logger from '../utils/logger.js'
 import { maskPhone } from '../utils/phone.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
 import {
-  readUsers,
+  readUser,
   readUsersPaged,
   updateUser,
-  readManagers,
+  readManager,
   type UserRecord,
 } from '../data/index.js'
 import { verifySmsCode } from '../utils/sms.js'
@@ -102,10 +101,9 @@ export const getUsers = asyncHandler(
  */
 export const getUserById = asyncHandler(
   async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
-    const userId = req.params.id
+    const userId = req.params.id as string
 
-    const managers = await readManagers()
-    const manager = managers.find((m: Manager) => m.id === userId)
+    const manager = await readManager(userId)
     if (manager) {
       return sendSuccess(res, {
         id: manager.id,
@@ -118,8 +116,7 @@ export const getUserById = asyncHandler(
       }, 'success')
     }
 
-    const users = await readUsers()
-    const user = users.find((u: UserRecord) => u.id === userId)
+    const user = await readUser(userId)
     if (user) {
       return sendSuccess(res, {
         id: user.id,
@@ -162,8 +159,7 @@ export const deleteUser = asyncHandler(
 
     // 检查用户是否存在
     const userId = req.params.id as string
-    const users = await readUsers()
-    const targetUser = users.find((u: UserRecord) => u.id === userId)
+    const targetUser = await readUser(userId)
     if (!targetUser) {
       throw new AppError('用户不存在', ErrorCode.USER_NOT_FOUND, HttpStatus.NOT_FOUND)
     }
@@ -210,19 +206,18 @@ export const updateUserStatus = asyncHandler(
     const userId = req.params.id as string
     const status = normalizeUserStatus(rawStatus)
 
-    let managers = await readManagers()
-    const mgrIdx = managers.findIndex((m: Manager) => m.id === userId)
-    if (mgrIdx !== -1) {
+    const manager = await readManager(userId)
+    if (manager) {
       // P1-4：禁用经理时同时下架其产品；B6 统一交给 service 内的单一事务
       await managerService.updateManagerStatus(userId, status)
       logger.info('Manager status updated', { managerId: userId, status })
-      const oldStatusLabel = statusLabel(managers[mgrIdx].status)
+      const oldStatusLabel = statusLabel(manager.status)
       const newStatusLabel = status === 'active' ? '启用' : '禁用'
       await logAdminOperation(req, {
         operationType: 'update',
         targetType: 'manager',
         targetId: userId,
-        targetName: managers[mgrIdx].name || managers[mgrIdx].teamName || userId,
+        targetName: manager.name || manager.teamName || userId,
         detail: buildAuditDetail({
           summary: `状态更新：${oldStatusLabel} → ${newStatusLabel}${status === 'disabled' ? '（并下架其已上架产品）' : ''}`,
           changes: [
@@ -233,9 +228,8 @@ export const updateUserStatus = asyncHandler(
       return sendSuccess(res, null, '更新成功')
     }
 
-    let users = await readUsers()
-    const usrIdx = users.findIndex((u: UserRecord) => u.id === userId)
-    if (usrIdx !== -1) {
+    const user = await readUser(userId)
+    if (user) {
       // 定点更新，避免全量读改写
       await updateUser(userId, { status })
       // 禁用/冻结主账户：立即失效其名下所有员工会话（access + refresh）
@@ -243,13 +237,13 @@ export const updateUserStatus = asyncHandler(
         await revokeAllEmployeeSessions(userId)
       }
       logger.info('User status updated', { userId, status })
-      const oldStatusLabel = statusLabel(users[usrIdx].status)
+      const oldStatusLabel = statusLabel(user.status)
       const newStatusLabel = status === 'active' ? '启用' : '禁用'
       await logAdminOperation(req, {
         operationType: 'update',
         targetType: 'user',
         targetId: userId,
-        targetName: users[usrIdx].nickname || users[usrIdx].phone || userId,
+        targetName: user.nickname || user.phone || userId,
         detail: buildAuditDetail({
           summary: `状态更新：${oldStatusLabel} → ${newStatusLabel}`,
           changes: [
@@ -276,28 +270,23 @@ export const updateUserTeamName = asyncHandler(
       throw new AppError('团队名称不能为空', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
     }
 
-    let users = await readUsers()
-    let managers = await readManagers()
+    const user = await readUser(userId)
+    const manager = await readManager(userId)
 
-    const usrIdx = users.findIndex((u: UserRecord) => u.id === userId)
-    const mgrIdx = managers.findIndex((m: Manager) => m.id === userId)
-
-    if (usrIdx === -1 && mgrIdx === -1) {
+    if (!user && !manager) {
       throw new AppError('用户不存在', ErrorCode.USER_NOT_FOUND, HttpStatus.NOT_FOUND)
     }
 
-    const oldTeamName = usrIdx !== -1
-      ? users[usrIdx].teamName || ''
-      : managers[mgrIdx].teamName || ''
-    const targetName = usrIdx !== -1
-      ? users[usrIdx].nickname || users[usrIdx].phone
-      : managers[mgrIdx].name || managers[mgrIdx].teamName
+    const oldTeamName = user ? user.teamName || '' : manager!.teamName || ''
+    const targetName = user
+      ? user.nickname || user.phone
+      : manager!.name || manager!.teamName
 
     // 统一走 TeamNameService：归一化 + 跨表/注册表校验 + 事务内同步
     // 历史订单 teamName 与收款信息卡 groupName 一并更新，撞名直接拒绝（不合并）
     const newTeamName = await renameTeamName({
       ownerId: userId,
-      ownerType: usrIdx !== -1 ? 'user' : 'manager',
+      ownerType: user ? 'user' : 'manager',
       oldName: oldTeamName,
       newName: teamName,
     })
@@ -305,7 +294,7 @@ export const updateUserTeamName = asyncHandler(
     logger.info('User team name updated', { userId, teamName: newTeamName })
     await logAdminOperation(req, {
       operationType: 'update',
-      targetType: usrIdx !== -1 ? 'user' : 'manager',
+      targetType: user ? 'user' : 'manager',
       targetId: userId,
       targetName: targetName || userId,
       detail: buildAuditDetail({

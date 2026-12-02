@@ -85,9 +85,8 @@ export const getManagers = async (_req: Request, res: Response): Promise<void> =
  * @returns 经理详细信息
  */
 export const getManagerById = async (req: Request, res: Response): Promise<void> => {
-  const managerId = req.params.id
-  const managers = await readManagers()
-  const manager = managers.find((m: Manager) => m.id === managerId)
+  const managerId = req.params.id as string
+  const manager = await readManager(managerId)
   
   if (!manager) {
     return sendError(res, '经理不存在', 404)

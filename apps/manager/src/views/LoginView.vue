@@ -125,6 +125,7 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { DEFAULT_ICP_NUMBER, PHONE_PATTERN } from '@promo/shared/utils/constants'
+import { resolveAppRedirect } from '@promo/shared/utils/navigation'
 import type { Manager } from '@promo/shared/types'
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 
@@ -213,7 +214,7 @@ const consumeImpersonateTicket = async (ticket: string) => {
       return
     }
     ElMessage.success('已进入渠道经理后台（代维护）')
-    await router.replace((route.query.redirect as string) || '/dashboard')
+    await router.replace(resolveAppRedirect(route.query.redirect, '/dashboard', import.meta.env.BASE_URL))
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '代维护登录失败，请重新从管理后台进入'))
     await router.replace({ path: '/login' })
@@ -250,7 +251,7 @@ const handlePasswordLogin = async () => {
       }))
       localStorage.setItem('manager_token', 'dev-preview-token')
       ElMessage.success('登录成功（本地预览）')
-      const redirect = (route.query.redirect as string) || '/dashboard'
+      const redirect = resolveAppRedirect(route.query.redirect, '/dashboard', import.meta.env.BASE_URL)
       router.push(redirect)
       return
     }
@@ -276,7 +277,7 @@ const handlePasswordLogin = async () => {
         localStorage.setItem('manager_refresh_token', res.data.refreshToken)
       }
       ElMessage.success('登录成功')
-      const redirect = (route.query.redirect as string) || '/dashboard'
+      const redirect = resolveAppRedirect(route.query.redirect, '/dashboard', import.meta.env.BASE_URL)
       router.push(redirect)
     }
   } catch (error) {
@@ -332,7 +333,7 @@ const handleSmsLogin = async () => {
         localStorage.setItem('manager_refresh_token', res.data.refreshToken)
       }
       ElMessage.success('登录成功')
-      const redirect = (route.query.redirect as string) || '/dashboard'
+      const redirect = resolveAppRedirect(route.query.redirect, '/dashboard', import.meta.env.BASE_URL)
       router.push(redirect)
     }
   } catch (error) {

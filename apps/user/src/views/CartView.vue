@@ -83,6 +83,24 @@
           </van-swipe-cell>
         </div>
 
+        <!-- 加载失败：与“空收藏”区分，避免误导用户 -->
+        <van-empty
+          v-else-if="loadFailed"
+          description="收藏加载失败"
+          image-size="100"
+        >
+          <template #bottom>
+            <van-button
+              round
+              type="primary"
+              size="small"
+              @click="loadCart"
+            >
+              重新加载
+            </van-button>
+          </template>
+        </van-empty>
+
         <!-- 空状态：使用 Vant 内置内联 SVG，避免依赖境外 CDN -->
         <van-empty
           v-else
@@ -167,6 +185,7 @@ const { getUserId, isEmployee: checkIsEmployee } = useUser()
  * 收藏数据（接口沿用 /cart）
  */
 const cartItems = ref<CartItemEntity[]>([])
+const loadFailed = ref(false)
 
 /**
  * 下拉刷新状态
@@ -275,11 +294,13 @@ const loadCart = async (): Promise<boolean> => {
     const res = await get<CartItemEntity[]>('/cart', { userId })
     if (res.code === 0) {
       cartItems.value = res.data || []
+      loadFailed.value = false
     }
     return true
   } catch (error) {
     logger.error('[CartView] 获取收藏失败:', error)
-    // 失败时不修改已有列表，保留当前已展示的数据
+    // 失败时不修改已有列表；首次加载失败则展示可重试的失败态
+    if (cartItems.value.length === 0) loadFailed.value = true
     return false
   }
 }

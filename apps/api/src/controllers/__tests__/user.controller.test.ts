@@ -14,15 +14,15 @@ vi.mock('../../utils/logger.js', () => ({
 }))
 
 vi.mock('../../data/index.js', () => ({
-  readUsers: vi.fn(),
+  readUser: vi.fn(),
   readUserByPhone: vi.fn(),
   writeUsers: vi.fn(),
   readUsersPaged: vi.fn(),
-  readUser: vi.fn(),
   insertUser: vi.fn(),
   updateUser: vi.fn(),
   touchUserLastLogin: vi.fn(),
   readManagers: vi.fn(),
+  readManager: vi.fn(),
   writeManagers: vi.fn(),
   insertManager: vi.fn(),
   updateManager: vi.fn(),
@@ -87,9 +87,9 @@ vi.mock('../../utils/password.js', () => ({
 }))
 
 import {
-  readUsers,
   readUserByPhone,
-  readManagers,
+  readUser,
+  readManager,
   queryOne,
   deserialize,
   insertUser,
@@ -503,9 +503,9 @@ describe('user.controller 认证流程', () => {
 
   describe('getUserById 用户详情', () => {
     it('经理优先匹配', async () => {
-      vi.mocked(readManagers).mockResolvedValue([
-        { id: 'm_1', name: '经理', phone: '13900000000', teamName: '', status: 'active', createdAt: '2026-01-01' },
-      ] as never)
+      vi.mocked(readManager).mockResolvedValue({
+        id: 'm_1', name: '经理', phone: '13900000000', teamName: '', status: 'active', createdAt: '2026-01-01',
+      } as never)
       const res = makeRes()
 
       await getUserById(makeReq({ params: { id: 'm_1' } }), res, makeNext())
@@ -515,8 +515,8 @@ describe('user.controller 认证流程', () => {
     })
 
     it('用户不存在应返回 404', async () => {
-      vi.mocked(readManagers).mockResolvedValue([])
-      vi.mocked(readUsers).mockResolvedValue([])
+      vi.mocked(readManager).mockResolvedValue(null)
+      vi.mocked(readUser).mockResolvedValue(null)
       const next = makeNext()
 
       await getUserById(makeReq({ params: { id: 'nope' } }), makeRes(), next)

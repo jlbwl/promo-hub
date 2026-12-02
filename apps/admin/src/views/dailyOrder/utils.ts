@@ -134,9 +134,6 @@ export function saveDailyOrderMode(mode: DailyOrderExportMode): void {
   }
 }
 
-/** 金额展示：固定两位小数 */
-export const formatAmount = (amount: number): string => (Number(amount) || 0).toFixed(2)
-
 const applyHeaderStyle = (row: ExcelJS.Row): void => {
   row.eachCell((cell) => {
     cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }

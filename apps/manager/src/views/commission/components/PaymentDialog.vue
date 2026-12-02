@@ -53,7 +53,7 @@
           <div class="moc-head">
             <span class="moc-index">{{ index + 1 }}</span>
             <span class="moc-name">{{ row.productName }}</span>
-            <span class="moc-price">{{ formatAmount(Number(row.payableAmountCents) / 100) }}</span>
+            <span class="moc-price">{{ formatYuan(Number(row.payableAmountCents) / 100) }}</span>
           </div>
           <div
             v-if="row.optionLabel"
@@ -133,7 +133,7 @@
           align="right"
         >
           <template #default="{ row }">
-            <span style="font-weight: 600; color: #409eff;">{{ formatAmount(Number(row.payableAmountCents) / 100) }}</span>
+            <span style="font-weight: 600; color: #409eff;">{{ formatYuan(Number(row.payableAmountCents) / 100) }}</span>
           </template>
         </el-table-column>
         <el-table-column
@@ -209,7 +209,7 @@ import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { SuccessFilled } from '@element-plus/icons-vue'
-import { getErrorMessage } from '@promo/shared/utils/errors'
+import { formatYuan } from '@promo/shared/utils/money'
 import { maskPhone, formatTime } from '../utils'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import BottomActionBar from '@/components/BottomActionBar.vue'
@@ -251,8 +251,7 @@ const newIdempotencyKey = (): string => {
   return `settle_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
 }
 
-const formatAmount = (value: number): string => (Number(value) || 0).toFixed(2)
-
+import { getErrorMessage } from '@promo/shared/utils/errors'
 const totalAmount = computed(() =>
   candidates.value.reduce((sum, item) => sum + (Number(item.payableAmountCents) || 0) / 100, 0).toFixed(2)
 )
@@ -323,7 +322,7 @@ const handleCreateBatch = async () => {
     createdBatchId.value = detail.batch.id
     createdBatchNo.value = detail.batch.batchNo
     createdCount.value = detail.batch.itemCount
-    createdAmount.value = formatAmount(Number(detail.batch.totalPayableCents) / 100)
+    createdAmount.value = formatYuan(Number(detail.batch.totalPayableCents) / 100)
     step.value = 'success'
     idempotencyKey = newIdempotencyKey()
     emit('success')

@@ -197,7 +197,7 @@
               应结总额
             </div>
             <div class="stat-value">
-              {{ formatAmount(report.summary.totalAmountCents) }}
+              {{ formatCentsAsYuan(report.summary.totalAmountCents) }}
             </div>
             <div class="sub">
               {{ report.summary.settlementCount }} 笔流水
@@ -208,7 +208,7 @@
               已打款
             </div>
             <div class="stat-value success">
-              {{ formatAmount(report.summary.paidAmountCents) }}
+              {{ formatCentsAsYuan(report.summary.paidAmountCents) }}
             </div>
           </div>
           <div class="stat-item">
@@ -216,7 +216,7 @@
               待打款
             </div>
             <div class="stat-value warning">
-              {{ formatAmount(report.summary.pendingAmountCents) }}
+              {{ formatCentsAsYuan(report.summary.pendingAmountCents) }}
             </div>
           </div>
           <div class="stat-item">
@@ -224,7 +224,7 @@
               净支付
             </div>
             <div class="stat-value">
-              {{ formatAmount(report.summary.netPaidAmountCents) }}
+              {{ formatCentsAsYuan(report.summary.netPaidAmountCents) }}
             </div>
             <div class="sub">
               已打款 - 已冲正 - 已抵扣
@@ -236,7 +236,7 @@
                 已作废
               </div>
               <div class="stat-value muted">
-                {{ formatAmount(report.summary.canceledAmountCents) }}
+                {{ formatCentsAsYuan(report.summary.canceledAmountCents) }}
               </div>
             </div>
             <div class="stat-item">
@@ -244,7 +244,7 @@
                 已冲正
               </div>
               <div class="stat-value danger">
-                {{ formatAmount(report.summary.reversedAmountCents) }}
+                {{ formatCentsAsYuan(report.summary.reversedAmountCents) }}
               </div>
             </div>
             <div class="stat-item">
@@ -252,7 +252,7 @@
                 已抵扣
               </div>
               <div class="stat-value muted">
-                {{ formatAmount(report.summary.offsetAmountCents) }}
+                {{ formatCentsAsYuan(report.summary.offsetAmountCents) }}
               </div>
             </div>
             <div class="stat-item">
@@ -260,7 +260,7 @@
                 退款登记
               </div>
               <div class="stat-value">
-                {{ formatAmount(report.refunds.amountCents) }}
+                {{ formatCentsAsYuan(report.refunds.amountCents) }}
               </div>
               <div class="sub">
                 {{ report.refunds.count }} 笔（客户实际退款）
@@ -302,7 +302,7 @@
             align="right"
           >
             <template #default="{ row }">
-              {{ formatAmount(row.totalAmountCents) }}
+              {{ formatCentsAsYuan(row.totalAmountCents) }}
             </template>
           </el-table-column>
           <el-table-column
@@ -310,7 +310,7 @@
             align="right"
           >
             <template #default="{ row }">
-              {{ formatAmount(row.paidAmountCents) }}
+              {{ formatCentsAsYuan(row.paidAmountCents) }}
             </template>
           </el-table-column>
           <el-table-column
@@ -318,7 +318,7 @@
             align="right"
           >
             <template #default="{ row }">
-              {{ formatAmount(row.pendingAmountCents) }}
+              {{ formatCentsAsYuan(row.pendingAmountCents) }}
             </template>
           </el-table-column>
           <el-table-column
@@ -326,7 +326,7 @@
             align="right"
           >
             <template #default="{ row }">
-              {{ formatAmount(row.canceledAmountCents) }}
+              {{ formatCentsAsYuan(row.canceledAmountCents) }}
             </template>
           </el-table-column>
           <el-table-column
@@ -334,7 +334,7 @@
             align="right"
           >
             <template #default="{ row }">
-              {{ formatAmount(row.reversedAmountCents) }}
+              {{ formatCentsAsYuan(row.reversedAmountCents) }}
             </template>
           </el-table-column>
           <el-table-column
@@ -342,7 +342,7 @@
             align="right"
           >
             <template #default="{ row }">
-              {{ formatAmount(row.offsetAmountCents) }}
+              {{ formatCentsAsYuan(row.offsetAmountCents) }}
             </template>
           </el-table-column>
           <el-table-column
@@ -350,7 +350,7 @@
             align="right"
           >
             <template #default="{ row }">
-              {{ formatAmount(row.netPaidAmountCents) }}
+              {{ formatCentsAsYuan(row.netPaidAmountCents) }}
             </template>
           </el-table-column>
         </el-table>
@@ -378,19 +378,19 @@
             <div class="stage-grid">
               <div>
                 <span>应结</span>
-                <strong>{{ formatAmount(row.totalAmountCents) }}</strong>
+                <strong>{{ formatCentsAsYuan(row.totalAmountCents) }}</strong>
               </div>
               <div>
                 <span>已打款</span>
-                <strong>{{ formatAmount(row.paidAmountCents) }}</strong>
+                <strong>{{ formatCentsAsYuan(row.paidAmountCents) }}</strong>
               </div>
               <div>
                 <span>待打款</span>
-                <strong>{{ formatAmount(row.pendingAmountCents) }}</strong>
+                <strong>{{ formatCentsAsYuan(row.pendingAmountCents) }}</strong>
               </div>
               <div>
                 <span>净支付</span>
-                <strong>{{ formatAmount(row.netPaidAmountCents) }}</strong>
+                <strong>{{ formatCentsAsYuan(row.netPaidAmountCents) }}</strong>
               </div>
             </div>
             <button
@@ -404,9 +404,9 @@
               v-if="expandedStage === row.stage"
               class="stage-extra"
             >
-              <span>已作废 {{ formatAmount(row.canceledAmountCents) }}</span>
-              <span>已冲正 {{ formatAmount(row.reversedAmountCents) }}</span>
-              <span>已抵扣 {{ formatAmount(row.offsetAmountCents) }}</span>
+              <span>已作废 {{ formatCentsAsYuan(row.canceledAmountCents) }}</span>
+              <span>已冲正 {{ formatCentsAsYuan(row.reversedAmountCents) }}</span>
+              <span>已抵扣 {{ formatCentsAsYuan(row.offsetAmountCents) }}</span>
             </div>
           </article>
         </div>
@@ -454,7 +454,7 @@
           align="right"
         >
           <template #default="{ row }">
-            {{ formatAmount(row.amountCents) }}
+            {{ formatCentsAsYuan(row.amountCents) }}
           </template>
         </el-table-column>
         <el-table-column
@@ -600,7 +600,7 @@
             </el-tag>
           </div>
           <div class="card-amount-row">
-            <span class="card-amount">{{ formatAmount(row.amountCents) }}</span>
+            <span class="card-amount">{{ formatCentsAsYuan(row.amountCents) }}</span>
             <el-tag
               :type="row.settleStage === 'prepay' ? 'warning' : 'success'"
               effect="plain"
@@ -774,7 +774,7 @@
           align="right"
         >
           <template #default="{ row }">
-            {{ formatAmount(row.amountCents) }}
+            {{ formatCentsAsYuan(row.amountCents) }}
           </template>
         </el-table-column>
         <el-table-column
@@ -861,7 +861,7 @@
             </el-tag>
           </div>
           <div class="card-amount-row">
-            <span class="card-amount">{{ formatAmount(row.amountCents) }}</span>
+            <span class="card-amount">{{ formatCentsAsYuan(row.amountCents) }}</span>
             <span class="sub">应退</span>
           </div>
           <div class="card-field">
@@ -942,7 +942,7 @@
           {{ currentRefund.payeePhone || '' }}
         </el-descriptions-item>
         <el-descriptions-item label="应退金额">
-          {{ formatAmount(currentRefund.amountCents) }}
+          {{ formatCentsAsYuan(currentRefund.amountCents) }}
         </el-descriptions-item>
         <el-descriptions-item label="驳回原因">
           {{ currentRefund.reason || '-' }}
@@ -1015,7 +1015,7 @@
           {{ currentRow.settleStage === 'prepay' ? '预付' : '尾款' }}
         </el-descriptions-item>
         <el-descriptions-item label="金额">
-          {{ formatAmount(currentRow.amountCents) }}
+          {{ formatCentsAsYuan(currentRow.amountCents) }}
         </el-descriptions-item>
         <el-descriptions-item label="用户姓名">
           {{ currentRow.payeeNameSnapshot || '-' }}
@@ -1096,7 +1096,7 @@
           {{ currentRow.settlementId }}
         </el-descriptions-item>
         <el-descriptions-item :label="isPendingTailRefund ? '作废尾款' : '整额冲正'">
-          {{ formatAmount(currentRow.amountCents) }}
+          {{ formatCentsAsYuan(currentRow.amountCents) }}
         </el-descriptions-item>
       </el-descriptions>
       <el-alert
@@ -1184,7 +1184,7 @@
           {{ currentRow.orderId }}
         </el-descriptions-item>
         <el-descriptions-item label="整额抵扣">
-          {{ formatAmount(currentRow.amountCents) }}
+          {{ formatCentsAsYuan(currentRow.amountCents) }}
         </el-descriptions-item>
         <el-descriptions-item label="用户姓名">
           {{ currentRow.payeeNameSnapshot || '-' }} {{ currentRow.payeePhoneSnapshot }}
@@ -1258,7 +1258,7 @@
               {{ detail.settleStage === 'prepay' ? '预付' : '尾款' }}
             </el-descriptions-item>
             <el-descriptions-item label="金额">
-              {{ formatAmount(detail.amountCents) }}
+              {{ formatCentsAsYuan(detail.amountCents) }}
             </el-descriptions-item>
             <el-descriptions-item label="状态">
               <el-tag
@@ -1316,16 +1316,16 @@
             class="detail-section"
           >
             <el-descriptions-item label="产品价格">
-              {{ formatAmount(detail.snapshot.productPriceCents) }}
+              {{ formatCentsAsYuan(detail.snapshot.productPriceCents) }}
             </el-descriptions-item>
             <el-descriptions-item label="预付比例">
               {{ detail.snapshot.prepayRatio === null ? '未配置' : `${detail.snapshot.prepayRatio}%` }}
             </el-descriptions-item>
             <el-descriptions-item label="预付金额">
-              {{ formatAmount(detail.snapshot.prepayAmountCents) }}
+              {{ formatCentsAsYuan(detail.snapshot.prepayAmountCents) }}
             </el-descriptions-item>
             <el-descriptions-item label="尾款金额">
-              {{ formatAmount(detail.snapshot.tailAmountCents) }}
+              {{ formatCentsAsYuan(detail.snapshot.tailAmountCents) }}
             </el-descriptions-item>
           </el-descriptions>
 
@@ -1341,7 +1341,7 @@
               :key="reversal.settlementId"
               class="record-item"
             >
-              <div>{{ formatAmount(reversal.amountCents) }}</div>
+              <div>{{ formatCentsAsYuan(reversal.amountCents) }}</div>
               <div class="sub">
                 {{ formatTime(reversal.createdAt) }} · {{ reversal.settlementId }}
               </div>
@@ -1375,7 +1375,7 @@
               :key="refund.id"
               class="record-item"
             >
-              <div>{{ refund.refundNo }} · {{ formatAmount(refund.amountCents) }}</div>
+              <div>{{ refund.refundNo }} · {{ formatCentsAsYuan(refund.amountCents) }}</div>
               <div class="sub">
                 退款时间：{{ formatTime(refund.refundedAt) }}
               </div>
@@ -1489,6 +1489,7 @@ import type {
   PrepayRefundTask,
 } from '@promo/shared/types'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { formatCentsAsYuan } from '@promo/shared/utils/money'
 import { formatTime as formatBeijingTime } from '@promo/shared/utils/helpers'
 import { VOUCHER_UPLOAD } from '@promo/shared/utils/constants'
 import {
@@ -1569,8 +1570,6 @@ const refundVisible = ref(false)
 const refunding = ref(false)
 const currentRefund = ref<PrepayRefundTask | null>(null)
 const refundForm = reactive({ refundNo: '', refundedAt: '', remark: '' })
-
-const formatAmount = (cents: number): string => `¥${((Number(cents) || 0) / 100).toFixed(2)}`
 
 /** 时间展示统一走共享格式化：接口已返回 ISO 瞬时，固定按北京时间展示 */
 const formatTime = (value?: string): string => formatBeijingTime(value, '—')

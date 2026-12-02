@@ -33,10 +33,13 @@ import {
   COVER_IMAGE_CONFIG,
   UPLOAD_DIR,
 } from './utils/imageProcessor.js'
+import { env, logEnvWarnings } from './config/env.js'
 
-// 确保数据目录存在（环境变量/数据库连接的强制校验在 auth.ts 与下方 DB 初始化处）
+// 确保数据目录存在（环境变量校验统一在 config/env.ts）
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const DATA_DIR = process.env.DATA_DIR || join(__dirname, '..', 'data')
+const DATA_DIR = env.dataDir || join(__dirname, '..', 'data')
+
+logEnvWarnings()
 
 if (!existsSync(DATA_DIR)) {
   mkdirSync(DATA_DIR, { recursive: true })
@@ -54,7 +57,7 @@ app.use(helmet())
 
 // 中间件
 const corsOptions: cors.CorsOptions = {
-  origin: process.env.CORS_ORIGIN?.split(',').map(o => o.trim()) || ['http://localhost:5173', 'http://localhost:5174'],
+  origin: env.corsOrigins,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'X-Refresh-Token', 'Idempotency-Key'],

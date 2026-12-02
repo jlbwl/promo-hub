@@ -4,6 +4,7 @@
  */
 import { createClient, RedisClientType } from 'redis'
 import logger from '../../utils/logger.js'
+import { env } from '../../config/env.js'
 
 /**
  * Redis 配置接口
@@ -47,10 +48,10 @@ export class CacheService {
 
   constructor(redisConfig?: RedisConfig, cacheConfig?: Partial<CacheConfig>) {
     this.config = redisConfig || {
-      host: process.env.REDIS_HOST || 'localhost',
-      port: parseInt(process.env.REDIS_PORT || '6379'),
-      password: process.env.REDIS_PASSWORD,
-      db: parseInt(process.env.REDIS_DB || '0')
+      host: env.redis.host,
+      port: env.redis.port,
+      password: env.redis.password,
+      db: env.redis.db
     }
 
     this.cacheConfig = {

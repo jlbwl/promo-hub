@@ -43,8 +43,8 @@ export function usePullToRefresh(
   let teardown: (() => void) | null = null
 
   const hintText = computed(() => {
-    if (refreshing.value) return '刷新中…'
-    if (offset.value >= threshold) return '释放立即刷新'
+    if (refreshing.value) return '正在刷新…'
+    if (offset.value >= threshold) return '松开刷新'
     return offset.value > 0 ? '下拉刷新' : ''
   })
 
@@ -128,7 +128,9 @@ export function usePullToRefresh(
     }
 
     refreshing.value = true
-    offset.value = threshold
+    // 刷新期间收起指示器：列表顶部由页面自身的 loading 态承接，
+    // 避免指示器高度把内容顶下去（与历史行为保持一致）
+    offset.value = 0
     const startedAt = Date.now()
     try {
       await refresh()

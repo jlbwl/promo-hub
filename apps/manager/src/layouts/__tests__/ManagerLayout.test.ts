@@ -157,12 +157,12 @@ describe('顶栏渠道名称自动同步', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(get).toHaveBeenCalledTimes(1)
 
-    await vi.advanceTimersByTimeAsync(5000)
+    await vi.advanceTimersByTimeAsync(30000)
     expect(get).toHaveBeenCalledTimes(2)
 
     hidden = true
     document.dispatchEvent(new Event('visibilitychange'))
-    await vi.advanceTimersByTimeAsync(15000)
+    await vi.advanceTimersByTimeAsync(60000)
     expect(get).toHaveBeenCalledTimes(2)
 
     hidden = false

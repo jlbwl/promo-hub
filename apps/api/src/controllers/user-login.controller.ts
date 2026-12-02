@@ -40,6 +40,13 @@ export const userLogin = asyncHandler(
       )
     }
 
+    if (!user.password) {
+      throw new AppError(
+        '手机号或密码错误，或账号已被禁用',
+        ErrorCode.INVALID_CREDENTIALS,
+        HttpStatus.UNAUTHORIZED
+      )
+    }
     const passwordValid = await verifyPassword(password, user.password)
     if (!passwordValid) {
       throw new AppError(

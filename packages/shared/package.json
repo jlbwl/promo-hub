@@ -14,6 +14,9 @@
     "./utils/ui-tokens": "./src/utils/ui-tokens.ts",
     "./utils/errors": "./src/utils/errors.ts",
     "./utils/deletionBlockers": "./src/utils/deletionBlockers.ts",
+    "./utils/download": "./src/utils/download.ts",
+    "./utils/money": "./src/utils/money.ts",
+    "./utils/navigation": "./src/utils/navigation.ts",
     "./types": "./src/types/index.ts",
     "./components/*": "./src/components/*",
     "./composables/*": "./src/composables/*"
