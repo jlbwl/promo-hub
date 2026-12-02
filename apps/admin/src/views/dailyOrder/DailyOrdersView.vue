@@ -1040,6 +1040,14 @@ const loading = ref(false)
 const exporting = ref(false)
 const loadError = ref(false)
 const data = ref<DailyOrderResult | null>(null)
+// 2.9：只接受最后一次取数的响应；并校验响应日期与所选日期一致
+let fetchSeq = 0
+const isValidDateValue = (value: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [year, month, day] = value.split('-').map(Number)
+  const parsed = new Date(year, month - 1, day)
+  return parsed.getFullYear() === year && parsed.getMonth() === month - 1 && parsed.getDate() === day
+}
 // 移动端同一时刻只展开一个一级分组
 const expandedSectionKey = ref<string | null>(null)
 // 移动端同一时刻只展开一条订单卡片的左滑菜单
@@ -1304,11 +1312,32 @@ const resetTeamFilters = () => {
  * 切换日期时保持原有行为（重置筛选并按端别初始化展开状态）
  */
 const fetchData = async ({ preserveView = false } = {}) => {
+  const requestedDate = date.value
+  // 日期非法时不发请求，避免后端把空/异常日期当成默认日期返回
+  if (!isValidDateValue(requestedDate)) {
+    if (!preserveView) {
+      data.value = null
+      loadError.value = true
+    }
+    ElMessage.error('日期格式不正确，请重新选择')
+    return
+  }
+  const seq = ++fetchSeq
   loading.value = true
   loadError.value = false
   try {
-    const res = await get<DailyOrderResult>('/admin/daily-orders', { date: date.value })
-    data.value = res.data || null
+    const res = await get<DailyOrderResult>('/admin/daily-orders', { date: requestedDate })
+    // 快速切日期时，旧请求的响应不能覆盖当前日期的数据
+    if (seq !== fetchSeq || requestedDate !== date.value) return
+    const result = res.data || null
+    // 服务端回显日期必须与请求日期一致，避免「看的是 A 天、操作的是 B 天」
+    if (result && result.date !== requestedDate) {
+      data.value = null
+      loadError.value = true
+      ElMessage.error('返回数据与所选日期不一致，请重新刷新')
+      return
+    }
+    data.value = result
     if (!preserveView) {
       // 切换日期后重置团队筛选，避免沿用上一天的筛选状态
       resetTeamFilters()
@@ -1316,6 +1345,7 @@ const fetchData = async ({ preserveView = false } = {}) => {
       expandedSectionKey.value = isMobile.value ? null : (viewSections.value[0]?.key ?? null)
     }
   } catch (error) {
+    if (seq !== fetchSeq) return
     if (preserveView) {
       // 下拉刷新失败时保留已有数据，仅提示，避免整页退化为失败态
       ElMessage.error(getErrorMessage(error, '刷新失败，请重试'))
@@ -1325,7 +1355,7 @@ const fetchData = async ({ preserveView = false } = {}) => {
       ElMessage.error(getErrorMessage(error, '获取每日收单数据失败'))
     }
   } finally {
-    loading.value = false
+    if (seq === fetchSeq) loading.value = false
   }
 }
 

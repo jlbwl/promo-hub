@@ -62,6 +62,15 @@ export async function findPendingOrderByDedupeKey(dedupeKey: string): Promise<Or
   return orders.find((o) => !o.deleted && o.status === 'pending' && o.dedupeKey === dedupeKey) || null
 }
 
+/** 按复合码落库幂等键查询已存在的订单（内存模式同样保证同键至多一条） */
+export async function findOrderByCompoundDedupeKey(
+  compoundDedupeKey: string
+): Promise<OrderRow | null> {
+  if (!compoundDedupeKey) return null
+  const orders = await readFileData<OrderRow>('orders')
+  return orders.find((o) => !o.deleted && o.compoundDedupeKey === compoundDedupeKey) || null
+}
+
 /** 复合码 180 秒窗口：同账号 + 同产品 + 同选项在窗口内是否已有订单 */
 export async function findRecentOrderForCompoundWindow(params: {
   userId: string
@@ -80,6 +89,25 @@ export async function findRecentOrderForCompoundWindow(params: {
       && new Date(o.createdAt).getTime() >= threshold)
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
   return matches[0] || null
+}
+
+/** 统计复合码窗口内其它订单数量（结算侧重复单告警） */
+export async function countOrdersInCompoundWindow(params: {
+  userId: string
+  productId: string
+  optionLabel: string
+  withinSeconds: number
+  excludeOrderId: string
+}): Promise<number> {
+  const orders = await readFileData<OrderRow>('orders')
+  const threshold = Date.now() - params.withinSeconds * 1000
+  return orders.filter((o) => !o.deleted
+    && o.status !== 'merged'
+    && o.id !== params.excludeOrderId
+    && o.userId === params.userId
+    && o.productId === params.productId
+    && (o.optionLabel || '') === params.optionLabel
+    && new Date(o.createdAt).getTime() >= threshold).length
 }
 
 /** 主记录合并计数 +1 */
@@ -146,7 +174,7 @@ export async function deleteOrder(id: string): Promise<void> {
   const updated = orders.map((o) => {
     if (o.id === id) {
       // 软删时释放去重键，避免已删除订单占用同键待审核主记录的唯一位置
-      return { ...o, deleted: 1, deletedAt: new Date().toISOString(), dedupeKey: null }
+      return { ...o, deleted: 1, deletedAt: new Date().toISOString(), dedupeKey: null, compoundDedupeKey: null }
     }
     return o
   })
@@ -157,7 +185,7 @@ export async function restoreOrder(id: string, dedupeKey: string | null = null):
   const orders = await readFileData<OrderRow>('orders')
   const updated = orders.map((o) => {
     if (o.id === id) {
-      return { ...o, deleted: 0, deletedAt: null, dedupeKey }
+      return { ...o, deleted: 0, deletedAt: null, dedupeKey, compoundDedupeKey: null }
     }
     return o
   })

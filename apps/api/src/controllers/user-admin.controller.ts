@@ -154,7 +154,7 @@ export const deleteUser = asyncHandler(
     }
 
     // 验证短信验证码（验证后自动失效，确保一次性使用）
-    const valid = verifySmsCode(adminInfo.phone, smsCode)
+    const valid = await verifySmsCode(adminInfo.phone, smsCode)
     if (!valid) {
       throw new AppError('验证码错误、已过期或已被使用', ErrorCode.CODE_EXPIRED, HttpStatus.BAD_REQUEST)
     }

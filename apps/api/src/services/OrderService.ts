@@ -26,9 +26,11 @@ import {
   findDuplicateOrder,
   updateOrderIfStatus,
   findPendingOrderByDedupeKey,
+  findOrderByCompoundDedupeKey,
   findRecentOrderForCompoundWindow,
   incrementOrderMergedCount,
   applyOrderMerge,
+  restoreOrderStockTx,
   readMergedOrders,
   insertCommissionSnapshotTx,
   completeOrderTx,
@@ -36,7 +38,7 @@ import {
   type OrderUserOption,
 } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
-import { buildOrderDedupeKey } from '../utils/orderDedupe.js'
+import { buildOrderDedupeKey, buildCompoundOrderDedupeKey } from '../utils/orderDedupe.js'
 import { maskPhone } from '../utils/phone.js'
 import { buildCommissionSnapshot, buildCommissionSnapshotV2 } from '../utils/commissionSnapshot.js'
 import { getUserLevel } from '../data/referral.js'
@@ -48,22 +50,11 @@ import { AppError, ErrorCode, HttpStatus, formatDeletionBlockers, throwNotFound,
 import type { DeletionBlocker, MergedOrderDetail, MergedOrderDetailResult, Product } from '@promo/shared'
 import { getOrderDeletionBlockers, ORDER_FINANCIAL_REFERENCES } from './DeletionGuardService.js'
 import { formatMySQLDateTime } from '../data/utils.js'
+import { withRedisLock } from '../utils/redisLock.js'
 
-// 同一去重键的下单串行执行，避免内存模式并发请求各自创建一条待审核主记录
-const dedupeLocks = new Map<string, Promise<void>>()
-
+// 同一去重键的下单串行执行（2.1：改为 Redis 跨进程锁，Redis 不可用时降级为进程内）
 async function withOrderDedupeLock<T>(key: string, task: () => Promise<T>): Promise<T> {
-  const previous = dedupeLocks.get(key) || Promise.resolve()
-  const current = previous.then(task, task)
-  const gate = current.then(() => undefined, () => undefined)
-  dedupeLocks.set(key, gate)
-  try {
-    return await current
-  } finally {
-    if (dedupeLocks.get(key) === gate) {
-      dedupeLocks.delete(key)
-    }
-  }
+  return withRedisLock(`order:dedupe:${key}`, task, { ttlSeconds: 15 })
 }
 
 // MySQL 唯一索引冲突（orders.dedupeKey）：并发下单时由数据库兜底
@@ -210,16 +201,17 @@ const ORDER_TEAM_NAME_MAX_LENGTH = 200
 
 /**
  * 做单幂等缓存：覆盖超时重试、返回上一页重提、弱网重复点击的短窗口。
- * 只缓存在进程内存，pm2 目前是单实例 fork 模式（instances=1）。
- * 改 cluster/多实例前必须换 Redis `SET NX`，否则多进程各自持有独立缓存，幂等失效。
+ * 2.1：结果写入 Redis（TTL 10 分钟）+ Redis 锁串行，多进程 / 滚动发布共享。
+ * 无 Redis 时 CacheService 自动降级为进程内 Map。
  */
 const ORDER_IDEMPOTENCY_TTL_MS = 10 * 60 * 1000
+const ORDER_IDEMPOTENCY_TTL_SECONDS = ORDER_IDEMPOTENCY_TTL_MS / 1000
 /** 复合码订单同账号 + 同产品 + 同选项的防重复窗口（秒） */
 const COMPOUND_CODE_WINDOW_SECONDS = 180
-const orderIdempotencyStore = new Map<
-  string,
-  { result: Promise<{ order: OrderRow; remainingStock: number }>; expiresAt: number }
->()
+interface OrderCreateResult {
+  order: OrderRow
+  remainingStock: number
+}
 
 /** 订单业务状态（merged 为重复单合并后的只读底账状态） */
 export type OrderStatus =
@@ -374,29 +366,24 @@ export class OrderServiceImpl implements OrderService {
       return this.performCreateOrder(orderData)
     }
 
-    const now = Date.now()
-    const cached = orderIdempotencyStore.get(idempotencyKey)
-    if (cached && cached.expiresAt > now) {
-      return cached.result
-    }
+    const cache = getGlobalCacheService()
+    const resultKey = `order:idem:result:${idempotencyKey}`
+    const lockKey = `order:idem:lock:${idempotencyKey}`
 
-    // 同步占位：check 与 set 之间没有 await，单进程内并发同键只会有一个进入真实创建
-    const result = this.performCreateOrder(orderData)
-    orderIdempotencyStore.set(idempotencyKey, {
-      result,
-      expiresAt: now + ORDER_IDEMPOTENCY_TTL_MS,
-    })
-    this.pruneOrderIdempotencyStore(now)
+    // 锁内先查结果再创建：并发同键请求串行，后到者直接拿到相同订单
+    return withRedisLock(
+      lockKey,
+      async () => {
+        const cached = await cache.get<OrderCreateResult>(resultKey)
+        if (cached) return cached
 
-    try {
-      return await result
-    } catch (error) {
-      // 失败不缓存，允许调用方用同一个键重试
-      if (orderIdempotencyStore.get(idempotencyKey)?.result === result) {
-        orderIdempotencyStore.delete(idempotencyKey)
-      }
-      throw error
-    }
+        const result = await this.performCreateOrder(orderData)
+        // 成功才缓存；失败不写，允许调用方用同一个键重试
+        await cache.set(resultKey, result, ORDER_IDEMPOTENCY_TTL_SECONDS)
+        return result
+      },
+      { ttlSeconds: ORDER_IDEMPOTENCY_TTL_SECONDS }
+    )
   }
 
   /** 幂等键按用户隔离，避免不同用户偶然撞键互相影响；缺键时返回 null 走原路径 */
@@ -405,15 +392,6 @@ export class OrderServiceImpl implements OrderService {
     const userId = (orderData.userId || '').trim()
     if (!key || !userId) return null
     return `${userId}::${key}`
-  }
-
-  private pruneOrderIdempotencyStore(now: number): void {
-    if (orderIdempotencyStore.size < 200) return
-    for (const [key, entry] of orderIdempotencyStore) {
-      if (entry.expiresAt <= now) {
-        orderIdempotencyStore.delete(key)
-      }
-    }
   }
 
   private async performCreateOrder(orderData: OrderCreateData) {
@@ -496,6 +474,15 @@ export class OrderServiceImpl implements OrderService {
       userPhone: cleanPhone,
     })
     const dedupeKey = isCompoundCode ? null : normalDedupeKey
+    // 复合码订单不参与四要素合并，改用独立落库幂等键 + 唯一索引兜底并发重复点击
+    const compoundDedupeKey = isCompoundCode
+      ? buildCompoundOrderDedupeKey({
+        userId: finalUserId,
+        productId,
+        optionLabel: cleanOptionLabel,
+        idempotencyKey: orderData.idempotencyKey,
+      })
+      : null
 
     const buildOrderBase = (): Omit<OrderRow, 'status'> => ({
       // O13：随机段改用 crypto.randomUUID，保留时间前缀便于人工识别
@@ -513,6 +500,7 @@ export class OrderServiceImpl implements OrderService {
       teamName,
       sharerId: sharerId || '',
       isCompoundCode,
+      compoundDedupeKey,
       createdAt: new Date().toISOString(),
     })
 
@@ -528,8 +516,10 @@ export class OrderServiceImpl implements OrderService {
         // MySQL DATETIME 不接受 ISO 8601（带 T/Z），按北京时间格式化为 YYYY-MM-DD HH:mm:ss
         mergedAt: formatMySQLDateTime(new Date()) ?? undefined,
       }
-      await insertOrder(mergedOrder)
-      await incrementOrderMergedCount(master.id)
+      await withTransaction(async (conn) => {
+        await insertOrder(mergedOrder, conn)
+        await incrementOrderMergedCount(master.id, conn)
+      })
       return {
         order: { ...master, mergedCount: (master.mergedCount || 0) + 1 },
         remainingStock: isUnlimitedStock(product.stock) ? UNLIMITED_STOCK : Number(product.stock),
@@ -597,11 +587,24 @@ export class OrderServiceImpl implements OrderService {
           await insertCommissionSnapshotTx(conn, snapshot)
         })
       } catch (error) {
-        // 并发下单撞唯一索引：事务已回滚库存，直接并入已产生的主记录
-        if (dedupeKey && isDuplicateOrderKeyError(error)) {
-          const racedMaster = await findPendingOrderByDedupeKey(dedupeKey)
-          if (racedMaster) {
-            return mergeInto(racedMaster)
+        if (isDuplicateOrderKeyError(error)) {
+          // 普通订单并发撞 dedupeKey 唯一索引：事务已回滚库存，并入已产生的主记录
+          if (dedupeKey) {
+            const racedMaster = await findPendingOrderByDedupeKey(dedupeKey)
+            if (racedMaster) {
+              return mergeInto(racedMaster)
+            }
+          }
+          // 复合码订单并发撞 compoundDedupeKey 唯一索引：返回已产生的订单，不重复扣库存
+          if (compoundDedupeKey) {
+            const existing = await findOrderByCompoundDedupeKey(compoundDedupeKey)
+            if (existing) {
+              return {
+                order: existing,
+                remainingStock: isUnlimitedStock(product.stock) ? UNLIMITED_STOCK : Number(product.stock),
+                dedupedByWindow: true,
+              }
+            }
           }
         }
         throw error
@@ -622,8 +625,19 @@ export class OrderServiceImpl implements OrderService {
     // 复合码：同账号 + 同产品 + 同选项 180 秒内视为重复点击，直接返回已有订单
     if (isCompoundCode) {
       return withOrderDedupeLock(
-        `compound:${finalUserId}:${productId}:${cleanOptionLabel}`,
+        `compound:${compoundDedupeKey || `${finalUserId}:${productId}:${cleanOptionLabel}`}`,
         async () => {
+          const stockNow = () =>
+            isUnlimitedStock(product.stock) ? UNLIMITED_STOCK : Number(product.stock)
+
+          // 先查落库幂等键：跨进程 / 重启后仍能识别重复点击
+          if (compoundDedupeKey) {
+            const existing = await findOrderByCompoundDedupeKey(compoundDedupeKey)
+            if (existing) {
+              return { order: existing, remainingStock: stockNow(), dedupedByWindow: true }
+            }
+          }
+
           const recent = await findRecentOrderForCompoundWindow({
             userId: finalUserId,
             productId,
@@ -631,11 +645,7 @@ export class OrderServiceImpl implements OrderService {
             withinSeconds: COMPOUND_CODE_WINDOW_SECONDS,
           })
           if (recent) {
-            return {
-              order: recent,
-              remainingStock: isUnlimitedStock(product.stock) ? UNLIMITED_STOCK : Number(product.stock),
-              dedupedByWindow: true,
-            }
+            return { order: recent, remainingStock: stockNow(), dedupedByWindow: true }
           }
           return createStandaloneOrder()
         }
@@ -723,11 +733,25 @@ export class OrderServiceImpl implements OrderService {
       : null
 
     if (dedupeKey) {
+      // 2.8：恢复 → 标记合并 → 主单计数 → 归还原单占用库存，四步必须同一事务，
+      // 否则中途失败会留下「已恢复但仍占库存」或「计数漂移」的半完成态。
+      const mergeRestoredInto = async (masterId: string) => {
+        await withTransaction(async (conn) => {
+          await restoreOrder(order.id, null, conn)
+          await applyOrderMerge(order.id, masterId, conn)
+          await incrementOrderMergedCount(masterId, conn)
+          // 软删不归还库存；并入主单后原单不再单独占用量，归还它在创建时扣掉的那一件
+          const product = await readProduct(order.productId)
+          const restoreProductId = resolveStockRestoreProductId(order, product)
+          if (restoreProductId) {
+            await restoreOrderStockTx(conn, restoreProductId)
+          }
+        })
+      }
+
       const existingMaster = await findPendingOrderByDedupeKey(dedupeKey)
       if (existingMaster && existingMaster.id !== orderId) {
-        await restoreOrder(orderId, null)
-        await applyOrderMerge(orderId, existingMaster.id)
-        await incrementOrderMergedCount(existingMaster.id)
+        await mergeRestoredInto(existingMaster.id)
         return
       }
       try {
@@ -739,10 +763,10 @@ export class OrderServiceImpl implements OrderService {
         }
         // 并发恢复撞唯一索引：回退后并入已产生的主记录
         const racedMaster = await findPendingOrderByDedupeKey(dedupeKey)
-        await restoreOrder(orderId, null)
         if (racedMaster && racedMaster.id !== orderId) {
-          await applyOrderMerge(orderId, racedMaster.id)
-          await incrementOrderMergedCount(racedMaster.id)
+          await mergeRestoredInto(racedMaster.id)
+        } else {
+          await restoreOrder(orderId, null)
         }
         return
       }

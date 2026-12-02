@@ -231,29 +231,12 @@ export async function up(knex: Knex): Promise<void> {
   )
 }
 
-export async function down(knex: Knex): Promise<void> {
-  for (const column of ['ip', 'userAgent', 'operatorRole']) {
-    if (await hasColumn(knex, 'operation_logs', column)) {
-      await knex.raw(`ALTER TABLE \`operation_logs\` DROP COLUMN \`${column}\``)
-    }
-  }
-
-  if (await hasIndex(knex, 'orders', ORDERS_COMPLETED_INDEX)) {
-    await knex.schema.alterTable('orders', (table) => {
-      table.dropIndex(['completedAt'], ORDERS_COMPLETED_INDEX)
-    })
-  }
-  if (await hasColumn(knex, 'orders', 'completedAt')) {
-    await knex.raw('ALTER TABLE `orders` DROP COLUMN `completedAt`')
-  }
-
-  if (await hasColumn(knex, 'products', 'prepayRatio')) {
-    await knex.raw('ALTER TABLE `products` DROP COLUMN `prepayRatio`')
-  }
-
-  for (const table of [REFUNDS, VOUCHERS, OPERATIONS, SETTLEMENTS, SNAPSHOTS]) {
-    if (await hasTable(knex, table)) {
-      await knex.schema.dropTable(table)
-    }
-  }
+/**
+ * 2.5：本迁移包含佣金快照/结算/凭证/退款等资金数据结构，回滚会直接销毁流水。
+ * 生产禁止自动回滚，只能停服后从迁移前的 pre-migrate 快照恢复。
+ */
+export async function down(): Promise<void> {
+  throw new Error(
+    '[migration 0015] 资金/结算类迁移不可自动回滚（会销毁佣金快照、结算记录与凭证）；请从当日 pre-migrate 快照恢复'
+  )
 }

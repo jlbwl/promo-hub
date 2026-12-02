@@ -225,11 +225,19 @@ async function checkManagerPermission(
 async function checkUserPermission(
   user: AuthUser,
   userId: string,
-  _action: ActionType
+  action: ActionType
 ): Promise<ResourcePermissionResult> {
   // 管理员可以操作所有用户
   if (user.role === 'admin') {
     return { hasPermission: true }
+  }
+
+  // 2.4：用户资料的写操作（改名/删除等）只允许管理员。
+  // 团队名当前跨 users/managers 全局唯一，经理分支在正常数据下不可达；
+  // 一旦为兼容历史脏数据放宽唯一性，update=read 会让经理直接拿到用户改名权。
+  // 读操作仍保留归属判断（用户本人 / 同团队经理）。
+  if (action !== 'read' && action !== 'list') {
+    return { hasPermission: false, message: '只有管理员可以修改用户资料' }
   }
 
   // 经理可以操作自己团队的用户
@@ -348,10 +356,15 @@ export const ResourcePermissionChecker = {
     userId: string,
     userRole: string,
     targetUserId: string,
-    _action: ActionType = 'read'
+    action: ActionType = 'read'
   ): Promise<{ allowed: boolean; message?: string; user?: UserRow | null }> {
     if (userRole === 'admin') {
       return { allowed: true }
+    }
+
+    // 2.4：与中间件保持一致，用户资料的写操作只允许管理员
+    if (action !== 'read' && action !== 'list') {
+      return { allowed: false, message: '只有管理员可以修改用户资料' }
     }
 
     if (userRole === 'manager') {

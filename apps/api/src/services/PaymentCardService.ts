@@ -391,7 +391,7 @@ export async function updatePaymentCardOfUser(
   }
 
   // 所有字段校验通过后再消费一次性验证凭证：校验失败不浪费用户的验证码
-  if (!consumeSmsVerifyTicket(input.verifyToken, userId)) {
+  if (!(await consumeSmsVerifyTicket(input.verifyToken, userId))) {
     throw new AppError(
       PAYMENT_VERIFY_REQUIRED_MESSAGE,
       ErrorCode.FORBIDDEN,

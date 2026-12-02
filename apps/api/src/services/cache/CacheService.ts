@@ -200,6 +200,119 @@ export class CacheService {
     })
   }
 
+  /**
+   * 仅当键不存在时写入（Redis SET NX EX），用于跨进程互斥锁。
+   * Redis 不可用时退化为进程内 Map 判断（单进程内仍为原子）。
+   */
+  async setIfAbsent(key: string, value: unknown, ttlSeconds: number): Promise<boolean> {
+    const fullKey = this.buildKey(key)
+    const ttl = Math.max(1, Math.ceil(ttlSeconds))
+
+    if (this.isRedisConnected && this.client) {
+      try {
+        const result = await this.client.set(fullKey, JSON.stringify(value), { NX: true, EX: ttl })
+        if (result === 'OK') {
+          this.memoryCache.delete(fullKey)
+          return true
+        }
+        return false
+      } catch (error) {
+        logger.warn('Redis setIfAbsent failed, falling back to memory', { key: fullKey, error: (error as Error).message })
+      }
+    }
+
+    const now = Date.now()
+    const existing = this.memoryCache.get(fullKey)
+    if (existing && existing.expiry > now) return false
+    this.memoryCache.set(fullKey, { value, expiry: now + ttl * 1000 })
+    return true
+  }
+
+  /**
+   * 固定窗口计数器自增：首次自增时设置过期时间（EXPIRE NX），窗口内只累加不续期。
+   * 返回自增后的计数与窗口重置时间，供限流与发送计数共用。
+   */
+  async incrementCounter(key: string, ttlSeconds: number): Promise<{ count: number; resetAt: number }> {
+    const fullKey = this.buildKey(key)
+    const ttl = Math.max(1, Math.ceil(ttlSeconds))
+    const now = Date.now()
+
+    if (this.isRedisConnected && this.client) {
+      try {
+        const results = await this.client
+          .multi()
+          .incr(fullKey)
+          .expire(fullKey, ttl, 'NX')
+          .pTTL(fullKey)
+          .exec()
+        const count = Number(results?.[0])
+        const pttl = Number(results?.[2])
+        if (Number.isFinite(count)) {
+          this.memoryCache.delete(fullKey)
+          const remainingMs = Number.isFinite(pttl) && pttl > 0 ? pttl : ttl * 1000
+          return { count, resetAt: now + remainingMs }
+        }
+      } catch (error) {
+        logger.warn('Redis incrementCounter failed, falling back to memory', { key: fullKey, error: (error as Error).message })
+      }
+    }
+
+    const existing = this.memoryCache.get(fullKey)
+    const active = existing && existing.expiry > now
+    const count = active ? (Number(existing.value) || 0) + 1 : 1
+    const expiry = active ? existing.expiry : now + ttl * 1000
+    this.memoryCache.set(fullKey, { value: count, expiry })
+    return { count, resetAt: expiry }
+  }
+
+  /** 读取计数器当前值与重置时间，不存在返回 null */
+  async getCounter(key: string): Promise<{ count: number; resetAt: number } | null> {
+    const fullKey = this.buildKey(key)
+    const now = Date.now()
+
+    if (this.isRedisConnected && this.client) {
+      try {
+        const results = await this.client.multi().get(fullKey).pTTL(fullKey).exec()
+        const raw = results?.[0]
+        if (raw === null || raw === undefined) return null
+        const count = Number(raw)
+        if (!Number.isFinite(count)) return null
+        const pttl = Number(results?.[1])
+        const remainingMs = Number.isFinite(pttl) && pttl > 0 ? pttl : 0
+        return { count, resetAt: now + remainingMs }
+      } catch (error) {
+        logger.warn('Redis getCounter failed, falling back to memory', { key: fullKey, error: (error as Error).message })
+      }
+    }
+
+    const entry = this.memoryCache.get(fullKey)
+    if (!entry || entry.expiry <= now) return null
+    return { count: Number(entry.value) || 0, resetAt: entry.expiry }
+  }
+
+  /**
+   * 原子读取并删除（Redis GETDEL），用于一次性凭据消费。
+   */
+  async getAndDelete<T>(key: string): Promise<T | null> {
+    const fullKey = this.buildKey(key)
+
+    if (this.isRedisConnected && this.client) {
+      try {
+        const value = await this.client.getDel(fullKey)
+        if (value) return JSON.parse(value) as T
+        return null
+      } catch (error) {
+        logger.warn('Redis getAndDelete failed, falling back to memory', { key: fullKey, error: (error as Error).message })
+      }
+    }
+
+    const entry = this.memoryCache.get(fullKey)
+    if (!entry) return null
+    this.memoryCache.delete(fullKey)
+    if (entry.expiry <= Date.now()) return null
+    return entry.value as T
+  }
+
   async delete(key: string): Promise<void> {
     const fullKey = this.buildKey(key)
 

@@ -598,14 +598,12 @@ if [ -d "/root/.nvm" ] && [ -f "/root/.nvm/nvm.sh" ]; then
   source /root/.nvm/nvm.sh >/dev/null 2>&1 || true
 fi
 cd "$REL_ABS/api"
-if [ -f "package-lock.json" ]; then
-  npm ci --omit=dev --legacy-peer-deps --no-audit --no-fund --registry="$NPM_REGISTRY" \
-    || npm install --omit=dev --legacy-peer-deps --no-audit --no-fund --registry="$NPM_REGISTRY" \
-    || die "依赖安装失败"
-else
-  log "⚠️ 缺少 package-lock.json，降级 npm install（不可复现）"
-  npm install --omit=dev --legacy-peer-deps --no-audit --no-fund --registry="$NPM_REGISTRY" || die "依赖安装失败"
+# 2.6：只接受 CI 生成的 package-lock.json，禁止降级 npm install 导致线上依赖树漂移。
+if [ ! -f "package-lock.json" ]; then
+  die "缺少 package-lock.json：拒绝不可复现的 npm install，请重新发布"
 fi
+npm ci --omit=dev --legacy-peer-deps --no-audit --no-fund --registry="$NPM_REGISTRY" \
+  || die "npm ci 失败（lock 与 package.json 不一致或依赖不可用）；拒绝降级安装"
 
 log "🔍 sharp 自检..."
 if ! node -e "import('sharp').then(()=>process.exit(0)).catch(()=>process.exit(1))"; then
@@ -651,9 +649,18 @@ SNAP_FILE="$(printf '%s\n' "$SNAP_OUT" | sed -n 's/^.*SNAPSHOT_PATH=//p' | tail 
 [ -n "$SNAP_FILE" ] && [ -s "$SNAP_FILE" ] || die "迁移前快照路径异常（未拿到可恢复文件）"
 log "✅ 迁移前快照：$(basename "$SNAP_FILE")"
 
-step "5. 数据库迁移（不回滚）"
+step "5. 数据库迁移（只允许 migrate:latest，禁止 migrate:down）"
+# 2.5：资金类迁移的 down 会直接销毁流水/余额/提现记录，生产环境只能向前迁移；
+# 回退一律走「停服 + 从 pre-migrate 快照恢复」，不允许在线上执行 migrate:down。
+if [ "${MIGRATE_DOWN:-0}" = "1" ] || [ -n "${KNEX_MIGRATE_DOWN:-}" ]; then
+  die "生产环境禁止 migrate:down：资金类迁移只能从当日备份恢复"
+fi
+# 当日备份前置校验：迁移前快照必须是今天生成的，否则阻断
+SNAP_DAY="$(date -r "$SNAP_FILE" +%Y%m%d 2>/dev/null || true)"
+[ "$SNAP_DAY" = "$(date +%Y%m%d)" ] || die "迁移前快照不是当日备份（$SNAP_FILE），已阻断迁移"
 if [ -f "knexfile.ts" ] && [ -d "migrations" ]; then
   npx --yes tsx node_modules/knex/bin/cli.js migrate:list --env production || true
+  # 迁移命令硬编码为 migrate:latest；任何 down/rollback 指令在上方已被拒绝
   npx --yes tsx node_modules/knex/bin/cli.js migrate:latest --env production \
     || die "数据库迁移失败（发布已阻断，线上未切换；恢复快照：$SNAP_FILE）"
   log "✅ 迁移完成（注意：数据库迁移不可回滚）"

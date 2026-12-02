@@ -19,7 +19,7 @@ const ORDER_COLUMNS =
   'id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, remark, redirectUrl, ' +
   'userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, ' +
   'settledAt, transferredFromManager, transferredAt, managedBy, createdAt, updatedAt, deleted, ' +
-  'deletedAt, dedupeKey, mergedIntoId, mergedAt, mergedCount, payoutBatchId, stockDeducted, completedAt, isCompoundCode'
+  'deletedAt, dedupeKey, compoundDedupeKey, mergedIntoId, mergedAt, mergedCount, payoutBatchId, stockDeducted, completedAt, isCompoundCode'
 const ORDER_SELECT = `SELECT ${ORDER_COLUMNS} FROM orders`
 
 function normalizeOrderRow(row: OrderDbRow): OrderRow {
@@ -223,21 +223,21 @@ export async function writeOrders(orders: OrderRow[]): Promise<void> {
     const existing = await queryOne('SELECT id FROM orders WHERE id = ?', [o.id])
     if (existing) {
       await query(
-        `UPDATE orders SET productId=?, userId=?, managerId=?, employeeId=?, productName=?, productPrice=?, productPriceCents=?, optionLabel=?, redirectUrl=?, userName=?, userPhone=?, teamName=?, fundAccount=?, status=?, reviewedAt=?, rejectReason=?, addedToPaymentAt=?, settledAt=?, transferredFromManager=?, transferredAt=?, managedBy=?, stockDeducted=?, isCompoundCode=? WHERE id=?`,
-        [o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.stockDeducted ?? null, o.isCompoundCode ? 1 : 0, o.id]
+        `UPDATE orders SET productId=?, userId=?, managerId=?, employeeId=?, productName=?, productPrice=?, productPriceCents=?, optionLabel=?, redirectUrl=?, userName=?, userPhone=?, teamName=?, fundAccount=?, status=?, reviewedAt=?, rejectReason=?, addedToPaymentAt=?, settledAt=?, transferredFromManager=?, transferredAt=?, managedBy=?, stockDeducted=?, isCompoundCode=?, compoundDedupeKey=? WHERE id=?`,
+        [o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.stockDeducted ?? null, o.isCompoundCode ? 1 : 0, o.compoundDedupeKey || null, o.id]
       )
     } else {
       await query(
-        `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, settledAt, transferredFromManager, transferredAt, managedBy, isCompoundCode, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-        [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.isCompoundCode ? 1 : 0]
+        `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, settledAt, transferredFromManager, transferredAt, managedBy, isCompoundCode, compoundDedupeKey, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.isCompoundCode ? 1 : 0, o.compoundDedupeKey || null]
       )
     }
   }
 }
 
 export async function insertOrder(o: OrderRow, conn?: TxConn): Promise<void> {
-  const sql = `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, status, dedupeKey, mergedIntoId, mergedAt, mergedCount, stockDeducted, isCompoundCode, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`
-  const params = [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.status || 'pending', o.dedupeKey || null, o.mergedIntoId || null, o.mergedAt || null, o.mergedCount || 0, o.stockDeducted ?? 0, o.isCompoundCode ? 1 : 0]
+  const sql = `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, status, dedupeKey, compoundDedupeKey, mergedIntoId, mergedAt, mergedCount, stockDeducted, isCompoundCode, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`
+  const params = [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.status || 'pending', o.dedupeKey || null, o.compoundDedupeKey || null, o.mergedIntoId || null, o.mergedAt || null, o.mergedCount || 0, o.stockDeducted ?? 0, o.isCompoundCode ? 1 : 0]
   if (conn) {
     await conn.query(sql, params)
     return
@@ -253,6 +253,21 @@ export async function findPendingOrderByDedupeKey(dedupeKey: string): Promise<Or
   const row = await queryOne<OrderRow>(
     `${ORDER_SELECT} WHERE dedupeKey = ? AND status = 'pending' AND deleted = 0 LIMIT 1`,
     [dedupeKey]
+  )
+  return row ? normalizeOrderRow(row) : null
+}
+
+/**
+ * 按复合码落库幂等键查询已存在的订单（唯一索引保证同键至多一条）。
+ * 命中说明本次是重复点击，直接返回已有订单，不重复扣库存。
+ */
+export async function findOrderByCompoundDedupeKey(
+  compoundDedupeKey: string
+): Promise<OrderRow | null> {
+  if (!compoundDedupeKey) return null
+  const row = await queryOne<OrderRow>(
+    `${ORDER_SELECT} WHERE compoundDedupeKey = ? AND deleted = 0 LIMIT 1`,
+    [compoundDedupeKey]
   )
   return row ? normalizeOrderRow(row) : null
 }
@@ -281,20 +296,55 @@ export async function findRecentOrderForCompoundWindow(params: {
 }
 
 /**
+ * 统计复合码窗口内其它订单数量（用于结算侧重复单告警）。
+ * 不阻断业务，仅作为并发重复点击的事后告警信号。
+ */
+export async function countOrdersInCompoundWindow(params: {
+  userId: string
+  productId: string
+  optionLabel: string
+  withinSeconds: number
+  excludeOrderId: string
+}): Promise<number> {
+  const row = await queryOne<{ count: number | string }>(
+    `SELECT COUNT(1) AS count FROM orders
+     WHERE deleted = 0 AND status <> 'merged'
+       AND userId = ? AND productId = ? AND optionLabel = ?
+       AND id <> ? AND createdAt >= DATE_SUB(NOW(), INTERVAL ? SECOND)`,
+    [
+      params.userId,
+      params.productId,
+      params.optionLabel,
+      params.excludeOrderId,
+      params.withinSeconds,
+    ]
+  )
+  return Number(row?.count || 0)
+}
+
+/**
  * 主记录合并计数 +1（合并了几条重复单）
  */
-export async function incrementOrderMergedCount(id: string): Promise<void> {
-  await query('UPDATE orders SET mergedCount = COALESCE(mergedCount, 0) + 1 WHERE id = ?', [id])
+export async function incrementOrderMergedCount(id: string, conn?: TxConn): Promise<void> {
+  const sql = 'UPDATE orders SET mergedCount = COALESCE(mergedCount, 0) + 1 WHERE id = ?'
+  if (conn) {
+    await conn.query(sql, [id])
+    return
+  }
+  await query(sql, [id])
 }
 
 /**
  * 将一条待审核订单标记为已合并，并指向主记录（不物理删除，保留追溯）
  */
-export async function applyOrderMerge(orderId: string, masterId: string): Promise<void> {
-  await query(
-    "UPDATE orders SET status = 'merged', mergedIntoId = ?, mergedAt = NOW(), dedupeKey = NULL WHERE id = ?",
-    [masterId, orderId]
-  )
+export async function applyOrderMerge(orderId: string, masterId: string, conn?: TxConn): Promise<void> {
+  const sql =
+    "UPDATE orders SET status = 'merged', mergedIntoId = ?, mergedAt = NOW(), dedupeKey = NULL WHERE id = ?"
+  if (conn) {
+    await conn.query(sql, [masterId, orderId])
+    return
+  }
+  await query(sql, [masterId, orderId])
 }
 
 /** 被合并行的只读底账行（用于主记录合并明细接口） */
@@ -481,11 +531,19 @@ export async function applyOrderSettlement(
 
 export async function deleteOrder(id: string): Promise<void> {
   // 软删时释放去重键，避免已删除订单占用同键待审核主记录的唯一位置
-  await query('UPDATE orders SET deleted = 1, deletedAt = NOW(), dedupeKey = NULL WHERE id = ?', [id])
+  await query(
+    'UPDATE orders SET deleted = 1, deletedAt = NOW(), dedupeKey = NULL, compoundDedupeKey = NULL WHERE id = ?',
+    [id]
+  )
 }
 
-export async function restoreOrder(id: string, dedupeKey: string | null = null): Promise<void> {
-  await query('UPDATE orders SET deleted = 0, deletedAt = NULL, dedupeKey = ? WHERE id = ?', [dedupeKey, id])
+export async function restoreOrder(id: string, dedupeKey: string | null = null, conn?: TxConn): Promise<void> {
+  const sql = 'UPDATE orders SET deleted = 0, deletedAt = NULL, dedupeKey = ? WHERE id = ?'
+  if (conn) {
+    await conn.query(sql, [dedupeKey, id])
+    return
+  }
+  await query(sql, [dedupeKey, id])
 }
 
 /** purgeOrderTx 的失败原因：订单不满足删除条件，或事务内复查发现新写入的资金引用 */

@@ -7,6 +7,8 @@
     "dev": "tsx watch src/index.ts",
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
     "start": "node dist/index.js",
+    "migrate:latest": "knex migrate:latest",
+    "migrate:down": "node -e \"console.error('禁止执行 migrate:down：资金类迁移不可回滚，请从当日 pre-migrate 快照恢复'); process.exit(1)\"",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"

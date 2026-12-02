@@ -81,8 +81,12 @@ export async function up(knex: Knex): Promise<void> {
   }
 }
 
-export async function down(knex: Knex): Promise<void> {
-  await knex.schema.dropTableIfExists('withdraw_batch')
-  await knex.schema.dropTableIfExists('withdraw_apply')
-  console.log('[migration 0039] 已回滚 withdraw_batch / withdraw_apply')
+/**
+ * 2.5：提现申请与批量打款属资金数据，回滚会直接销毁提现记录。
+ * 生产禁止自动回滚，只能从迁移前的 pre-migrate 快照恢复。
+ */
+export async function down(): Promise<void> {
+  throw new Error(
+    '[migration 0039] 提现/批量打款类迁移不可自动回滚（会销毁提现申请与打款批次）；请从当日 pre-migrate 快照恢复'
+  )
 }

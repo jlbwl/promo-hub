@@ -50,12 +50,12 @@ export const sendAdminSmsCode = async (req: Request, res: Response): Promise<voi
   }
 
   const code = generateSmsCode()
-  saveSmsCode(phone, code)
+  await saveSmsCode(phone, code)
 
   const result = await sendSmsCode(phone, code)
   if (!result.success) {
     logger.error('Admin SMS code send failed', { phone: maskPhone(phone), reason: result.message })
-    deleteSmsCode(phone)
+    await deleteSmsCode(phone)
     return sendError(res, '验证码发送失败，请稍后重试', 500)
   }
   sendSuccess(res, null, '验证码已发送')
@@ -99,7 +99,7 @@ export const adminSmsLogin = async (req: Request, res: Response): Promise<void> 
     return sendError(res, '手机号和验证码不能为空', 400)
   }
 
-  const valid = verifySmsCode(phone, code)
+  const valid = await verifySmsCode(phone, code)
   if (!valid) {
     return sendError(res, '验证码错误或已过期', 400)
   }
@@ -209,7 +209,7 @@ export const adminPasswordUpdate = async (req: Request, res: Response): Promise<
 
   // 模式1：验证码模式（不需要旧密码）
   if (code) {
-    const valid = verifySmsCode(adminPhone, code)
+    const valid = await verifySmsCode(adminPhone, code)
     if (!valid) {
       return sendError(res, '验证码错误或已过期', 400)
     }

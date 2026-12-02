@@ -17,6 +17,11 @@ export type OrderRow = Omit<Order, 'deleted' | 'deletedAt'> & {
    * NULL 表示迁移前的历史订单，驳回时按产品是否为限量做兼容判定。
    */
   stockDeducted?: number | boolean | null
+  /**
+   * 复合码订单落库幂等键（2.2）：普通订单为 NULL。
+   * 唯一索引 uniq_orders_compound_dedupe_key 兜底并发重复点击。
+   */
+  compoundDedupeKey?: string | null
 }
 
 export interface AdminRow {

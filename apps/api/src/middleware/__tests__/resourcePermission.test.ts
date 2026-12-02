@@ -400,6 +400,34 @@ describe('resourcePermission middleware', () => {
 
       expect(res.status).toHaveBeenCalledWith(403)
     })
+
+    it('should deny manager to update team user even when team matches', async () => {
+      req.user = authUser('manager1', 'manager', { teamName: 'team1' })
+      req.params = { id: 'user1' }
+
+      const middleware = resourcePermission({
+        resourceType: 'user',
+        action: 'update',
+      })
+
+      await middleware(req as Request, res as Response, next)
+
+      expect(res.status).toHaveBeenCalledWith(403)
+    })
+
+    it('should deny user to update own resource', async () => {
+      req.user = authUser('user1', 'user')
+      req.params = { id: 'user1' }
+
+      const middleware = resourcePermission({
+        resourceType: 'user',
+        action: 'update',
+      })
+
+      await middleware(req as Request, res as Response, next)
+
+      expect(res.status).toHaveBeenCalledWith(403)
+    })
   })
 
   describe('order permissions', () => {
@@ -786,6 +814,29 @@ describe('ResourcePermissionChecker', () => {
 
       expect(result.allowed).toBe(false)
       expect(result.message).toBe('用户不存在')
+    })
+
+    it('should deny manager to update team user', async () => {
+      const result = await ResourcePermissionChecker.checkUser(
+        'manager1',
+        'manager',
+        'user1',
+        'update'
+      )
+
+      expect(result.allowed).toBe(false)
+      expect(result.message).toBe('只有管理员可以修改用户资料')
+    })
+
+    it('should deny user to update self', async () => {
+      const result = await ResourcePermissionChecker.checkUser(
+        'user1',
+        'user',
+        'user1',
+        'update'
+      )
+
+      expect(result.allowed).toBe(false)
     })
   })
 })

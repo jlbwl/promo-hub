@@ -1,44 +1,38 @@
 /**
- * 短信验证码存储（内存版）- 安全增强版
+ * 短信验证码存储（Redis 版，Redis 不可用时自动降级进程内内存）- 安全增强版
+ *
+ * 2.1：验证码、失败次数、已使用标记、消费锁统一走 CacheService。
+ * - 多进程 / 滚动发布时验证码不再丢失，消费锁跨进程生效；
+ * - Redis 不可用时退化为进程内 Map，单实例仍可用（多实例下会退化，属既有降级策略）。
  */
 import crypto from 'crypto'
 import { getErrorMessage } from '@promo/shared'
 import logger from './logger.js'
+import { getCacheService } from '../services/cache/index.js'
 
 interface SmsCodeRecord {
   code: string
   expiresAt: number
-  used: boolean // 标记是否已使用
   failedAttempts?: number // 失败尝试次数（H9）
 }
 
-const smsCodes = new Map<string, SmsCodeRecord>()
-// M12：used 记录带过期时间并设上限，避免只增不减常驻内存
-const usedCodes = new Map<string, number>()
-const USED_CODE_TTL_MS = 10 * 60 * 1000
-const USED_CODES_MAX = 2000
+const CODE_KEY_PREFIX = 'sms:code:'
+const USED_KEY_PREFIX = 'sms:used:'
+const LOCK_KEY_PREFIX = 'sms:lock:'
+const USED_CODE_TTL_SECONDS = 10 * 60
+/** 消费验证码的跨进程互斥锁 TTL（秒），仅覆盖一次读取+校验+写入的耗时 */
+const CONSUME_LOCK_TTL_SECONDS = 5
+const CONSUME_LOCK_RETRY_MS = 30
+const CONSUME_LOCK_RETRIES = 2
 const SMS_HTTP_TIMEOUT_MS = 5000
 const isProd = process.env.NODE_ENV === 'production'
 
-/** 清理过期验证码与超量 used 记录 */
-function pruneSmsState(): void {
-  const now = Date.now()
-  for (const [phone, record] of smsCodes) {
-    if (now > record.expiresAt) smsCodes.delete(phone)
-  }
-  for (const [key, expireAt] of usedCodes) {
-    if (now > expireAt) usedCodes.delete(key)
-  }
-  if (usedCodes.size > USED_CODES_MAX) {
-    const overflow = usedCodes.size - USED_CODES_MAX
-    let removed = 0
-    for (const key of usedCodes.keys()) {
-      if (removed >= overflow) break
-      usedCodes.delete(key)
-      removed += 1
-    }
-  }
-}
+const cache = () => getCacheService()
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+const remainingTtlSeconds = (expiresAt: number): number =>
+  Math.max(1, Math.ceil((expiresAt - Date.now()) / 1000))
 
 /**
  * 生成随机验证码（H9：使用密码学安全随机数，杜绝可预测性）
@@ -50,87 +44,87 @@ export const generateSmsCode = (): string => {
 /**
  * 保存验证码
  */
-export const saveSmsCode = (phone: string, code: string, expiresInSeconds = 300): void => {
-  pruneSmsState()
-  smsCodes.set(phone, {
-    code,
-    expiresAt: Date.now() + expiresInSeconds * 1000,
-    used: false,
-  })
+export const saveSmsCode = async (phone: string, code: string, expiresInSeconds = 300): Promise<void> => {
+  await cache().set(
+    `${CODE_KEY_PREFIX}${phone}`,
+    { code, expiresAt: Date.now() + expiresInSeconds * 1000, failedAttempts: 0 } satisfies SmsCodeRecord,
+    Math.max(1, expiresInSeconds)
+  )
 }
 
 /**
  * 验证并消费验证码（原子操作，确保只能用一次）
  * @returns 验证是否通过，验证后验证码自动失效
  */
-export const consumeSmsCode = (phone: string, code: string): boolean => {
-  const record = smsCodes.get(phone)
-  
-  // 检查验证码是否存在
-  if (!record) {
+export const consumeSmsCode = async (phone: string, code: string): Promise<boolean> => {
+  const lockKey = `${LOCK_KEY_PREFIX}${phone}`
+  let acquired = false
+  for (let i = 0; i <= CONSUME_LOCK_RETRIES; i++) {
+    acquired = await cache().setIfAbsent(lockKey, 1, CONSUME_LOCK_TTL_SECONDS)
+    if (acquired) break
+    if (i < CONSUME_LOCK_RETRIES) await sleep(CONSUME_LOCK_RETRY_MS)
+  }
+  if (!acquired) {
+    logger.warn('[SMS] 验证码消费锁获取失败', { phone: phone.slice(0, 3) + '****' + phone.slice(-4) })
     return false
   }
-  
-  // 检查是否已过期
-  if (Date.now() > record.expiresAt) {
-    smsCodes.delete(phone)
-    return false
-  }
-  
-  // 检查是否已使用（防止重放攻击）
-  if (record.used) {
-    return false
-  }
-  
-  // 验证验证码是否匹配
-  if (record.code !== code) {
-    // H9：同一验证码连续失败 5 次立即作废，阻断无限试错
-    record.failedAttempts = (record.failedAttempts || 0) + 1
-    if (record.failedAttempts >= 5) {
-      smsCodes.delete(phone)
+
+  try {
+    const record = await cache().get<SmsCodeRecord>(`${CODE_KEY_PREFIX}${phone}`)
+
+    if (!record) {
+      return false
     }
-    return false
+
+    if (Date.now() > record.expiresAt) {
+      await cache().delete(`${CODE_KEY_PREFIX}${phone}`)
+      return false
+    }
+
+    if (record.code !== code) {
+      // H9：同一验证码连续失败 5 次立即作废，阻断无限试错
+      const failedAttempts = (record.failedAttempts || 0) + 1
+      if (failedAttempts >= 5) {
+        await cache().delete(`${CODE_KEY_PREFIX}${phone}`)
+      } else {
+        await cache().set(
+          `${CODE_KEY_PREFIX}${phone}`,
+          { ...record, failedAttempts },
+          remainingTtlSeconds(record.expiresAt)
+        )
+      }
+      return false
+    }
+
+    // 先记录已使用（保留 10 分钟用于检测重放），再删除验证码
+    await cache().set(`${USED_KEY_PREFIX}${phone}:${code}`, true, USED_CODE_TTL_SECONDS)
+    await cache().delete(`${CODE_KEY_PREFIX}${phone}`)
+    return true
+  } finally {
+    await cache().delete(lockKey)
   }
-  
-  // 标记为已使用（原子操作）
-  record.used = true
-  const usedKey = `${phone}:${code}`
-  usedCodes.set(usedKey, Date.now() + USED_CODE_TTL_MS)
-  pruneSmsState()
-  
-  // 立即删除验证码，防止再次使用
-  smsCodes.delete(phone)
-  
-  return true
 }
 
 /**
  * 验证验证码（旧方法，保留兼容性）
  * @returns 验证是否通过
  */
-export const verifySmsCode = (phone: string, code: string): boolean => {
+export const verifySmsCode = async (phone: string, code: string): Promise<boolean> => {
   return consumeSmsCode(phone, code)
 }
 
 /**
  * 删除验证码
  */
-export const deleteSmsCode = (phone: string): void => {
-  smsCodes.delete(phone)
+export const deleteSmsCode = async (phone: string): Promise<void> => {
+  await cache().delete(`${CODE_KEY_PREFIX}${phone}`)
 }
 
 /**
  * 检查验证码是否已使用
  */
-export const isSmsCodeUsed = (phone: string, code: string): boolean => {
-  const usedKey = `${phone}:${code}`
-  const expireAt = usedCodes.get(usedKey)
-  if (!expireAt) return false
-  if (Date.now() > expireAt) {
-    usedCodes.delete(usedKey)
-    return false
-  }
-  return true
+export const isSmsCodeUsed = async (phone: string, code: string): Promise<boolean> => {
+  return (await cache().get<boolean>(`${USED_KEY_PREFIX}${phone}:${code}`)) === true
 }
 
 const SMS_CONFIG = {

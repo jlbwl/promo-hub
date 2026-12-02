@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   mobile: false,
   response: null as unknown,
   shouldFail: false,
+  rawDate: false,
 }))
 
 vi.mock('@promo/shared/composables/useIsMobile', () => ({
@@ -398,14 +399,17 @@ beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
   state.mobile = false
-  state.response = makeResult()
+  state.response = null
   state.shouldFail = false
+  state.rawDate = false
 
   vi.mocked(get).mockReset()
   vi.mocked(get).mockImplementation(async (_url: string, params?: object) => {
     if (state.shouldFail) throw new Error('network error')
     const date = String((params as { date?: string } | undefined)?.date || '2026-11-17')
-    return { code: 0, data: state.response || makeResult(date) } as never
+    const base = (state.response as DailyOrderResult | null) || makeResult(date)
+    // 默认让服务端回显日期与请求一致；rawDate=true 时用于验证日期不一致的防御逻辑
+    return { code: 0, data: state.rawDate ? base : { ...base, date } } as never
   })
 
   vi.mocked(downloadPrepayPaidExcel).mockReset()
@@ -462,6 +466,18 @@ describe('每日收单页面', () => {
 
     expect(get).toHaveBeenLastCalledWith('/admin/daily-orders', { date: '2026-11-10' })
     expect(wrapper.find('.summary-value').text()).toBe('2026-11-10')
+    vi.useRealTimers()
+  })
+
+  it('响应日期与所选日期不一致时不展示数据（2.9）', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-17T02:00:00.000Z'))
+    state.rawDate = true
+    state.response = makeResult('2026-11-10')
+
+    await mountView()
+
+    expect(ElMessage.error).toHaveBeenCalledWith('返回数据与所选日期不一致，请重新刷新')
     vi.useRealTimers()
   })
 

@@ -984,12 +984,12 @@
         <span
           v-if="isMobile"
           class="pagination-total"
-        >共 {{ pagination.total }} 条</span>
+        >共 {{ currentTotal }} 条</span>
         <el-pagination
           v-model:current-page="pagination.page"
           v-model:page-size="pagination.pageSize"
           :page-sizes="[10, 20, 50]"
-          :total="pagination.total"
+          :total="currentTotal"
           :layout="paginationLayout"
           :pager-count="isMobile ? 5 : 7"
           :size="isMobile ? 'small' : 'default'"
@@ -1665,12 +1665,9 @@ const paginationLayout = computed(() =>
   isMobile.value ? 'prev, pager, next' : 'total, sizes, prev, pager, next',
 )
 
-const loading = ref(false)
-// 批次列表是否加载失败：失败时展示失败态与重试入口
-const loadError = ref(false)
 const exporting = ref(false)
 const list = ref<SettlementBatch[]>([])
-const pagination = reactive({ page: 1, pageSize: 20, total: 0 })
+const pagination = reactive({ page: 1, pageSize: 20 })
 const managers = ref<Manager[]>([])
 
 const filterManager = ref('')
@@ -1680,6 +1677,21 @@ const filterDateRange = ref<string[] | null>(null)
 
 // 平台资金台账：经理结算 / 团队结算 / 应收收款单 / 净额对账
 const activeTab = ref<'batch' | 'commission' | 'receipt' | 'ledger'>('batch')
+// 2.9：4 个 Tab 独立维护 loading/error/total，避免切换页签时串用彼此的加载态与总数
+const tabLoading = reactive({ batch: false, commission: false, receipt: false, ledger: false })
+const tabError = reactive({ batch: false, commission: false, receipt: false, ledger: false })
+const tabTotal = reactive({ batch: 0, commission: 0, receipt: 0, ledger: 0 })
+const loading = computed(() => tabLoading[activeTab.value])
+// 当前页签是否加载失败：失败时展示失败态与重试入口
+const loadError = computed(() => tabError[activeTab.value])
+const currentTotal = computed(() => tabTotal[activeTab.value])
+// 请求序号：只接受各 Tab 最后一次请求的响应，防止慢响应覆盖新页签/新筛选的数据
+const fetchSeq: Record<'batch' | 'commission' | 'receipt' | 'ledger', number> = {
+  batch: 0,
+  commission: 0,
+  receipt: 0,
+  ledger: 0,
+}
 const filterStage = ref('')
 const filterReceiptStatus = ref('')
 const commissionList = ref<CommissionPaidBatch[]>([])
@@ -2018,8 +2030,9 @@ const fetchManagers = async () => {
 }
 
 const fetchBatchesData = async () => {
-  loading.value = true
-  loadError.value = false
+  const seq = ++fetchSeq.batch
+  tabLoading.batch = true
+  tabError.batch = false
   try {
     const result = await fetchBatches({
       managerId: filterManager.value || undefined,
@@ -2029,19 +2042,22 @@ const fetchBatchesData = async () => {
       page: pagination.page,
       pageSize: pagination.pageSize,
     })
+    if (seq !== fetchSeq.batch) return
     list.value = result.list || []
-    pagination.total = result.total || 0
+    tabTotal.batch = result.total || 0
   } catch (error) {
-    loadError.value = true
+    if (seq !== fetchSeq.batch) return
+    tabError.batch = true
     showSettlementError(error, '获取结算批次失败')
   } finally {
-    loading.value = false
+    if (seq === fetchSeq.batch) tabLoading.batch = false
   }
 }
 
 const fetchCommissionPaidData = async () => {
-  loading.value = true
-  loadError.value = false
+  const seq = ++fetchSeq.commission
+  tabLoading.commission = true
+  tabError.commission = false
   try {
     const result = await fetchCommissionPaidBatches({
       managerId: filterManager.value || undefined,
@@ -2051,19 +2067,22 @@ const fetchCommissionPaidData = async () => {
       page: pagination.page,
       pageSize: pagination.pageSize,
     })
+    if (seq !== fetchSeq.commission) return
     commissionList.value = result.list || []
-    pagination.total = result.total || 0
+    tabTotal.commission = result.total || 0
   } catch (error) {
-    loadError.value = true
+    if (seq !== fetchSeq.commission) return
+    tabError.commission = true
     showSettlementError(error, '获取团队结算数据失败')
   } finally {
-    loading.value = false
+    if (seq === fetchSeq.commission) tabLoading.commission = false
   }
 }
 
 const fetchReceiptData = async () => {
-  loading.value = true
-  loadError.value = false
+  const seq = ++fetchSeq.receipt
+  tabLoading.receipt = true
+  tabError.receipt = false
   try {
     const result = await fetchPlatformReceipts({
       managerId: filterManager.value || undefined,
@@ -2074,31 +2093,37 @@ const fetchReceiptData = async () => {
       page: pagination.page,
       pageSize: pagination.pageSize,
     })
+    if (seq !== fetchSeq.receipt) return
     receiptList.value = result.list || []
-    pagination.total = result.total || 0
+    tabTotal.receipt = result.total || 0
   } catch (error) {
-    loadError.value = true
+    if (seq !== fetchSeq.receipt) return
+    tabError.receipt = true
     showSettlementError(error, '获取应收收款单失败')
   } finally {
-    loading.value = false
+    if (seq === fetchSeq.receipt) tabLoading.receipt = false
   }
 }
 
 const fetchLedgerData = async () => {
-  loading.value = true
-  loadError.value = false
+  const seq = ++fetchSeq.ledger
+  tabLoading.ledger = true
+  tabError.ledger = false
   try {
-    ledgerOverview.value = await fetchPlatformLedger({
+    const overview = await fetchPlatformLedger({
       managerId: filterManager.value || undefined,
       keyword: filterKeyword.value.trim() || undefined,
       startDate: filterDateRange.value?.[0] || undefined,
       endDate: filterDateRange.value?.[1] || undefined,
     })
+    if (seq !== fetchSeq.ledger) return
+    ledgerOverview.value = overview
   } catch (error) {
-    loadError.value = true
+    if (seq !== fetchSeq.ledger) return
+    tabError.ledger = true
     showSettlementError(error, '获取净额对账失败')
   } finally {
-    loading.value = false
+    if (seq === fetchSeq.ledger) tabLoading.ledger = false
   }
 }
 
@@ -2144,7 +2169,6 @@ const handleFilterChange = () => {
 
 const handleTabChange = () => {
   pagination.page = 1
-  pagination.total = 0
   refreshCurrent()
   // 移动端页签单行滚动：切换后把当前项滚到可视区
   if (!isMobile.value) return

@@ -32,51 +32,51 @@ describe('sms utils', () => {
     const testPhone = '13800138000'
     const testCode = '123456'
 
-    beforeEach(() => {
+    beforeEach(async () => {
       // Clear any existing state
-      deleteSmsCode(testPhone)
+      await deleteSmsCode(testPhone)
     })
 
-    it('should verify correct code', () => {
-      saveSmsCode(testPhone, testCode)
-      expect(verifySmsCode(testPhone, testCode)).toBe(true)
+    it('should verify correct code', async () => {
+      await saveSmsCode(testPhone, testCode)
+      expect(await verifySmsCode(testPhone, testCode)).toBe(true)
     })
 
-    it('should reject wrong code', () => {
-      saveSmsCode(testPhone, testCode)
-      expect(verifySmsCode(testPhone, '654321')).toBe(false)
+    it('should reject wrong code', async () => {
+      await saveSmsCode(testPhone, testCode)
+      expect(await verifySmsCode(testPhone, '654321')).toBe(false)
     })
 
-    it('should reject expired code', () => {
+    it('should reject expired code', async () => {
       // 使用 vi.useFakeTimers 来控制时间
       const now = Date.now()
       vi.setSystemTime(now)
-      saveSmsCode(testPhone, testCode, 0)
+      await saveSmsCode(testPhone, testCode, 0)
       
       // 时间向前推进1秒
       vi.setSystemTime(now + 1000)
-      expect(verifySmsCode(testPhone, testCode)).toBe(false)
+      expect(await verifySmsCode(testPhone, testCode)).toBe(false)
       
       vi.useRealTimers()
     })
 
-    it('should delete code', () => {
-      saveSmsCode(testPhone, testCode)
-      deleteSmsCode(testPhone)
-      expect(verifySmsCode(testPhone, testCode)).toBe(false)
+    it('should delete code', async () => {
+      await saveSmsCode(testPhone, testCode)
+      await deleteSmsCode(testPhone)
+      expect(await verifySmsCode(testPhone, testCode)).toBe(false)
     })
 
-    it('should handle non-existent phone gracefully', () => {
-      expect(verifySmsCode('nonexistent', '123456')).toBe(false)
+    it('should handle non-existent phone gracefully', async () => {
+      expect(await verifySmsCode('nonexistent', '123456')).toBe(false)
     })
 
-    it('should handle non-existent phone deletion gracefully', () => {
-      expect(() => deleteSmsCode('nonexistent')).not.toThrow()
+    it('should handle non-existent phone deletion gracefully', async () => {
+      await expect(deleteSmsCode('nonexistent')).resolves.toBeUndefined()
     })
 
-    it('should use custom expiry time', () => {
-      saveSmsCode(testPhone, testCode, 3600)
-      expect(verifySmsCode(testPhone, testCode)).toBe(true)
+    it('should use custom expiry time', async () => {
+      await saveSmsCode(testPhone, testCode, 3600)
+      expect(await verifySmsCode(testPhone, testCode)).toBe(true)
     })
   })
 })

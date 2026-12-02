@@ -20,6 +20,14 @@ export async function readManager(id: string): Promise<Manager | null> {
   return (await queryOne('SELECT * FROM managers WHERE id = ?', [id])) as Manager | null
 }
 
+/**
+ * 按手机号定位经理（2.3）。
+ * 迁移 0049 已为 phone 建立唯一索引，这里不再需要「取第一条」的兜底语义。
+ */
+export async function readManagerByPhone(phone: string): Promise<Manager | null> {
+  return (await queryOne('SELECT * FROM managers WHERE phone = ? LIMIT 1', [phone])) as Manager | null
+}
+
 // 列值构造辅助：columns 与 values 严格一一对应（排除 createdAt/updatedAt 这类 NOW() 列），
 // role 列在尾部追加，保证列序 == 值序，杜绝 splice/push 错位写串列的事故
 function buildManagerColumns(m: ManagerInput, hasRole: boolean): { columns: string[]; values: unknown[] } {

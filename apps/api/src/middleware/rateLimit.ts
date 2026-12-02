@@ -1,5 +1,58 @@
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit'
+import type { Options, Store, IncrementResponse, ClientRateLimitInfo } from 'express-rate-limit'
 import type { Request } from 'express'
+import { getCacheService } from '../services/cache/index.js'
+
+/**
+ * 2.1：基于 CacheService 的限流存储。
+ * 计数落在 Redis（首次自增设置 EXPIRE NX 固定窗口），多进程 / 滚动发布共享；
+ * Redis 不可用时自动降级为进程内计数，与 CacheService 其它能力一致。
+ */
+class RedisRateLimitStore implements Store {
+  readonly localKeys = false
+  readonly prefix = 'rl:'
+  private readonly windowMs: number
+
+  constructor(windowMs: number) {
+    this.windowMs = windowMs
+  }
+
+  init(options: Options): void {
+    // windowMs 构造时已确定；保留 init 以满足 Store 接口（express-rate-limit 会调用）
+    void options
+  }
+
+  async increment(key: string): Promise<IncrementResponse> {
+    const ttlSeconds = Math.max(1, Math.ceil(this.windowMs / 1000))
+    const { count, resetAt } = await getCacheService().incrementCounter(
+      `ratelimit:${key}`,
+      ttlSeconds
+    )
+    return { totalHits: count, resetTime: new Date(resetAt) }
+  }
+
+  async get(key: string): Promise<ClientRateLimitInfo | undefined> {
+    const state = await getCacheService().getCounter(`ratelimit:${key}`)
+    if (!state) return undefined
+    return { totalHits: state.count, resetTime: new Date(state.resetAt) }
+  }
+
+  async decrement(): Promise<void> {
+    // 现有 limiter 均未启用 skipSuccessfulRequests/skipFailedRequests，不会触发递减
+  }
+
+  async resetKey(key: string): Promise<void> {
+    await getCacheService().delete(`ratelimit:${key}`)
+  }
+}
+
+/** 统一注入 Redis 存储，避免每个限流器各自漏配 */
+function createLimiter(options: Partial<Options>) {
+  return rateLimit({
+    ...options,
+    store: new RedisRateLimitStore(options.windowMs ?? 60_000),
+  })
+}
 
 /**
  * 登录类接口的计数维度：优先按手机号，避免攻击者更换 X-Forwarded-For/IP 绕过爆破限制；
@@ -11,7 +64,7 @@ const loginKeyGenerator = (req: Request): string => {
   return `login:ip:${ipKeyGenerator(req.ip ?? '')}`
 }
 
-export const smsLimiter = rateLimit({
+export const smsLimiter = createLimiter({
   windowMs: 60 * 1000,
   max: 3,
   standardHeaders: true,
@@ -26,7 +79,7 @@ export const smsLimiter = rateLimit({
   }
 })
 
-export const loginLimiter = rateLimit({
+export const loginLimiter = createLimiter({
   windowMs: 15 * 60 * 1000,
   max: 10,
   standardHeaders: true,
@@ -39,7 +92,7 @@ export const loginLimiter = rateLimit({
 })
 
 // H12：做单接口按 IP 限流，防止脚本批量刷单/耗尽库存
-export const orderCreateLimiter = rateLimit({
+export const orderCreateLimiter = createLimiter({
   windowMs: 10 * 60 * 1000,
   max: 20,
   standardHeaders: true,
@@ -51,7 +104,7 @@ export const orderCreateLimiter = rateLimit({
 })
 
 // M8：注册接口按 IP 限流，抑制批量注册/刷号
-export const registerLimiter = rateLimit({
+export const registerLimiter = createLimiter({
   windowMs: 60 * 60 * 1000,
   max: 5,
   standardHeaders: true,
@@ -63,7 +116,7 @@ export const registerLimiter = rateLimit({
 })
 
 // M17：OCR 接口限流，避免高频调用阿里云产生费用与并发内存压力
-export const ocrLimiter = rateLimit({
+export const ocrLimiter = createLimiter({
   windowMs: 60 * 1000,
   max: 10,
   standardHeaders: true,
@@ -75,7 +128,7 @@ export const ocrLimiter = rateLimit({
 })
 
 // 意见反馈提交限流：低频人工入口，按 IP 抑制脚本刷写
-export const feedbackLimiter = rateLimit({
+export const feedbackLimiter = createLimiter({
   windowMs: 10 * 60 * 1000,
   max: 5,
   standardHeaders: true,
@@ -87,7 +140,7 @@ export const feedbackLimiter = rateLimit({
 })
 
 // 阶段 2：用户端收款码上传限流，防止脚本反复写盘
-export const paymentUploadLimiter = rateLimit({
+export const paymentUploadLimiter = createLimiter({
   windowMs: 60 * 1000,
   max: 10,
   standardHeaders: true,
@@ -99,7 +152,7 @@ export const paymentUploadLimiter = rateLimit({
 })
 
 // 拉新落地页点击记录：公开接口，按 IP 限制枚举与刷写
-export const referralTouchLimiter = rateLimit({
+export const referralTouchLimiter = createLimiter({
   windowMs: 60 * 1000,
   max: 30,
   standardHeaders: true,
@@ -111,7 +164,7 @@ export const referralTouchLimiter = rateLimit({
 })
 
 // 实名资料提交：低频敏感操作，失败重试留出余量
-export const referralVerificationLimiter = rateLimit({
+export const referralVerificationLimiter = createLimiter({
   windowMs: 60 * 60 * 1000,
   max: 5,
   standardHeaders: true,
@@ -123,7 +176,7 @@ export const referralVerificationLimiter = rateLimit({
 })
 
 // 提现申请：资金操作，限制频次并配合幂等键防重复
-export const referralWithdrawLimiter = rateLimit({
+export const referralWithdrawLimiter = createLimiter({
   windowMs: 60 * 1000,
   max: 10,
   standardHeaders: true,

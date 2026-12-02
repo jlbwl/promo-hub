@@ -130,7 +130,7 @@ export const uploadMyPaymentQrcode = asyncHandler(
 
     // 上传会直接写卡片，必须先有本次提交的短信验证凭证（只读校验，最终提交时才消费）
     const verifyToken = (req.body as Record<string, unknown>)?.verifyToken
-    if (!isSmsVerifyTicketValid(verifyToken, userId)) {
+    if (!(await isSmsVerifyTicketValid(verifyToken, userId))) {
       await removeUploadedFile(file.path)
       sendError(
         res,
@@ -170,7 +170,7 @@ export const deleteMyPaymentQrcode = asyncHandler(
 
     // 删除同样会写卡片，沿用同一验证凭证要求
     const verifyToken = (req.body as Record<string, unknown>)?.verifyToken
-    if (!isSmsVerifyTicketValid(verifyToken, userId)) {
+    if (!(await isSmsVerifyTicketValid(verifyToken, userId))) {
       sendError(
         res,
         PAYMENT_VERIFY_REQUIRED_MESSAGE,
@@ -207,12 +207,12 @@ export const sendMyPaymentSmsCode = asyncHandler(
     }
 
     const code = generateSmsCode()
-    saveSmsCode(phone, code, 300)
+    await saveSmsCode(phone, code, 300)
 
     const result = await sendSmsCode(phone, code)
     if (!result.success) {
       logger.error('SMS code send failed', { phone: maskPhone(phone), reason: result.message })
-      deleteSmsCode(phone)
+      await deleteSmsCode(phone)
       // 短信通道未配置必须明确报出，不能静默放行
       const message = result.message.includes('未配置')
         ? '短信服务未配置，暂时无法验证提交，请联系管理员'
@@ -247,7 +247,7 @@ export const verifyMyPaymentSmsCode = asyncHandler(
       return
     }
 
-    if (!consumeSmsCode(phone, code)) {
+    if (!(await consumeSmsCode(phone, code))) {
       sendError(
         res,
         '验证码错误或已过期',
@@ -257,6 +257,6 @@ export const verifyMyPaymentSmsCode = asyncHandler(
       return
     }
 
-    sendSuccess(res, issueSmsVerifyTicket(userId), '验证通过')
+    sendSuccess(res, await issueSmsVerifyTicket(userId), '验证通过')
   }
 )

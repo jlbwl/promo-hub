@@ -76,8 +76,12 @@ export async function up(knex: Knex): Promise<void> {
   }
 }
 
-export async function down(knex: Knex): Promise<void> {
-  await knex.schema.dropTableIfExists('wallet_record')
-  await knex.schema.dropTableIfExists('user_wallet')
-  console.log('[migration 0038] 已回滚 wallet_record / user_wallet')
+/**
+ * 2.5：钱包与流水属资金数据，回滚会直接销毁余额与流水。
+ * 生产禁止自动回滚，只能从迁移前的 pre-migrate 快照恢复。
+ */
+export async function down(): Promise<void> {
+  throw new Error(
+    '[migration 0038] 钱包/流水类迁移不可自动回滚（会销毁余额与资金流水）；请从当日 pre-migrate 快照恢复'
+  )
 }

@@ -200,6 +200,27 @@ jobs:
             }
             console.log(`✅ 已将 ${pinned} 个生产依赖钉到 pnpm 锁版本`);
 
+            console.log(`✅ 已将 ${pinned} 个生产依赖钉到 pnpm 锁版本`);
+
+            // 2.6：把根级 pnpm.overrides 中可等价表达的条目写入部署包 overrides，
+            // 避免 npm 重新解析时绕过 CI 审计树的安全下限。带 @版本区间 的键 npm 无法表达，
+            // 统一由后续 dist 版本断言 + npm audit 兜底。
+            const rootPkg = JSON.parse(fs.readFileSync('../../package.json', 'utf8'));
+            const pnpmOverrides = (rootPkg.pnpm && rootPkg.pnpm.overrides) || {};
+            const npmOverrides = {};
+            const rangeScoped = [];
+            for (const [key, value] of Object.entries(pnpmOverrides)) {
+              if (key.includes('@', 1)) { rangeScoped.push(key); continue; }
+              npmOverrides[key] = value;
+            }
+            if (Object.keys(npmOverrides).length > 0) {
+              pkg.overrides = Object.assign({}, pkg.overrides, npmOverrides);
+            }
+            console.log(`✅ 已注入 ${Object.keys(npmOverrides).length} 条 npm overrides`);
+            if (rangeScoped.length > 0) {
+              console.log(`ℹ️ npm 无法表达带版本区间的 pnpm overrides（${rangeScoped.join(', ')}），改由 dist 断言 + audit 校验`);
+            }
+
             fs.writeFileSync('dist/package.json', JSON.stringify(pkg, null, 2));
           EOF
           
@@ -210,27 +231,24 @@ jobs:
           if [ -d "../../packages/shared/dist" ]; then
             cp -r ../../packages/shared/dist/* dist/node_modules/@promo/shared/
             
-            # 创建 shared 的 package.json（使用 node 命令避免 YAML 解析问题）
-            node -e "
+            # 2.7：不再手写 exports（shared 新增子路径时会漏），直接复制 shared 的真实构建版
+            # package.json，并把 ./dist/ 前缀改回 ./（产物已平铺到 node_modules/@promo/shared 根目录）
+            if [ ! -f "../../packages/shared/package.json.build" ]; then
+              echo "❌ 错误: packages/shared/package.json.build 不存在！"
+              exit 1
+            fi
+            node << 'EOF'
               const fs = require('fs');
-              const pkg = {
-                name: '@promo/shared',
-                version: '1.0.0',
-                type: 'module',
-                main: './index.js',
-                exports: {
-                  '.': './index.js',
-                  './utils/request': './utils/request.js',
-                  './utils/logger': './utils/logger.js',
-                  './utils/helpers': './utils/helpers.js',
-                  './utils/constants': './utils/constants.js',
-                  './utils/errors': './utils/errors.js',
-                  './types': './types/index.js'
-                }
-              };
+              const pkg = JSON.parse(fs.readFileSync('../../packages/shared/package.json.build', 'utf8'));
+              const strip = (v) => (typeof v === 'string' && v.startsWith('./dist/')) ? './' + v.slice('./dist/'.length) : v;
+              pkg.main = strip(pkg.main);
+              pkg.types = strip(pkg.types);
+              for (const key of Object.keys(pkg.exports || {})) {
+                pkg.exports[key] = strip(pkg.exports[key]);
+              }
               fs.writeFileSync('dist/node_modules/@promo/shared/package.json', JSON.stringify(pkg, null, 2));
-              console.log('✅ created shared package.json');
-            "
+              console.log(`✅ shared package.json 已复制并重写（${Object.keys(pkg.exports || {}).length} 个子路径）`);
+          EOF
             echo "✅ shared 依赖已内联到 API 包"
           else
             echo "❌ 错误: packages/shared/dist 不存在！"
@@ -249,6 +267,10 @@ jobs:
             exit 1
           fi
           echo "✅ package-lock.json 已生成（依赖版本钉死）"
+
+          # 2.6：审计实际要上线的 npm 依赖树，避免“CI 无漏洞、线上有漏洞”
+          npm audit --omit=dev --audit-level=high
+          echo "✅ 部署依赖树 audit 通过（high 及以上为 0）"
 
       - name: 校验线上依赖与 pnpm 锁同源
         run: |
@@ -275,6 +297,40 @@ jobs:
             process.exit(1)
           }
           console.log(`✅ ${checked} 个直接生产依赖与 pnpm 锁一致`)
+          EOF
+
+          # 2.6：校验 npm 部署树是否满足根级 pnpm.overrides 的安全下限。
+          # 带版本区间的 override（如 brace-expansion@1）按安装版本的大版本匹配，
+          # 保证每条 override 都真正作用到了线上依赖，而不是只存在于 pnpm 审计树。
+          node << 'EOF'
+          const fs = require('fs')
+          const root = JSON.parse(fs.readFileSync('package.json', 'utf8'))
+          const overrides = (root.pnpm && root.pnpm.overrides) || {}
+          const lock = JSON.parse(fs.readFileSync('apps/api/dist/package-lock.json', 'utf8'))
+          const pkgs = lock.packages || {}
+          const parseVer = (v) => String(v).replace(/^[^\d]*/, '').split('-')[0].split('.').map(Number)
+          const cmp = (a, b) => { for (let i = 0; i < 3; i++) { const x = a[i] || 0, y = b[i] || 0; if (x !== y) return x - y } return 0 }
+          const bad = []
+          for (const [key, target] of Object.entries(overrides)) {
+            const m = key.match(/^((?:@[^/]+\/)?[^@]+)@(.*)$/)
+            const name = m ? m[1] : key
+            const range = m ? m[2] : ''
+            const floor = parseVer(target)
+            const installed = Object.entries(pkgs)
+              .filter(([p]) => p === 'node_modules/' + name || p.endsWith('/node_modules/' + name))
+              .map(([, info]) => info.version)
+            for (const v of installed) {
+              const applies = !range || !/^\d+$/.test(range) || Number(range) === parseVer(v)[0]
+              if (applies && cmp(parseVer(v), floor) < 0) {
+                bad.push(`${name}@${v} < ${target}（pnpm override ${key}）`)
+              }
+            }
+          }
+          if (bad.length) {
+            console.error('❌ 部署树未满足 pnpm overrides 安全下限：\n' + bad.join('\n'))
+            process.exit(1)
+          }
+          console.log(`✅ 部署树满足 ${Object.keys(overrides).length} 条 pnpm overrides 安全下限`)
           EOF
 
       - name: Upload API artifacts

@@ -20,6 +20,7 @@ vi.mock('../../data/index.js', () => ({
   touchUserLastLogin: vi.fn(),
   readManagers: vi.fn(),
   readManager: vi.fn(),
+  readManagerByPhone: vi.fn(),
   insertManager: vi.fn(),
   updateManager: vi.fn(),
   readAdminByPhone: vi.fn(),
@@ -92,7 +93,7 @@ vi.mock('../../utils/auditLog.js', () => ({
   logAdminOperation: vi.fn(),
 }))
 
-import { readUsers, readUserByPhone, readManagers, readAdminByPhone, insertUser, insertCustomer, queryOne, withTransaction } from '../../data/index.js'
+import { readUsers, readUserByPhone, readManagerByPhone, readAdminByPhone, insertUser, insertCustomer, queryOne, withTransaction } from '../../data/index.js'
 import { verifySmsCode, sendSmsCode } from '../../utils/sms.js'
 import { verifyPassword } from '../../utils/password.js'
 import { registerUser } from '../user-register.controller.js'
@@ -227,7 +228,7 @@ describe('注册与登录接口的手机号枚举防护', () => {
     const badCode = await run(managerSmsLogin, { phone: '13800138300', code: '000000' })
 
     vi.mocked(verifySmsCode).mockReturnValueOnce(true)
-    vi.mocked(readManagers).mockResolvedValueOnce([] as never)
+    vi.mocked(readManagerByPhone).mockResolvedValueOnce(null)
     const unknown = await run(managerSmsLogin, { phone: '13800138300', code: '123456' })
 
     expect(unknown.statusCode).toBe(badCode.statusCode)
@@ -235,12 +236,12 @@ describe('注册与登录接口的手机号枚举防护', () => {
   })
 
   it('经理发码：非经理号码与经理号码返回一致，且非经理不触发真实短信', async () => {
-    vi.mocked(readManagers).mockResolvedValueOnce([] as never)
+    vi.mocked(readManagerByPhone).mockResolvedValueOnce(null)
     const unknown = await run(sendManagerSmsCode, { phone: '13800138400' })
 
-    vi.mocked(readManagers).mockResolvedValueOnce([
-      { id: 'm_1', phone: '13800138400', name: '经理', password: 'hashed', status: 'active', teamName: 'A' },
-    ] as never)
+    vi.mocked(readManagerByPhone).mockResolvedValueOnce(
+      { id: 'm_1', phone: '13800138400', name: '经理', password: 'hashed', status: 'active', teamName: 'A' } as never
+    )
     const known = await run(sendManagerSmsCode, { phone: '13800138400' })
 
     expect(unknown.statusCode).toBe(known.statusCode)
@@ -267,12 +268,12 @@ describe('注册与登录接口的手机号枚举防护', () => {
   })
 
   it('经理密码登录：号码不存在与密码错误无法区分', async () => {
-    vi.mocked(readManagers).mockResolvedValueOnce([] as never)
+    vi.mocked(readManagerByPhone).mockResolvedValueOnce(null)
     const notFound = await run(managerLogin, { phone: '13800138600', password: 'whatever' })
 
-    vi.mocked(readManagers).mockResolvedValueOnce([
-      { id: 'm_1', phone: '13800138600', name: '经理', password: 'hashed', status: 'active', teamName: 'A' },
-    ] as never)
+    vi.mocked(readManagerByPhone).mockResolvedValueOnce(
+      { id: 'm_1', phone: '13800138600', name: '经理', password: 'hashed', status: 'active', teamName: 'A' } as never
+    )
     vi.mocked(verifyPassword).mockResolvedValueOnce(false)
     const wrongPassword = await run(managerLogin, { phone: '13800138600', password: 'whatever' })
 

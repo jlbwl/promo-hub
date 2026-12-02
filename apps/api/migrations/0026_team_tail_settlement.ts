@@ -122,8 +122,12 @@ export async function up(knex: Knex): Promise<void> {
   }
 }
 
-export async function down(knex: Knex): Promise<void> {
-  await knex.schema.dropTableIfExists(RECALC_LOGS)
-  await knex.schema.dropTableIfExists(ITEMS)
-  await knex.schema.dropTableIfExists(HEADERS)
+/**
+ * 2.5：团队尾款结算表承载资金数据，回滚会销毁结算与重算流水。
+ * 生产禁止自动回滚，只能从迁移前的 pre-migrate 快照恢复。
+ */
+export async function down(): Promise<void> {
+  throw new Error(
+    '[migration 0026] 团队尾款结算类迁移不可自动回滚（会销毁结算单与重算流水）；请从当日 pre-migrate 快照恢复'
+  )
 }

@@ -120,7 +120,7 @@ export const setUserPassword = asyncHandler(
       throw new AppError('密码长度至少6位', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
     }
 
-    const valid = verifySmsCode(phone, code)
+    const valid = await verifySmsCode(phone, code)
     if (!valid) {
       throw new AppError('验证码错误或已过期', ErrorCode.CODE_EXPIRED, HttpStatus.BAD_REQUEST)
     }

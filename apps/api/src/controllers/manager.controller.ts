@@ -6,6 +6,7 @@ import { withTransaction, queryOne } from '../db.js'
 import {
   readManagers,
   readManager,
+  readManagerByPhone,
   readUsers,
   insertManager,
   updateManager,
@@ -190,7 +191,7 @@ export const deleteManagerWithCascade = async (req: Request, res: Response): Pro
     return sendError(res, '未登录', 401)
   }
   
-  if (!smsCode || !verifySmsCode(adminInfo.phone, smsCode)) {
+  if (!smsCode || !(await verifySmsCode(adminInfo.phone, smsCode))) {
     return sendError(res, '验证码错误或已过期', 400)
   }
   
@@ -381,11 +382,8 @@ export const managerLogin = async (req: Request, res: Response): Promise<void> =
     return sendError(res, '手机号和密码不能为空', 400)
   }
 
-  const managers = await readManagers()
-  const manager = managers.find(
-    (m: Manager) => m.phone === phone && m.status === 'active'
-  )
-  if (!manager) {
+  const manager = await readManagerByPhone(phone)
+  if (!manager || manager.status !== 'active') {
     return sendError(res, '手机号或密码错误，或账号已被禁用', 401)
   }
 
@@ -502,21 +500,20 @@ export const sendManagerSmsCode = async (req: Request, res: Response): Promise<v
     return sendError(res, '请输入正确的手机号', 400)
   }
 
-  const managers = await readManagers()
-  const manager = managers.find((m: Manager) => m.phone === phone && m.status === 'active')
-  if (!manager) {
+  const manager = await readManagerByPhone(phone)
+  if (!manager || manager.status !== 'active') {
     // 防枚举：号码是否属于经理不可区分。内部静默丢弃，不向该号码发送短信
     sendSuccess(res, null, '验证码已发送')
     return
   }
 
   const code = generateSmsCode()
-  saveSmsCode(phone, code)
+  await saveSmsCode(phone, code)
 
   const result = await sendSmsCode(phone, code)
   if (!result.success) {
     logger.error('Manager SMS code send failed', { phone: maskPhone(phone), reason: result.message })
-    deleteSmsCode(phone)
+    await deleteSmsCode(phone)
     return sendError(res, '验证码发送失败，请稍后重试', 500)
   }
   sendSuccess(res, null, '验证码已发送')
@@ -531,14 +528,13 @@ export const managerSmsLogin = async (req: Request, res: Response): Promise<void
     return sendError(res, '手机号和验证码不能为空', 400)
   }
 
-  const valid = verifySmsCode(phone, code)
+  const valid = await verifySmsCode(phone, code)
   if (!valid) {
     return sendError(res, '验证码错误或已过期', 400)
   }
 
-  const managers = await readManagers()
-  const manager = managers.find((m: Manager) => m.phone === phone && m.status === 'active')
-  if (!manager) {
+  const manager = await readManagerByPhone(phone)
+  if (!manager || manager.status !== 'active') {
     // 防枚举：与"验证码错误"返回完全一致，不暴露号码是否属于经理
     return sendError(res, '验证码错误或已过期', 400)
   }
@@ -554,8 +550,7 @@ export const managerSmsLogin = async (req: Request, res: Response): Promise<void
  * 通过经理ID验证身份
  */
 export const verifyManagerById = async (req: Request, res: Response): Promise<void> => {
-  const managers = await readManagers()
-  const manager = managers.find((m: Manager) => m.id === req.params.id)
+  const manager = await readManager(req.params.id as string)
   if (!manager) {
     return sendError(res, '账号已被删除', 401)
   }
@@ -577,7 +572,7 @@ export const setManagerPassword = async (req: Request, res: Response): Promise<v
     return sendError(res, '密码长度至少6位', 400)
   }
 
-  const valid = verifySmsCode(phone, code)
+  const valid = await verifySmsCode(phone, code)
   if (!valid) {
     return sendError(res, '验证码错误或已过期', 400)
   }

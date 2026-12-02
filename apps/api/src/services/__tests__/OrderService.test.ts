@@ -15,6 +15,8 @@ vi.mock('../../data/index.js', () => ({
   readUser: vi.fn().mockResolvedValue({ teamName: '测试团队' }),
   insertOrder: vi.fn(),
   readDeletedOrders: vi.fn(),
+  restoreOrder: vi.fn(),
+  restoreOrderStockTx: vi.fn(),
   purgeOrderTx: vi.fn(),
   readProduct: vi.fn(),
   readCommissionByOrderId: vi.fn(),
@@ -23,6 +25,7 @@ vi.mock('../../data/index.js', () => ({
   applyOrderSettlement: vi.fn(),
   updateOrderIfStatus: vi.fn(),
   findPendingOrderByDedupeKey: vi.fn().mockResolvedValue(null),
+  findOrderByCompoundDedupeKey: vi.fn().mockResolvedValue(null),
   findRecentOrderForCompoundWindow: vi.fn().mockResolvedValue(null),
   findDuplicateOrder: vi.fn().mockResolvedValue(null),
   incrementOrderMergedCount: vi.fn(),
@@ -51,12 +54,16 @@ import {
   insertOrder,
   readDeletedOrders,
   purgeOrderTx,
+  restoreOrder,
+  restoreOrderStockTx,
+  applyOrderMerge,
   applyOrderReview,
   applyOrderSettlement,
   completeOrderTx,
   rejectOrderSettlementTx,
   updateOrderIfStatus,
   findPendingOrderByDedupeKey,
+  findOrderByCompoundDedupeKey,
   findRecentOrderForCompoundWindow,
   findDuplicateOrder,
   incrementOrderMergedCount,
@@ -206,7 +213,7 @@ describe('OrderService', () => {
       )
       // 写入 MySQL DATETIME 的合并时间必须是 YYYY-MM-DD HH:mm:ss，不能是 ISO 8601
       expect(vi.mocked(insertOrder).mock.calls[0][0].mergedAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
-      expect(incrementOrderMergedCount).toHaveBeenCalledWith('o_master')
+      expect(incrementOrderMergedCount).toHaveBeenCalledWith('o_master', expect.anything())
       expect(result.order.id).toBe('o_master')
       expect(result.order.mergedCount).toBe(2)
       expect(query).not.toHaveBeenCalled()
@@ -258,6 +265,50 @@ describe('OrderService', () => {
     })
   })
 
+  describe('回收站恢复并入（2.8）', () => {
+    const deleted = {
+      id: 'o_old',
+      userId: 'u1',
+      status: 'pending',
+      isCompoundCode: false,
+      productId: 'p1',
+      productName: '测试产品',
+      optionLabel: '1163',
+      userName: '张三',
+      userPhone: '13400005565',
+      stockDeducted: 1,
+    }
+
+    beforeEach(() => {
+      vi.mocked(readDeletedOrders).mockResolvedValue([deleted] as never)
+      vi.mocked(findPendingOrderByDedupeKey).mockResolvedValue({
+        id: 'o_master',
+        status: 'pending',
+        productId: 'p1',
+      } as never)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p1', stock: 5 } as never)
+    })
+
+    it('恢复并入同四要素主单：同事务恢复+合并+计数，并归还原单库存', async () => {
+      await orderService.restoreOrder('o_old', 'u1')
+
+      expect(restoreOrder).toHaveBeenCalledWith('o_old', null, expect.anything())
+      expect(applyOrderMerge).toHaveBeenCalledWith('o_old', 'o_master', expect.anything())
+      expect(incrementOrderMergedCount).toHaveBeenCalledWith('o_master', expect.anything())
+      expect(restoreOrderStockTx).toHaveBeenCalledWith(expect.anything(), 'p1')
+    })
+
+    it('恢复为独立待审核单时不归还库存', async () => {
+      vi.mocked(findPendingOrderByDedupeKey).mockResolvedValue(null)
+
+      await orderService.restoreOrder('o_old', 'u1')
+
+      expect(restoreOrder).toHaveBeenCalledWith('o_old', expect.any(String))
+      expect(restoreOrderStockTx).not.toHaveBeenCalled()
+      expect(applyOrderMerge).not.toHaveBeenCalled()
+    })
+  })
+
   describe('复合码订单不做四要素合并', () => {
     const compoundProduct = {
       id: 'p1',
@@ -281,6 +332,7 @@ describe('OrderService', () => {
       vi.mocked(readProduct).mockResolvedValue(compoundProduct as never)
       vi.mocked(readUser).mockResolvedValue({ teamName: '测试团队' } as never)
       vi.mocked(findRecentOrderForCompoundWindow).mockResolvedValue(null)
+      vi.mocked(findOrderByCompoundDedupeKey).mockResolvedValue(null)
       vi.mocked(findPendingOrderByDedupeKey).mockResolvedValue(null)
       vi.mocked(insertOrder).mockResolvedValue(undefined)
     })

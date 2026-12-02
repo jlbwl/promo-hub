@@ -29,6 +29,8 @@ import {
   readCommissionSummariesByOrderIds,
   readCommissionVoucherById,
   restorePrepaySettlementTx,
+  readOrder,
+  countOrdersInCompoundWindow,
   derivePrepayState,
   type CommissionOperationRow,
   type CommissionSettlementDetailData,
@@ -47,6 +49,8 @@ import {
 } from '../data/index.js'
 import { formatMySQLDateTime } from '../data/utils.js'
 import { maskPhone } from '../utils/phone.js'
+import logger from '../utils/logger.js'
+import { COMPOUND_DEDUPE_WINDOW_SECONDS } from '../utils/orderDedupe.js'
 
 /**
  * 佣金分阶段结算业务层（M2：快照 + 预付；M3：尾款 + settled 语义）。
@@ -174,6 +178,11 @@ export class CommissionSettlementService {
       throwNotFound('订单不存在或不可标记')
     }
 
+    // 2.2：复合码订单在结算侧做重复单告警（不阻断业务）
+    if (result.received) {
+      await this.warnIfDuplicateCompoundOrder(orderId)
+    }
+
     return {
       orderId,
       received: result.received,
@@ -181,6 +190,38 @@ export class CommissionSettlementService {
       receivedByName: result.receivedByName,
       prepay: result.prepay,
       ...(result.skipReason ? { prepaySkipReason: result.skipReason } : {}),
+    }
+  }
+
+  /**
+   * 复合码订单重复单告警：同账号 + 同产品 + 同选项在 180 秒窗口内还有其它订单时记警告。
+   * 只告警不阻断，避免把正常的多任务场景误杀；用于事后核对与资金风险发现。
+   */
+  private async warnIfDuplicateCompoundOrder(orderId: string): Promise<void> {
+    try {
+      const order = await readOrder(orderId)
+      if (!order?.isCompoundCode) return
+      const duplicates = await countOrdersInCompoundWindow({
+        userId: order.userId,
+        productId: order.productId,
+        optionLabel: order.optionLabel || '',
+        withinSeconds: COMPOUND_DEDUPE_WINDOW_SECONDS,
+        excludeOrderId: order.id,
+      })
+      if (duplicates > 0) {
+        logger.warn('[结算告警] 复合码订单疑似重复，请核对', {
+          orderId: order.id,
+          userId: order.userId,
+          productId: order.productId,
+          optionLabel: order.optionLabel,
+          duplicates,
+        })
+      }
+    } catch (error) {
+      logger.warn('[结算告警] 复合码重复单检查失败', {
+        orderId,
+        error: error instanceof Error ? error.message : String(error),
+      })
     }
   }
 
