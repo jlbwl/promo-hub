@@ -257,8 +257,12 @@ export function useProductEdit() {
       }
 
       if (isEdit.value) {
-        await put(`/products/${route.params.id}`, payload)
-        ElMessage.success('产品更新成功')
+        const res = await put<Product>(`/products/${route.params.id}`, payload)
+        ElMessage.success(
+          res.data?.listingReviewSubmitted
+            ? '已提交上架审核，请等待管理员审核'
+            : '产品更新成功'
+        )
       } else {
         await post('/products', payload)
         ElMessage.success('产品创建成功')

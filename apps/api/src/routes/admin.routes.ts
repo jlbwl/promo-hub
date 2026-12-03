@@ -49,6 +49,11 @@ import {
   adminSetBannerStatus,
   adminArchiveBanner,
 } from '../controllers/promo.controller.js'
+import {
+  adminListProductListingRequests,
+  adminProductListingPendingCount,
+  adminReviewProductListingRequest,
+} from '../controllers/productListingRequest.controller.js'
 import { asyncHandler } from '../utils/response.js'
 
 const router: Router = Router()
@@ -68,6 +73,10 @@ router.get('/admin/operation-logs/export', requireAdmin, exportOperationLogs)
 // 佣金管理「一键导出」：固定导出全部佣金数据（服务端流式 CSV，用于定期备份）
 router.get('/admin/orders/export', requireAdmin, exportCommissionOrders)
 router.put('/admin/products/:id/offline', requireAdmin, adminOfflineProduct)
+// 商品上架审核：经理提交被下架商品后生成工单，管理员审核通过即完成上架
+router.get('/admin/product-listing-requests', requireAdmin, asyncHandler(adminListProductListingRequests))
+router.get('/admin/product-listing-requests/pending-count', requireAdmin, asyncHandler(adminProductListingPendingCount))
+router.put('/admin/product-listing-requests/:id/review', requireAdmin, asyncHandler(adminReviewProductListingRequest))
 // 预付比例统一由管理后台维护，经理端不再提供编辑入口
 router.put('/admin/products/:id/prepay-ratio', requireAdmin, adminUpdateProductPrepayRatio)
 // 一键派单导出快照：读取上次基线 / 写入本次快照

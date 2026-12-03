@@ -61,6 +61,15 @@ vi.mock('../cache/index.js', () => ({
   }
 }))
 
+// Mock 上架审核工单服务：ProductService 只负责触发提交，工单落库逻辑单独测试
+const listingRequestMock = vi.hoisted(() => ({
+  submitForProduct: vi.fn(async () => ({ id: 'plr_1' })),
+}))
+
+vi.mock('../ProductListingRequestService.js', () => ({
+  productListingRequestService: listingRequestMock,
+}))
+
 // Mock data module
 vi.mock('../../data/index.js', () => ({
   readProduct: vi.fn(),
@@ -272,11 +281,41 @@ describe('ProductService', () => {
       await expect(productService.updateProduct('p999', 'm1', {})).rejects.toThrow('产品不存在')
     })
 
-    it('经理不能把 admin_offline 商品改回 published', async () => {
+    it('经理提交 admin_offline 商品上架时生成审核工单，商品保持下架态', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({
+        id: 'p1',
+        managerId: 'm1',
+        status: 'admin_offline',
+        title: '原产品',
+      })
+      vi.mocked(updateProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p1', status: 'admin_offline' } as never)
+
+      const result = await productService.updateProduct(
+        'p1',
+        'm1',
+        { status: 'published', description: '已整改违规内容' },
+        'manager'
+      )
+
+      // 不允许经理直接改回 published，只能提交审核
+      expect(updateProduct).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ status: 'admin_offline', description: '已整改违规内容' })
+      )
+      expect(listingRequestMock.submitForProduct).toHaveBeenCalledWith({
+        productId: 'p1',
+        productTitle: '原产品',
+        managerId: 'm1',
+      })
+      expect((result as { listingReviewSubmitted?: boolean } | null)?.listingReviewSubmitted).toBe(true)
+    })
+
+    it('经理仍不能把 admin_offline 商品改成其它状态', async () => {
       vi.mocked(queryOne).mockResolvedValueOnce({ id: 'p1', managerId: 'm1', status: 'admin_offline' })
 
       await expect(
-        productService.updateProduct('p1', 'm1', { status: 'published' }, 'manager')
+        productService.updateProduct('p1', 'm1', { status: 'offline' }, 'manager')
       ).rejects.toThrow('该商品已被管理员下架，仅管理员可恢复')
     })
 

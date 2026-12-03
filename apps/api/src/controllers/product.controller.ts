@@ -208,8 +208,11 @@ export const updateProductById = async (req: Request, res: Response): Promise<vo
     })
 
     const updated = await productService.updateProduct(id, managerId, body, user?.role)
-    logger.info('[ProductController] 产品更新成功', { productId: id })
-    sendSuccess(res, updated, '更新成功')
+    const listingReviewSubmitted = Boolean(
+      (updated as (Product & { listingReviewSubmitted?: boolean }) | null)?.listingReviewSubmitted
+    )
+    logger.info('[ProductController] 产品更新成功', { productId: id, listingReviewSubmitted })
+    sendSuccess(res, updated, listingReviewSubmitted ? '已提交上架审核，请等待管理员审核' : '更新成功')
   } catch (error) {
     logger.error('[ProductController] 更新产品失败', {
       productId: id,

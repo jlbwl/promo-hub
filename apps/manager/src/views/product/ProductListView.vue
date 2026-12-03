@@ -47,6 +47,10 @@
           label="已下架"
           value="offline"
         />
+        <el-option
+          label="被管理员下架"
+          value="admin_offline"
+        />
       </el-select>
       <el-button
         type="primary"
@@ -106,6 +110,10 @@
           <el-option
             label="已下架"
             value="offline"
+          />
+          <el-option
+            label="被管理员下架"
+            value="admin_offline"
           />
         </el-select>
         <el-button
@@ -237,7 +245,16 @@
               编辑
             </el-button>
             <el-button
-              v-if="(row.status === 'draft' || row.status === 'offline') && row.status !== 'admin_offline'"
+              v-if="row.status === 'admin_offline'"
+              type="success"
+              text
+              size="small"
+              @click="handleToggleStatus(row, 'published')"
+            >
+              申请上架
+            </el-button>
+            <el-button
+              v-else-if="row.status === 'draft' || row.status === 'offline'"
               type="success"
               text
               size="small"
@@ -394,7 +411,15 @@
               编辑
             </button>
             <button
-              v-if="row.status === 'draft' || row.status === 'offline'"
+              v-if="row.status === 'admin_offline'"
+              type="button"
+              class="swipe-action is-publish"
+              @click="handleSwipeAction(row, 'toggle')"
+            >
+              申请上架
+            </button>
+            <button
+              v-else-if="row.status === 'draft' || row.status === 'offline'"
               type="button"
               class="swipe-action is-publish"
               @click="handleSwipeAction(row, 'toggle')"
@@ -487,7 +512,7 @@ const searchKeyword = ref('')
 const searchStatus = ref('')
 
 // 仪表盘统计入口通过 query 带入状态筛选；只接受列表支持的状态值
-const PRODUCT_STATUS_FILTERS = ['draft', 'published', 'offline']
+const PRODUCT_STATUS_FILTERS = ['draft', 'published', 'offline', 'admin_offline']
 
 // 应用路由 query 中的状态筛选，返回是否发生变化
 const applyRouteStatusFilter = () => {
@@ -526,6 +551,7 @@ interface Product {
   category?: string
   categoryId?: string
   categoryNameSnapshot?: string
+  listingReviewSubmitted?: boolean
 }
 
 // 产品列表接口返回的原始数据结构
@@ -704,12 +730,15 @@ const handleEdit = (row: Product) => {
   router.push(`/products/${row.id}/edit`)
 }
 
-// 切换产品状态（发布/下架）
+// 切换产品状态（发布/下架；被管理员下架的商品改为提交上架审核）
 const handleToggleStatus = async (row: Product, newStatus: ProductStatus) => {
-  const statusLabel = newStatus === 'published' ? '发布' : '下架'
+  const needsReview = row.status === 'admin_offline' && newStatus === 'published'
+  const statusLabel = needsReview ? '申请上架' : newStatus === 'published' ? '发布' : '下架'
   try {
     await ElMessageBox.confirm(
-      `确定要${statusLabel}产品「${row.title}」吗？`,
+      needsReview
+        ? `确定要提交产品「${row.title}」的上架审核吗？管理员审核通过后才会重新上架。`
+        : `确定要${statusLabel}产品「${row.title}」吗？`,
       '提示',
       {
         confirmButtonText: '确定',
@@ -717,8 +746,12 @@ const handleToggleStatus = async (row: Product, newStatus: ProductStatus) => {
         type: 'warning'
       }
     )
-    await put(`/products/${row.id}`, { status: newStatus, managerId: getManagerId() })
-    ElMessage.success(`${statusLabel}成功`)
+    const res = await put<Product>(`/products/${row.id}`, { status: newStatus, managerId: getManagerId() })
+    ElMessage.success(
+      res.data?.listingReviewSubmitted
+        ? '已提交上架审核，请等待管理员审核'
+        : `${statusLabel}成功`
+    )
     fetchData()
   } catch (error) {
     if (error !== 'cancel') {

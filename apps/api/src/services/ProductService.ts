@@ -15,6 +15,7 @@ import {
   queryOne,
 } from '../data/index.js'
 import { CacheService, CacheKeys, CacheTTL, getCacheService as getGlobalCacheService } from './cache/index.js'
+import { productListingRequestService } from './ProductListingRequestService.js'
 import { DatabaseService } from './DatabaseService.js'
 import { ErrorCode, throwNotFound, throwBadRequest, throwForbidden, throwConflict, type Product, type ProductOption } from '@promo/shared'
 import {
@@ -145,6 +146,7 @@ interface ProductIdRow {
 interface ProductExistingRow {
   managerId?: string
   status?: string
+  title?: string
   publishedAt?: string | Date | null
 }
 
@@ -320,7 +322,7 @@ export class ProductServiceImpl implements ProductService {
 
   async updateProduct(
     id: string,
-    _managerId: string,
+    managerId: string,
     updateData: ProductUpdateData,
     actorRole?: ProductActorRole
   ) {
@@ -341,7 +343,10 @@ export class ProductServiceImpl implements ProductService {
 
     // 状态与发布人边界：
     // - 经理只能在 draft/published/offline 之间切换，且不能改变管理员下架态；
+    // - 被管理员下架的商品，经理提交「上架」时不再直接报错，而是生成待审核工单，
+    //   商品保持 admin_offline，待管理员审核通过后再真正上架；
     // - 发布人由服务端决定，经理不能伪造。
+    let listingReviewSubmitted = false
     if (actorRole === 'manager') {
       const nextStatus = updateData.status === undefined ? undefined : String(updateData.status).toLowerCase().trim()
       if (nextStatus !== undefined) {
@@ -349,7 +354,11 @@ export class ProductServiceImpl implements ProductService {
           throwForbidden('经理无权设置该商品状态')
         }
         if ((existing.status || '').toLowerCase() === 'admin_offline') {
-          throwForbidden('该商品已被管理员下架，仅管理员可恢复')
+          if (nextStatus === 'published') {
+            listingReviewSubmitted = true
+          } else {
+            throwForbidden('该商品已被管理员下架，仅管理员可恢复')
+          }
         }
       }
     } else if (updateData.status !== undefined && !isValidProductStatus(updateData.status)) {
@@ -394,10 +403,25 @@ export class ProductServiceImpl implements ProductService {
 
     const now = new Date()
     const nowStr = formatBeijingDateTime(now)
+    // 提交审核时仍保持管理员下架态，避免绕过管理员直接上架
+    if (listingReviewSubmitted) {
+      updatedFields.status = 'admin_offline'
+    }
     updatedFields.publishedAt = updatedFields.status === 'published' && !existing.publishedAt ? nowStr : existing.publishedAt
 
     await updateProduct(id, updatedFields)
     const updated = await readProduct(id)
+
+    if (listingReviewSubmitted) {
+      await productListingRequestService.submitForProduct({
+        productId: id,
+        productTitle: (updatedFields.title || existing.title || '').trim(),
+        managerId: existing.managerId || managerId,
+      })
+      if (updated) {
+        ;(updated as Product & { listingReviewSubmitted?: boolean }).listingReviewSubmitted = true
+      }
+    }
 
     await this.cache.delete(CacheKeys.PRODUCT_DETAIL(id))
     await this.cache.deletePattern('product:list:*')

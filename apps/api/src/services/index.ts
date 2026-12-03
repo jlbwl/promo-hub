@@ -3,6 +3,11 @@
  * 统一导出所有Service模块
  */
 export { productService, initializeCache, closeCache, type ProductService, ProductServiceImpl } from './ProductService.js'
+export {
+  productListingRequestService,
+  ProductListingRequestService,
+  type ProductListingReviewAction,
+} from './ProductListingRequestService.js'
 export { orderService, type OrderService, OrderServiceImpl } from './OrderService.js'
 export { userService, type UserService } from './UserService.js'
 export { managerService, type ManagerService } from './ManagerService.js'

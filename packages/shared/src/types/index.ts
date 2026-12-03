@@ -47,6 +47,11 @@ export interface Product {
   publishedAt?: string
   offlineReason?: string
   offlineAt?: string
+  /**
+   * 仅经理提交管理员下架商品时由响应临时携带：表示已生成上架审核工单。
+   * 不落库，普通列表/详情接口不会返回。
+   */
+  listingReviewSubmitted?: boolean
   requireName?: boolean
   requirePhone?: boolean
   createdAt: string
