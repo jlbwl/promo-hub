@@ -352,8 +352,18 @@ export async function getProductsPaginated(params: {
       total,
     }
   } catch (error) {
-    logger.error('[产品查询] 数据库错误:', { error: getErrorMessage(error) })
-    
+    // 生产环境禁止静默降级：DB 故障直接抛错返回 5xx，
+    // 避免接口照常 200 返回陈旧数据、故障被掩盖且监控无法告警。
+    // 非生产环境保留 data-memory 降级（本地开发无 MySQL 可用），口径与 db.ts 的 isDev 一致。
+    const isDev = process.env.NODE_ENV !== 'production'
+    logger.error('[产品查询] 数据库错误:', {
+      error: getErrorMessage(error),
+      fallback: isDev ? 'memory' : 'disabled_prod',
+    })
+    if (!isDev) {
+      throw error
+    }
+
     try {
       const { readProducts, readOrders } = await import('../data-memory.js')
       let products = await readProducts()

@@ -328,6 +328,38 @@ export class CacheService {
     this.memoryCache.delete(fullKey)
   }
 
+  /**
+   * 仅当键当前值与期望持锁标识相等时删除，用于分布式锁安全释放。
+   * Redis 下用 Lua 脚本原子「比对 + 删除」，避免误删已过期易主后被他人重新获取的锁；
+   * 内存降级模式为单进程 Map，先比对再删天然原子。
+   * 返回 false 表示锁已易主或已过期（调用方应视为需要观测的异常信号）。
+   */
+  async releaseIfMatch(key: string, expectedValue: string): Promise<boolean> {
+    const fullKey = this.buildKey(key)
+
+    if (this.isRedisConnected && this.client) {
+      try {
+        // setIfAbsent 写入侧为 JSON.stringify(value)，比对需用同一序列化口径
+        const result = await this.client.eval(
+          'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
+          { keys: [fullKey], arguments: [JSON.stringify(expectedValue)] }
+        )
+        const released = Number(result) === 1
+        if (released) this.memoryCache.delete(fullKey)
+        return released
+      } catch (error) {
+        logger.warn('Redis releaseIfMatch failed, falling back to memory', { key: fullKey, error: (error as Error).message })
+      }
+    }
+
+    const entry = this.memoryCache.get(fullKey)
+    if (entry && entry.value === expectedValue) {
+      this.memoryCache.delete(fullKey)
+      return true
+    }
+    return false
+  }
+
   async deletePattern(pattern: string): Promise<void> {
     const fullPattern = this.buildKey(pattern)
     

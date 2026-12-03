@@ -7,7 +7,20 @@ vi.mock('../../db.js', () => ({
   withTransaction: vi.fn(),
 }))
 
+// Mock 日志：验证降级门禁的 fallback 标记
+vi.mock('../../utils/logger.js', () => ({
+  default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}))
+
+// Mock 内存降级存储：降级门禁测试用空表即可覆盖路径选择
+vi.mock('../../data-memory.js', () => ({
+  readProducts: vi.fn(async () => []),
+  readOrders: vi.fn(async () => []),
+}))
+
 import { query, queryOne } from '../../db.js'
+import logger from '../../utils/logger.js'
+import { readProducts as memReadProducts } from '../../data-memory.js'
 import {
   updateProduct,
   insertProduct,
@@ -359,6 +372,41 @@ describe('data/product.ts', () => {
       const sql = lastSql()
       expect(sql).toContain('ORDER BY COALESCE(publishedAt, createdAt) DESC')
       expect(sql).not.toContain('CASE status')
+    })
+  })
+
+  describe('getProductsPaginated 降级门禁（P1 修复）', () => {
+    it('V2-1/V2-4 生产模式：DB 错误直接抛错，不进入内存降级，日志标记 disabled_prod', async () => {
+      const prev = process.env.NODE_ENV
+      process.env.NODE_ENV = 'production'
+      try {
+        mockQueryOne.mockRejectedValueOnce(new Error('db down'))
+
+        await expect(getProductsPaginated({ page: 1, pageSize: 10 })).rejects.toThrow('db down')
+
+        // 未触碰降级存储
+        expect(vi.mocked(memReadProducts)).not.toHaveBeenCalled()
+        // 错误日志带生产禁用降级标记
+        expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
+          '[产品查询] 数据库错误:',
+          expect.objectContaining({ fallback: 'disabled_prod' })
+        )
+      } finally {
+        process.env.NODE_ENV = prev
+      }
+    })
+
+    it('V2-3 非生产模式：DB 错误仍降级到内存存储，日志标记 memory', async () => {
+      mockQueryOne.mockRejectedValueOnce(new Error('db down'))
+
+      const result = await getProductsPaginated({ page: 1, pageSize: 10 })
+
+      expect(result).toEqual({ list: [], total: 0 })
+      expect(vi.mocked(memReadProducts)).toHaveBeenCalled()
+      expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
+        '[产品查询] 数据库错误:',
+        expect.objectContaining({ fallback: 'memory' })
+      )
     })
   })
 })
