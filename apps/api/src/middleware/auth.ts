@@ -138,7 +138,25 @@ function getTokenStore() {
 
 // H8：账号状态校验（60 秒进程内缓存，避免每次请求都查库）
 const ACCOUNT_STATUS_CACHE_TTL = 60 * 1000
+// 缓存条目上限：超过后先清扫过期项，仍超限则按插入顺序淘汰最旧条目，
+// 避免长期运行随用户数增长无限膨胀
+const ACCOUNT_STATUS_CACHE_MAX = 10_000
 const accountStatusCache = new Map<string, { active: boolean; at: number }>()
+
+/** 清扫过期条目；仍超限时淘汰最旧条目（Map 按插入顺序迭代） */
+function pruneAccountStatusCache(): void {
+  const now = Date.now()
+  for (const [key, entry] of accountStatusCache) {
+    if (now - entry.at >= ACCOUNT_STATUS_CACHE_TTL) {
+      accountStatusCache.delete(key)
+    }
+  }
+  while (accountStatusCache.size > ACCOUNT_STATUS_CACHE_MAX) {
+    const oldest = accountStatusCache.keys().next().value
+    if (oldest === undefined) break
+    accountStatusCache.delete(oldest)
+  }
+}
 
 /** 令牌版本键（精确键，不使用任何前缀扫描） */
 function authVersionKey(id: string): string {
@@ -359,6 +377,9 @@ async function isAccountActive(user: AuthUser): Promise<boolean> {
   }
 
   accountStatusCache.set(key, { active, at: Date.now() })
+  if (accountStatusCache.size > ACCOUNT_STATUS_CACHE_MAX) {
+    pruneAccountStatusCache()
+  }
   return active
 }
 
@@ -602,6 +623,15 @@ export async function refreshAuthToken(refreshToken: string): Promise<{ token: s
     }
 
     if (fromGrace && graceTokens) {
+      // Admin 单设备约束不受宽限期豁免：被新设备顶号后，旧令牌在宽限期内同样不得续期
+      if (cachedUser.role === 'admin' && cacheService) {
+        const activeToken = await cacheService.get(ADMIN_ACTIVE_TOKEN_PREFIX + cachedUser.id)
+        if (activeToken !== refreshToken) {
+          await clearRefreshTokenKeys(cacheService, refreshToken)
+          logger.info('[Auth] Admin 令牌已被顶号，宽限期续期同样拒绝', { userId: cachedUser.id })
+          return null
+        }
+      }
       return graceTokens
     }
 
