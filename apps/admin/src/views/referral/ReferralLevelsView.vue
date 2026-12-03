@@ -1,11 +1,22 @@
 <template>
-  <div class="referral-page">
+  <div
+    ref="pageRef"
+    class="referral-page"
+  >
+    <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
+    <div
+      class="pull-refresh"
+      :style="{ height: `${offset}px` }"
+    >
+      <span v-if="offset > 0">{{ hintText }}</span>
+    </div>
     <div class="page-head">
       <div>
         <h3>等级与参数</h3>
         <p>等级门槛、分成率与全局奖励参数；修改只影响后续快照，不追溯历史订单。</p>
       </div>
       <el-button
+        class="desktop-only"
         :loading="loading"
         @click="loadAll"
       >
@@ -366,6 +377,7 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import { ElMessage } from 'element-plus'
 import { formatTime } from '@promo/shared/utils/helpers'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -503,6 +515,10 @@ const handleSaveSettings = async (): Promise<void> => {
   }
 }
 
+// 移动端下拉刷新：复用 loadAll（桌面端不注册手势）
+const pageRef = ref<HTMLElement | null>(null)
+const { offset, hintText } = usePullToRefresh(loadAll, pageRef)
+
 onMounted(() => {
   void loadAll()
 })
@@ -511,6 +527,11 @@ onMounted(() => {
 <style scoped>
 .referral-page {
   padding: 4px;
+}
+
+/* 移动端下拉刷新指示器（桌面端隐藏） */
+.pull-refresh {
+  display: none;
 }
 
 .page-head {
@@ -578,6 +599,20 @@ onMounted(() => {
 }
 
 @media (max-width: 768px) {
+  .desktop-only {
+    display: none;
+  }
+
+  .pull-refresh {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    transition: height 0.2s ease;
+  }
+
   .settings-grid {
     grid-template-columns: 1fr;
   }

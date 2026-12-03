@@ -253,7 +253,7 @@ beforeEach(() => {
 })
 
 describe('移动端适配', () => {
-  it('移动端页签使用短标签，刷新并入筛选行', async () => {
+  it('移动端页签使用短标签，刷新入口改为下拉刷新', async () => {
     state.mobile = true
     const wrapper = await mountView()
 
@@ -267,11 +267,13 @@ describe('移动端适配', () => {
       '应收',
       '净额',
     ])
-    expect(wrapper.find('.mobile-refresh-btn').exists()).toBe(true)
+    // 移动端不再提供刷新按钮，由下拉刷新手势（.pull-refresh 指示器）替代
+    expect(wrapper.find('.mobile-refresh-btn').exists()).toBe(false)
+    expect(wrapper.find('.pull-refresh').exists()).toBe(true)
     const filterButtons = wrapper
       .findAllComponents({ name: 'ElButton' })
       .filter((button) => ['筛选', '刷新'].includes(button.text()))
-    expect(filterButtons).toHaveLength(2)
+    expect(filterButtons).toHaveLength(1)
   })
 
   it('桌面端保留完整页签文案与刷新按钮', async () => {

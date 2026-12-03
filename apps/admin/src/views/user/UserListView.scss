@@ -16,7 +16,22 @@
   }
 }
 
+/* 移动端下拉刷新指示器（桌面端隐藏） */
+.pull-refresh {
+  display: none;
+}
+
 @media (max-width: 768px) {
+  .pull-refresh {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    transition: height 0.2s ease;
+  }
+
   .user-list {
     .search-card {
       :deep(.el-card__body) {

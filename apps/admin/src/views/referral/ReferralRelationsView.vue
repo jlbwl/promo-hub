@@ -1,11 +1,22 @@
 <template>
-  <div class="referral-page">
+  <div
+    ref="pageRef"
+    class="referral-page"
+  >
+    <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
+    <div
+      class="pull-refresh"
+      :style="{ height: `${offset}px` }"
+    >
+      <span v-if="offset > 0">{{ hintText }}</span>
+    </div>
     <div class="page-head">
       <div>
         <h3>关系与风控</h3>
         <p>邀请关系状态、节点进度与冻结处置；手机号已脱敏，冻结仅阻止后续分成。</p>
       </div>
       <el-button
+        class="desktop-only"
         :loading="loading"
         @click="loadList"
       >
@@ -227,6 +238,7 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatTime } from '@promo/shared/utils/helpers'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -315,6 +327,10 @@ const handleUnfreeze = async (row: ReferralRelation): Promise<void> => {
   }
 }
 
+// 移动端下拉刷新：复用 loadList（桌面端不注册手势）
+const pageRef = ref<HTMLElement | null>(null)
+const { offset, hintText } = usePullToRefresh(loadList, pageRef)
+
 onMounted(() => {
   void loadList()
 })
@@ -323,6 +339,11 @@ onMounted(() => {
 <style scoped>
 .referral-page {
   padding: 4px;
+}
+
+/* 移动端下拉刷新指示器（桌面端隐藏） */
+.pull-refresh {
+  display: none;
 }
 
 .page-head {
@@ -392,6 +413,16 @@ onMounted(() => {
 @media (max-width: 768px) {
   .desktop-only {
     display: none;
+  }
+
+  .pull-refresh {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    transition: height 0.2s ease;
   }
 
   .status-select {

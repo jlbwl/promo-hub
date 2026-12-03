@@ -1,5 +1,15 @@
 <template>
-  <div class="manager-list">
+  <div
+    ref="pageRef"
+    class="manager-list"
+  >
+    <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
+    <div
+      class="pull-refresh"
+      :style="{ height: `${offset}px` }"
+    >
+      <span v-if="offset > 0">{{ hintText }}</span>
+    </div>
     <!-- 搜索栏 -->
     <el-card
       shadow="never"
@@ -439,10 +449,11 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, ref } from 'vue'
 import { formatTime as formatTimeBase } from '@promo/shared/utils/helpers'
 import { useManagerList } from '../../composables/useManagerList'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
+import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import ManagerCardList from './components/ManagerCardList.vue'
 
 const { isMobile } = useIsMobile()
@@ -492,6 +503,10 @@ const {
   handleImpersonate,
   handleImpersonateSubmit
 } = useManagerList()
+
+// 移动端下拉刷新：复用 loadData（桌面端不注册手势）
+const pageRef = ref<HTMLElement | null>(null)
+const { offset, hintText } = usePullToRefresh(() => loadData(), pageRef)
 
 onMounted(() => {
   loadData()

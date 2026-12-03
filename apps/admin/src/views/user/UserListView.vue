@@ -1,5 +1,15 @@
 <template>
-  <div class="user-list">
+  <div
+    ref="pageRef"
+    class="user-list"
+  >
+    <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
+    <div
+      class="pull-refresh"
+      :style="{ height: `${offset}px` }"
+    >
+      <span v-if="offset > 0">{{ hintText }}</span>
+    </div>
     <!-- 搜索栏 -->
     <el-card
       shadow="never"
@@ -305,6 +315,7 @@ import { get } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { useUserList, type UserItem } from '../../composables/useUserList'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
+import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import type { CustomerItem } from '../customer/utils'
 import TeamCardList from './components/TeamCardList.vue'
 import TeamPaymentCardSheet from './components/TeamPaymentCardSheet.vue'
@@ -341,6 +352,10 @@ const {
   sendSmsCode,
   confirmDelete
 } = useUserList()
+
+// 移动端下拉刷新：复用 loadData（桌面端不注册手势）
+const pageRef = ref<HTMLElement | null>(null)
+const { offset, hintText } = usePullToRefresh(() => loadData(), pageRef)
 
 // 收款方式抽屉：只读展示当前团队的那张收款卡
 const paymentSheetVisible = ref(false)

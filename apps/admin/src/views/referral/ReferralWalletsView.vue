@@ -1,11 +1,22 @@
 <template>
-  <div class="referral-page">
+  <div
+    ref="pageRef"
+    class="referral-page"
+  >
+    <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
+    <div
+      class="pull-refresh"
+      :style="{ height: `${offset}px` }"
+    >
+      <span v-if="offset > 0">{{ hintText }}</span>
+    </div>
     <div class="page-head">
       <div>
         <h3>钱包与流水</h3>
         <p>四个余额分列展示；流水区分拉新奖励、订单分成与冲正，人工调账只影响可用余额并强制留痕。</p>
       </div>
       <el-button
+        class="desktop-only"
         :loading="loading"
         @click="activeTab === 'wallets' ? loadWallets() : loadRecords()"
       >
@@ -414,6 +425,7 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import { ElMessage } from 'element-plus'
 import { formatTime } from '@promo/shared/utils/helpers'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -554,6 +566,13 @@ const openSnapshot = (row: WalletRecord): void => {
   snapshotVisible.value = true
 }
 
+// 移动端下拉刷新：与页头刷新按钮同一口径，按当前页签刷新（桌面端不注册手势）
+const pageRef = ref<HTMLElement | null>(null)
+const { offset, hintText } = usePullToRefresh(
+  () => (activeTab.value === 'wallets' ? loadWallets() : loadRecords()),
+  pageRef,
+)
+
 onMounted(() => {
   void loadWallets()
   void loadRecords()
@@ -563,6 +582,11 @@ onMounted(() => {
 <style scoped>
 .referral-page {
   padding: 4px;
+}
+
+/* 移动端下拉刷新指示器（桌面端隐藏） */
+.pull-refresh {
+  display: none;
 }
 
 .page-head {
@@ -656,6 +680,16 @@ onMounted(() => {
 @media (max-width: 768px) {
   .desktop-only {
     display: none;
+  }
+
+  .pull-refresh {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    transition: height 0.2s ease;
   }
 
   .keyword-input,

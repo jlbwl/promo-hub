@@ -1,5 +1,16 @@
 <template>
-  <div class="customer-manage">
+  <div
+    ref="pageRef"
+    class="customer-manage"
+  >
+    <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
+    <div
+      class="pull-refresh"
+      :style="{ height: `${offset}px` }"
+    >
+      <span v-if="offset > 0">{{ hintText }}</span>
+    </div>
+
     <CustomerToolbar
       v-model:keyword="searchKeyword"
       @search="handleSearch"
@@ -89,6 +100,7 @@ import CustomerImportDialog from './components/CustomerImportDialog.vue'
 import CustomerQrcodeUploadDialog from './components/CustomerQrcodeUploadDialog.vue'
 import { useCustomerAdmin } from './composables/useCustomerAdmin'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
+import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import type { CustomerItem } from './utils'
 
 const {
@@ -109,6 +121,10 @@ const {
 } = useCustomerAdmin()
 
 const { isMobile } = useIsMobile()
+
+// 移动端下拉刷新：复用 loadData（桌面端不注册手势）
+const pageRef = ref<HTMLElement | null>(null)
+const { offset, hintText } = usePullToRefresh(() => loadData(), pageRef)
 // 移动端隐藏每页条数与跳页，避免分页器超出视口
 const paginationLayout = computed(() =>
   isMobile.value ? 'prev, pager, next' : 'total, sizes, prev, pager, next, jumper',
@@ -138,6 +154,11 @@ const handleSizeChange = (pageSize: number) => {
 </script>
 
 <style lang="scss" scoped>
+/* 移动端下拉刷新指示器（桌面端隐藏） */
+.pull-refresh {
+  display: none;
+}
+
 .customer-pagination {
   display: flex;
   justify-content: flex-end;
@@ -145,6 +166,16 @@ const handleSizeChange = (pageSize: number) => {
 }
 
 @media (max-width: 768px) {
+  .pull-refresh {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    transition: height 0.2s ease;
+  }
+
   .customer-manage {
     :deep(.el-dialog) {
       width: 95% !important;

@@ -1,5 +1,8 @@
 <template>
-  <div class="settlement-admin">
+  <div
+    ref="pageRef"
+    class="settlement-admin"
+  >
     <div class="page-head">
       <div>
         <h3>线下结算</h3>
@@ -188,15 +191,14 @@
       >
         筛选
       </el-button>
-      <el-button
-        type="primary"
-        plain
-        class="mobile-refresh-btn"
-        :loading="loading"
-        @click="refreshCurrent"
-      >
-        刷新
-      </el-button>
+    </div>
+
+    <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
+    <div
+      class="pull-refresh"
+      :style="{ height: `${offset}px` }"
+    >
+      <span v-if="offset > 0">{{ hintText }}</span>
     </div>
 
     <MobileFilterDrawer
@@ -1654,6 +1656,7 @@ import {
   toDateRange,
 } from './utils'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
+import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import MobileFilterDrawer from '../../components/MobileFilterDrawer.vue'
 
 const router = useRouter()
@@ -2162,6 +2165,10 @@ const refreshCurrent = () => {
   fetchReceiptData()
 }
 
+// 移动端下拉刷新：复用 refreshCurrent，保持与按钮刷新同一口径（桌面端不注册手势）
+const pageRef = ref<HTMLElement | null>(null)
+const { offset, hintText } = usePullToRefresh(() => refreshCurrent(), pageRef)
+
 const handleFilterChange = () => {
   pagination.page = 1
   refreshCurrent()
@@ -2355,6 +2362,11 @@ onMounted(() => {
 <style lang="scss" scoped>
 .settlement-admin {
   padding: 4px;
+}
+
+/* 移动端下拉刷新指示器（桌面端隐藏） */
+.pull-refresh {
+  display: none;
 }
 
 .page-head {
@@ -2571,9 +2583,15 @@ onMounted(() => {
     }
   }
 
-  .mobile-refresh-btn {
-    flex: 1;
-    margin-left: 0;
+  /* 移动端下拉刷新指示器（默认隐藏，媒体查询内显示） */
+  .pull-refresh {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    transition: height 0.2s ease;
   }
 
   /* 四个页签单行横向滚动，避免折成三行 */

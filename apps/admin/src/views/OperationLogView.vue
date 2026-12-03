@@ -1,5 +1,15 @@
 <template>
-  <div class="operation-log">
+  <div
+    ref="pageRef"
+    class="operation-log"
+  >
+    <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
+    <div
+      class="pull-refresh"
+      :style="{ height: `${offset}px` }"
+    >
+      <span v-if="offset > 0">{{ hintText }}</span>
+    </div>
     <el-card class="search-card">
       <!-- 桌面端：内联筛选，保持原样 -->
       <div
@@ -543,6 +553,7 @@ import { ElMessage } from 'element-plus'
 import { get, getBlob } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
+import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import MobileFilterDrawer from '../components/MobileFilterDrawer.vue'
 import OperationLogCardList from './OperationLogCardList.vue'
 import {
@@ -650,6 +661,10 @@ const fetchLogs = async () => {
     loading.value = false
   }
 }
+
+// 移动端下拉刷新：复用 fetchLogs（桌面端不注册手势）
+const pageRef = ref<HTMLElement | null>(null)
+const { offset, hintText } = usePullToRefresh(fetchLogs, pageRef)
 
 // 导出 CSV：后端分页拉取并流式写出，前端只负责触发下载
 const handleExport = async () => {
@@ -764,6 +779,11 @@ loadAdminOptions()
 </script>
 
 <style lang="scss" scoped>
+/* 移动端下拉刷新指示器（桌面端隐藏） */
+.pull-refresh {
+  display: none;
+}
+
 .operation-log {
   .search-card { margin-bottom: 16px; }
   .search-form {
@@ -906,6 +926,16 @@ loadAdminOptions()
 }
 
 @media (max-width: 768px) {
+  .pull-refresh {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    transition: height 0.2s ease;
+  }
+
   .operation-log {
     .search-card {
       :deep(.el-card__body) {

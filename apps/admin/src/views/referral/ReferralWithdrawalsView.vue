@@ -1,11 +1,22 @@
 <template>
-  <div class="referral-page">
+  <div
+    ref="pageRef"
+    class="referral-page"
+  >
+    <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
+    <div
+      class="pull-refresh"
+      :style="{ height: `${offset}px` }"
+    >
+      <span v-if="offset > 0">{{ hintText }}</span>
+    </div>
     <div class="page-head">
       <div>
         <h3>提现与批次</h3>
         <p>审核支付宝提现申请、登记打款、生成打款批次并导出明细；批次导出只含账号掩码。</p>
       </div>
       <el-button
+        class="desktop-only"
         :loading="loading"
         @click="activeTab === 'applications' ? loadApplications() : loadBatches()"
       >
@@ -555,6 +566,7 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatTime } from '@promo/shared/utils/helpers'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -807,6 +819,13 @@ const handleExportCurrentBatch = (): void => {
   exportBatchCsv(batchDetail.value.batch, batchDetail.value.items)
 }
 
+// 移动端下拉刷新：与页头刷新按钮同一口径，按当前页签刷新（桌面端不注册手势）
+const pageRef = ref<HTMLElement | null>(null)
+const { offset, hintText } = usePullToRefresh(
+  () => (activeTab.value === 'applications' ? loadApplications() : loadBatches()),
+  pageRef,
+)
+
 onMounted(() => {
   batchDate.value = todayKey()
   void loadApplications()
@@ -818,6 +837,11 @@ onMounted(() => {
 <style scoped>
 .referral-page {
   padding: 4px;
+}
+
+/* 移动端下拉刷新指示器（桌面端隐藏） */
+.pull-refresh {
+  display: none;
 }
 
 .page-head {
@@ -905,6 +929,16 @@ onMounted(() => {
 @media (max-width: 768px) {
   .desktop-only {
     display: none;
+  }
+
+  .pull-refresh {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    transition: height 0.2s ease;
   }
 
   .status-select {

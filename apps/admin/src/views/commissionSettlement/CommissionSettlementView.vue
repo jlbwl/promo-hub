@@ -1,5 +1,16 @@
 <template>
-  <div class="commission-settlement">
+  <div
+    ref="pageRef"
+    class="commission-settlement"
+  >
+    <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
+    <div
+      class="pull-refresh"
+      :style="{ height: `${offset}px` }"
+    >
+      <span v-if="offset > 0">{{ hintText }}</span>
+    </div>
+
     <!-- 筛选栏：桌面常驻，移动端收进抽屉 -->
     <el-card
       v-if="!isMobile"
@@ -85,15 +96,6 @@
           @click="openFilterDrawer"
         >
           筛选{{ activeFilterCount ? `（${activeFilterCount}）` : '' }}
-        </el-button>
-        <el-button
-          type="primary"
-          plain
-          class="mobile-refresh-btn"
-          :loading="loading"
-          @click="refreshAll"
-        >
-          刷新
         </el-button>
       </div>
       <div
@@ -1481,6 +1483,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MobileFilterDrawer from '../../components/MobileFilterDrawer.vue'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
+import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import type {
   CommissionSettlementDetail,
   CommissionSettlementListItem,
@@ -1591,6 +1594,10 @@ function openFilterDrawer(): void {
 async function refreshAll(): Promise<void> {
   await Promise.all([fetchData(), fetchRefunds()])
 }
+
+// 移动端下拉刷新：与移动端「筛选」抽屉互补，回调复用 refreshAll（桌面端不注册手势）
+const pageRef = ref<HTMLElement | null>(null)
+const { offset, hintText } = usePullToRefresh(refreshAll, pageRef)
 
 function toggleStage(stage: string): void {
   expandedStage.value = expandedStage.value === stage ? '' : stage
@@ -2160,11 +2167,15 @@ onMounted(() => {
   gap: 10px;
 }
 
-.mobile-filter-btn,
-.mobile-refresh-btn {
+.mobile-filter-btn {
   flex: 1;
   min-height: 44px;
   margin-left: 0;
+}
+
+/* 移动端下拉刷新指示器（桌面端隐藏） */
+.pull-refresh {
+  display: none;
 }
 
 .filter-chips {
@@ -2347,6 +2358,16 @@ onMounted(() => {
 }
 
 @media (max-width: 768px) {
+  .pull-refresh {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    transition: height 0.2s ease;
+  }
+
   .filter-keyword,
   .filter-date,
   .filter-stage,

@@ -1,5 +1,8 @@
 <template>
-  <div class="listing-review-view">
+  <div
+    ref="pageRef"
+    class="listing-review-view"
+  >
     <div class="toolbar">
       <el-select
         v-model="status"
@@ -38,11 +41,20 @@
         搜索
       </el-button>
       <el-button
+        class="desktop-only"
         :loading="loading"
         @click="loadList"
       >
         刷新
       </el-button>
+    </div>
+
+    <!-- 移动端下拉刷新指示器（桌面端隐藏） -->
+    <div
+      class="pull-refresh"
+      :style="{ height: `${offset}px` }"
+    >
+      <span v-if="offset > 0">{{ hintText }}</span>
     </div>
 
     <el-table
@@ -348,6 +360,7 @@ import {
   type ProductListingReviewAction,
 } from './api'
 import { refreshListingReviewUnread } from './useListingReviewUnread'
+import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 
 const loading = ref(false)
 const list = ref<AdminProductListingRequest[]>([])
@@ -403,6 +416,10 @@ const loadList = async (): Promise<void> => {
     loading.value = false
   }
 }
+
+// 移动端下拉刷新：复用 loadList（桌面端不注册手势）
+const pageRef = ref<HTMLElement | null>(null)
+const { offset, hintText } = usePullToRefresh(loadList, pageRef)
 
 const handleFilter = (): void => {
   page.value = 1
@@ -464,6 +481,11 @@ onMounted(() => {
 </script>
 
 <style scoped>
+/* 移动端下拉刷新指示器（桌面端隐藏） */
+.pull-refresh {
+  display: none;
+}
+
 .toolbar {
   display: flex;
   align-items: center;
@@ -583,6 +605,16 @@ onMounted(() => {
 @media (max-width: 768px) {
   .desktop-only {
     display: none;
+  }
+
+  .pull-refresh {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    transition: height 0.2s ease;
   }
 
   .status-select {
