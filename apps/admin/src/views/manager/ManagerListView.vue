@@ -150,7 +150,7 @@
             </el-table-column>
             <el-table-column
               label="操作"
-              min-width="260"
+              min-width="360"
               fixed="right"
             >
               <template #default="{ row }">
@@ -171,6 +171,14 @@
                   修改渠道名称
                 </el-button>
                 <el-button
+                  type="warning"
+                  text
+                  size="small"
+                  @click="handleEditPhone(row)"
+                >
+                  修改渠道手机号
+                </el-button>
+                <el-button
                   type="danger"
                   text
                   size="small"
@@ -189,6 +197,7 @@
           :data="filteredData"
           :loading="loading"
           @edit-name="handleEditTeamName"
+          @edit-phone="handleEditPhone"
           @impersonate="handleImpersonate"
           @toggle-status="handleToggleManagerStatus"
           @delete="handleDelete"
@@ -296,6 +305,48 @@
           type="primary"
           :loading="teamNameLoading"
           @click="handleSaveTeamName"
+        >
+          确定
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 修改渠道手机号弹窗 -->
+    <el-dialog
+      v-model="phoneDialogVisible"
+      title="修改渠道手机号"
+      width="400px"
+      append-to-body
+    >
+      <el-form
+        :model="phoneForm"
+        label-width="100px"
+        @submit.prevent="handleSavePhone"
+      >
+        <el-form-item label="手机号">
+          <el-input
+            v-model="phoneForm.phone"
+            placeholder="请输入手机号"
+            maxlength="11"
+            :disabled="phoneLoading"
+            @keyup.enter="handleSavePhone"
+          />
+        </el-form-item>
+        <el-form-item label="原手机号">
+          <el-input
+            :value="phoneEditRow?.phone || '--'"
+            disabled
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="phoneDialogVisible = false">
+          取消
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="phoneLoading"
+          @click="handleSavePhone"
         >
           确定
         </el-button>
@@ -413,6 +464,10 @@ const {
   teamNameLoading,
   teamNameForm,
   editRow,
+  phoneDialogVisible,
+  phoneLoading,
+  phoneForm,
+  phoneEditRow,
   deleteSmsDialogVisible,
   smsCode,
   smsLoading,
@@ -432,6 +487,8 @@ const {
   confirmDelete,
   handleEditTeamName,
   handleSaveTeamName,
+  handleEditPhone,
+  handleSavePhone,
   handleImpersonate,
   handleImpersonateSubmit
 } = useManagerList()

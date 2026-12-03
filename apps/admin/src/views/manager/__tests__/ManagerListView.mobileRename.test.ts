@@ -39,6 +39,10 @@ vi.mock('../../../composables/useManagerList', () => ({
     teamNameLoading: ref(false),
     teamNameForm: reactive({ teamName: '' }),
     editRow: ref(null),
+    phoneDialogVisible: ref(false),
+    phoneLoading: ref(false),
+    phoneForm: reactive({ phone: '' }),
+    phoneEditRow: ref(null),
     deleteSmsDialogVisible: ref(false),
     smsCode: ref(''),
     smsLoading: ref(false),
@@ -54,6 +58,8 @@ vi.mock('../../../composables/useManagerList', () => ({
     confirmDelete: vi.fn(),
     handleEditTeamName: handlers.editTeamName,
     handleSaveTeamName: vi.fn(),
+    handleEditPhone: vi.fn(),
+    handleSavePhone: vi.fn(),
   }),
 }))
 

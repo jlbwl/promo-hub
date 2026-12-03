@@ -1,6 +1,6 @@
 import crypto from 'crypto'
 import { Request, Response } from 'express'
-import { AppError, getErrorMessage, type Manager } from '@promo/shared'
+import { AppError, getErrorMessage, PHONE_PATTERN, type Manager } from '@promo/shared'
 import { sendSuccess, sendError } from '../utils/response.js'
 import { withTransaction, queryOne } from '../db.js'
 import {
@@ -364,6 +364,73 @@ export const updateManagerTeamName = async (req: Request, res: Response): Promis
       return
     }
     logger.error('[updateManagerTeamName] Failed to update team name', { error: getErrorMessage(error) })
+    sendError(res, '更新失败: ' + getErrorMessage(error), 500)
+  }
+}
+
+/**
+ * 更新渠道手机号
+ *
+ * 渠道尚未接入真实渠道，由管理端代维护：仅允许管理员直接修改手机号。
+ * 手机号是渠道登录凭证的一部分，需做格式校验与唯一性校验（migration 0049 唯一索引）。
+ */
+export const updateManagerPhone = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const managerId = req.params.id as string
+    const rawPhone = (req.body as { phone?: unknown } | undefined)?.phone
+    const phone = typeof rawPhone === 'string' ? rawPhone.trim() : ''
+
+    if (!phone) {
+      sendError(res, '手机号不能为空', 400)
+      return
+    }
+    if (!PHONE_PATTERN.test(phone)) {
+      sendError(res, '请输入正确的手机号', 400)
+      return
+    }
+
+    const existingManager = await readManager(managerId)
+    if (!existingManager) {
+      sendError(res, '经理不存在', 404)
+      return
+    }
+
+    // 唯一性校验：排除自身，避免把号码改成其他渠道已占用的号码
+    const occupied = await queryOne<{ id: string }>(
+      'SELECT id FROM managers WHERE phone = ? AND id <> ? LIMIT 1',
+      [phone, managerId]
+    )
+    if (occupied) {
+      sendError(res, '该手机号已被其他渠道使用', 409)
+      return
+    }
+
+    const oldPhone = existingManager.phone || ''
+    await updateManager(managerId, { phone })
+
+    const { password: _, ...safeManager } = { ...existingManager, phone }
+    logger.info('[updateManagerPhone] Update successful', { managerId, phone: maskPhone(phone) })
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'manager',
+      targetId: managerId,
+      targetName: existingManager.teamName || existingManager.name || managerId,
+      detail: buildAuditDetail({
+        summary: `手机号：${maskPhone(oldPhone) || '-'} → ${maskPhone(phone)}`,
+        changes: [
+          { field: 'phone', label: '手机号', from: maskPhone(oldPhone) || '-', to: maskPhone(phone) },
+        ],
+      }),
+    })
+    sendSuccess(res, safeManager, '更新成功')
+  } catch (error) {
+    const err = error as { code?: string; errno?: number }
+    // 并发改号仍可能撞上唯一索引，转成明确的业务提示而非 500
+    if (err?.code === 'ER_DUP_ENTRY' || err?.errno === 1062) {
+      sendError(res, '该手机号已被其他渠道使用', 409)
+      return
+    }
+    logger.error('[updateManagerPhone] Failed to update', { error: getErrorMessage(error) })
     sendError(res, '更新失败: ' + getErrorMessage(error), 500)
   }
 }

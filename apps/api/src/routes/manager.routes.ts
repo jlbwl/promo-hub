@@ -10,6 +10,7 @@ import {
   deleteManagerWithCascade,
   updateManagerById,
   updateManagerTeamName,
+  updateManagerPhone,
   managerLogin,
   impersonateManager,
   exchangeImpersonateTicket,
@@ -49,6 +50,9 @@ router.put(
   }),
   updateManagerTeamName
 )
+
+// 管理端代维护渠道手机号（渠道尚未接入真实渠道，仅管理员可改）
+router.put('/managers/:id/phone', requireAdmin, updateManagerPhone)
 
 // 经理登录相关
 router.post('/managers/login', loginLimiter, managerLogin)

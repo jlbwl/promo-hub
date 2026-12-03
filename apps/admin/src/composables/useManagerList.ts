@@ -151,6 +151,43 @@ export function useManagerList() {
     onSaved: () => { void loadData() }
   })
 
+  // 修改渠道手机号（渠道未接入真实渠道，由管理端代维护）
+  const phoneDialogVisible = ref(false)
+  const phoneLoading = ref(false)
+  const phoneForm = reactive({ phone: '' })
+  const phoneEditRow = ref<ManagerItem | null>(null)
+
+  const handleEditPhone = (row: ManagerItem) => {
+    phoneEditRow.value = row
+    phoneForm.phone = row.phone || ''
+    phoneDialogVisible.value = true
+  }
+
+  const handleSavePhone = async () => {
+    if (!phoneEditRow.value) return
+    const phone = phoneForm.phone.trim()
+    if (!phone) {
+      ElMessage.warning('请输入手机号')
+      return
+    }
+    if (!PHONE_PATTERN.test(phone)) {
+      ElMessage.warning('请输入正确的手机号')
+      return
+    }
+
+    phoneLoading.value = true
+    try {
+      await put(`/managers/${phoneEditRow.value.id}/phone`, { phone })
+      ElMessage.success('修改成功')
+      phoneDialogVisible.value = false
+      loadData()
+    } catch (error) {
+      ElMessage.error(getErrorMessage(error, '修改失败'))
+    } finally {
+      phoneLoading.value = false
+    }
+  }
+
   // 删除渠道（短信二次确认）
   const {
     deleteSmsDialogVisible,
@@ -232,6 +269,10 @@ export function useManagerList() {
     teamNameLoading,
     teamNameForm,
     editRow,
+    phoneDialogVisible,
+    phoneLoading,
+    phoneForm,
+    phoneEditRow,
     deleteSmsDialogVisible,
     smsCode,
     smsLoading,
@@ -251,6 +292,8 @@ export function useManagerList() {
     confirmDelete,
     handleEditTeamName,
     handleSaveTeamName,
+    handleEditPhone,
+    handleSavePhone,
     handleImpersonate,
     handleImpersonateSubmit
   }

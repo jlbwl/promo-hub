@@ -60,6 +60,13 @@
           </button>
           <button
             type="button"
+            class="swipe-action is-edit"
+            @click="handleEditPhone(row)"
+          >
+            改手机号
+          </button>
+          <button
+            type="button"
             class="swipe-action is-payment"
             @click="handleImpersonate(row)"
           >
@@ -114,6 +121,7 @@ const emit = defineEmits<{
   'toggle-status': [row: ManagerItem, status: 'active' | 'inactive']
   delete: [row: ManagerItem]
   'edit-name': [row: ManagerItem]
+  'edit-phone': [row: ManagerItem]
   impersonate: [row: ManagerItem]
 }>()
 
@@ -134,6 +142,12 @@ const handleSwipeOpen = (row: ManagerItem, open: boolean) => {
 const handleEditName = (row: ManagerItem) => {
   openId.value = null
   emit('edit-name', row)
+}
+
+// 改手机号：复用桌面端同一弹窗与保存接口，先收起菜单再通知父级
+const handleEditPhone = (row: ManagerItem) => {
+  openId.value = null
+  emit('edit-phone', row)
 }
 
 // 代维护：与桌面端同一密码校验弹窗流程，先收起菜单再通知父级

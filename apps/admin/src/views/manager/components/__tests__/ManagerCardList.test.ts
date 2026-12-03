@@ -58,6 +58,17 @@ describe('ManagerCardList 左滑操作', () => {
     expect(wrapper.emitted('edit-name')?.[0]).toEqual([row])
   })
 
+  it('渠道卡片提供「改手机号」入口，点击后抛给父级处理', async () => {
+    const row = makeManager({ id: 'm1', phone: '13800138000', status: 'active' })
+    const wrapper = mountList([row])
+
+    const editPhoneButton = findAction(wrapper, '改手机号')
+    expect(editPhoneButton).toBeTruthy()
+    await editPhoneButton!.trigger('click')
+
+    expect(wrapper.emitted('edit-phone')?.[0]).toEqual([row])
+  })
+
   it('禁用中的渠道同样可改名，且启停/删除事件不受影响', async () => {
     const row = makeManager({ id: 'm2', teamName: '渠道B', status: 'inactive' })
     const wrapper = mountList([row])
