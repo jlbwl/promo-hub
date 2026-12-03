@@ -41,70 +41,62 @@
             <el-icon><Odometer /></el-icon>
             <span>仪表盘</span>
           </el-menu-item>
-          <el-menu-item index="/managers">
-            <el-icon><User /></el-icon>
-            <span>渠道管理</span>
-          </el-menu-item>
-          <el-menu-item index="/users">
-            <el-icon><UserFilled /></el-icon>
-            <span>团队管理</span>
-          </el-menu-item>
-          <el-menu-item index="/customers">
-            <el-icon><Tickets /></el-icon>
-            <span>团队收款信息</span>
-          </el-menu-item>
-          <el-menu-item index="/commissions">
-            <el-icon><Wallet /></el-icon>
-            <span>佣金管理</span>
-          </el-menu-item>
-          <el-menu-item index="/settlements">
-            <el-icon><Coin /></el-icon>
-            <span>线下结算</span>
-          </el-menu-item>
-          <el-menu-item index="/commission-settlements">
-            <el-icon><List /></el-icon>
-            <span>佣金核销</span>
-          </el-menu-item>
-          <el-sub-menu index="/referral">
+
+          <div class="menu-group-title">
+            业务运营
+          </div>
+          <el-sub-menu index="/order-dispatch">
+            <template #title>
+              <el-icon><Tickets /></el-icon>
+              <span>订单与派单</span>
+            </template>
+            <el-menu-item index="/daily-orders">
+              每日收单
+            </el-menu-item>
+            <el-menu-item index="/categories">
+              派单管理
+            </el-menu-item>
+            <el-menu-item index="/product-listings">
+              <span>上架审核</span>
+              <span
+                v-if="listingReviewUnreadCount > 0"
+                class="menu-badge"
+              >{{ listingReviewUnreadCount > 99 ? '99+' : listingReviewUnreadCount }}</span>
+            </el-menu-item>
+          </el-sub-menu>
+          <el-sub-menu index="/user-channel">
+            <template #title>
+              <el-icon><UserFilled /></el-icon>
+              <span>用户与渠道</span>
+            </template>
+            <el-menu-item index="/managers">
+              渠道管理
+            </el-menu-item>
+            <el-menu-item index="/users">
+              推广团队管理
+            </el-menu-item>
+            <el-menu-item index="/customers">
+              收款信息管理
+            </el-menu-item>
+          </el-sub-menu>
+          <el-sub-menu index="/marketing-referral">
             <template #title>
               <el-icon><Present /></el-icon>
-              <span>拉新管理</span>
+              <span>营销与拉新</span>
             </template>
-            <el-menu-item index="/referral/levels">
-              等级与参数
-            </el-menu-item>
-            <el-menu-item index="/referral/relations">
-              关系与风控
-            </el-menu-item>
             <el-menu-item index="/referral/verifications">
               实名审核
             </el-menu-item>
-            <el-menu-item index="/referral/withdrawals">
-              提现与批次
+            <el-menu-item index="/referral/relations">
+              拉新关系与风控
             </el-menu-item>
-            <el-menu-item index="/referral/wallets">
-              钱包与流水
+            <el-menu-item index="/referral/levels">
+              拉新等级配置
             </el-menu-item>
-            <el-menu-item index="/referral/reconciliation">
-              对账与任务
+            <el-menu-item index="/promo-materials">
+              宣传资料
             </el-menu-item>
           </el-sub-menu>
-          <el-menu-item index="/categories">
-            <el-icon><Grid /></el-icon>
-            <span>派单管理</span>
-          </el-menu-item>
-          <el-menu-item index="/promo-materials">
-            <el-icon><Promotion /></el-icon>
-            <span>宣传资料</span>
-          </el-menu-item>
-          <el-menu-item index="/product-listings">
-            <el-icon><DocumentChecked /></el-icon>
-            <span>上架审核</span>
-            <span
-              v-if="listingReviewUnreadCount > 0"
-              class="menu-badge"
-            >{{ listingReviewUnreadCount > 99 ? '99+' : listingReviewUnreadCount }}</span>
-          </el-menu-item>
           <el-menu-item index="/feedback">
             <el-icon><ChatDotRound /></el-icon>
             <span>意见反馈</span>
@@ -113,6 +105,38 @@
               class="menu-badge"
             >{{ feedbackUnreadCount > 99 ? '99+' : feedbackUnreadCount }}</span>
           </el-menu-item>
+
+          <div class="menu-group-title">
+            财务结算
+          </div>
+          <el-menu-item index="/commission-settlements">
+            <el-icon><List /></el-icon>
+            <span>佣金核销</span>
+          </el-menu-item>
+          <el-menu-item index="/settlements">
+            <el-icon><Coin /></el-icon>
+            <span>结算管理</span>
+          </el-menu-item>
+          <el-menu-item index="/referral/withdrawals">
+            <el-icon><DocumentChecked /></el-icon>
+            <span>提现管理</span>
+          </el-menu-item>
+          <el-menu-item index="/commissions">
+            <el-icon><Wallet /></el-icon>
+            <span>佣金管理</span>
+          </el-menu-item>
+          <el-menu-item index="/referral/wallets">
+            <el-icon><Grid /></el-icon>
+            <span>钱包管理</span>
+          </el-menu-item>
+          <el-menu-item index="/referral/reconciliation">
+            <el-icon><Tickets /></el-icon>
+            <span>对账中心</span>
+          </el-menu-item>
+
+          <div class="menu-group-title">
+            系统管理
+          </div>
           <el-menu-item index="/settings">
             <el-icon><Setting /></el-icon>
             <span>系统设置</span>
@@ -169,7 +193,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Odometer, User, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin, Promotion, ChatDotRound, Menu as MenuIcon, Close, List, Present, DocumentChecked } from '@element-plus/icons-vue'
+import { Odometer, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin, ChatDotRound, Menu as MenuIcon, Close, List, Present, DocumentChecked } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'
@@ -344,6 +368,15 @@ const handleLogout = async () => {
 
   .admin-menu {
     border-right: none;
+
+    // 业务域分组小标题：视觉降噪，不占菜单层级
+    .menu-group-title {
+      padding: 16px 20px 6px;
+      font-size: 12px;
+      color: #7f8ea1;
+      letter-spacing: 1px;
+      line-height: 20px;
+    }
 
     .menu-badge {
       min-width: 18px;

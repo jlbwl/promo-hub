@@ -46,13 +46,13 @@ const routes: RouteRecordRaw[] = [
         path: 'users',
         name: 'UserList',
         component: () => import('../views/user/UserListView.vue'),
-        meta: { title: '团队管理' }
+        meta: { title: '推广团队管理' }
       },
       {
         path: 'customers',
         name: 'CustomerList',
         component: () => import('../views/customer/CustomerListView.vue'),
-        meta: { title: '团队收款信息' }
+        meta: { title: '收款信息管理' }
       },
       {
         path: 'commissions',
@@ -64,7 +64,7 @@ const routes: RouteRecordRaw[] = [
         path: 'settlements',
         name: 'SettlementAdmin',
         component: () => import('../views/settlement/SettlementAdminView.vue'),
-        meta: { title: '线下结算' }
+        meta: { title: '结算管理' }
       },
       {
         path: 'settlements/:id',
@@ -82,7 +82,7 @@ const routes: RouteRecordRaw[] = [
         path: 'referral/levels',
         name: 'ReferralLevels',
         component: () => import('../views/referral/ReferralLevelsView.vue'),
-        meta: { title: '拉新等级与参数' }
+        meta: { title: '拉新等级配置' }
       },
       {
         path: 'referral/relations',
@@ -94,25 +94,25 @@ const routes: RouteRecordRaw[] = [
         path: 'referral/verifications',
         name: 'ReferralVerifications',
         component: () => import('../views/referral/ReferralVerificationsView.vue'),
-        meta: { title: '拉新实名审核' }
+        meta: { title: '实名审核' }
       },
       {
         path: 'referral/withdrawals',
         name: 'ReferralWithdrawals',
         component: () => import('../views/referral/ReferralWithdrawalsView.vue'),
-        meta: { title: '拉新提现与批次' }
+        meta: { title: '提现管理' }
       },
       {
         path: 'referral/wallets',
         name: 'ReferralWallets',
         component: () => import('../views/referral/ReferralWalletsView.vue'),
-        meta: { title: '拉新钱包与流水' }
+        meta: { title: '钱包管理' }
       },
       {
         path: 'referral/reconciliation',
         name: 'ReferralReconciliation',
         component: () => import('../views/referral/ReferralReconciliationView.vue'),
-        meta: { title: '拉新对账与任务' }
+        meta: { title: '对账中心' }
       },
       {
         path: 'settings',
