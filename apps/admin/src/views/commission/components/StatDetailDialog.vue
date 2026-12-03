@@ -99,139 +99,142 @@
           重置
         </el-button>
       </div>
-      <el-table
-        :data="filteredOrders"
-        border
-        size="small"
-        max-height="450"
-        style="width: 100%;"
-      >
-        <el-table-column
-          type="index"
-          label="#"
-          width="40"
-        />
-        <el-table-column
-          v-if="visibleColumns.productName"
-          prop="productName"
-          label="产品名称"
-          min-width="200"
-          show-overflow-tooltip
+      <!-- 移动端全屏弹窗内：表格横向滚动容器，避免 900px 最小宽度被 overflow:hidden 裁切 -->
+      <div class="table-scroll">
+        <el-table
+          :data="filteredOrders"
+          border
+          size="small"
+          max-height="450"
+          style="width: 100%;"
         >
-          <template #default="{ row }">
-            <span>{{ row.productName }}</span>
-            <el-tag
-              v-if="row.optionLabel"
-              size="small"
-              type="info"
-              style="margin-left: 4px;"
-            >
-              {{ row.optionLabel }}
-            </el-tag>
-            <el-tag
-              v-if="row.fundAccount"
-              size="small"
-              type="primary"
-              plain
-              style="margin-left: 4px;"
-            >
-              {{ row.fundAccount }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column
-          v-if="visibleColumns.userName"
-          prop="userName"
-          label="用户姓名"
-          width="90"
-          show-overflow-tooltip
-        >
-          <template #default="{ row }">
-            <span>{{ row.userName }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column
-          v-if="visibleColumns.managerName"
-          label="渠道名称"
-          width="110"
-          show-overflow-tooltip
-        >
-          <template #default="{ row }">
-            <span>{{ teamNameOf(row.managerId) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column
-          v-if="visibleColumns.teamName"
-          prop="teamName"
-          label="团队名称"
-          width="110"
-          show-overflow-tooltip
-        />
-        <el-table-column
-          v-if="visibleColumns.userPhone"
-          prop="userPhone"
-          label="手机号"
-          width="100"
-          show-overflow-tooltip
-        >
-          <template #default="{ row }">
-            <span>{{ maskPhone(row.userPhone) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column
-          v-if="visibleColumns.productPrice && currentStatus !== 'rejected'"
-          prop="productPrice"
-          label="推广费"
-          width="70"
-          align="right"
-        >
-          <template #default="{ row }">
-            <span style="font-weight: 600;">{{ displayProductPrice(row) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column
-          v-if="visibleColumns.createdAt"
-          label="做单时间"
-          width="130"
-          align="center"
-        >
-          <template #default="{ row }">
-            {{ formatTime(row.createdAt) }}
-          </template>
-        </el-table-column>
-        <el-table-column
-          v-if="visibleColumns.settledAt && currentStatus !== 'rejected'"
-          prop="settledAt"
-          label="结算时间"
-          width="130"
-          align="center"
-        >
-          <template #default="{ row }">
-            <span>{{ row.settledAt ? formatTime(row.settledAt) : '--' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column
-          v-if="visibleColumns.reviewedAt && (currentStatus === 'rejected' || isMergedView)"
-          prop="reviewedAt"
-          label="审核时间"
-          width="130"
-          align="center"
-        >
-          <template #default="{ row }">
-            <span>{{ row.reviewedAt ? formatTime(row.reviewedAt) : '--' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column
-          v-if="visibleColumns.auditResult"
-          label="审核结果"
-          min-width="120"
-          show-overflow-tooltip
-        >
-          <template #default="{ row }">
-            <span :style="row.status === 'rejected' ? 'color: #f56c6c;' : ''">{{ auditResultText(row) }}</span>
-          </template>
-        </el-table-column>
-      </el-table>
+          <el-table-column
+            type="index"
+            label="#"
+            width="40"
+          />
+          <el-table-column
+            v-if="visibleColumns.productName"
+            prop="productName"
+            label="产品名称"
+            min-width="200"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">
+              <span>{{ row.productName }}</span>
+              <el-tag
+                v-if="row.optionLabel"
+                size="small"
+                type="info"
+                style="margin-left: 4px;"
+              >
+                {{ row.optionLabel }}
+              </el-tag>
+              <el-tag
+                v-if="row.fundAccount"
+                size="small"
+                type="primary"
+                plain
+                style="margin-left: 4px;"
+              >
+                {{ row.fundAccount }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-if="visibleColumns.userName"
+            prop="userName"
+            label="用户姓名"
+            width="90"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">
+              <span>{{ row.userName }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-if="visibleColumns.managerName"
+            label="渠道名称"
+            width="110"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">
+              <span>{{ teamNameOf(row.managerId) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-if="visibleColumns.teamName"
+            prop="teamName"
+            label="团队名称"
+            width="110"
+            show-overflow-tooltip
+          />
+          <el-table-column
+            v-if="visibleColumns.userPhone"
+            prop="userPhone"
+            label="手机号"
+            width="100"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">
+              <span>{{ maskPhone(row.userPhone) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-if="visibleColumns.productPrice && currentStatus !== 'rejected'"
+            prop="productPrice"
+            label="推广费"
+            width="70"
+            align="right"
+          >
+            <template #default="{ row }">
+              <span style="font-weight: 600;">{{ displayProductPrice(row) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-if="visibleColumns.createdAt"
+            label="做单时间"
+            width="130"
+            align="center"
+          >
+            <template #default="{ row }">
+              {{ formatTime(row.createdAt) }}
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-if="visibleColumns.settledAt && currentStatus !== 'rejected'"
+            prop="settledAt"
+            label="结算时间"
+            width="130"
+            align="center"
+          >
+            <template #default="{ row }">
+              <span>{{ row.settledAt ? formatTime(row.settledAt) : '--' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-if="visibleColumns.reviewedAt && (currentStatus === 'rejected' || isMergedView)"
+            prop="reviewedAt"
+            label="审核时间"
+            width="130"
+            align="center"
+          >
+            <template #default="{ row }">
+              <span>{{ row.reviewedAt ? formatTime(row.reviewedAt) : '--' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-if="visibleColumns.auditResult"
+            label="审核结果"
+            min-width="120"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">
+              <span :style="row.status === 'rejected' ? 'color: #f56c6c;' : ''">{{ auditResultText(row) }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
       <div class="payment-actions">
         <el-button @click="visible = false">
           关闭

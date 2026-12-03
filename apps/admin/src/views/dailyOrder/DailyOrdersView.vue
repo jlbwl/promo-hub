@@ -2399,6 +2399,11 @@ onMounted(() => {
     padding: 8px 12px;
   }
 
+  /* iOS 聚焦不放大：原生 textarea 不在全局 Element 控件保护范围内，单独补齐 ≥16px */
+  .remark-input {
+    font-size: 16px;
+  }
+
   .pull-refresh {
     display: flex;
     align-items: center;
