@@ -1122,47 +1122,54 @@ export function startReferralScheduler(): () => void {
   if (!referralFlags.jobsEnabled) return () => undefined
 
   let stopped = false
+  // 防重入：单个任务卡超一轮调度周期时，下一轮 tick 跳过而不是重叠执行
+  let running = false
   const tick = async (): Promise<void> => {
-    if (stopped) return
+    if (stopped || running) return
+    running = true
     try {
-      await referralService.runObserveCheck()
-    } catch (error) {
-      logger.warn('[referral] observe_check 执行失败', { error: getErrorMessage(error) })
-    }
-    try {
-      await levelService.runFraudCheck()
-    } catch (error) {
-      logger.warn('[referral] fraud_check 执行失败', { error: getErrorMessage(error) })
-    }
-    try {
-      await levelService.runLevelRecalc()
-    } catch (error) {
-      logger.warn('[referral] level_recalc 执行失败', { error: getErrorMessage(error) })
-    }
-    try {
-      await walletService.runWalletSettle()
-    } catch (error) {
-      logger.warn('[referral] wallet_settle 执行失败', { error: getErrorMessage(error) })
-    }
-    try {
-      await walletService.runNode2Expiry()
-    } catch (error) {
-      logger.warn('[referral] node2_expiry 执行失败', { error: getErrorMessage(error) })
-    }
-    try {
-      await walletService.runWithdrawBatchGenerate()
-    } catch (error) {
-      logger.warn('[referral] withdraw_batch_generate 执行失败', { error: getErrorMessage(error) })
-    }
-    try {
-      await walletService.runReconcile()
-    } catch (error) {
-      logger.warn('[referral] wallet_reconcile 执行失败', { error: getErrorMessage(error) })
-    }
-    try {
-      await referralService.runInviteEventCleanup()
-    } catch (error) {
-      logger.warn('[referral] invite_event_cleanup 执行失败', { error: getErrorMessage(error) })
+      try {
+        await referralService.runObserveCheck()
+      } catch (error) {
+        logger.warn('[referral] observe_check 执行失败', { error: getErrorMessage(error) })
+      }
+      try {
+        await levelService.runFraudCheck()
+      } catch (error) {
+        logger.warn('[referral] fraud_check 执行失败', { error: getErrorMessage(error) })
+      }
+      try {
+        await levelService.runLevelRecalc()
+      } catch (error) {
+        logger.warn('[referral] level_recalc 执行失败', { error: getErrorMessage(error) })
+      }
+      try {
+        await walletService.runWalletSettle()
+      } catch (error) {
+        logger.warn('[referral] wallet_settle 执行失败', { error: getErrorMessage(error) })
+      }
+      try {
+        await walletService.runNode2Expiry()
+      } catch (error) {
+        logger.warn('[referral] node2_expiry 执行失败', { error: getErrorMessage(error) })
+      }
+      try {
+        await walletService.runWithdrawBatchGenerate()
+      } catch (error) {
+        logger.warn('[referral] withdraw_batch_generate 执行失败', { error: getErrorMessage(error) })
+      }
+      try {
+        await walletService.runReconcile()
+      } catch (error) {
+        logger.warn('[referral] wallet_reconcile 执行失败', { error: getErrorMessage(error) })
+      }
+      try {
+        await referralService.runInviteEventCleanup()
+      } catch (error) {
+        logger.warn('[referral] invite_event_cleanup 执行失败', { error: getErrorMessage(error) })
+      }
+    } finally {
+      running = false
     }
   }
 

@@ -462,15 +462,9 @@ const db: DatabaseService = {
   readProducts,
   readOrders,
   readUsers: async () => [],
-  writeUsers: async () => {},
-  writeProducts: async () => {},
   readEmployees: async () => [],
-  writeEmployees: async () => {},
-  writeOrders: async () => {},
   readCommissions: async () => [],
-  writeCommissions: async () => {},
   readManagers: async () => [],
-  writeManagers: async () => {},
 }
 
 export const productService: ProductService = new ProductServiceImpl(db, cache)

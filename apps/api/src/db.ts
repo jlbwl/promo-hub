@@ -144,7 +144,12 @@ export async function withTransaction<T>(fn: (conn: mysql.PoolConnection) => Pro
     await conn.commit()
     return result
   } catch (error) {
-    await conn.rollback()
+    // 回滚自身失败不得掩盖业务原始错误（排障需要真实原因），只记录后照常抛出
+    try {
+      await conn.rollback()
+    } catch (rollbackError) {
+      dbLogger.error('事务回滚失败（原始错误将照常抛出）', { error: getErrorMessage(rollbackError) })
+    }
     throw error
   } finally {
     conn.release()

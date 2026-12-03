@@ -1,58 +1,37 @@
 import { injectable } from 'tsyringe'
 import type { Product, Employee, Commission, Manager } from '@promo/shared'
 import type { OrderRow } from '../data-memory.js'
-import { readUsers, writeUsers, readProducts, writeProducts, readEmployees, writeEmployees, readOrders, writeOrders, readCommissions, writeCommissions, readManagers, writeManagers, type UserRow } from '../data/index.js'
+import { readUsers, readProducts, readEmployees, readOrders, readCommissions, readManagers, type UserRow } from '../data/index.js'
 
-/** data 层 EmployeeRecord 的等价行类型（data/employee.ts 未导出，此处保持一致） */
-type EmployeeRecordRow = Omit<Employee, 'expiresAt'> & { expiresAt: string | null }
-
+/**
+ * 只读数据访问门面（DI 容器注册）。
+ * 历史遗留的全量覆写写方法（writeUsers/writeProducts 等：逐行 SELECT 再 UPDATE、
+ * 无事务）已删除——唯一的消费者 ProductService 早已用 no-op stub 替代，
+ * 保留写方法只会留下误调用路径。文件存储（data-memory）的写函数不受本类影响。
+ */
 @injectable()
 export class DatabaseService {
   async readUsers(): Promise<UserRow[]> {
     return await readUsers()
   }
 
-  async writeUsers(users: UserRow[]): Promise<void> {
-    return await writeUsers(users)
-  }
-
   async readProducts(): Promise<Product[]> {
     return await readProducts()
   }
 
-  async writeProducts(products: Product[]): Promise<void> {
-    return await writeProducts(products)
-  }
-
-  async readEmployees(): Promise<EmployeeRecordRow[]> {
+  async readEmployees(): Promise<Array<Omit<Employee, 'expiresAt'> & { expiresAt: string | null }>> {
     return await readEmployees()
-  }
-
-  async writeEmployees(employees: Employee[]): Promise<void> {
-    return await writeEmployees(employees)
   }
 
   async readOrders(): Promise<OrderRow[]> {
     return await readOrders()
   }
 
-  async writeOrders(orders: OrderRow[]): Promise<void> {
-    return await writeOrders(orders)
-  }
-
   async readCommissions(): Promise<Commission[]> {
     return await readCommissions()
   }
 
-  async writeCommissions(commissions: Commission[]): Promise<void> {
-    return await writeCommissions(commissions)
-  }
-
   async readManagers(): Promise<Manager[]> {
     return await readManagers()
-  }
-
-  async writeManagers(managers: Manager[]): Promise<void> {
-    return await writeManagers(managers)
   }
 }
