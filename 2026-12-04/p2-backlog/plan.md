@@ -26,6 +26,24 @@
 
 ---
 
-## 执行记录（2026-12-04 已实施，详见各 commit）
+## 执行记录（2026-12-04 已实施）
 
-（待填）
+按建议顺序完成第 1-6 项，第 7-9 项记录为「不做」：
+
+| 项 | 实施内容 | 验证 |
+|-|-|-|
+| 1 宽限期 admin 校验 | `auth.ts` 宽限期返回前补 `ADMIN_ACTIVE_TOKEN` 比对，被顶号即清理拒绝 | 新增 adminGraceWindow 2 条用例（含 iat 跨秒顶号场景） |
+| 2 状态缓存限容 | `ACCOUNT_STATUS_CACHE_MAX`（1 万）+ 过期清扫 + 最旧淘汰 | 纯内存管理不改鉴权语义，tsc + 全量回归 |
+| 3 回滚保真 | `withTransaction` rollback 失败只记录不掩盖原始错误 | tsc + 全量回归 |
+| 4 调度防重入 | tick 加运行标志位，超时未完成的轮次跳过 | tsc + ReferralService 回归 |
+| 5 等级合并扫描 | 新增 `runLevelMaintenance`（job key `level_maintenance`），调度器改调合并入口；fraud_check/level_recalc 独立入口保留供管理端手动触发 | 新增 3 条用例：stats 每用户仅一次、无等级配置只跑风控、开关关闭跳过 |
+| 6 死代码清理 | DatabaseService 删除 write* 方法；ProductService stub 同步去掉 no-op 写属性 | tsc + ProductService 回归 |
+
+提交：`d5501ec`（鉴权组）→ `38de32f`（基础设施组）→ `87c2a15`（性能组）。
+全量验证：`tsc --noEmit` 通过；API 110 文件 / 1153 用例全部通过，无回归。
+
+### 不做的三项（决策记录）
+
+- **7 observe_check 批量 IN**：每日一次后台任务、200/batch 点查成本极低；批量 SQL 的窗口近似引入新复杂度，不做。
+- **8 令牌迁移 httpOnly cookie**：需跨三端改鉴权链路；当前 XSS 纵深已到位，列入未来安全专项。
+- **9 computeLevelStats 批量 GROUP BY**：第 5 项合并后每日一次 O(N) 点查，万级用户内可接受；到十万级再评估。
