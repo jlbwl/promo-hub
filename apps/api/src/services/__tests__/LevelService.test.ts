@@ -407,4 +407,71 @@ describe('LevelService', () => {
       expect(logMocks.insertOperationLog).not.toHaveBeenCalled()
     })
   })
+
+  describe('runLevelMaintenance 合并扫描（P2 修复）', () => {
+    it('同一批用户只统计一次 stats，同时应用风控与等级重算', async () => {
+      scanOnce([
+        userRow({ userId: 'u1' }),
+        userRow({ userId: 'u2', currentLevelCode: 'silver', maxLevelCode: 'silver', commissionRateBps: 500 }),
+      ])
+      referralMocks.computeLevelStats.mockImplementation(async (userId: string) =>
+        userId === 'u1'
+          ? // 合格率触红线（384bps < 1000bps）且单量超阈值 → 冻结；邀请/单量达标 → 升白银
+            stats({ inviteCount: 6, teamOrderCount: 12, passCount30d: 1, rejectCount30d: 25, orderCount30d: 30 })
+          : stats({ inviteCount: 6, teamOrderCount: 12 })
+      )
+
+      const result = await levelService.runLevelMaintenance('2026-11-26')
+
+      // 幂等键：合并任务以 level_maintenance 名义认领
+      expect(referralMocks.claimJobRun).toHaveBeenCalledWith(
+        expect.any(String), 'level_maintenance', '2026-11-26'
+      )
+      // 两个用户各统计一次（合并前是 4 次）
+      expect(referralMocks.computeLevelStats).toHaveBeenCalledTimes(2)
+      // 风控：u1 冻结，u2 不冻结
+      expect(referralMocks.updateUserLevelFraud).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'u1', prepayFrozen: true })
+      )
+      expect(referralMocks.updateUserLevelFraud).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'u2', prepayFrozen: false })
+      )
+      // 等级：两用户各重算一次，u1 升白银
+      expect(referralMocks.updateUserLevelRank).toHaveBeenCalledTimes(2)
+      expect(referralMocks.updateUserLevelRank).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'u1', currentLevelCode: 'silver', levelChanged: true })
+      )
+      expect(result).toMatchObject({
+        skipped: false,
+        stats: { checked: 2, frozen: 1, unfrozen: 0, levelChanged: 1, failed: 0 },
+      })
+    })
+
+    it('无等级配置时只执行风控部分，不更新等级', async () => {
+      referralMocks.listEnabledLevels.mockResolvedValue([])
+      scanOnce([userRow({ userId: 'u1' })])
+      referralMocks.computeLevelStats.mockResolvedValue(
+        stats({ passCount30d: 1, rejectCount30d: 25, orderCount30d: 30 })
+      )
+
+      const result = await levelService.runLevelMaintenance('2026-11-26')
+
+      expect(referralMocks.updateUserLevelFraud).toHaveBeenCalledTimes(1)
+      expect(referralMocks.updateUserLevelRank).not.toHaveBeenCalled()
+      expect(result).toMatchObject({
+        skipped: false,
+        stats: { checked: 1, frozen: 1, levelChanged: 0, noLevelConfig: true },
+      })
+    })
+
+    it('开关关闭时跳过，不扫描用户', async () => {
+      process.env.REFERRAL_LEVEL_ENABLED = 'false'
+
+      await expect(levelService.runLevelMaintenance('2026-11-26')).resolves.toEqual({
+        skipped: true,
+        stats: { disabled: true },
+      })
+      expect(referralMocks.listUserLevelsForRecalc).not.toHaveBeenCalled()
+    })
+  })
 })

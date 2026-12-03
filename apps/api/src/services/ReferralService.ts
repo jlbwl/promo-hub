@@ -1133,15 +1133,12 @@ export function startReferralScheduler(): () => void {
       } catch (error) {
         logger.warn('[referral] observe_check 执行失败', { error: getErrorMessage(error) })
       }
+      // 合格率风控 + 等级重算合并为一次扫描（P2 修复：消除重复全表扫与重复 stats 统计）；
+      // 管理端手动触发仍可用独立的 fraud_check / level_recalc 入口
       try {
-        await levelService.runFraudCheck()
+        await levelService.runLevelMaintenance()
       } catch (error) {
-        logger.warn('[referral] fraud_check 执行失败', { error: getErrorMessage(error) })
-      }
-      try {
-        await levelService.runLevelRecalc()
-      } catch (error) {
-        logger.warn('[referral] level_recalc 执行失败', { error: getErrorMessage(error) })
+        logger.warn('[referral] level_maintenance 执行失败', { error: getErrorMessage(error) })
       }
       try {
         await walletService.runWalletSettle()

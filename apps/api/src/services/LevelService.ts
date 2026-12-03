@@ -267,4 +267,105 @@ export const levelService = {
       return { checked, levelChanged, failed }
     })
   },
+
+  /**
+   * 等级维护合并扫描：合格率风控 + 等级重算共用一次全表分页扫描与每用户 stats。
+   * 避免 fraud_check / level_recalc 两个任务各自全扫 user_level 并对同一批用户
+   * 重复执行 computeLevelStats（每日两次 O(N) 点查 → 一次）。
+   * 两个独立入口（runFraudCheck / runLevelRecalc）保留，供管理端手动触发。
+   */
+  async runLevelMaintenance(runKey: string = beijingDateKey()): Promise<ReferralJobResult> {
+    if (!referralFlags.levelEnabled) {
+      return { skipped: true, stats: { disabled: true } }
+    }
+
+    return withReferralJob('level_maintenance', runKey, async () => {
+      const settings = await getReferralSettings()
+      const levels = await listEnabledLevels()
+
+      let checked = 0
+      let frozen = 0
+      let unfrozen = 0
+      let levelChanged = 0
+      let failed = 0
+      let lastUserId = ''
+
+      for (;;) {
+        const rows = await listUserLevelsForRecalc(lastUserId, SCAN_BATCH_SIZE)
+        if (rows.length === 0) break
+
+        for (const row of rows) {
+          lastUserId = row.userId
+          checked += 1
+          try {
+            const stats = await computeLevelStats(row.userId)
+
+            // 合格率风控（与 runFraudCheck 同口径）
+            const fraud = decideFraud(stats, settings)
+            const wasFrozen = Boolean(Number(row.prepayFrozen))
+            await updateUserLevelFraud({
+              userId: row.userId,
+              passRateBps30d: fraud.passRateBps30d,
+              orderCount30d: fraud.orderCount30d,
+              prepayFrozen: fraud.frozen,
+              frozenReason: fraud.reason,
+            })
+            if (fraud.frozen && !wasFrozen) {
+              frozen += 1
+              await writeLevelChangeLog(row.userId, '预付加成自动冻结', {
+                passRateBps30d: fraud.passRateBps30d,
+                orderCount30d: fraud.orderCount30d,
+              })
+            } else if (!fraud.frozen && wasFrozen) {
+              unfrozen += 1
+              await writeLevelChangeLog(row.userId, '预付加成自动解冻', {
+                passRateBps30d: fraud.passRateBps30d,
+                orderCount30d: fraud.orderCount30d,
+              })
+            }
+
+            // 等级重算（与 runLevelRecalc 同口径）；无等级配置时只做风控部分
+            if (levels.length > 0) {
+              const current = pickCurrentLevel(levels, stats)
+              if (!current) {
+                logger.warn('[referral] 无匹配等级，保留原等级', { userId: row.userId })
+                continue
+              }
+              const decision = decideRank(row, levels, current)
+              await updateUserLevelRank({
+                userId: row.userId,
+                currentLevelCode: decision.currentLevelCode,
+                maxLevelCode: decision.maxLevelCode,
+                commissionRateBps: decision.commissionRateBps,
+                prepayBonusPoints: decision.prepayBonusPoints,
+                inviteCount: toInt(stats.inviteCount),
+                teamOrderCount: toInt(stats.teamOrderCount),
+                levelChanged: decision.levelChanged,
+              })
+              if (decision.levelChanged) {
+                levelChanged += 1
+                await writeLevelChangeLog(row.userId, '等级自动重算', {
+                  from: row.currentLevelCode,
+                  to: decision.currentLevelCode,
+                  maxFrom: row.maxLevelCode,
+                  maxTo: decision.maxLevelCode,
+                  commissionRateBps: decision.commissionRateBps,
+                  inviteCount: toInt(stats.inviteCount),
+                  teamOrderCount: toInt(stats.teamOrderCount),
+                })
+              }
+            }
+          } catch (error) {
+            failed += 1
+            logger.warn('[referral] 等级维护失败', {
+              userId: row.userId,
+              error: getErrorMessage(error),
+            })
+          }
+        }
+      }
+
+      return { checked, frozen, unfrozen, levelChanged, failed, noLevelConfig: levels.length === 0 }
+    })
+  },
 }
