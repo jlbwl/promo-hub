@@ -111,6 +111,32 @@ export const addTextToQrCode = async (qrCodeDataUrl: string, topText: string, ce
 // 派单表列名：表格导出与图片导出同源同构（含「更新状态」）
 export const DISPATCH_SHEET_HEADERS = ['产品分类', '产品名称', '推广费', '更新状态', '产品描述'] as const
 
+// 表格导出统一使用 Arial：Windows 与 macOS 均自带，中文由系统按脚本自动回退渲染；
+// 不要使用 Microsoft YaHei / Calibri 等仅 Windows（或需装 Office）才有的字体，否则 Numbers 打开会提示替换字体
+export const DISPATCH_FONT_NAME = 'Arial'
+
+/**
+ * ExcelJS 写出时会把 0 号字体（默认样式）固定为 Calibri 且带 scheme=minor（引用主题 Calibri），
+ * macOS 不自带 Calibri，Numbers 仍会因此弹出字体替换提示。
+ * 这里包装一次 prepareModel，在样式生成后把 0 号字体改写为 Arial 并去掉主题引用。
+ */
+const applyCrossPlatformDefaultFont = (workbook: ExcelJS.Workbook) => {
+  type StylesModel = { fonts?: string[] }
+  type WorkbookModelWithStyles = { styles?: { model?: StylesModel } }
+  type XlsxInternals = { prepareModel: (model: WorkbookModelWithStyles, options?: unknown) => void }
+
+  const xlsx = workbook.xlsx as unknown as XlsxInternals
+  const prepareModel = xlsx.prepareModel.bind(xlsx)
+  xlsx.prepareModel = (model, options) => {
+    prepareModel(model, options)
+    const fonts = model.styles?.model?.fonts
+    if (!fonts?.length) return
+    fonts[0] = fonts[0]
+      .replace(/<scheme val="minor"\/>/g, '')
+      .replace(/<name val="Calibri"\/>/g, `<name val="${DISPATCH_FONT_NAME}"/>`)
+  }
+}
+
 // 「更新状态」标记：相对上一次导出发生的变化
 export const UPDATE_STATUS = {
   NEW: '上新',
@@ -294,13 +320,14 @@ export const createDispatchWorkbook = async (
   }, {} as Record<string, typeof mappedProducts>)
 
   // 版式基线：A4 纵向、一页宽；正文 12pt，避免 22pt 导致整表超出可打印宽度
-  const FONT_NAME = 'Microsoft YaHei'
+  const FONT_NAME = DISPATCH_FONT_NAME
   const BODY_SIZE = 12
   const HEADER_SIZE = 13
   const TITLE_SIZE = 18
   const DECLARATION_SIZE = 10
 
   const workbook = new exceljsModule.Workbook()
+  applyCrossPlatformDefaultFont(workbook)
   const worksheet = workbook.addWorksheet('派单表', {
     pageSetup: {
       paperSize: 9, // A4
@@ -611,7 +638,7 @@ export const appendQrCodeToWorkbook = (workbook: ExcelJS.Workbook, qrCodeDataUrl
   worksheet.mergeCells(`A${captionRow.number}:E${captionRow.number}`)
   captionRow.eachCell((cell) => {
     cell.font = {
-      name: 'Microsoft YaHei',
+      name: DISPATCH_FONT_NAME,
       size: 9,
       color: { argb: 'FF808080' }
     }

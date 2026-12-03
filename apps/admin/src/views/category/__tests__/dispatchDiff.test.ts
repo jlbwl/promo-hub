@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Product, ProductCategory } from '@promo/shared/types'
 import {
+  DISPATCH_FONT_NAME,
   DISPATCH_SHEET_HEADERS,
   UPDATE_STATUS,
   buildDispatchImageRows,
@@ -232,5 +233,36 @@ describe('createDispatchWorkbook - 5 列版式', () => {
       pattern: 'solid',
       fgColor: { argb: 'FFF7F7F7' },
     })
+  })
+
+  it('全部单元格使用跨平台字体，默认 0 号字体也不再是 Calibri（避免 Numbers 提示替换字体）', async () => {
+    const baseline = baselineOf([makeProduct('p1'), makeProduct('p2', { category: 'c2', price: 3 })])
+    const rows = buildDispatchRows([makeProduct('p1', { price: 10.5 })], categories)
+    const workbook = await createDispatchWorkbook(
+      [makeProduct('p1', { price: 10.5 })],
+      categories,
+      computeDispatchDiff(rows, baseline),
+      '2026-11-21'
+    )
+    const worksheet = workbook.getWorksheet('派单表')!
+
+    const fontNames = new Set<string>()
+    worksheet.eachRow((row) => {
+      row.eachCell((cell) => {
+        if (cell.font?.name) fontNames.add(cell.font.name)
+      })
+    })
+    expect([...fontNames]).toEqual([DISPATCH_FONT_NAME])
+    expect(fontNames.has('Microsoft YaHei')).toBe(false)
+
+    // 默认 0 号字体由 ExcelJS 写出，直接检查 prepareModel 生成后的 fonts 模型
+    type PreparedModel = { styles?: { model?: { fonts?: string[] } } }
+    const model = workbook.model as unknown as PreparedModel
+    const xlsx = workbook.xlsx as unknown as { prepareModel: (target: PreparedModel, options?: unknown) => void }
+    xlsx.prepareModel(model, {})
+    const defaultFont = model.styles?.model?.fonts?.[0] || ''
+    expect(defaultFont).toContain(`<name val="${DISPATCH_FONT_NAME}"/>`)
+    expect(defaultFont).not.toContain('Calibri')
+    expect(defaultFont).not.toContain('scheme')
   })
 })
