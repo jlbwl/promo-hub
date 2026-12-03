@@ -87,10 +87,10 @@
         :model-value="reviewDate"
         type="daterange"
         value-format="YYYY-MM-DD"
-        range-separator="至"
-        start-placeholder="审核开始日期"
-        end-placeholder="审核结束日期"
-        style="width: 250px; margin-left: 12px;"
+        start-placeholder="审核开始"
+        end-placeholder="审核结束"
+        class="date-range-picker"
+        style="margin-left: 12px;"
         @update:model-value="emit('update:reviewDate', $event)"
         @change="emit('change')"
       />
@@ -208,23 +208,11 @@
             :value="o.key"
           />
         </el-select>
-        <el-date-picker
-          v-model="drawerStartDate"
-          type="date"
-          value-format="YYYY-MM-DD"
-          placeholder="审核开始日期"
-          :editable="false"
-          popper-class="admin-date-popper"
-          clearable
-        />
-        <el-date-picker
-          v-model="drawerEndDate"
-          type="date"
-          value-format="YYYY-MM-DD"
-          placeholder="审核结束日期"
-          :editable="false"
-          popper-class="admin-date-popper"
-          clearable
+        <MobileDateRangeField
+          v-model:start="drawerStartDate"
+          v-model:end="drawerEndDate"
+          start-placeholder="审核开始"
+          end-placeholder="审核结束"
         />
       </MobileFilterDrawer>
     </template>
@@ -237,6 +225,7 @@
 import { ref } from 'vue'
 import type { Manager } from '@promo/shared/types'
 import MobileFilterDrawer from '../../../components/MobileFilterDrawer.vue'
+import MobileDateRangeField from '../../../components/MobileDateRangeField.vue'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 
 const props = defineProps<{

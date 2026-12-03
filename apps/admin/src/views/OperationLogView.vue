@@ -168,23 +168,9 @@
         @confirm="handleDrawerConfirm"
         @reset="handleDrawerReset"
       >
-        <el-date-picker
-          v-model="drawerStartDate"
-          type="date"
-          value-format="YYYY-MM-DD"
-          placeholder="开始日期"
-          :editable="false"
-          popper-class="admin-date-popper"
-          clearable
-        />
-        <el-date-picker
-          v-model="drawerEndDate"
-          type="date"
-          value-format="YYYY-MM-DD"
-          placeholder="结束日期"
-          :editable="false"
-          popper-class="admin-date-popper"
-          clearable
+        <MobileDateRangeField
+          v-model:start="drawerStartDate"
+          v-model:end="drawerEndDate"
         />
         <el-select
           v-model="searchForm.operationType"
@@ -555,6 +541,7 @@ import { getErrorMessage } from '@promo/shared/utils/errors'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import MobileFilterDrawer from '../components/MobileFilterDrawer.vue'
+import MobileDateRangeField from '../components/MobileDateRangeField.vue'
 import OperationLogCardList from './OperationLogCardList.vue'
 import {
   buildDetailView,

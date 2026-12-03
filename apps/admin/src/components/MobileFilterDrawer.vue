@@ -128,12 +128,6 @@ defineExpose({ open, close })
 }
 
 // 抽屉内日期面板固定 322px 宽且随 popper 定位，窄屏会超出视口；
-// 统一改为视口居中浮层，保证 320 宽下也能完整看到日历
-.admin-date-popper {
-  position: fixed !important;
-  top: 50% !important;
-  left: 50% !important;
-  transform: translate(-50%, -50%) !important;
-  max-width: calc(100vw - 8px);
-}
+// 统一改为视口居中浮层，保证 320 宽下也能完整看到日历。
+// 该全局样式已迁移至 styles/global.scss（MobileDateRangeField 使用），此处保留注释说明来源。
 </style>

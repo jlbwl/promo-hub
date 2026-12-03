@@ -289,3 +289,25 @@ html, body, #app {
     flex-shrink: 0;
   }
 }
+
+/* 筛选用日期区间选择器统一宽度：桌面 260px，移动端占满 */
+.date-range-picker {
+  width: 260px;
+}
+
+@media (max-width: 768px) {
+  .date-range-picker {
+    width: 100%;
+  }
+}
+
+/* 抽屉内日期面板固定 322px 宽且随 popper 定位，窄屏会超出视口；
+   统一改为视口居中浮层，保证 320 宽下也能完整看到日历。
+   使用方：MobileDateRangeField（移动端筛选抽屉的日期区间输入） */
+.admin-date-popper {
+  position: fixed !important;
+  top: 50% !important;
+  left: 50% !important;
+  transform: translate(-50%, -50%) !important;
+  max-width: calc(100vw - 8px);
+}

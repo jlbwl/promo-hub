@@ -225,7 +225,7 @@
             value-format="YYYY-MM-DD"
             start-placeholder="开始日期"
             end-placeholder="结束日期"
-            class="range-picker"
+            class="date-range-picker"
           />
           <el-checkbox
             v-model="includeShadow"
@@ -624,10 +624,6 @@ onMounted(() => {
   width: 130px;
 }
 
-.range-picker {
-  width: 260px;
-}
-
 .amount {
   color: var(--el-color-danger);
   font-weight: 600;
@@ -692,8 +688,7 @@ onMounted(() => {
     transition: height 0.2s ease;
   }
 
-  .keyword-input,
-  .range-picker {
+  .keyword-input {
     width: 100%;
   }
 

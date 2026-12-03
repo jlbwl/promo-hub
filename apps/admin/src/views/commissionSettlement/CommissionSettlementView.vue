@@ -71,11 +71,10 @@
           v-model="dateRange"
           type="daterange"
           value-format="YYYY-MM-DD"
-          range-separator="至"
           start-placeholder="生成开始"
           end-placeholder="生成结束"
           unlink-panels
-          class="filter-date"
+          class="date-range-picker"
         />
         <el-button
           type="primary"
@@ -168,15 +167,11 @@
         clearable
         class="mobile-filter-field"
       />
-      <el-date-picker
-        v-model="dateRange"
-        type="daterange"
-        value-format="YYYY-MM-DD"
-        range-separator="至"
+      <MobileDateRangeField
+        v-model:start="drawerStartDate"
+        v-model:end="drawerEndDate"
         start-placeholder="生成开始"
         end-placeholder="生成结束"
-        unlink-panels
-        class="mobile-filter-field mobile-filter-date"
       />
     </MobileFilterDrawer>
 
@@ -1482,6 +1477,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MobileFilterDrawer from '../../components/MobileFilterDrawer.vue'
+import MobileDateRangeField from '../../components/MobileDateRangeField.vue'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import type {
@@ -1532,6 +1528,20 @@ const ACTION_MAP: Record<string, string> = {
 
 const filters = reactive({ stage: '', status: '', keyword: '' })
 const dateRange = ref<[string, string] | null>(null)
+// 移动端抽屉两个单日选择器与 dateRange 元组的双向映射；两端都清空时回到 null
+const updateRangePart = (index: 0 | 1, value: string): void => {
+  const start = index === 0 ? value : dateRange.value?.[0] || ''
+  const end = index === 1 ? value : dateRange.value?.[1] || ''
+  dateRange.value = start || end ? [start, end] : null
+}
+const drawerStartDate = computed<string>({
+  get: () => dateRange.value?.[0] || '',
+  set: (value) => updateRangePart(0, value),
+})
+const drawerEndDate = computed<string>({
+  get: () => dateRange.value?.[1] || '',
+  set: (value) => updateRangePart(1, value),
+})
 const { isMobile } = useIsMobile()
 const filterDrawer = ref<InstanceType<typeof MobileFilterDrawer> | null>(null)
 const statsExpanded = ref(false)
@@ -2007,10 +2017,6 @@ onMounted(() => {
   width: 240px;
 }
 
-.filter-date {
-  width: 260px;
-}
-
 .sub {
   font-size: 12px;
   color: #909399;
@@ -2189,10 +2195,6 @@ onMounted(() => {
   width: 100%;
 }
 
-.mobile-filter-date {
-  max-width: 100%;
-}
-
 .stats-toggle,
 .stage-toggle {
   padding: 0;
@@ -2369,7 +2371,6 @@ onMounted(() => {
   }
 
   .filter-keyword,
-  .filter-date,
   .filter-stage,
   .filter-status {
     width: 100%;

@@ -165,7 +165,7 @@
         value-format="YYYY-MM-DD"
         start-placeholder="开始日期"
         end-placeholder="结束日期"
-        class="filter-date"
+        class="date-range-picker"
         @change="handleFilterChange"
       />
       <el-button
@@ -266,25 +266,9 @@
         :placeholder="filterKeywordPlaceholder"
         clearable
       />
-      <el-date-picker
-        v-model="drawerStartDate"
-        type="date"
-        value-format="YYYY-MM-DD"
-        placeholder="开始日期"
-        :editable="false"
-        :disabled-date="disableStartDate"
-        popper-class="admin-date-popper"
-        clearable
-      />
-      <el-date-picker
-        v-model="drawerEndDate"
-        type="date"
-        value-format="YYYY-MM-DD"
-        placeholder="结束日期"
-        :editable="false"
-        :disabled-date="disableEndDate"
-        popper-class="admin-date-popper"
-        clearable
+      <MobileDateRangeField
+        v-model:start="drawerStartDate"
+        v-model:end="drawerEndDate"
       />
     </MobileFilterDrawer>
 
@@ -1650,7 +1634,6 @@ import {
   batchStatusTag,
   batchStatusText,
   dateRangeQuery,
-  formatDateValue,
   isDateRangeReversed,
   showSettlementError,
   toDateRange,
@@ -1658,6 +1641,7 @@ import {
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import MobileFilterDrawer from '../../components/MobileFilterDrawer.vue'
+import MobileDateRangeField from '../../components/MobileDateRangeField.vue'
 
 const router = useRouter()
 const { isMobile } = useIsMobile()
@@ -2217,12 +2201,6 @@ const handleDrawerConfirm = () => {
   handleFilterChange()
 }
 
-// 移动端两个单日选择器互相限制，避免选出倒置区间
-const disableStartDate = (date: Date) =>
-  Boolean(drawerEndDate.value) && formatDateValue(date) > drawerEndDate.value
-const disableEndDate = (date: Date) =>
-  Boolean(drawerStartDate.value) && formatDateValue(date) < drawerStartDate.value
-
 // 移动端筛选抽屉重置：清空条件后刷新并收起抽屉
 const handleDrawerReset = () => {
   drawerStartDate.value = ''
@@ -2414,10 +2392,6 @@ onMounted(() => {
 
 .filter-search {
   width: 220px;
-}
-
-.filter-date {
-  max-width: 280px;
 }
 
 .amount {

@@ -92,7 +92,7 @@
               value-format="YYYY-MM-DD"
               start-placeholder="开始日期"
               end-placeholder="结束日期"
-              class="shadow-range"
+            class="date-range-picker"
             />
             <el-button
               type="primary"
@@ -602,10 +602,6 @@ onMounted(() => {
   align-items: center;
 }
 
-.shadow-range {
-  max-width: 280px;
-}
-
 .shadow-summary {
   display: flex;
   flex-wrap: wrap;
@@ -729,11 +725,6 @@ onMounted(() => {
     width: 100%;
     flex-direction: column;
     align-items: stretch;
-  }
-
-  .shadow-range {
-    max-width: none;
-    width: 100%;
   }
 
   .job-select,
