@@ -92,7 +92,7 @@
               value-format="YYYY-MM-DD"
               start-placeholder="开始日期"
               end-placeholder="结束日期"
-            class="date-range-picker"
+              class="date-range-picker"
             />
             <el-button
               type="primary"
