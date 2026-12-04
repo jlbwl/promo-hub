@@ -8,74 +8,77 @@
     @keydown.enter="handleCardClick"
     @keydown.space.prevent="handleCardClick"
   >
-    <!-- 产品封面图 -->
-    <div class="product-image">
-      <van-image
-        width="100%"
-        height="100"
-        fit="cover"
-        :src="product.cover || product.coverImage"
-        lazy-load
-      >
-        <template #error>
-          <div class="image-error">
-            <van-icon
-              name="photo-fail"
-              size="26"
-            />
-          </div>
-        </template>
-      </van-image>
-      <!-- 预付比例飘带：仅已开启预付（比例 > 0）时渲染 -->
-      <div
-        v-if="prepayRatioText"
-        class="prepay-ribbon-clip"
-      >
-        <span class="prepay-ribbon">预付 {{ prepayRatioText }}</span>
-      </div>
-      <!-- 分类标签 -->
-      <div
-        v-if="categoryName"
-        class="category-tag"
-      >
-        {{ categoryName }}
-      </div>
-    </div>
-    <!-- 产品信息 -->
-    <div class="product-info">
-      <h3 class="product-title">
-        {{ product.title }}
-      </h3>
-      <div
-        v-if="!priceHidden || isGuestMasked || showAddButton"
-        class="product-bottom"
-      >
-        <span
-          v-if="!priceHidden"
-          class="product-price"
-        ><span class="cur">¥</span><b>{{ product.price }}</b></span>
-        <span
-          v-else-if="isGuestMasked"
-          class="product-price product-price--guest"
-          aria-label="登录后查看价格"
+    <!-- 内层内容容器：白色遮挡流光层中心，四周露出 2px 流光框（避免内容盖住流光） -->
+    <div class="product-card__content">
+      <!-- 产品封面图 -->
+      <div class="product-image">
+        <van-image
+          width="100%"
+          height="100"
+          fit="cover"
+          :src="product.cover || product.coverImage"
+          lazy-load
         >
-          登录后查看
-        </span>
-        <!-- 产品操作按钮（访客隐藏收藏按钮） -->
+          <template #error>
+            <div class="image-error">
+              <van-icon
+                name="photo-fail"
+                size="26"
+              />
+            </div>
+          </template>
+        </van-image>
+        <!-- 预付比例飘带：仅已开启预付（比例 > 0）时渲染 -->
         <div
-          v-if="showAddButton"
-          class="product-actions"
+          v-if="prepayRatioText"
+          class="prepay-ribbon-clip"
         >
-          <button
-            type="button"
-            class="fav-btn"
-            :class="{ active: product.inCart }"
-            :disabled="product.inCart"
-            :aria-label="product.inCart ? '已收藏' : '收藏'"
-            @click.stop="handleAddToCart"
+          <span class="prepay-ribbon">预付 {{ prepayRatioText }}</span>
+        </div>
+        <!-- 分类标签 -->
+        <div
+          v-if="categoryName"
+          class="category-tag"
+        >
+          {{ categoryName }}
+        </div>
+      </div>
+      <!-- 产品信息 -->
+      <div class="product-info">
+        <h3 class="product-title">
+          {{ product.title }}
+        </h3>
+        <div
+          v-if="!priceHidden || isGuestMasked || showAddButton"
+          class="product-bottom"
+        >
+          <span
+            v-if="!priceHidden"
+            class="product-price"
+          ><span class="cur">¥</span><b>{{ product.price }}</b></span>
+          <span
+            v-else-if="isGuestMasked"
+            class="product-price product-price--guest"
+            aria-label="登录后查看价格"
           >
-            <van-icon :name="product.inCart ? 'star' : 'star-o'" />
-          </button>
+            登录后查看
+          </span>
+          <!-- 产品操作按钮（访客隐藏收藏按钮） -->
+          <div
+            v-if="showAddButton"
+            class="product-actions"
+          >
+            <button
+              type="button"
+              class="fav-btn"
+              :class="{ active: product.inCart }"
+              :disabled="product.inCart"
+              :aria-label="product.inCart ? '已收藏' : '收藏'"
+              @click.stop="handleAddToCart"
+            >
+              <van-icon :name="product.inCart ? 'star' : 'star-o'" />
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -191,13 +194,14 @@ const handleAddToCart = () => {
   user-select: none;
   transition: transform var(--duration) var(--ease), border-color var(--duration) var(--ease);
 
-  // 按压流光层：锥形渐变 360° 全覆盖金色（无透明段，任何角度都不漏白底），
-  // 亮色带随旋转扫过形成流光；默认暂停（animation-play-state），闲置零功耗
+  // 按压流光层：锥形渐变 360° 全覆盖金色，色标均为饱和金色系
+  // （过浅高光会融入白底被看成白边），亮色带随旋转扫过形成流光；
+  // 默认暂停（animation-play-state），闲置零功耗，按压时才运行
   &::before {
     content: '';
     position: absolute;
     inset: -150%;
-    background: conic-gradient(from 0deg, var(--gold), #fff3c4 90deg, #ffa500 180deg, #fff3c4 270deg, var(--gold) 360deg);
+    background: conic-gradient(from 0deg, var(--gold), #ffd700 90deg, #ffa500 180deg, #ffd700 270deg, var(--gold) 360deg);
     opacity: 0;
     transition: opacity 0.15s ease;
     animation: product-card-flow 1.6s linear infinite;
@@ -205,20 +209,15 @@ const handleAddToCart = () => {
     pointer-events: none;
   }
 
-  // 遮挡层：代替内层容器，露出 2px 流光边缘（1px 描边区 + 1px 间隙）
-  &::after {
-    content: '';
-    position: absolute;
-    inset: 1px;
-    border-radius: calc(var(--r-md) - 2px);
-    background: var(--surface);
-    pointer-events: none;
-  }
-
-  // 真实内容抬到遮挡层之上，点击与绘制不受影响
-  > * {
+  // 内层内容容器：白色遮挡流光层中心并抬升内容层级，
+  // 四周露出 2px 流光框（1px 描边区 + 1px 间隙），同心圆角
+  .product-card__content {
     position: relative;
     z-index: 1;
+    margin: 1px;
+    overflow: hidden;
+    border-radius: calc(var(--r-md) - 2px);
+    background: var(--surface);
   }
 
   &:active {
