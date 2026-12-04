@@ -42,7 +42,7 @@
             :ref="el => onCellRef(item.id, el as SwipeCellInstance | null)"
             v-bind="swipeRowAttrs(`${item.productName || '收藏项'} 左滑操作`, !swipeEnabled)"
             class="cart-swipe"
-            :class="{ 'is-swipe-active': isSwipeActive(item.id) }"
+            :class="{ 'is-swipe-active': isSwipeActive(item.id), 'is-swipe-dragging': isRowDragging(item.id) }"
             :threshold="swipeThreshold"
             :disabled="!swipeEnabled"
             @keydown="handleRowKeydown(item.id, $event)"
@@ -218,6 +218,7 @@ const {
   registerCell,
   unregisterCell,
   isActive: isSwipeActive,
+  isRowDragging,
   handleOpen: handleSwipeOpen,
   handleClose: handleSwipeClose,
   handleTouchStart: handleSwipeTouchStart,
@@ -487,7 +488,12 @@ onMounted(() => {
 
   :deep(.van-swipe-cell__wrapper) {
     border-radius: var(--r-md);
-    // Vant 把动画时长写死在内联样式上，这里覆写为三端共用的 SWIPE 时长与曲线
+  }
+
+  // Vant 把动画时长写死在内联样式上，这里覆写为三端共用的 SWIPE 时长与曲线；
+  // 拖拽期豁免覆写：Vant 拖拽时内联 transitionDuration 为 0s 实现逐帧跟手，
+  // 若被 !important 覆盖，位移会变成补间动画追着手指跑（果冻感）
+  &:not(.is-swipe-dragging) :deep(.van-swipe-cell__wrapper) {
     transition-duration: var(--swipe-duration) !important;
     transition-timing-function: var(--swipe-easing) !important;
   }

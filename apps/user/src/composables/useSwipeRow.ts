@@ -57,6 +57,13 @@ export function useSwipeRow () {
   /** 该行是否已展开（供 aria-expanded 使用，不含拖拽态） */
   const isRowOpen = (id: string): boolean => openId.value === id
 
+  /**
+   * 该行是否正在横向拖拽（不含展开态）。
+   * 供样式在拖拽期豁免 transition 覆写：Vant 拖拽时内联 transitionDuration 为 0s，
+   * 若被 !important 覆写为 SWIPE.duration，位移会追着手指补间而非逐帧跟手。
+   */
+  const isRowDragging = (id: string): boolean => draggingId.value === id
+
   /** 打开某一行，并收起其它行 */
   const handleOpen = (id: string) => {
     const previous = openId.value
@@ -227,6 +234,7 @@ export function useSwipeRow () {
     unregisterCell,
     isActive,
     isRowOpen,
+    isRowDragging,
     swipeRowAttrs,
     swipeActionsAttrs,
     rowActionsId,

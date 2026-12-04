@@ -13,7 +13,7 @@
         v-bind="swipeRowAttrs(`${record.productName || '佣金记录'} 左滑操作`, getSwipeWidth(record) === 0)"
         :right-width="getSwipeWidth(record)"
         :threshold="swipeThreshold"
-        :class="{ 'is-swipe-active': isSwipeActive(record.id) }"
+        :class="{ 'is-swipe-active': isSwipeActive(record.id), 'is-swipe-dragging': isRowDragging(record.id) }"
         @keydown="handleRowKeydown(record.id, $event)"
         @open="handleSwipeOpen(record.id)"
         @close="handleSwipeClose(record.id)"
@@ -303,6 +303,7 @@ const {
   registerCell,
   unregisterCell,
   isActive: isSwipeActive,
+  isRowDragging,
   handleOpen: handleSwipeOpen,
   handleClose: handleRowClose,
   handleTouchStart: handleSwipeTouchStart,
@@ -602,8 +603,10 @@ const handleDelete = async (record: Order) => {
   }
 }
 
-// Vant 把收起动画时长写死在内联样式上，覆写为三端共用的 SWIPE 时长与曲线
-:deep(.van-swipe-cell__wrapper) {
+// Vant 把收起动画时长写死在内联样式上，覆写为三端共用的 SWIPE 时长与曲线；
+// 拖拽期豁免覆写：Vant 拖拽时内联 transitionDuration 为 0s 实现逐帧跟手，
+// 若被 !important 覆盖，位移会变成补间动画追着手指跑（果冻感）
+:deep(.van-swipe-cell:not(.is-swipe-dragging) .van-swipe-cell__wrapper) {
   transition-duration: var(--swipe-duration) !important;
   transition-timing-function: var(--swipe-easing) !important;
 }
