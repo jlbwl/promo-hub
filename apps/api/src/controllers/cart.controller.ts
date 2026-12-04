@@ -152,6 +152,8 @@ export const addItemToCart = async (req: Request, res: Response): Promise<void> 
       redirectUrl,
     }
 
+    // 返回新条目 id：前端收藏/取消收藏切换需要凭 id 调用 DELETE /cart/:id
+    let addedItemId = ''
     try {
       const exists = await isInCart(userId, productId)
       if (exists) {
@@ -161,7 +163,7 @@ export const addItemToCart = async (req: Request, res: Response): Promise<void> 
       if (count >= CART_ITEM_LIMIT) {
         return sendError(res, `收藏数量已达上限（${CART_ITEM_LIMIT} 件），请先取消部分收藏`, 400)
       }
-      await addToCart(cartItem)
+      addedItemId = await addToCart(cartItem)
     } catch (dbError) {
       if (!allowMemoryFallback) throw dbError
       logger.warn('[添加购物车] 数据库失败，尝试降级到内存:', { error: getErrorMessage(dbError) })
@@ -174,9 +176,9 @@ export const addItemToCart = async (req: Request, res: Response): Promise<void> 
       if (count >= CART_ITEM_LIMIT) {
         return sendError(res, `收藏数量已达上限（${CART_ITEM_LIMIT} 件），请先取消部分收藏`, 400)
       }
-      await memAddToCart(cartItem)
+      addedItemId = await memAddToCart(cartItem)
     }
-    sendSuccess(res, null, '添加成功')
+    sendSuccess(res, { id: addedItemId }, '添加成功')
   } catch (error) {
     logger.error('[添加购物车] 最终错误:', { error: getErrorMessage(error) })
     sendError(res, getErrorMessage(error, '添加失败'), 500)

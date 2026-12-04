@@ -148,7 +148,7 @@
               :category-name="getCategoryName(product.category, product.categoryNameSnapshot)"
               :mask-price="priceHidden"
               @click="goToDetail"
-              @add-to-cart="addToCart"
+              @toggle-favorite="toggleFavorite"
             />
           </div>
           <!-- 追加分页失败：只在已有数据时出现在列表尾部，点击重试同一页 -->
@@ -176,7 +176,7 @@
 import { logger } from '@promo/shared/utils/logger'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { get, post } from '@promo/shared/utils/request'
+import { get, post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { CartItem, Product } from '@promo/shared/types'
 import { showToast, showConfirmDialog } from 'vant'
@@ -275,6 +275,8 @@ type HomeProduct = Omit<Product, 'price' | 'originalPrice'> & {
   priceMasked?: boolean
   cover?: string
   inCart?: boolean
+  /** 对应的购物车条目 id：取消收藏（DELETE /cart/:id）时凭此定位 */
+  cartItemId?: string
 }
 
 /**
@@ -461,7 +463,7 @@ const loadProducts = async (replace = false): Promise<boolean> => {
 }
 
 /**
- * 检查产品在购物车中的状态
+ * 检查产品在购物车中的状态（双向同步：收藏/取消收藏后刷新都以服务端为准）
  */
 const checkCartStatus = async () => {
   const userId = getUserId()
@@ -470,11 +472,11 @@ const checkCartStatus = async () => {
   try {
     const res = await get<CartItem[]>('/cart', { userId })
     if (res.code === 0 && res.data) {
-      const cartProductIds = res.data.map((item) => item.productId)
+      const cartItemIdByProductId = new Map(res.data.map((item) => [item.productId, item.id]))
       products.value.forEach(p => {
-        if (cartProductIds.includes(p.id)) {
-          p.inCart = true
-        }
+        const cartItemId = cartItemIdByProductId.get(p.id)
+        p.inCart = !!cartItemId
+        p.cartItemId = cartItemId
       })
     }
   } catch (error) {
@@ -566,10 +568,13 @@ const goToDetail = (product: HomeProduct) => {
     .catch(() => {})
 }
 
+/** 收藏切换防重入：同一产品请求未返回前忽略重复点击，避免并发产生重复收藏/删错 */
+const togglingFavoriteIds = new Set<string>()
+
 /**
- * 加入购物车
+ * 收藏 / 取消收藏切换：已收藏时凭购物车条目 id 调用 DELETE /cart/:id
  */
-const addToCart = async (product: HomeProduct) => {
+const toggleFavorite = async (product: HomeProduct) => {
   const userId = getUserId()
   if (!userId) {
     const guestDialogOptions = {
@@ -582,8 +587,32 @@ const addToCart = async (product: HomeProduct) => {
     showConfirmDialog(guestDialogOptions)
     return
   }
+  if (togglingFavoriteIds.has(product.id)) return
+  togglingFavoriteIds.add(product.id)
   try {
-    const res = await post('/cart', {
+    if (product.inCart) {
+      // 取消收藏：条目 id 正常由 checkCartStatus / 收藏响应写入；
+      // 缺失时（旧会话兜底）先向服务端同步一次再删
+      if (!product.cartItemId) {
+        await checkCartStatus()
+      }
+      if (!product.cartItemId) {
+        showToast('操作失败，请刷新后重试')
+        return
+      }
+      const res = await del(`/cart/${product.cartItemId}`)
+      if (res.code === 0) {
+        showToast('已取消收藏')
+        product.inCart = false
+        product.cartItemId = undefined
+        // 通知 Tabbar 刷新收藏徽标计数
+        window.dispatchEvent(new CustomEvent('favorites-changed'))
+      } else {
+        showToast(res.message || '取消收藏失败')
+      }
+      return
+    }
+    const res = await post<{ id: string }>('/cart', {
       userId,
       managerId: product.managerId || '',
       productId: product.id,
@@ -596,14 +625,17 @@ const addToCart = async (product: HomeProduct) => {
     if (res.code === 0) {
       showToast('已收藏')
       product.inCart = true
+      product.cartItemId = res.data?.id
       // 通知 Tabbar 刷新收藏徽标计数
       window.dispatchEvent(new CustomEvent('favorites-changed'))
     } else {
       showToast(res.message || '加入失败')
     }
   } catch (error) {
-    logger.error('[HomeView] 加入购物车失败:', error)
-    showToast(getErrorMessage(error, '加入失败'))
+    logger.error('[HomeView] 收藏切换失败:', error)
+    showToast(getErrorMessage(error, '操作失败'))
+  } finally {
+    togglingFavoriteIds.delete(product.id)
   }
 }
 

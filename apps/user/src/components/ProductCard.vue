@@ -72,9 +72,8 @@
               type="button"
               class="fav-btn"
               :class="{ active: product.inCart }"
-              :disabled="product.inCart"
-              :aria-label="product.inCart ? '已收藏' : '收藏'"
-              @click.stop="handleAddToCart"
+              :aria-label="product.inCart ? '取消收藏' : '收藏'"
+              @click.stop="handleToggleFavorite"
             >
               <van-icon :name="product.inCart ? 'star' : 'star-o'" />
             </button>
@@ -117,7 +116,7 @@ interface ProductCardProps {
  */
 interface Emits {
   (e: 'click', product: ProductCardProps['product']): void
-  (e: 'add-to-cart', product: ProductCardProps['product']): void
+  (e: 'toggle-favorite', product: ProductCardProps['product']): void
 }
 
 const props = withDefaults(defineProps<ProductCardProps>(), {
@@ -169,10 +168,10 @@ const handleCardClick = () => {
 }
 
 /**
- * 添加到购物车
+ * 收藏 / 取消收藏切换（具体请求由父页面处理）
  */
-const handleAddToCart = () => {
-  emit('add-to-cart', props.product)
+const handleToggleFavorite = () => {
+  emit('toggle-favorite', props.product)
 }
 </script>
 
@@ -192,16 +191,18 @@ const handleAddToCart = () => {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
-  transition: transform var(--duration) var(--ease), border-color var(--duration) var(--ease);
+  transition: transform var(--duration) var(--ease), border-color var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
 
   // 按压流光层：锥形渐变 360° 全覆盖金色，色标均为饱和金色系
   // （过浅高光会融入白底被看成白边），亮色带随旋转扫过形成流光；
+  // blur(0.5px) 柔化环边缘，避免锐利生硬；
   // 默认暂停（animation-play-state），闲置零功耗，按压时才运行
   &::before {
     content: '';
     position: absolute;
     inset: -150%;
     background: conic-gradient(from 0deg, var(--gold), #ffd700 90deg, #ffa500 180deg, #ffd700 270deg, var(--gold) 360deg);
+    filter: blur(0.5px);
     opacity: 0;
     transition: opacity 0.15s ease;
     animation: product-card-flow 1.6s linear infinite;
@@ -210,24 +211,33 @@ const handleAddToCart = () => {
   }
 
   // 内层内容容器：白色遮挡流光层中心并抬升内容层级，
-  // 四周露出 2px 流光框（1px 描边区 + 1px 间隙），同心圆角
+  // 四周露出 3px 流光框（1px 描边区 + 2px 间隙），同心圆角
   .product-card__content {
     position: relative;
     z-index: 1;
-    margin: 1px;
+    margin: 2px;
     overflow: hidden;
-    border-radius: calc(var(--r-md) - 2px);
+    border-radius: calc(var(--r-md) - 3px);
     background: var(--surface);
+    // 按压时的环内缘光晕随过渡淡入淡出
+    transition: box-shadow var(--duration) var(--ease);
   }
 
   &:active {
     transform: scale(0.98);
     // 静态描边让位给流光，松手随 :active 失效自动恢复
     border-color: transparent;
+    // 外发光 halo：金色光晕向卡片四周溢出，叠加在原有投影之上
+    box-shadow: var(--shadow-card), 0 0 8px rgba(255, 215, 0, 0.6), 0 0 15px rgba(255, 215, 0, 0.3);
 
     &::before {
       opacity: 1;
       animation-play-state: running;
+    }
+
+    // 环内缘光晕：内容容器阴影向外扩进流光环，边缘柔和不生硬
+    .product-card__content {
+      box-shadow: 0 0 6px rgba(255, 215, 0, 0.55);
     }
   }
 

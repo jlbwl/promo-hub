@@ -56,12 +56,21 @@ describe('ProductCard', () => {
     expect(mountCard().find('.product-actions').exists()).toBe(false)
   })
 
-  it('登录用户显示收藏按钮，点击发出 add-to-cart', async () => {
+  it('登录用户显示收藏按钮，点击发出 toggle-favorite', async () => {
     localStorage.setItem('user_token', 't')
     const w = mountCard()
     expect(w.find('.product-actions').exists()).toBe(true)
     await w.find('.product-actions button').trigger('click')
-    expect(w.emitted('add-to-cart')?.[0]?.[0]).toMatchObject({ id: 'p_1' })
+    expect(w.emitted('toggle-favorite')?.[0]?.[0]).toMatchObject({ id: 'p_1' })
+  })
+
+  it('已收藏（inCart=true）时按钮仍可点击，再次点击发出 toggle-favorite', async () => {
+    localStorage.setItem('user_token', 't')
+    const w = mountCard({ product: { ...product, inCart: true } })
+    const btn = w.find('.product-actions button')
+    expect(btn.attributes('disabled')).toBeUndefined()
+    await btn.trigger('click')
+    expect(w.emitted('toggle-favorite')?.[0]?.[0]).toMatchObject({ id: 'p_1', inCart: true })
   })
 
   it('showActions=false 时登录也不显示', () => {

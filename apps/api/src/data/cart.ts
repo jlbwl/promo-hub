@@ -34,12 +34,13 @@ export async function readCartByManagerId(managerId: string): Promise<CartItem[]
   return rows.map(mapCartRow)
 }
 
-export async function addToCart(item: Omit<CartItem, 'id' | 'addedAt'>): Promise<void> {
+export async function addToCart(item: Omit<CartItem, 'id' | 'addedAt'>): Promise<string> {
   const id = `cart_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
   await query(
     `INSERT INTO cart (id, userId, managerId, productId, productName, productPrice, productPriceCents, coverImage, optionLabel, redirectUrl, addedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
     [id, item.userId, item.managerId || '', item.productId, item.productName || '', item.productPrice || 0, toCents(item.productPrice), item.coverImage || '', item.optionLabel || '', item.redirectUrl || '']
   )
+  return id
 }
 
 export async function removeFromCart(id: string): Promise<void> {

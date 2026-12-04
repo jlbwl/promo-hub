@@ -13,7 +13,7 @@ export async function readCartByManagerId(managerId: string): Promise<CartItem[]
   return cart.filter((item) => item.managerId === managerId).sort((a, b) => new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime())
 }
 
-export async function addToCart(item: Omit<CartItem, 'id' | 'addedAt'>): Promise<void> {
+export async function addToCart(item: Omit<CartItem, 'id' | 'addedAt'>): Promise<string> {
   const cart = await readFileData<CartItem>('cart')
   const id = `cart_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
   cart.push({
@@ -29,6 +29,7 @@ export async function addToCart(item: Omit<CartItem, 'id' | 'addedAt'>): Promise
     addedAt: new Date().toISOString()
   })
   await writeFileData('cart', cart)
+  return id
 }
 
 export async function removeFromCart(id: string): Promise<void> {
