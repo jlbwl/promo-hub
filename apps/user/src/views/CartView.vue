@@ -478,17 +478,14 @@ onMounted(() => {
 }
 
 .cart-swipe {
-  // 约束 1：行容器同时具备 overflow / contain: paint / clip-path，裁剪进入合成阶段
+  // 约束 1：行容器同时具备 overflow / contain: paint / clip-path，裁剪进入合成阶段；
+  // 圆角统一走 --swipe-radius token，页面不再各写一份 border-radius
   overflow: hidden;
   contain: paint;
-  clip-path: inset(0 round var(--r-md));
-  border-radius: var(--r-md);
+  clip-path: inset(0 round var(--swipe-radius));
+  border-radius: var(--swipe-radius);
   // 约束 8：行容器不透明底色，避免合成时透出下层
   background-color: var(--paper);
-
-  :deep(.van-swipe-cell__wrapper) {
-    border-radius: var(--r-md);
-  }
 
   // Vant 把动画时长写死在内联样式上，这里覆写为三端共用的 SWIPE 时长与曲线；
   // 拖拽期豁免覆写：Vant 拖拽时内联 transitionDuration 为 0s 实现逐帧跟手，
@@ -520,7 +517,8 @@ onMounted(() => {
     width: var(--swipe-action-width, 72px);
     padding: 0 6px;
     border: none;
-    border-radius: 0 var(--r-md) var(--r-md) 0;
+    // 圆角由外层 .cart-swipe 统一裁切：按钮自带右圆角会与容器裁切曲线
+    // 在非整数 DPR 下产生发丝缝（双圆角断层）
     background: var(--brand-deep);
     color: var(--on-dark);
     font-size: 12px;
