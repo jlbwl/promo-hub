@@ -310,4 +310,9 @@ html, body, #app {
   left: 50% !important;
   transform: translate(-50%, -50%) !important;
   max-width: calc(100vw - 8px);
+
+  /* 面板居中浮层后箭头无法指向触发输入，直接隐藏 */
+  .el-popper__arrow {
+    display: none;
+  }
 }
