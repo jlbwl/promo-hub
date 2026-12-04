@@ -185,15 +185,19 @@ const handleAddToCart = () => {
   box-shadow: var(--shadow-card);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  // 长按禁止选中文字与系统「拷贝/查询」菜单，保证卡片整体按压体验
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   transition: transform var(--duration) var(--ease), border-color var(--duration) var(--ease);
 
-  // 按压流光层：oversized 金色渐变绕中心旋转形成流水边框；
-  // 默认暂停（animation-play-state），闲置零功耗，按压时才运行
+  // 按压流光层：锥形渐变 360° 全覆盖金色（无透明段，任何角度都不漏白底），
+  // 亮色带随旋转扫过形成流光；默认暂停（animation-play-state），闲置零功耗
   &::before {
     content: '';
     position: absolute;
     inset: -150%;
-    background: linear-gradient(90deg, transparent, var(--gold), #ffa500, transparent);
+    background: conic-gradient(from 0deg, var(--gold), #fff3c4 90deg, #ffa500 180deg, #fff3c4 270deg, var(--gold) 360deg);
     opacity: 0;
     transition: opacity 0.15s ease;
     animation: product-card-flow 1.6s linear infinite;
