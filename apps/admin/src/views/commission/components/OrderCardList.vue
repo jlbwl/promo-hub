@@ -217,14 +217,14 @@ const handleDelete = (row: Order) => {
   gap: 12px;
 }
 
-// 左滑容器与卡片共用圆角，滑出时操作区按圆角裁剪
+// 圆角由 SwipeActionCell 根节点统一裁切：卡片自带圆角会在左滑展开时
+// 露出右侧圆角边缘，与操作按钮之间形成断层漏底
 .order-card {
   display: flex;
   flex-direction: column;
   overflow: hidden;
   background: #fff;
   border: 1px solid var(--el-border-color-light);
-  border-radius: 12px;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
 }
 

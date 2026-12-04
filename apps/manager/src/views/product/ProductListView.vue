@@ -971,7 +971,8 @@ watch(searchStatus, (status) => {
     .product-card {
       padding: 12px;
       background: #ffffff;
-      border-radius: 12px;
+      // 圆角由 SwipeActionCell 根节点统一裁切：卡片自带圆角会在左滑展开时
+      // 露出右侧圆角边缘，与操作按钮之间形成断层漏底
     }
 
     .card-body {

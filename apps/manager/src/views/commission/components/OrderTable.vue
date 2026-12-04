@@ -464,12 +464,12 @@ const scrollListToTop = () => {
   min-height: 120px;
 }
 
-// 左滑容器圆角由组件统一裁切，卡片自身描边保留在 .order-card
+// 左滑容器圆角由组件统一裁切，卡片自身描边保留在 .order-card；
+// 卡片不得再写 border-radius：左滑展开时会露出右侧圆角边缘，与操作按钮之间形成断层漏底
 .order-card {
   padding: 12px 14px;
   background-color: #ffffff;
   border: 1px solid #ebeef5;
-  border-radius: 12px;
 
   .card-main {
     display: flex;

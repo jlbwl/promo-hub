@@ -189,7 +189,8 @@ const handleAction = (row: ManagerItem, action: 'active' | 'inactive' | 'delete'
   overflow: hidden;
   background: #fff;
   border: 1px solid var(--el-border-color-light);
-  border-radius: 12px;
+  // 圆角由 SwipeActionCell 根节点统一裁切：卡片自带圆角会在左滑展开时
+  // 露出右侧圆角边缘，与操作按钮之间形成断层漏底
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
 }
 
