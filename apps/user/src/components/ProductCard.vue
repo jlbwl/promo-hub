@@ -175,6 +175,7 @@ const handleAddToCart = () => {
 
 <style scoped lang="scss">
 .product-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   background-color: var(--surface);
@@ -183,10 +184,48 @@ const handleAddToCart = () => {
   overflow: hidden;
   box-shadow: var(--shadow-card);
   cursor: pointer;
-  transition: transform var(--duration) var(--ease);
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--duration) var(--ease), border-color var(--duration) var(--ease);
+
+  // 按压流光层：oversized 金色渐变绕中心旋转形成流水边框；
+  // 默认暂停（animation-play-state），闲置零功耗，按压时才运行
+  &::before {
+    content: '';
+    position: absolute;
+    inset: -150%;
+    background: linear-gradient(90deg, transparent, var(--gold), #ffa500, transparent);
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    animation: product-card-flow 1.6s linear infinite;
+    animation-play-state: paused;
+    pointer-events: none;
+  }
+
+  // 遮挡层：代替内层容器，露出 2px 流光边缘（1px 描边区 + 1px 间隙）
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 1px;
+    border-radius: calc(var(--r-md) - 2px);
+    background: var(--surface);
+    pointer-events: none;
+  }
+
+  // 真实内容抬到遮挡层之上，点击与绘制不受影响
+  > * {
+    position: relative;
+    z-index: 1;
+  }
 
   &:active {
     transform: scale(0.98);
+    // 静态描边让位给流光，松手随 :active 失效自动恢复
+    border-color: transparent;
+
+    &::before {
+      opacity: 1;
+      animation-play-state: running;
+    }
   }
 
   &:focus-visible {
@@ -195,10 +234,26 @@ const handleAddToCart = () => {
   }
 }
 
+// 只跑 transform: rotate()，纯合成层动画，移动端 60fps
+@keyframes product-card-flow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .product-image {
   position: relative;
   height: 100px;
   overflow: hidden;
+
+  // 长按图片禁止系统「保存图片/查看大图」菜单与悬浮预览；
+  // pointer-events: none 让触摸穿透命中父级卡片，:active 流光照常触发
+  :deep(.van-image__img) {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    pointer-events: none;
+  }
 
   .image-error {
     display: flex;
