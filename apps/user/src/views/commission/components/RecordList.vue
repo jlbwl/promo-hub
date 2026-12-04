@@ -650,7 +650,8 @@ const handleDelete = async (record: Order) => {
   justify-content: space-between;
   background-color: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--r-md);
+  // 圆角由外层 van-swipe-cell 统一裁切：卡片自带圆角会在左滑展开时
+  // 露出右侧圆角边缘，与操作按钮之间形成断层漏底
   padding: 12px 14px;
 }
 

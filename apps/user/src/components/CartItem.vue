@@ -127,7 +127,8 @@ const handleItemClick = () => {
   padding: 12px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--r-md);
+  // 圆角由外层 van-swipe-cell（.cart-swipe）统一裁切：卡片自带圆角会在左滑
+  // 展开时露出右侧圆角边缘，与操作按钮之间形成断层漏底
   transition: border-color var(--duration) var(--ease), background var(--duration) var(--ease);
 
   &.is-selected {
