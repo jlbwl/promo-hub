@@ -193,15 +193,15 @@ const handleToggleFavorite = () => {
   user-select: none;
   transition: transform var(--duration) var(--ease), border-color var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
 
-  // 按压流光层：锥形渐变 360° 全覆盖金色，色标均为饱和金色系
-  // （过浅高光会融入白底被看成白边），亮色带随旋转扫过形成流光；
+  // 按压流光层：锥形渐变 360° 全覆盖金色，色值对齐管理后台仪表盘
+  // 统计卡片按压金边（#e6a23c 深金 + #f5c77e 浅金高光），亮色带随旋转扫过形成流光；
   // blur(0.5px) 柔化环边缘，避免锐利生硬；
   // 默认暂停（animation-play-state），闲置零功耗，按压时才运行
   &::before {
     content: '';
     position: absolute;
     inset: -150%;
-    background: conic-gradient(from 0deg, var(--gold), #ffd700 90deg, #ffa500 180deg, #ffd700 270deg, var(--gold) 360deg);
+    background: conic-gradient(from 0deg, #e6a23c, #f5c77e 90deg, #e6a23c 180deg, #f5c77e 270deg, #e6a23c 360deg);
     filter: blur(0.5px);
     opacity: 0;
     transition: opacity 0.15s ease;
@@ -211,13 +211,13 @@ const handleToggleFavorite = () => {
   }
 
   // 内层内容容器：白色遮挡流光层中心并抬升内容层级，
-  // 四周露出 3px 流光框（1px 描边区 + 2px 间隙），同心圆角
+  // 四周露出 2px 流光框（1px 描边区 + 1px 间隙，对齐管理后台金边粗细），同心圆角
   .product-card__content {
     position: relative;
     z-index: 1;
-    margin: 2px;
+    margin: 1px;
     overflow: hidden;
-    border-radius: calc(var(--r-md) - 3px);
+    border-radius: calc(var(--r-md) - 2px);
     background: var(--surface);
     // 按压时的环内缘光晕随过渡淡入淡出
     transition: box-shadow var(--duration) var(--ease);
@@ -227,8 +227,8 @@ const handleToggleFavorite = () => {
     transform: scale(0.98);
     // 静态描边让位给流光，松手随 :active 失效自动恢复
     border-color: transparent;
-    // 外发光 halo：金色光晕向卡片四周溢出，叠加在原有投影之上
-    box-shadow: var(--shadow-card), 0 0 8px rgba(255, 215, 0, 0.6), 0 0 15px rgba(255, 215, 0, 0.3);
+    // 外发光 halo：管理后台同款金色光晕向卡片四周溢出，叠加在原有投影之上
+    box-shadow: var(--shadow-card), 0 0 8px rgba(230, 162, 60, 0.6), 0 4px 16px rgba(230, 162, 60, 0.3);
 
     &::before {
       opacity: 1;
@@ -237,7 +237,7 @@ const handleToggleFavorite = () => {
 
     // 环内缘光晕：内容容器阴影向外扩进流光环，边缘柔和不生硬
     .product-card__content {
-      box-shadow: 0 0 6px rgba(255, 215, 0, 0.55);
+      box-shadow: 0 0 6px rgba(230, 162, 60, 0.55);
     }
   }
 
