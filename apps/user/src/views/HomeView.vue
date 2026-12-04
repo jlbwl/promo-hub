@@ -772,6 +772,11 @@ const onRefresh = async () => {
   border-radius: var(--r-md);
   overflow: hidden;
   background: var(--surface-2);
+  // 长按屏蔽 iOS 系统「保存图片/复制图片」菜单与选中高亮；
+  // 写在容器上即可继承到 img 与文案，滑动与点击跳转不受影响
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .banner-img {
@@ -779,6 +784,11 @@ const onRefresh = async () => {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  // 兜底：部分内核长按 img 直接触发图片菜单，不吃容器继承
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 .banner-card {
