@@ -3,7 +3,6 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
 import { get, post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { getUserId } from '../../commission/utils'
 import type { Order } from '@promo/shared/types'
 
 export interface SubmissionSummary {
