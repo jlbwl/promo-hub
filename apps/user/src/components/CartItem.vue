@@ -174,6 +174,15 @@ const handleItemClick = () => {
       width: 100%;
       height: 100%;
     }
+
+    // 长按封面禁止系统「保存图片/查看大图」菜单与悬浮预览；
+    // pointer-events: none 让触摸穿透命中行容器，按压流光照常触发
+    :deep(.van-image__img) {
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+      pointer-events: none;
+    }
   }
 
   .no-image {

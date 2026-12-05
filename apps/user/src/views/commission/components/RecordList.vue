@@ -13,6 +13,7 @@
         v-bind="swipeRowAttrs(`${record.productName || '佣金记录'} 左滑操作`, getSwipeWidth(record) === 0)"
         :right-width="getSwipeWidth(record)"
         :threshold="swipeThreshold"
+        class="press-flow"
         :class="{ 'is-swipe-active': isSwipeActive(record.id), 'is-swipe-dragging': isRowDragging(record.id) }"
         @keydown="handleRowKeydown(record.id, $event)"
         @open="handleSwipeOpen(record.id)"

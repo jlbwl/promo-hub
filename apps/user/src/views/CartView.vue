@@ -41,7 +41,7 @@
             :key="`${item.id}-${manageMode}`"
             :ref="el => onCellRef(item.id, el as SwipeCellInstance | null)"
             v-bind="swipeRowAttrs(`${item.productName || '收藏项'} 左滑操作`, !swipeEnabled)"
-            class="cart-swipe"
+            class="cart-swipe press-flow"
             :class="{ 'is-swipe-active': isSwipeActive(item.id), 'is-swipe-dragging': isRowDragging(item.id) }"
             :threshold="swipeThreshold"
             :disabled="!swipeEnabled"

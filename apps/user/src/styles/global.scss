@@ -134,6 +134,54 @@ img {
   clip-path: inset(50%);
 }
 
+// ============ 按压流光边框（列表行通用） ============
+// 与产品大厅卡片同一套金色（#e6a23c 深金 + #f5c77e 浅金高光）、2px 框宽；
+// 角度变量注册为 <angle> 才能平滑插值，不支持 @property 的旧浏览器退化为静态金框
+@property --press-flow-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+// 挂在左滑行容器上：行容器已统一 overflow / clip-path 圆角裁切，
+// 伪元素用 mask 合成只画 2px 边缘框，不改 DOM、不影响卡片布局与侧滑；
+// 行容器的 clip-path 会裁掉外发光，故这里只保留框体，不叠加 box-shadow
+.press-flow {
+  position: relative;
+  // 长按不弹系统菜单、不选中文字，保证整行按压体验
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+
+  &::before {
+    content: '';
+    position: absolute;
+    z-index: 2;
+    inset: 0;
+    padding: 2px;
+    border-radius: inherit;
+    background: conic-gradient(from var(--press-flow-angle, 0deg), #e6a23c, #f5c77e 90deg, #e6a23c 180deg, #f5c77e 270deg, #e6a23c 360deg);
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask-composite: exclude;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    pointer-events: none;
+  }
+
+  &:active::before {
+    opacity: 1;
+    animation: press-flow-rotate 1.6s linear infinite;
+  }
+}
+
+@keyframes press-flow-rotate {
+  to {
+    --press-flow-angle: 360deg;
+  }
+}
+
 // ============ 桌面 / 宽屏适配（>= 769px） ============
 // 移动端（<= 768px）不加任何覆盖规则，保持原有观感
 @include desktop {

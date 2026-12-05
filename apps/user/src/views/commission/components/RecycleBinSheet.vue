@@ -34,6 +34,7 @@
           v-bind="swipeRowAttrs(`${order.productName || '回收站记录'} 左滑操作`)"
           :right-width="getRecycleSwipeWidth(order)"
           :threshold="swipeThreshold"
+          class="press-flow"
           :class="{ 'is-swipe-active': isSwipeActive(order.id), 'is-swipe-dragging': isRowDragging(order.id) }"
           @keydown="handleRowKeydown(order.id, $event)"
           @open="handleSwipeOpen(order.id)"
