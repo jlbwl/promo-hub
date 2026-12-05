@@ -170,11 +170,9 @@ export async function findDuplicateOrder(
 }
 
 /**
- * 用户/员工维度的订单统计（M26）：直接聚合 SQL，避免读取全部订单后在内存过滤
+ * 用户维度的订单统计（M26）：直接聚合 SQL，避免读取全部订单后在内存过滤
  */
-export async function getUserOrderStats(userId: string, employeeId?: string): Promise<OrderStats> {
-  const where = employeeId ? 'employeeId = ?' : 'userId = ?'
-  const params = [employeeId || userId]
+export async function getUserOrderStats(userId: string): Promise<OrderStats> {
   const sql = `SELECT
     COUNT(*) as total,
     SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending,
@@ -183,9 +181,9 @@ export async function getUserOrderStats(userId: string, employeeId?: string): Pr
     SUM(CASE WHEN status = 'settled' THEN 1 ELSE 0 END) as settled,
     SUM(CASE WHEN status = 'settled' THEN COALESCE(productPriceCents, ROUND(productPrice * 100)) ELSE 0 END) / 100 as settledAmount,
     SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) as rejected
-  FROM orders WHERE deleted = 0 AND status <> 'merged' AND ${where}`
+  FROM orders WHERE deleted = 0 AND status <> 'merged' AND userId = ?`
 
-  const result = (await queryOne(sql, params)) as {
+  const result = (await queryOne(sql, [userId])) as {
     total?: number | string
     pending?: number | string
     approved?: number | string

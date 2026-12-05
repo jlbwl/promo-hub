@@ -7,7 +7,7 @@ import { get, put } from '@promo/shared/utils/request'
 import type { PaginatedResponse } from '@promo/shared/types'
 
 export type FeedbackStatus = 'unread' | 'processed'
-export type FeedbackSubmitterRole = 'user' | 'employee' | 'guest'
+export type FeedbackSubmitterRole = 'user' | 'guest'
 
 export interface AdminFeedback {
   id: string

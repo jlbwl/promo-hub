@@ -1,4 +1,3 @@
-import { isEmployee } from '@promo/shared/utils/helpers'
 import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 import { useLocalStorage } from './useLocalStorage'
 
@@ -15,7 +14,7 @@ import { useLocalStorage } from './useLocalStorage'
 export const ORDER_CONTACTS_MAX = 5
 /** 过期时长：12 小时未再使用 */
 export const ORDER_CONTACTS_TTL_MS = 12 * 60 * 60 * 1000
-/** 存储键前缀，完整键形如 order_contacts:user:<id> / order_contacts:employee:<id> */
+/** 存储键前缀，完整键形如 order_contacts:user:<id> */
 export const ORDER_CONTACTS_STORAGE_PREFIX = 'order_contacts:'
 
 const MOBILE_PATTERN = PHONE_PATTERN
@@ -42,15 +41,11 @@ const readStoredId = (storageKey: string): string => {
 }
 
 /**
- * 当前登录账号标识：员工优先用 employee_info.id，普通用户用 user_info.id。
+ * 当前登录账号标识：取 user_info.id。
  * 未登录/身份信息损坏时返回空串，不读也不写任何记忆。
  */
 export const resolveOrderContactAccountKey = (): string => {
   try {
-    if (isEmployee()) {
-      const employeeId = readStoredId('employee_info')
-      return employeeId ? `employee_${employeeId}` : ''
-    }
     const userId = readStoredId('user_info')
     return userId ? `user_${userId}` : ''
   } catch {

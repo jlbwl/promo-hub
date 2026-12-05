@@ -1,7 +1,7 @@
 /**
  * usePriceVisibility 单元测试：偏好按账号存服务端的读取/切换/收敛口径
  *
- * 覆盖：访客不打接口、pending 期间 fail-closed 遮挡、员工只继承不可切换、
+ * 覆盖：访客不打接口、pending 期间 fail-closed 遮挡、
  * 并发去重、切换账号后重新拉取、保存失败不改状态、退出登录复位。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
@@ -33,13 +33,6 @@ const loginAsMain = () => {
   localStorage.setItem('user_info', JSON.stringify({ id: 'u_main' }))
 }
 
-const loginAsEmployee = () => {
-  localStorage.setItem('employee_token', 't')
-  localStorage.setItem('login_type', 'employee')
-  // 员工登录缓存的 user_info 是所属主账户，偏好也归属它
-  localStorage.setItem('user_info', JSON.stringify({ id: 'u_main' }))
-}
-
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
@@ -67,18 +60,6 @@ describe('读取偏好', () => {
     const api = usePriceVisibility()
     expect(api.priceHidden.value).toBe(false)
     expect(api.canToggle.value).toBe(true)
-  })
-
-  it('员工继承主账户的隐藏态但不可切换', async () => {
-    loginAsEmployee()
-    mockGet.mockResolvedValue(visibilityResponse(true, false) as never)
-
-    await loadPriceVisibility()
-    await flushPromises()
-
-    const api = usePriceVisibility()
-    expect(api.priceHidden.value).toBe(true)
-    expect(api.canToggle.value).toBe(false)
   })
 
   it('读取失败时保持遮挡，并允许下次加载重试', async () => {

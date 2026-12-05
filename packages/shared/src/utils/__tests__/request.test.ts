@@ -290,7 +290,6 @@ describe('request module', () => {
       // 登出必须原子化：身份信息与登录类型随 token 一起清除，
       // 否则 user_info 残留导致 getUserId() 非空，页面带失效身份反复请求触发 401 重载循环
       expect(localStorage.removeItem).toHaveBeenCalledWith('user_info')
-      expect(localStorage.removeItem).toHaveBeenCalledWith('employee_info')
       expect(localStorage.removeItem).toHaveBeenCalledWith('login_type')
       expect(expiredHandler).toHaveBeenCalledTimes(1)
       // 不整页刷新，避免丢失正在填写的表单

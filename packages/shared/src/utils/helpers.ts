@@ -197,17 +197,6 @@ export function getUserId(): string {
   return info.id || ''
 }
 
-/** 获取当前员工 ID */
-export function getEmployeeId(): string {
-  const info = getLocalStorageItem<{ id?: string }>('employee_info')
-  return info.id || ''
-}
-
-/** 判断是否为员工登录 */
-export function isEmployee(): boolean {
-  return localStorage.getItem('login_type') === 'employee'
-}
-
 /**
  * 通知回调接口
  * 用于解耦 composable 与 UI 框架

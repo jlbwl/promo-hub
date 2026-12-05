@@ -129,7 +129,6 @@
               v-if="guestPriceMasked"
               class="price-toggle-hint"
             >登录后查看价格</span>
-            <!-- 员工子账户只继承不切换：canToggle 由服务端按身份下发 -->
             <button
               v-else-if="canToggle"
               type="button"
@@ -290,7 +289,7 @@ const products = ref<HomeProduct[]>([])
 const totalCount = ref(0)
 
 /**
- * 手动隐藏价格：按账号存服务端，主账户可切换，员工子账户继承主账户值且无开关
+ * 手动隐藏价格：按账号存服务端，可切换
  */
 const { priceHidden, canToggle, setHidden, load: loadPriceVisibility } = usePriceVisibility()
 
@@ -313,9 +312,8 @@ const handleTogglePrice = async () => {
         '1. 产品大厅列表价格变为遮挡',
         '2. 产品详情页价格遮挡',
         '3. 收藏页价格遮挡',
-        '4. 你的佣金、收益金额不受影响（主账号）',
-        '5. 员工子账号同步隐藏，且子账号没有切换按钮；隐藏期间员工佣金列表看不到金额与结算信息，员工自己也看不到自己的佣金金额',
-        '6. 设置跟随账号，换设备登录状态一致'
+        '4. 你的佣金、收益金额不受影响',
+        '5. 设置跟随账号，换设备登录状态一致'
       ].join('\n'),
       messageAlign: 'left',
       confirmButtonText: '确认隐藏',
@@ -551,7 +549,7 @@ const handleSearch = () => {
  * 访客模式：不进入详情页，弹窗引导登录（做单业绩归属登录者）
  */
 const goToDetail = (product: HomeProduct) => {
-  const loggedIn = !!localStorage.getItem('user_token') || !!localStorage.getItem('employee_token')
+  const loggedIn = !!localStorage.getItem('user_token')
   if (loggedIn) {
     router.push(`/product/${product.id}`)
     return

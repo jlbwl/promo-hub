@@ -4,7 +4,6 @@ import {
   insertOperationLog,
   readAdminById,
   readManager,
-  readEmployeeById,
   readUser,
 } from '../data/index.js'
 import logger from './logger.js'
@@ -47,9 +46,6 @@ async function resolveOperatorName(admin: Request['user']): Promise<string> {
     } else if (admin.role === 'manager') {
       const record = await readManager(admin.id)
       if (record?.name) return record.name
-    } else if (admin.role === 'employee') {
-      const record = await readEmployeeById(admin.id)
-      if (record?.nickname) return record.nickname
     } else {
       const record = await readUser(admin.id)
       if (record?.nickname) return record.nickname

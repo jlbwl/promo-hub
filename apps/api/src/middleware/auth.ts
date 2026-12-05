@@ -4,13 +4,9 @@ import { Request, Response, NextFunction, RequestHandler } from 'express'
 import jwt from 'jsonwebtoken'
 import { getCacheService } from '../services/cache/index.js'
 import {
-  readEmployeeById,
   readUser,
   readManager,
   readAdminById,
-  readEmployeeIdsByUserId,
-  bumpEmployeeAuthVersion,
-  readActiveEmployeeDeviceById,
 } from '../data/index.js'
 
 import { env } from '../config/env.js'
@@ -22,15 +18,10 @@ const JWT_SECRET = env.jwtSecret
 export interface AuthUser {
   id: string
   phone: string
-  role: 'admin' | 'manager' | 'user' | 'employee'
+  role: 'admin' | 'manager' | 'user'
   nickname?: string
   teamName?: string
-  userId?: string
   token?: string
-  // 员工会话版本号：撤销授权/主账户冻结后与数据库不一致即失效
-  authVersion?: string
-  // 员工设备记录 ID：解绑该设备后此设备会话立即失效，其它设备不受影响
-  deviceId?: string
 }
 
 declare global {
@@ -47,12 +38,8 @@ interface JwtPayload {
   phone: string
   role: AuthUser['role']
   type?: string
-  // 员工子账户关联的主账户 ID（H2：签发与解析都需保留）
-  userId?: string
   // 令牌版本：改密后与缓存中的当前版本不一致即拒绝刷新
   authVersion?: string
-  // 员工设备记录 ID：解绑该设备后仅该设备会话失效
-  deviceId?: string
 }
 
 /** R6：读取正整数环境变量，未配置或非法时回退到历史默认值（行为不变） */
@@ -235,33 +222,8 @@ export async function revokeAllRefreshTokens(role: AuthUser['role'], id: string)
 }
 
 /**
- * 主账户被冻结/禁用/删除时，立即失效其名下所有员工的会话。
- * 同时递增数据库 authVersion（access 与 refresh 都以数据库为准）并清理缓存 refresh token。
- */
-export async function revokeAllEmployeeSessions(userId: string): Promise<void> {
-  try {
-    const employeeIds = await readEmployeeIdsByUserId(userId)
-    for (const employeeId of employeeIds) {
-      await bumpEmployeeAuthVersion(employeeId)
-      await revokeAllRefreshTokens('employee', employeeId)
-    }
-    if (employeeIds.length > 0) {
-      logger.info('[Auth] 主账户状态变更，已失效其名下员工会话', {
-        userId,
-        employeeCount: employeeIds.length,
-      })
-    }
-  } catch (error) {
-    logger.error('[Auth] 失效主账户名下员工会话失败', {
-      userId,
-      error: getErrorMessage(error),
-    })
-  }
-}
-
-/**
  * 以数据库为准解析账号当前身份（refresh 时使用，替代 token 内的快照）。
- * 返回 null 表示账号已删除/禁用/员工已过期，必须拒绝刷新并要求重新登录。
+ * 返回 null 表示账号已删除/禁用，必须拒绝刷新并要求重新登录。
  */
 async function loadCurrentIdentity(role: AuthUser['role'], id: string): Promise<AuthUser | null> {
   switch (role) {
@@ -280,22 +242,6 @@ async function loadCurrentIdentity(role: AuthUser['role'], id: string): Promise<
         role: manager.role === 'user' ? 'user' : 'manager',
         nickname: manager.name,
         teamName: manager.teamName || '',
-      }
-    }
-    case 'employee': {
-      const employee = await readEmployeeById(id)
-      if (!employee || employee.status !== 'active') return null
-      if (employee.expiresAt && new Date(employee.expiresAt) < new Date()) return null
-      // 主账户被冻结/禁用/删除后，员工 refresh 也不得继续
-      const main = await readUser(employee.userId)
-      if (!main || (main.status || 'active') !== 'active') return null
-      return {
-        id: employee.id,
-        phone: employee.phone || '',
-        role: 'employee',
-        nickname: employee.nickname,
-        userId: employee.userId,
-        authVersion: String(employee.authVersion ?? 0),
       }
     }
     default: {
@@ -324,30 +270,6 @@ class AccountStatusCheckError extends Error {
 }
 
 async function isAccountActive(user: AuthUser): Promise<boolean> {
-  // 员工会话不做进程内缓存：主账户冻结/禁用、撤销授权、解绑设备必须在下一次请求立即生效
-  if (user.role === 'employee') {
-    try {
-      const employee = await readEmployeeById(user.id)
-      if (!employee || employee.status !== 'active') return false
-      if (employee.expiresAt && new Date(employee.expiresAt) < new Date()) return false
-      // 强制切换：员工会话必须携带版本号与设备记录 ID（旧密码登录签发的 token 一律失效）
-      if (user.authVersion === undefined || user.deviceId === undefined) return false
-      if (String(user.authVersion) !== String(employee.authVersion ?? 0)) return false
-      const main = await readUser(employee.userId)
-      if (!main || (main.status || 'active') !== 'active') return false
-      // 多设备：仅校验本会话所属设备仍绑定；解绑该设备后其它设备不受影响
-      const device = await readActiveEmployeeDeviceById(user.deviceId, employee.id)
-      if (!device) return false
-      return true
-    } catch (error) {
-      logger.warn('[Auth] 员工账号状态校验失败，按 fail-closed 拒绝请求', {
-        employeeId: user.id,
-        error: getErrorMessage(error),
-      })
-      throw new AccountStatusCheckError(error)
-    }
-  }
-
   const key = `${user.role}:${user.id}`
   const cached = accountStatusCache.get(key)
   if (cached && Date.now() - cached.at < ACCOUNT_STATUS_CACHE_TTL) {
@@ -391,9 +313,6 @@ export function generateAuthToken(user: AuthUser): string {
       phone: user.phone,
       role: user.role,
       type: 'access',
-      userId: user.userId,
-      authVersion: user.authVersion,
-      deviceId: user.deviceId,
     },
     JWT_SECRET,
     { expiresIn: ACCESS_TOKEN_TTL } // Access Token 有效期（默认 1 小时）
@@ -407,12 +326,9 @@ export async function generateRefreshToken(user: AuthUser): Promise<string> {
   const isAdmin = user.role === 'admin'
   const cacheService = getTokenStore()
   // 令牌版本随账号当前版本签发；改密后版本递增，旧令牌刷新时即被拒绝。
-  // 员工使用数据库 authVersion（撤销授权/解绑/主账户冻结时递增），其余角色沿用缓存版本。
-  const authVersion = user.role === 'employee'
-    ? (user.authVersion || '')
-    : await readAuthVersion(cacheService, user.id)
+  const authVersion = await readAuthVersion(cacheService, user.id)
   const refreshToken = jwt.sign(
-    { id: user.id, phone: user.phone, role: user.role, type: 'refresh', userId: user.userId, authVersion, deviceId: user.deviceId },
+    { id: user.id, phone: user.phone, role: user.role, type: 'refresh', authVersion },
     JWT_SECRET,
     isAdmin ? {} : { expiresIn: REFRESH_TOKEN_TTL }
   )
@@ -448,9 +364,6 @@ function verifyAuthToken(token: string): AuthUser | null {
       id: decoded.id,
       phone: decoded.phone,
       role: decoded.role,
-      userId: decoded.userId,
-      authVersion: decoded.authVersion,
-      deviceId: decoded.deviceId,
       token
     }
   } catch {
@@ -458,7 +371,7 @@ function verifyAuthToken(token: string): AuthUser | null {
   }
 }
 
-export const authMiddleware = (allowedRoles?: Array<'admin' | 'manager' | 'user' | 'employee'>) => {
+export const authMiddleware = (allowedRoles?: Array<'admin' | 'manager' | 'user'>) => {
   return async (req: Request, res: Response, next: NextFunction) => {
     try {
       const authHeader = req.headers.authorization
@@ -508,7 +421,6 @@ export const authMiddleware = (allowedRoles?: Array<'admin' | 'manager' | 'user'
               id: decoded.id,
               phone: decoded.phone,
               role: decoded.role,
-              userId: decoded.userId,
               token: newTokens.token
             }
             
@@ -609,17 +521,14 @@ export async function refreshAuthToken(refreshToken: string): Promise<{ token: s
 
     // 3. 令牌版本校验：改密/重置密码后版本递增，此前签发的 refresh token 全部失效
     //    放在返回宽限期令牌之前，避免改密后 60 秒内仍能拿到旧会话。
-    //    员工版本号存在数据库（authVersion），在下方以数据库身份为准统一比对。
-    if (cachedUser.role !== 'employee') {
-      const currentVersion = await readAuthVersion(cacheService, cachedUser.id)
-      if ((decoded.authVersion || '') !== currentVersion) {
-        await clearRefreshTokenKeys(cacheService, refreshToken)
-        logger.info('[Auth] refresh token 版本已失效（账号凭证已变更），要求重新登录', {
-          userId: cachedUser.id,
-          role: cachedUser.role,
-        })
-        return null
-      }
+    const currentVersion = await readAuthVersion(cacheService, cachedUser.id)
+    if ((decoded.authVersion || '') !== currentVersion) {
+      await clearRefreshTokenKeys(cacheService, refreshToken)
+      logger.info('[Auth] refresh token 版本已失效（账号凭证已变更），要求重新登录', {
+        userId: cachedUser.id,
+        role: cachedUser.role,
+      })
+      return null
     }
 
     if (fromGrace && graceTokens) {
@@ -640,7 +549,7 @@ export async function refreshAuthToken(refreshToken: string): Promise<{ token: s
     const identity = await loadCurrentIdentity(cachedUser.role, cachedUser.id)
     if (!identity) {
       await clearRefreshTokenKeys(cacheService, refreshToken)
-      logger.info('[Auth] 账号不存在/已禁用/员工已过期，拒绝刷新', {
+      logger.info('[Auth] 账号不存在或已禁用，拒绝刷新', {
         userId: cachedUser.id,
         role: cachedUser.role,
       })
@@ -658,39 +567,7 @@ export async function refreshAuthToken(refreshToken: string): Promise<{ token: s
       return null
     }
 
-    // 5.1 员工会话：版本号 + 设备记录双重校验。主账户冻结/删除会递增数据库版本；
-    //     解绑某台设备只会让该设备的 refresh 失效，其它设备不受影响。
-    if (identity.role === 'employee') {
-      if (!decoded.deviceId) {
-        await clearRefreshTokenKeys(cacheService, refreshToken)
-        logger.info('[Auth] 员工 refresh token 缺少设备标识（强制切换），要求重新授权', {
-          employeeId: cachedUser.id,
-        })
-        return null
-      }
-      if ((decoded.authVersion || '') !== (identity.authVersion || '')) {
-        await clearRefreshTokenKeys(cacheService, refreshToken)
-        logger.info('[Auth] 员工会话版本已失效（主账户冻结或授权变更），要求重新授权', {
-          employeeId: cachedUser.id,
-        })
-        return null
-      }
-      const device = await readActiveEmployeeDeviceById(decoded.deviceId, identity.id)
-      if (!device) {
-        await clearRefreshTokenKeys(cacheService, refreshToken)
-        logger.info('[Auth] 设备已解绑，拒绝刷新', {
-          employeeId: cachedUser.id,
-          deviceId: decoded.deviceId,
-        })
-        return null
-      }
-    }
-
     const authUser: AuthUser = identity
-    // 刷新后继续绑定同一设备，避免多设备会话互相覆盖
-    if (decoded.deviceId) {
-      authUser.deviceId = decoded.deviceId
-    }
 
     // Admin 单设备登录校验：检查该 token 是否为当前活跃 token
     if (authUser.role === 'admin' && cacheService) {
@@ -790,7 +667,6 @@ export const attachUser: RequestHandler = async (req, res, next) => {
             id: decoded.id,
             phone: decoded.phone,
             role: decoded.role,
-            userId: decoded.userId,
             token: newTokens.token,
           }
           res.setHeader('X-New-Token', newTokens.token)
@@ -820,5 +696,3 @@ export const requireAdmin = authMiddleware(['admin'])
 export const requireManager = authMiddleware(['admin', 'manager'])
 
 export const requireUser = authMiddleware(['admin', 'user'])
-
-export const requireEmployee = authMiddleware(['admin', 'user', 'employee'])

@@ -7,23 +7,11 @@
       <!-- 用户信息区域 -->
       <UserHeader :user-info="userInfo" />
 
-      <!-- 数据统计 -->
-      <StatsCard
-        :employee-count="employeeCount"
-        @show-employees="showEmployeeList = true"
-      />
-
       <!-- 功能列表 -->
       <van-cell-group
         inset
         class="func-group"
       >
-        <van-cell
-          title="创建员工子账户"
-          icon="user-o"
-          is-link
-          @click="openCreateEmployee"
-        />
         <van-cell
           title="收款信息"
           icon="qr"
@@ -83,41 +71,6 @@
       @confirm="doLogout"
     />
 
-    <!-- 创建员工子账户弹窗 -->
-    <EmployeeFormDialog
-      ref="employeeFormDialogRef"
-      :user-id="userInfo.id"
-      @success="loadEmployees"
-    />
-
-    <!-- 员工列表弹窗 -->
-    <EmployeeListDialog
-      v-model:show="showEmployeeList"
-      v-model:loading="loadingEmployees"
-      :employees="employees"
-      :finished="employeesFinished"
-      @load="loadEmployees"
-      @edit="handleEditEmployee"
-      @authorize="handleAuthorizeEmployee"
-      @batch-authorize="showEmployeeBatchAuth = true"
-      @add="handleAddEmployee"
-      @refresh="loadEmployees"
-    />
-
-    <!-- 员工授权登录弹窗 -->
-    <EmployeeAuthorizationDialog
-      v-model:show="showEmployeeAuth"
-      :employee="authEmployee"
-      @changed="loadEmployees"
-    />
-
-    <!-- 批量生成授权码弹窗 -->
-    <EmployeeBatchAuthorizationDialog
-      v-model:show="showEmployeeBatchAuth"
-      :employees="employees"
-      @changed="loadEmployees"
-    />
-
     <!-- 设置密码弹窗 -->
     <PasswordDialog
       ref="passwordDialogRef"
@@ -135,15 +88,8 @@ import { post, clearAuthStorage, getRefreshToken } from '@promo/shared/utils/req
 import { clearOrderContacts } from '../composables/useOrderContacts'
 import { resetPriceVisibility } from '../composables/usePriceVisibility'
 import UserHeader from './profile/components/UserHeader.vue'
-import StatsCard from './profile/components/StatsCard.vue'
-import EmployeeFormDialog from './profile/components/EmployeeFormDialog.vue'
-import EmployeeListDialog from './profile/components/EmployeeListDialog.vue'
-import EmployeeAuthorizationDialog from './profile/components/EmployeeAuthorizationDialog.vue'
-import EmployeeBatchAuthorizationDialog from './profile/components/EmployeeBatchAuthorizationDialog.vue'
 import PasswordDialog from './profile/components/PasswordDialog.vue'
 import { useUserInfo } from './profile/composables/useUserInfo'
-import { useEmployees } from './profile/composables/useEmployees'
-import type { Employee } from '@promo/shared/types'
 
 // 路由实例
 const router = useRouter()
@@ -154,31 +100,8 @@ const { userInfo, loadUserInfo } = useUserInfo()
 // 下拉刷新状态
 const refreshing = ref(false)
 
-// 员工子账户列表
-const {
-  showEmployeeList,
-  employees,
-  loadingEmployees,
-  employeesFinished,
-  employeeCount,
-  loadEmployees,
-} = useEmployees(() => userInfo.id)
-
 // 弹窗引用
-const employeeFormDialogRef = ref<{ open: (emp?: Employee) => void } | null>(null)
 const passwordDialogRef = ref<{ open: () => void } | null>(null)
-
-// 员工授权弹窗
-const showEmployeeAuth = ref(false)
-const authEmployee = ref<Employee | null>(null)
-// 批量生成授权码弹窗
-const showEmployeeBatchAuth = ref(false)
-
-// 打开员工授权弹窗
-const handleAuthorizeEmployee = (emp: Employee) => {
-  authEmployee.value = emp
-  showEmployeeAuth.value = true
-}
 
 onMounted(() => {
   loadUserInfo()
@@ -193,26 +116,9 @@ const onRefresh = async () => {
   refreshing.value = false
 }
 
-// 打开创建员工弹窗
-const openCreateEmployee = () => {
-  employeeFormDialogRef.value?.open()
-}
-
 // 收款信息
 const openPaymentInfo = () => {
   router.push('/profile/payment')
-}
-
-// 从员工列表添加员工
-const handleAddEmployee = () => {
-  showEmployeeList.value = false
-  employeeFormDialogRef.value?.open()
-}
-
-// 从员工列表编辑员工
-const handleEditEmployee = (emp: Employee) => {
-  showEmployeeList.value = false
-  employeeFormDialogRef.value?.open(emp)
 }
 
 // 修改密码
@@ -256,7 +162,7 @@ const doLogout = async () => {
     clearOrderContacts()
     // 复位价格可见性状态：偏好按账号存服务端，本地不得保留上一个账号的可见性
     resetPriceVisibility()
-    // 统一清除所有角色的本地认证信息（含 user/employee 的 token、refresh token、login_type）
+    // 统一清除本地认证信息（token、refresh token、login_type 等）
     clearAuthStorage()
     showToast('已退出登录')
     router.replace('/login')

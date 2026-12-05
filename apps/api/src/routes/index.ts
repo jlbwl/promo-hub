@@ -2,7 +2,6 @@ import { Router } from 'express'
 import adminRoutes from './admin.routes.js'
 import managerRoutes from './manager.routes.js'
 import userRoutes from './user.routes.js'
-import employeeRoutes from './employee.routes.js'
 import productRoutes from './product.routes.js'
 import orderRoutes from './order.routes.js'
 import cartRoutes from './cart.routes.js'
@@ -27,7 +26,6 @@ router.use(orderRoutes)
 router.use(cartRoutes)
 router.use(managerRoutes)
 router.use(userRoutes)
-router.use(employeeRoutes)
 router.use(productRoutes)
 router.use(statsRoutes)
 router.use(qrcodeRoutes)

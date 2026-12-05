@@ -24,7 +24,7 @@ app.use(Lazyload)
 // 会话彻底失效时走路由跳转登录页，避免整页刷新丢失正在填写的内容
 setSessionExpiredHandler(() => {
   const current = router.currentRoute.value
-  if (current.path === '/login' || current.path === '/employee/login') return
+  if (current.path === '/login') return
   showToast('登录已过期，请重新登录')
   router.replace({ path: '/login', query: { redirect: current.fullPath } })
 })

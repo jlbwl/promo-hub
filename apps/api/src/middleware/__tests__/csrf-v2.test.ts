@@ -77,7 +77,6 @@ describe('CSRF v2 Middleware', () => {
         '/api/manager/login',
         '/api/user/login',
         '/api/users/login',
-        '/api/employees/login',
         '/api/auth/refresh',
       ]
 

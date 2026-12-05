@@ -71,9 +71,8 @@ export type PublicProduct = Omit<Product, 'price' | 'originalPrice'> & {
 
 /**
  * 价格可见性偏好的服务端视图（按账号持久化，跨设备一致）。
- * - priceHidden：当前身份应呈现的效果。团队主账户取本人值；
- *   员工子账户实时取所属主账户的值，服务端不复制、不缓存。
- * - canToggle：该身份是否允许改写。仅团队主账户为 true，员工端只能被动继承。
+ * - priceHidden：当前用户应呈现的效果，取本人值。
+ * - canToggle：该身份是否允许改写。仅用户本人为 true。
  */
 export interface PriceVisibility {
   priceHidden: boolean
@@ -111,25 +110,6 @@ export interface Manager extends User {
   username?: string
   totalCommission?: number
   managedUserCount?: number
-}
-
-// ============ 员工相关 ============
-export interface Employee {
-  id: string
-  userId: string
-  phone: string
-  password: string
-  nickname?: string
-  expiresAt?: string
-  status: 'active' | 'inactive' | 'expired'
-  createdAt: string
-  updatedAt?: string
-  /** 会话版本号：主账户冻结/删除时递增，旧 access/refresh 立即失效 */
-  authVersion?: number
-  /** 首次完成主账户授权的时刻 */
-  authorizedAt?: string | null
-  /** 是否必须使用已授权设备才能密码登录（已全量强制，存量员工同样为 true） */
-  requiresAuthorization?: boolean | number
 }
 
 // ============ 订单相关 ============
@@ -194,11 +174,6 @@ export interface Order {
   /** 佣金阶段摘要（管理端与用户端订单列表返回，用于展示预付/尾款进度） */
   commission?: OrderCommissionSummary
   /**
-   * 价格脱敏标记：员工子账户继承主账户「隐藏价格」时由服务端返回 true，
-   * 此时金额与结算字段不会下发，前端据此渲染遮挡态。
-   */
-  priceMasked?: boolean
-  /**
    * 回收站行能否永久删除，由服务端按审核/收单/结算引用判定后下发。
    * 前端不再按状态自行推断，避免出现「按钮可点、请求被拒」。
    */
@@ -237,7 +212,7 @@ export interface MergedOrderDetail {
   role: MergedOrderRole
   /** 下单时间 */
   createdAt: string
-  /** 来源：用户端下单 / 经理端代下单（员工子账号代下单） */
+  /** 来源：用户端下单 / 经理端代下单 */
   source: 'user' | 'manager'
   /**
    * 合并前的状态：
@@ -253,8 +228,6 @@ export interface MergedOrderDetail {
   commissionAmount?: number | null
   /** 被合并时间；主记录未发生合并，恒为空 */
   mergedAt?: string
-  /** 员工子账户价格脱敏标记：为 true 时 commissionAmount 不下发 */
-  priceMasked?: boolean
 }
 
 /** 主记录的合并底账查询结果（主记录置顶，其后为按时间升序的被合并记录） */
@@ -1370,8 +1343,6 @@ export interface OrderStats {
   pendingPayment: number
   settled: number
   rejected: number
-  /** 已发放佣金（已结算订单按结算金额聚合，服务端计算；员工价格脱敏时不下发） */
+  /** 已发放佣金（已结算订单按结算金额聚合，服务端计算） */
   settledAmount?: number
-  /** 员工子账户价格脱敏标记：为 true 时 settledAmount 不下发 */
-  priceMasked?: boolean
 }

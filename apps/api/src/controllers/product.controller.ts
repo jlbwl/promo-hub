@@ -70,7 +70,7 @@ export const getProducts = async (req: Request, res: Response): Promise<void> =>
       adminMode: user?.role === 'admin' && String(adminMode).toLowerCase() === 'true',
     })
 
-    // 访客（无有效身份）不下发真实价格；已登录用户/员工/经理/管理员保持原值
+    // 访客（无有效身份）不下发真实价格；已登录用户/经理/管理员保持原值
     const visibleList: PublicProduct[] = user ? list : list.map(maskProductPriceForGuest)
 
     sendPagination(res, visibleList, total, pageNum, pageSizeNum)
@@ -118,7 +118,7 @@ export const getProductById = async (req: Request, res: Response): Promise<void>
     }
 
     product.sales = sales
-    // 访客（无有效身份）不下发真实价格；已登录用户/员工/经理/管理员保持原值
+    // 访客（无有效身份）不下发真实价格；已登录用户/经理/管理员保持原值
     sendSuccess(res, user ? product : maskProductPriceForGuest(product))
   } catch (error) {
     logger.error('[ProductController] 获取产品详情失败', {

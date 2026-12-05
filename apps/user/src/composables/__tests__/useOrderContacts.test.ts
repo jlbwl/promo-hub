@@ -21,13 +21,6 @@ const T0 = 1_700_000_000_000
 const loginAsUser = (id: string) => {
   localStorage.setItem('login_type', 'user')
   localStorage.setItem('user_info', JSON.stringify({ id }))
-  localStorage.removeItem('employee_info')
-}
-
-const loginAsEmployee = (id: string) => {
-  localStorage.setItem('login_type', 'employee')
-  localStorage.setItem('employee_info', JSON.stringify({ id, userId: 'u_owner' }))
-  localStorage.removeItem('user_info')
 }
 
 beforeEach(() => {
@@ -35,14 +28,10 @@ beforeEach(() => {
 })
 
 describe('存储键与账号隔离', () => {
-  it('普通用户按 user_info.id 生成键，员工按 employee_info.id 生成键', () => {
+  it('按 user_info.id 生成键', () => {
     loginAsUser('u1')
     expect(resolveOrderContactAccountKey()).toBe('user_u1')
     expect(orderContactStorageKey()).toBe(`${ORDER_CONTACTS_STORAGE_PREFIX}user_u1`)
-
-    loginAsEmployee('e1')
-    expect(resolveOrderContactAccountKey()).toBe('employee_e1')
-    expect(orderContactStorageKey()).toBe(`${ORDER_CONTACTS_STORAGE_PREFIX}employee_e1`)
   })
 
   it('未登录或身份信息损坏时不读也不写', () => {
@@ -58,9 +47,6 @@ describe('存储键与账号隔离', () => {
     rememberOrderContact('张三', '13800138000', T0)
 
     loginAsUser('u2')
-    expect(loadOrderContacts(T0)).toEqual([])
-
-    loginAsEmployee('e1')
     expect(loadOrderContacts(T0)).toEqual([])
 
     loginAsUser('u1')

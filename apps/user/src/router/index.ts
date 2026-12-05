@@ -7,17 +7,8 @@ declare module 'vue-router' {
     title?: string
     requiresAuth?: boolean
     requiresUser?: boolean
-    requiresEmployee?: boolean
     allowGuest?: boolean
   }
-}
-
-// 获取当前登录类型
-const getLoginType = (): 'user' | 'employee' | null => {
-  const type = localStorage.getItem('login_type')
-  if (type === 'employee') return 'employee'
-  if (localStorage.getItem('user_token')) return 'user'
-  return null
 }
 
 // 路由配置（导出供单测构造独立 router）
@@ -27,12 +18,6 @@ export const routes: RouteRecordRaw[] = [
     name: 'Login',
     component: () => import('../views/LoginView.vue'),
     meta: { title: '登录', requiresAuth: false }
-  },
-  {
-    path: '/employee/login',
-    name: 'EmployeeLogin',
-    component: () => import('../views/EmployeeLoginView.vue'),
-    meta: { title: '员工登录', requiresAuth: false }
   },
   {
     path: '/',
@@ -75,12 +60,6 @@ export const routes: RouteRecordRaw[] = [
         name: 'PaymentInfo',
         component: () => import('../views/profile/PaymentInfoView.vue'),
         meta: { title: '收款信息', requiresAuth: true, requiresUser: true }
-      },
-      {
-        path: 'employee-profile',
-        name: 'EmployeeProfile',
-        component: () => import('../views/EmployeeProfileView.vue'),
-        meta: { title: '员工中心', requiresAuth: true, requiresEmployee: true }
       }
     ]
   },
@@ -129,11 +108,9 @@ export const authGuard = (to: RouteLocationNormalized, _from: RouteLocationNorma
     document.title = `${to.meta.title} - 产品展示平台`
   }
 
-  const loginType = getLoginType()
-
   // 检查是否需要登录
   if (to.meta.requiresAuth === true) {
-    const token = localStorage.getItem('user_token') || localStorage.getItem('employee_token')
+    const token = localStorage.getItem('user_token')
     if (!token) {
       // 「我的」允许访客停留：渲染访客版页面，不再跳登录
       if (to.meta.allowGuest === true) {
@@ -146,24 +123,6 @@ export const authGuard = (to: RouteLocationNormalized, _from: RouteLocationNorma
         showToast('访客模式不支持该功能')
       }
       next({ name: 'Login', query: { redirect: to.fullPath } })
-      return
-    }
-  }
-
-  // 检查是否需要主账户权限
-  if (to.meta.requiresUser === true) {
-    if (loginType === 'employee') {
-      showToast('员工账户无法访问此页面')
-      next({ name: 'EmployeeProfile' })
-      return
-    }
-  }
-
-  // 检查是否需要员工账户权限
-  if (to.meta.requiresEmployee === true) {
-    if (loginType !== 'employee') {
-      showToast('请使用员工账户登录')
-      next({ name: 'Profile' })
       return
     }
   }

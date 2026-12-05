@@ -129,12 +129,12 @@ const emit = defineEmits<Emits>()
 const route = useRoute()
 
 /**
- * 收藏按钮是否可见：访客隐藏，登录用户（主账户/员工账户）可见
+ * 收藏按钮是否可见：访客隐藏，登录用户可见
  * 依赖 route.path：localStorage 非响应式，登录跳转回首页后随路由重新求值
  */
 const showAddButton = computed(() => {
   void route.path
-  return props.showActions && (!!localStorage.getItem('user_token') || !!localStorage.getItem('employee_token'))
+  return props.showActions && !!localStorage.getItem('user_token')
 })
 
 /**

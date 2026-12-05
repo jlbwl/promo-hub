@@ -111,7 +111,7 @@ export const ITEM_STATUS = {
 
 export type SettlementOperator = {
   id: string
-  role: 'admin' | 'manager' | 'user' | 'employee'
+  role: 'admin' | 'manager' | 'user'
   name?: string
 }
 

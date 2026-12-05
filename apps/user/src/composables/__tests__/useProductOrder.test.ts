@@ -10,8 +10,6 @@ import {
   buildOrderIdempotencySignature,
   resolveOrderIdempotencyKey,
   rotateOrderIdempotencyKey,
-  isEmployeeAccount,
-  getEmployeeId,
   jumpToUrl,
 } from '../useProductOrder'
 import type { ProductOption } from '@promo/shared/types'
@@ -79,27 +77,6 @@ describe('分享访问归因生命周期', () => {
   })
 })
 
-describe('isEmployeeAccount / getEmployeeId', () => {
-  it('非员工登录返回 false 且 getEmployeeId 为 undefined', () => {
-    expect(isEmployeeAccount()).toBe(false)
-    expect(getEmployeeId()).toBeUndefined()
-  })
-
-  it('员工登录返回 employee_info 中的 id', () => {
-    localStorage.setItem('login_type', 'employee')
-    localStorage.setItem('employee_info', JSON.stringify({ id: 'e_1' }))
-    expect(isEmployeeAccount()).toBe(true)
-    expect(getEmployeeId()).toBe('e_1')
-  })
-
-  it('员工但 employee_info 缺失/损坏时返回 undefined', () => {
-    localStorage.setItem('login_type', 'employee')
-    expect(getEmployeeId()).toBeUndefined()
-    localStorage.setItem('employee_info', '{broken')
-    expect(getEmployeeId()).toBeUndefined()
-  })
-})
-
 describe('buildOrderPayload', () => {
   it('组装基础字段（无选项）', () => {
     const { payload, jumpUrl } = buildOrderPayload(baseInput)
@@ -125,17 +102,6 @@ describe('buildOrderPayload', () => {
       selectedOption: 0,
     })
     expect(jumpUrl).toBe('https://a.com')
-  })
-
-  it('员工登录时 payload 携带 employeeId，非员工不带', () => {
-    localStorage.setItem('login_type', 'employee')
-    localStorage.setItem('employee_info', JSON.stringify({ id: 'e_1' }))
-    const { payload } = buildOrderPayload(baseInput)
-    expect(payload.employeeId).toBe('e_1')
-
-    localStorage.removeItem('login_type')
-    const { payload: p2 } = buildOrderPayload(baseInput)
-    expect(p2.employeeId).toBeUndefined()
   })
 
   it('携带分享归因 sharerId', () => {

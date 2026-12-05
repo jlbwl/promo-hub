@@ -8,7 +8,6 @@ import {
   getOrderStats,
   getUserOrderStats,
 } from '../data/index.js'
-import { isEmployeePriceHidden } from '../utils/employeePriceMask.js'
 
 // H15：生产环境禁止把数据库失败静默降级为内存数据
 const allowMemoryFallback = process.env.NODE_ENV !== 'production'
@@ -16,25 +15,21 @@ const allowMemoryFallback = process.env.NODE_ENV !== 'production'
 /**
  * 获取订单统计
  * 统计订单总数、各状态数量（待审核、已通过、待发放、已发放、已驳回）
- * 支持按用户、经理或员工筛选
- * @param req - HTTP请求对象，包含用户ID、经理ID或员工ID
+ * 支持按用户或经理筛选
+ * @param req - HTTP请求对象，包含用户ID或经理ID
  * @param res - HTTP响应对象
  * @returns 订单统计数据
  */
 export const getStats = async (req: Request, res: Response): Promise<void> => {
   try {
-    let { userId, managerId, employeeId } = req.query as Record<string, string | undefined>
+    let { userId, managerId } = req.query as Record<string, string | undefined>
     const currentUser = req.user
 
     // P1-7 / M9: 按登录角色强制覆盖查询身份，并清空低优先级参数，防止越权读取他人聚合
     if (currentUser?.role === 'user') {
       userId = currentUser.id
-      employeeId = undefined
     } else if (currentUser?.role === 'manager') {
       managerId = currentUser.id
-      userId = undefined
-    } else if (currentUser?.role === 'employee') {
-      employeeId = currentUser.id
       userId = undefined
     }
 
@@ -48,16 +43,16 @@ export const getStats = async (req: Request, res: Response): Promise<void> => {
       stats = await memGetOrderStats(managerId as string)
     }
 
-    if (userId || employeeId) {
+    if (userId) {
       try {
-        // M26：用户/员工维度直接走聚合 SQL，不再读取全表后在内存过滤
-        stats = await getUserOrderStats(userId || '', employeeId)
+        // M26：用户维度直接走聚合 SQL，不再读取全表后在内存过滤
+        stats = await getUserOrderStats(userId)
       } catch (dbError2) {
         if (!allowMemoryFallback) throw dbError2
         logger.warn('[订单统计] 聚合查询失败，尝试降级:', { error: getErrorMessage(dbError2) })
         const { readOrders: memReadOrders } = await import('../data-memory.js')
         const orders: OrderRow[] = await memReadOrders()
-        const filtered = orders.filter((o: OrderRow) => (employeeId ? o.employeeId === employeeId : o.userId === userId))
+        const filtered = orders.filter((o: OrderRow) => o.userId === userId)
         stats = {
           total: filtered.length,
           pending: filtered.filter((o) => o.status === 'pending').length,
@@ -70,11 +65,6 @@ export const getStats = async (req: Request, res: Response): Promise<void> => {
           rejected: filtered.filter((o) => o.status === 'rejected').length,
         }
       }
-    }
-
-    // 员工子账户继承主账户「隐藏价格」时不下发已发放金额；各状态条数不属于金额，保留
-    if (stats && await isEmployeePriceHidden(currentUser)) {
-      stats = { ...stats, settledAmount: undefined, priceMasked: true }
     }
 
     sendSuccess(res, stats)

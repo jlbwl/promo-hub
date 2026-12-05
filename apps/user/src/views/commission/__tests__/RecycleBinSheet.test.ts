@@ -106,28 +106,3 @@ describe('RecycleBinSheet 永久删除', () => {
     expect(wrapper.text()).toContain('收单记录 2 条，不可永久删除')
   })
 })
-
-describe('RecycleBinSheet 员工价格脱敏', () => {
-  it('priceMasked 时不渲染金额与资金号，保留删除记录基础信息', () => {
-    const order = createOrder({
-      priceMasked: true,
-      fundAccount: 'FUND-001',
-    })
-    const wrapper = mount(RecycleBinSheet, {
-      props: { show: true, orders: [order] },
-      global: {
-        stubs: {
-          'van-action-sheet': VanActionSheetStub,
-          'van-swipe-cell': VanSwipeCellStub,
-          'van-button': VanButtonStub,
-          'van-tag': VanTagStub,
-          'van-icon': true,
-        },
-      },
-    })
-
-    expect(wrapper.text()).toContain('测试产品')
-    expect(wrapper.find('.deleted-price').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('FUND-001')
-  })
-})

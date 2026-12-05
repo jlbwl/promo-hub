@@ -7,8 +7,6 @@ import type { PriceVisibility } from '@promo/shared/types'
 /**
  * 「隐藏价格」偏好：按账号持久化在服务端（users.priceHidden），客户端只持有本次会话的视图。
  *
- * - 团队主账户可切换；员工子账户实时继承所属主账户的值，服务端返回 canToggle=false，
- *   员工端不渲染开关，只能被动继承。
  * - 跨设备一致：偏好不再写 localStorage，因此不存在「A 设备隐藏、B 设备仍显示」，
  *   也不存在共享设备上把隐藏状态带给下一个账号的问题（退出登录即无残留）。
  * - 状态机 pending → shown | hidden：pending（未取到服务端值）期间一律遮挡，fail-closed，
@@ -32,12 +30,11 @@ let loadedOwner = ''
 let generation = 0
 
 const isLoggedIn = (): boolean =>
-  !!localStorage.getItem('user_token') || !!localStorage.getItem('employee_token')
+  !!localStorage.getItem('user_token')
 
 /**
- * 偏好归属的主账户标识，用作身份指纹。
- * 主账户登录缓存本人、员工登录缓存所属主账户，两端都写在 user_info.id，
- * 因此同一文档内不刷新切换账号时指纹变化，旧账号的可见性不会被沿用。
+ * 偏好归属的用户标识，用作身份指纹。
+ * 同一文档内不刷新切换账号时指纹变化，旧账号的可见性不会被沿用。
  */
 const ownerKey = (): string => {
   try {
@@ -117,8 +114,8 @@ export const usePriceVisibility = () => ({
   /** 是否需要遮挡价格：pending 与 hidden 都遮挡 */
   priceHidden: computed(() => state.value !== 'shown'),
   /**
-   * 当前身份是否允许切换（仅团队主账户）。
-   * 取到服务端值之前恒为 false，因此员工端与未确定期间都不会闪出开关。
+   * 当前身份是否允许切换。
+   * 取到服务端值之前恒为 false，因此未确定期间不会闪出开关。
    */
   canToggle,
   setHidden: setPriceHidden,

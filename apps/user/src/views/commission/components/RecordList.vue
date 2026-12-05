@@ -49,7 +49,7 @@
               >
                 复合码
               </van-tag><van-tag
-                v-if="record.fundAccount && !record.priceMasked"
+                v-if="record.fundAccount"
                 type="primary"
                 plain
                 size="medium"
@@ -124,7 +124,6 @@
           </div>
           <div class="record-right">
             <span
-              v-if="!record.priceMasked"
               class="record-price"
             >{{ formatMoney(Number(record.productPrice) || 0) }}</span>
             <van-tag

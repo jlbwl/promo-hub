@@ -45,10 +45,4 @@ describe('useUser', () => {
     localStorage.setItem('user_info', JSON.stringify({ managerId: 'm_1' }))
     expect(useUser().getManagerId()).toBe('m_1')
   })
-
-  it('isEmployee 依据 login_type 判断（全项目原始字符串写入，非 JSON）', () => {
-    expect(useUser().isEmployee()).toBe(false)
-    localStorage.setItem('login_type', 'employee')
-    expect(useUser().isEmployee()).toBe(true)
-  })
 })

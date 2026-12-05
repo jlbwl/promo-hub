@@ -68,7 +68,7 @@ export interface UserService {
   updateUser(userId: string, updateData: UserUpdateData): Promise<SafeUser>
 
   /**
-   * 禁用用户并清理购物车/员工登录凭证（资金记录保留）
+   * 禁用用户并清理购物车/登录态（资金记录保留）
    * B6：管理端删除与状态变更共用同一事务边界
    */
   disableUserAndPurge(userId: string): Promise<void>
@@ -147,17 +147,13 @@ export const userService: UserService = {
   },
 
   async disableUserAndPurge(userId: string) {
-    // 停用账号并清理员工登录凭证；orders / commissions 保留用于对账与审计
+    // 停用账号并清理登录凭证与购物车；orders / commissions 保留用于对账与审计
     await withTransaction(async (conn) => {
       await conn.query(
         "UPDATE users SET status = 'disabled', updatedAt = NOW() WHERE id = ?",
         [userId]
       )
       await conn.query('DELETE FROM cart WHERE userId = ?', [userId])
-      // 员工账号挂在用户下，必须一并删除，避免孤儿员工仍可登录
-      await conn.query('DELETE FROM employees WHERE userId = ?', [userId])
-      await conn.query('DELETE FROM employee_devices WHERE userId = ?', [userId])
-      await conn.query('DELETE FROM employee_authorizations WHERE userId = ?', [userId])
     })
   },
 

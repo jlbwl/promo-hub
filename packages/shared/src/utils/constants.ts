@@ -57,7 +57,7 @@ export function formatMergedOrderTag(mergedCount?: number | null): string {
 /**
  * 被合并记录来源：三端统一文案
  * - user：用户端下单（含分享链接访客单）
- * - manager：经理端代下单（当前由员工子账号代下单落库）
+ * - manager：经理端代下单
  */
 export const MERGED_ORDER_SOURCE_LABELS: Record<'user' | 'manager', string> = {
   user: '用户端下单',

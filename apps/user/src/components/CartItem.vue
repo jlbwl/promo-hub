@@ -53,18 +53,6 @@
         </p>
       </div>
     </div>
-    <div
-      v-if="!props.selectable && props.isEmployee"
-      class="item-actions"
-    >
-      <!-- 子账户只读：卡片上只保留来源标记，收藏操作仅由左滑触发 -->
-      <van-tag
-        type="warning"
-        size="medium"
-      >
-        主账户加入
-      </van-tag>
-    </div>
   </div>
 </template>
 
@@ -77,7 +65,6 @@ import { usePriceVisibility } from '../composables/usePriceVisibility'
  */
 interface CartItemProps {
   item: CartItemEntity
-  isEmployee?: boolean
   /** 批量管理模式：展示勾选框并隐藏逐项操作 */
   selectable?: boolean
   /** 是否已勾选 */
@@ -94,7 +81,6 @@ interface Emits {
 
 // 不解构 props：解构后的布尔属性不会随父组件更新而响应（管理模式切换失效）
 const props = withDefaults(defineProps<CartItemProps>(), {
-  isEmployee: false,
   selectable: false,
   selected: false
 })

@@ -7,7 +7,6 @@ vi.mock('../../data/index.js', () => ({
   readOrder: vi.fn(),
   readProduct: vi.fn(),
   getOrdersPaginated: vi.fn(),
-  readEmployeeById: vi.fn(),
   readUser: vi.fn(),
   insertOrder: vi.fn(),
   readDeletedOrders: vi.fn(),

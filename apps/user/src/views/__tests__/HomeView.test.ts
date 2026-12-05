@@ -162,7 +162,6 @@ describe('价格可见性', () => {
 
     expect(showConfirmDialog).toHaveBeenCalledTimes(1)
     const message = vi.mocked(showConfirmDialog).mock.calls[0][0] as { message: string }
-    expect(message.message).toContain('员工自己也看不到自己的佣金金额')
     expect(message.message).toContain('设置跟随账号，换设备登录状态一致')
     expect(mockPut).not.toHaveBeenCalled()
     expect(wrapper.find('.price-toggle').text()).toBe('隐藏价格')
@@ -181,16 +180,13 @@ describe('价格可见性', () => {
     expect(wrapper.findComponent({ name: 'ProductCard' }).props('maskPrice')).toBe(true)
   })
 
-  it('员工子账户继承主账户隐藏态但不显示开关', async () => {
-    localStorage.setItem('employee_token', 't')
-    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
-    mockProducts([{ id: 'p1', title: '产品1', price: 99 }], 1, { priceHidden: true, canToggle: false })
+  it('访客不显示价格开关且价格保持遮挡', async () => {
+    mockProducts([{ id: 'p1', title: '产品1', price: 99 }], 1)
 
     const wrapper = mountHome()
     await flushPromises()
 
     expect(wrapper.find('.price-toggle').exists()).toBe(false)
-    expect(wrapper.find('.price-toggle-hint').exists()).toBe(false)
     expect(wrapper.findComponent({ name: 'ProductCard' }).props('maskPrice')).toBe(true)
   })
 

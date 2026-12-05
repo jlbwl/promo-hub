@@ -107,9 +107,6 @@ export function csrfVerify(req: Request, res: Response, next: NextFunction) {
     '/users/sms/login',
     '/users/register',
 
-    // 员工登录
-    '/employees/login',
-
     // Token 刷新（access token 可能已过期）；登出仍需校验 CSRF，前端会带 X-CSRF-Token
     '/auth/refresh',
     '/users/refresh',

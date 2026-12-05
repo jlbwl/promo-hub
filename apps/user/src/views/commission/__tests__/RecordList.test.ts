@@ -151,20 +151,3 @@ describe('RecordList 预付信息', () => {
     expect(wrapper.find('.record-prepay').exists()).toBe(false)
   })
 })
-
-describe('RecordList 员工价格脱敏', () => {
-  it('priceMasked 时不渲染金额与资金号，保留做单基础信息', () => {
-    const wrapper = mountList('pending', {
-      priceMasked: true,
-      fundAccount: 'FUND-001',
-      commission: undefined,
-      productPrice: undefined as unknown as number,
-    })
-
-    expect(wrapper.text()).toContain('测试产品')
-    expect(wrapper.text()).not.toContain('¥100.00')
-    expect(wrapper.text()).not.toContain('FUND-001')
-    expect(wrapper.find('.record-price').exists()).toBe(false)
-    expect(wrapper.find('.record-prepay').exists()).toBe(false)
-  })
-})

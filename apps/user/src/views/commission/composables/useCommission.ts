@@ -3,7 +3,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
 import { get, post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { getUserId, getEmployeeId, isEmployee } from '../utils'
+import { getUserId } from '../utils'
 import type { Order, OrderStats } from '@promo/shared/types'
 
 /**
@@ -36,9 +36,7 @@ export function useCommission() {
     pendingPayment: 0,
     settled: 0,
     settledAmount: 0,
-    rejected: 0,
-    // 员工子账户继承主账户隐藏价格：服务端不下发已发放金额
-    priceMasked: false
+    rejected: 0
   })
 
   // 订单记录
@@ -58,7 +56,7 @@ export function useCommission() {
   const STATS_CACHE_TTL_MS = 10_000
   let statsCache: { key: string; at: number; data: OrderStats } | null = null
 
-  const getStatsScopeKey = () => (isEmployee() ? `e:${getEmployeeId()}` : `u:${getUserId()}`)
+  const getStatsScopeKey = () => `u:${getUserId()}`
 
   // 加载统计数据；force=true 时跳过短时缓存（下拉刷新/数据变更后）
   const loadStats = async (force = false): Promise<boolean> => {
@@ -69,14 +67,9 @@ export function useCommission() {
     }
     try {
       const params: {
-        employeeId?: string
         userId?: string
       } = {}
-      if (isEmployee()) {
-        params.employeeId = getEmployeeId()
-      } else {
-        params.userId = getUserId()
-      }
+      params.userId = getUserId()
       const res = await get<OrderStats>('/orders/stats', params)
       if (res.data) {
         applyStats(res.data)
@@ -97,7 +90,6 @@ export function useCommission() {
     overview.settled = data.settled || 0
     overview.settledAmount = data.settledAmount || 0
     overview.rejected = data.rejected || 0
-    overview.priceMasked = data.priceMasked === true
   }
 
   // 加载订单记录（单页）
@@ -111,7 +103,6 @@ export function useCommission() {
       const params: {
         page: number
         pageSize: number
-        employeeId?: string
         userId?: string
         status?: string
       } = {
@@ -119,11 +110,7 @@ export function useCommission() {
         pageSize,
       }
 
-      if (isEmployee()) {
-        params.employeeId = getEmployeeId()
-      } else {
-        params.userId = getUserId() || undefined
-      }
+      params.userId = getUserId() || undefined
 
       if (activeTab.value !== 'all') {
         params.status = activeTab.value

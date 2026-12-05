@@ -8,7 +8,6 @@ import { injectable } from 'tsyringe'
 import { CacheKeys, getCacheService as getGlobalCacheService } from './cache/index.js'
 import logger from '../utils/logger.js'
 import {
-  readEmployeeById,
   readUser,
   readOrder,
   readDeletedOrders,
@@ -66,7 +65,6 @@ export interface OrderListParams {
   pageSize?: number
   userId?: string
   managerId?: string
-  employeeId?: string
   status?: string
   userPhone?: string
   teamName?: string
@@ -84,7 +82,6 @@ export interface OrderListParams {
 export interface OrderCreateData {
   productId: string
   userId?: string
-  employeeId?: string
   optionLabel?: string
   redirectUrl?: string
   userName?: string
@@ -103,7 +100,7 @@ export interface OrderCreateData {
 /** 审核/结算操作者范围：经理只能操作本团队订单，管理员不受限 */
 export interface OrderOperator {
   id: string
-  role: 'admin' | 'manager' | 'user' | 'employee'
+  role: 'admin' | 'manager' | 'user'
   /** 审计用展示名与请求上下文，可选（缺省时留空） */
   name?: string
   ip?: string
@@ -113,9 +110,7 @@ export interface OrderOperator {
 /** 合并底账查询者身份：按角色收紧数据边界，越权统一按不存在处理 */
 export interface OrderViewer {
   id: string
-  role: 'admin' | 'manager' | 'user' | 'employee'
-  /** employee 角色关联的主用户 ID */
-  userId?: string
+  role: 'admin' | 'manager' | 'user'
 }
 
 export interface OrderReviewParams {
@@ -267,9 +262,9 @@ function assertTransitionAllowed(
 @injectable()
 export class OrderServiceImpl implements OrderService {
   async getOrders(params: OrderListParams) {
-    const { page = 1, pageSize = 20, userId, managerId, employeeId, status, userPhone, teamName, keyword, managedBy, onlyDuplicate, reviewedStartDate, reviewedEndDate, createdStartDate, createdEndDate } = params
+    const { page = 1, pageSize = 20, userId, managerId, status, userPhone, teamName, keyword, managedBy, onlyDuplicate, reviewedStartDate, reviewedEndDate, createdStartDate, createdEndDate } = params
     const result = await getOrdersPaginated({
-      page, pageSize, userId, managerId, employeeId, status, userPhone, teamName, keyword, managedBy,
+      page, pageSize, userId, managerId, status, userPhone, teamName, keyword, managedBy,
       // 仅在开启筛选时传参，保持既有调用方断言对象不变
       ...(reviewedStartDate ? { reviewedStartDate } : {}),
       ...(reviewedEndDate ? { reviewedEndDate } : {}),
@@ -305,11 +300,7 @@ export class OrderServiceImpl implements OrderService {
     const canView =
       viewer.role === 'admin' ||
       (viewer.role === 'manager' && master.managerId === viewer.id) ||
-      (viewer.role === 'user' && master.userId === viewer.id) ||
-      (viewer.role === 'employee' &&
-        !!viewer.userId &&
-        master.userId === viewer.userId &&
-        master.employeeId === viewer.id)
+      (viewer.role === 'user' && master.userId === viewer.id)
     if (!canView) {
       throwNotFound('订单不存在')
     }
@@ -393,7 +384,7 @@ export class OrderServiceImpl implements OrderService {
   }
 
   private async performCreateOrder(orderData: OrderCreateData) {
-    const { productId, userId, employeeId, optionLabel, redirectUrl, userName, userPhone, sharerId } = orderData
+    const { productId, userId, optionLabel, redirectUrl, userName, userPhone, sharerId } = orderData
 
     // B6：定点读取单条商品，避免每次下单拉取全量商品（含长文本与图片 JSON）
     const product = await readProduct(productId)
@@ -443,13 +434,7 @@ export class OrderServiceImpl implements OrderService {
     if (!userId) {
       throwForbidden('订单缺少归属人，禁止创建')
     }
-    let finalUserId = userId
-    if (employeeId) {
-      const employee = await readEmployeeById(employeeId)
-      if (employee) {
-        finalUserId = employee.userId
-      }
-    }
+    const finalUserId = userId
 
     const user = await readUser(finalUserId)
     const teamName = user?.teamName || ''
@@ -488,7 +473,7 @@ export class OrderServiceImpl implements OrderService {
       productId,
       userId: finalUserId,
       managerId: product.managerId as string,
-      employeeId: employeeId || '',
+      employeeId: '',
       productName: product.title,
       productPrice: product.price,
       optionLabel: cleanOptionLabel,

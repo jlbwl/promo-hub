@@ -1,12 +1,9 @@
 /**
  * 用户端「价格可见性」偏好接口。
  *
- * 权限与继承边界（独立于收款信息接口）：
- * - GET：团队主账户读本人偏好；员工子账户实时读所属主账户的偏好。
- *   继承走「实时解析」而非授权时复制一份，因此主账户改值后员工下次加载即同步；
- *   员工被撤销授权/解绑设备、或主账户被冻结禁用时，其会话已被 auth 中间件 fail-closed 拒绝，
- *   不存在残留的可见性来源。
- * - PUT：仅团队主账户本人。员工端不提供开关，只能被动继承，故员工一律 403。
+ * 权限边界（独立于收款信息接口）：
+ * - GET：登录用户读本人偏好。
+ * - PUT：仅用户本人可切换。
  * - 经理/管理员：两个接口都 403，该偏好只属于用户端账号体系。
  */
 import type { NextFunction, Request, Response } from 'express'
@@ -30,20 +27,12 @@ function rejectForbidden(res: Response): null {
 }
 
 /**
- * 解析当前身份对应的偏好归属主账户 ID。
- * - role === 'user'：本人即主账户
- * - role === 'employee'：所属主账户（与 cart.controller 同一口径）
- * 员工定位不到所属主账户时按未登录处理，不回退成「查不到就当显示」。
+ * 解析当前身份的偏好归属用户 ID：仅本人可读写自己的偏好。
  */
 function resolveOwnerUserId(req: Request, res: Response): string | null {
   const authUser = req.user
   if (!authUser) return rejectUnauthenticated(res)
   if (authUser.role === 'user') return authUser.id
-  if (authUser.role === 'employee') {
-    const ownerId = authUser.userId
-    if (!ownerId) return rejectUnauthenticated(res)
-    return ownerId
-  }
   return rejectForbidden(res)
 }
 
@@ -55,7 +44,6 @@ export const getMyPriceVisibility = asyncHandler(
     const priceHidden = await readUserPriceHidden(ownerId)
     const payload: PriceVisibility = {
       priceHidden,
-      // 员工只能被动继承，开关只在主账户端出现
       canToggle: req.user?.role === 'user'
     }
     sendSuccess(res, payload)
@@ -70,7 +58,7 @@ export const updateMyPriceVisibility = asyncHandler(
       rejectUnauthenticated(res)
       return
     }
-    // 员工端没有开关：偏好只属于主账户，员工只能被动继承
+    // 偏好只属于用户本人，其它角色一律拒绝
     if (authUser.role !== 'user') {
       rejectForbidden(res)
       return

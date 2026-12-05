@@ -2,8 +2,8 @@
  * 用户端「我的 → 收款信息」接口。
  *
  * 权限边界（独立于经理端/管理端）：
- * - 仅登录态 role === 'user' 的团队主账户可访问；
- * - 员工子账户、经理、管理员一律 403，经理端不开放收款码查看/编辑。
+ * - 仅登录态 role === 'user' 的推广人员可访问；
+ * - 经理、管理员一律 403，经理端不开放收款码查看/编辑。
  */
 import { unlink } from 'fs/promises'
 import type { NextFunction, Request, Response } from 'express'

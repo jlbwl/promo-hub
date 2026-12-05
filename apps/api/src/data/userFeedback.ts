@@ -9,7 +9,7 @@ import { likeContains } from '../utils/like.js'
  * 本期状态只有 unread / processed，processed 可撤销回 unread。
  */
 export type FeedbackStatus = 'unread' | 'processed'
-export type FeedbackSubmitterRole = 'user' | 'employee' | 'guest'
+export type FeedbackSubmitterRole = 'user' | 'guest'
 
 export interface UserFeedbackRow {
   id: string

@@ -28,7 +28,7 @@ function readRefreshToken(): string | null {
   const scope = getAuthScope()
   if (scope === 'admin') return localStorage.getItem('admin_refresh_token')
   if (scope === 'manager') return localStorage.getItem('manager_refresh_token')
-  return localStorage.getItem('employee_refresh_token') || localStorage.getItem('user_refresh_token')
+  return localStorage.getItem('user_refresh_token')
 }
 
 /**
@@ -60,7 +60,7 @@ function readTokenKey(): string {
   const scope = getAuthScope()
   if (scope === 'admin') return 'admin_token'
   if (scope === 'manager') return 'manager_token'
-  return localStorage.getItem('employee_token') ? 'employee_token' : 'user_token'
+  return 'user_token'
 }
 
 // 各端登录态 key：只清理当前应用，避免一端 401/登出误清其他端会话
@@ -70,7 +70,6 @@ const SCOPE_STORAGE_KEYS: Record<'admin' | 'manager' | 'user', string[]> = {
   manager: ['manager_token', 'manager_refresh_token', 'manager_info', 'token', 'refresh_token'],
   user: [
     'user_token', 'user_refresh_token', 'user_info',
-    'employee_token', 'employee_refresh_token', 'employee_info',
     'login_type', 'token', 'refresh_token',
   ],
 }
@@ -186,7 +185,7 @@ export async function refreshTokens(): Promise<string> {
  * 需要实时的 GET 前缀：交易、购物车、个人数据必须绕过 WebView 与中间代理的启发式缓存；
  * 产品/分类等公开目录保持可缓存，减少弱网首屏开销与流量
  */
-const REALTIME_GET_PREFIXES = ['/orders', '/cart', '/user/', '/users/', '/employees']
+const REALTIME_GET_PREFIXES = ['/orders', '/cart', '/user/', '/users/']
 
 const needsCacheBust = (url?: string): boolean =>
   !!url && REALTIME_GET_PREFIXES.some((prefix) => url.startsWith(prefix))

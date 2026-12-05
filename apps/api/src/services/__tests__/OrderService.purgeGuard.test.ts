@@ -3,7 +3,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.mock('../../data/index.js', () => ({
   readProducts: vi.fn(),
   readOrders: vi.fn(),
-  readEmployeeById: vi.fn(),
   readUser: vi.fn(),
   readOrder: vi.fn(),
   readDeletedOrders: vi.fn(),

@@ -74,13 +74,6 @@
         </div>
       </div>
 
-      <p
-        v-if="currentStep === 'select'"
-        class="employee-hint"
-      >
-        员工子账号不由本入口登录，请使用主账户提供的授权链接或授权码进入。
-      </p>
-
       <!-- 第二步：普通登录表单 -->
       <div
         v-else
@@ -272,10 +265,6 @@ const getRedirectTarget = () =>
 
 // 通用登录成功处理
 const onLoginSuccess = (data: UserLoginResult) => {
-  // 普通登录与员工登录互斥：清除员工态，避免请求层继续携带旧员工 token
-  localStorage.removeItem('employee_token')
-  localStorage.removeItem('employee_refresh_token')
-  localStorage.removeItem('employee_info')
   localStorage.removeItem('login_type')
   localStorage.setItem('user_token', data.token)
   localStorage.setItem('user_info', JSON.stringify(data.user))
@@ -294,7 +283,6 @@ const handlePasswordLogin = async () => {
 
   loading.value = true
   try {
-    // 主登录页仅处理普通用户；员工必须走授权入口，不再自动回退到 /employees/login
     const res = await post<UserLoginResult>('/users/login', { phone: pwdForm.phone, password: pwdForm.password })
     onLoginSuccess(res.data)
   } catch (err) {
@@ -585,13 +573,5 @@ const handleGuestLogin = () => {
   font-size: 12px;
   color: var(--muted);
   margin-top: 10px;
-}
-
-.employee-hint {
-  margin: 16px 4px 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--muted);
-  text-align: center;
 }
 </style>

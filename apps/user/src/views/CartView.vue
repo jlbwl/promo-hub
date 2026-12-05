@@ -62,7 +62,6 @@
             />
             <CartItem
               :item="item"
-              :is-employee="isEmployee"
               :selectable="manageMode"
               :selected="isSelected(item.id)"
               @click="handleItemClick"
@@ -146,14 +145,6 @@
       </van-button>
     </div>
 
-    <!-- 底部提示（子账户） -->
-    <div
-      v-if="isEmployee"
-      class="employee-tip"
-    >
-      <van-icon name="info-o" />
-      <span>此收藏属于主账户，您可以在做单时快速访问</span>
-    </div>
   </div>
 </template>
 
@@ -179,7 +170,7 @@ const router = useRouter()
 /**
  * 用户信息 composable
  */
-const { getUserId, isEmployee: checkIsEmployee } = useUser()
+const { getUserId } = useUser()
 
 /**
  * 收藏数据（接口沿用 /cart）
@@ -193,22 +184,17 @@ const loadFailed = ref(false)
 const refreshing = ref(false)
 
 /**
- * 是否为员工账户（只读角色，不能做单或移除收藏）
- */
-const isEmployee = computed(() => checkIsEmployee())
-
-/**
- * 管理模式与批量选择（仅主账户可用）
+ * 管理模式与批量选择
  */
 const manageMode = ref(false)
 const selectedIds = ref<string[]>([])
 const removing = ref(false)
 
-const canManage = computed(() => !isEmployee.value && cartItems.value.length > 0)
+const canManage = computed(() => cartItems.value.length > 0)
 /**
- * 左滑删除是否可用：员工只读不可删；批量管理模式下沿用原有批量操作
+ * 左滑删除是否可用：批量管理模式下沿用原有批量操作
  */
-const swipeEnabled = computed(() => !isEmployee.value && !manageMode.value)
+const swipeEnabled = computed(() => !manageMode.value)
 const allSelected = computed(
   () => cartItems.value.length > 0 && selectedIds.value.length === cartItems.value.length
 )
@@ -279,7 +265,6 @@ const toggleAll = () => {
 
 /**
  * 加载收藏数据
- * 主账户读取自己的收藏；员工读取其主账户的收藏（user_info.id 即主账户 id）。
  * 统一走 /cart 接口，与 Tabbar 收藏徽标计数口径保持一致。
  * @returns 请求是否成功
  */
@@ -318,13 +303,9 @@ const onRefresh = async () => {
 }
 
 /**
- * 点击收藏项：主账户直接进做单（跳转详情页并自动打开做单表单），员工只读进入详情
+ * 点击收藏项：跳转详情页并自动打开做单表单
  */
 const handleItemClick = (item: CartItemEntity) => {
-  if (isEmployee.value) {
-    router.push(`/product/${item.productId}`)
-    return
-  }
   router.push({
     path: `/product/${item.productId}`,
     query: {
@@ -335,10 +316,9 @@ const handleItemClick = (item: CartItemEntity) => {
 }
 
 /**
- * 取消单条收藏（员工只读，不可操作）
+ * 取消单条收藏
  */
 const handleRemove = async (item: CartItemEntity) => {
-  if (isEmployee.value) return
   try {
     const res = await del(`/cart/${item.id}`)
     if (res.code === 0) {
@@ -360,10 +340,10 @@ const handleRemove = async (item: CartItemEntity) => {
 }
 
 /**
- * 批量取消所选收藏（员工只读，不可操作）
+ * 批量取消所选收藏
  */
 const handleBatchRemove = async () => {
-  if (isEmployee.value || selectedIds.value.length === 0) return
+  if (selectedIds.value.length === 0) return
   const ids = [...selectedIds.value]
   try {
     await showConfirmDialog({
@@ -577,22 +557,6 @@ onMounted(() => {
   }
 }
 
-.employee-tip {
-  position: fixed;
-  bottom: calc(66px + env(safe-area-inset-bottom));
-  left: 14px;
-  right: 14px;
-  background: rgba(234, 214, 176, 0.35);
-  border: 1px solid var(--gold-soft);
-  border-radius: 10px;
-  padding: 10px 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  color: var(--brand-deep);
-}
-
 // 桌面 / 宽屏：列表限宽居中，固定操作条跟随内容宽度
 @include desktop {
   .cart-mast {
@@ -628,14 +592,6 @@ onMounted(() => {
     border: 1px solid var(--line);
     border-bottom: none;
     border-radius: var(--r-md) var(--r-md) 0 0;
-  }
-
-  .employee-tip {
-    right: auto;
-    bottom: calc(66px + env(safe-area-inset-bottom));
-    left: 50%;
-    width: min(880px, calc(100vw - 48px));
-    transform: translateX(-50%);
   }
 }
 </style>

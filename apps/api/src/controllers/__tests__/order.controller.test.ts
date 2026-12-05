@@ -39,8 +39,6 @@ vi.mock('../../data/index.js', () => ({
   // H12：访客分享归因需校验分享人存在且启用
   readUser: vi.fn(async (id: string) => ({ id, status: 'active' })),
   readOrderReceiptsByOrderIds: vi.fn(async () => new Map()),
-  // 员工价格脱敏：默认未隐藏，单个用例覆盖隐藏态
-  readUserPriceHidden: vi.fn(async () => false),
 }))
 
 vi.mock('../../data-memory.js', () => ({
@@ -48,7 +46,7 @@ vi.mock('../../data-memory.js', () => ({
 }))
 
 import { commissionSettlementService, orderService } from '../../services/index.js'
-import { insertOperationLog, readOrderReceiptsByOrderIds, readUser, readUserPriceHidden } from '../../data/index.js'
+import { insertOperationLog, readOrderReceiptsByOrderIds, readUser } from '../../data/index.js'
 import { getOrdersPaginated, type OrderRow } from '../../data-memory.js'
 import { AppError } from '@promo/shared'
 import {
@@ -113,44 +111,8 @@ describe('order.controller', () => {
       await createOrder(req, makeRes())
 
       expect(orderService.createOrder).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: 'u_self', employeeId: undefined })
+        expect.objectContaining({ userId: 'u_self' })
       )
-    })
-
-    it('员工所属主账户隐藏价格时，做单响应不含金额与结算字段', async () => {
-      vi.mocked(readUserPriceHidden).mockResolvedValueOnce(true)
-      vi.mocked(orderService.createOrder).mockResolvedValue({
-        order: {
-          id: 'o_1',
-          productPrice: 199,
-          fundAccount: 'FUND-001',
-          settledAt: '2026-11-01T00:00:00.000Z',
-          addedToPaymentAt: '2026-11-02T00:00:00.000Z',
-          commission: {
-            prepay: { settlementId: 's1', amountCents: 5970, status: 'pending' },
-            tail: null,
-            settled: false,
-            prepayRatio: 30,
-          },
-        } as unknown as OrderRow,
-        remainingStock: 9,
-      })
-      const req = makeReq({
-        body: { productId: 'p_1' },
-        user: { id: 'e_1', role: 'employee', userId: 'u_owner' },
-      })
-
-      const res = makeRes()
-      await createOrder(req, res)
-
-      const payload = jsonPayload(res) as {
-        data: { order: Record<string, unknown>; remainingStock: number }
-      }
-      expect(payload.data.order.priceMasked).toBe(true)
-      expect('productPrice' in payload.data.order).toBe(false)
-      expect('commission' in payload.data.order).toBe(false)
-      expect('fundAccount' in payload.data.order).toBe(false)
-      expect(payload.data.remainingStock).toBe(9)
     })
 
     it('幂等键可从 Idempotency-Key 头读取并透传给服务层', async () => {
@@ -178,33 +140,6 @@ describe('order.controller', () => {
       await createOrder(req, makeRes())
 
       expect(vi.mocked(orderService.createOrder).mock.calls[0][0].idempotencyKey).toBeUndefined()
-    })
-
-    it('员工代做单归属关联用户（userId=关联用户, employeeId=员工）', async () => {
-      vi.mocked(orderService.createOrder).mockResolvedValue(orderResult)
-      const req = makeReq({
-        body: { productId: 'p_1' },
-        user: { id: 'e_1', role: 'employee', userId: 'u_boss' },
-      })
-
-      await createOrder(req, makeRes())
-
-      expect(orderService.createOrder).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: 'u_boss', employeeId: 'e_1' })
-      )
-    })
-
-    it('员工未关联用户应返回 403', async () => {
-      const res = makeRes()
-      const req = makeReq({
-        body: { productId: 'p_1' },
-        user: { id: 'e_1', role: 'employee' },
-      })
-
-      await createOrder(req, res)
-
-      expect(res.status).toHaveBeenCalledWith(403)
-      expect(jsonPayload(res).message).toBe('员工账户未关联用户，无法做单')
     })
 
     it('访客做单且无 sharerId 时返回 401（不允许生成无归属订单）', async () => {
@@ -264,7 +199,7 @@ describe('order.controller', () => {
       await createOrder(req, makeRes())
 
       expect(orderService.createOrder).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: 'u_self', employeeId: undefined })
+        expect.objectContaining({ userId: 'u_self' })
       )
     })
 
@@ -277,7 +212,7 @@ describe('order.controller', () => {
       await createOrder(req, makeRes())
 
       expect(orderService.createOrder).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: 'u_sharer', employeeId: undefined })
+        expect.objectContaining({ userId: 'u_sharer' })
       )
       expect(vi.mocked(readUser)).toHaveBeenCalledWith('u_sharer')
     })
@@ -292,7 +227,7 @@ describe('order.controller', () => {
       await createOrder(req, makeRes())
 
       expect(orderService.createOrder).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: 'u_self', employeeId: undefined })
+        expect.objectContaining({ userId: 'u_self' })
       )
     })
 
@@ -357,30 +292,6 @@ describe('order.controller', () => {
       expect(orderService.getOrders).toHaveBeenCalledWith(
         expect.objectContaining({ managerId: 'm_self', userId: undefined })
       )
-    })
-
-    it('employee 角色强制只查所属用户订单', async () => {
-      vi.mocked(orderService.getOrders).mockResolvedValue(pageResult)
-      const req = makeReq({
-        user: { id: 'e_1', role: 'employee', userId: 'u_boss' },
-      })
-
-      await getOrders(req, makeRes())
-
-      expect(orderService.getOrders).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: 'u_boss', employeeId: 'e_1' })
-      )
-    })
-
-    it('employee 未关联用户应返回 403', async () => {
-      const res = makeRes()
-
-      await getOrders(
-        makeReq({ user: { id: 'e_1', role: 'employee' } }),
-        res
-      )
-
-      expect(res.status).toHaveBeenCalledWith(403)
     })
 
     it('admin 角色可透传筛选参数查询全部', async () => {
@@ -917,22 +828,6 @@ describe('order.controller', () => {
 
       expect(orderService.getMergedOrders).toHaveBeenCalledWith('o_1', { id: 'a_1', role: 'admin' })
       expect(jsonPayload(res)).toMatchObject({ code: 0, data: payload })
-    })
-
-    it('员工 viewer 透传关联主用户 ID', async () => {
-      vi.mocked(orderService.getMergedOrders).mockResolvedValue(payload as never)
-      const res = makeRes()
-
-      await getMergedOrders(
-        makeReq({ params: { id: 'o_1' }, user: { id: 'e_1', role: 'employee', userId: 'u_boss' } }),
-        res
-      )
-
-      expect(orderService.getMergedOrders).toHaveBeenCalledWith('o_1', {
-        id: 'e_1',
-        role: 'employee',
-        userId: 'u_boss',
-      })
     })
 
     it('未登录返回 401 且不查询服务', async () => {

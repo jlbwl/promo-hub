@@ -237,26 +237,6 @@ describe('resourcePermission middleware', () => {
       expect(res.status).toHaveBeenCalledWith(403)
     })
 
-    it('should allow employee to read published product', async () => {
-      req.user = authUser('emp1', 'employee')
-      req.params = { id: 'product1' }
-      
-      vi.mocked(queryOne).mockResolvedValue({ 
-        id: 'product1', 
-        managerId: 'manager1', 
-        status: 'published' 
-      })
-
-      const middleware = resourcePermission({
-        resourceType: 'product',
-        action: 'read',
-      })
-
-      await middleware(req as Request, res as Response, next)
-
-      expect(next).toHaveBeenCalled()
-    })
-
     it('should allow manager to write own product', async () => {
       req.user = authUser('manager1', 'manager')
       req.params = { id: 'product1' }

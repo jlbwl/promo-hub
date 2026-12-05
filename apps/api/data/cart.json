@@ -1,0 +1,14 @@
+[
+  {
+    "id": "cart_1795431085501_0bbcpua6v",
+    "userId": "u1",
+    "managerId": "m1",
+    "productId": "p1",
+    "productName": "真实产品",
+    "productPrice": 199,
+    "coverImage": "/uploads/real.jpg",
+    "optionLabel": "选项A",
+    "redirectUrl": "https://example.com",
+    "addedAt": "2026-11-23T10:51:25.501Z"
+  }
+]

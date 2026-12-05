@@ -73,11 +73,11 @@ import { useLocalStorage, type StoredUserInfo } from '../composables/useLocalSto
  * 意见反馈：/feedback
  *
  * 从首页轮播「意见反馈」进入，免登录；登录用户的昵称、手机号与团队名
- * 由服务端按 Token 回查 users / employees 做快照，前端只负责预填联系方式。
+ * 由服务端按 Token 回查 users 做快照，前端只负责预填联系方式。
  */
 const router = useRouter()
 
-const loggedIn = Boolean(localStorage.getItem('user_token') || localStorage.getItem('employee_token'))
+const loggedIn = Boolean(localStorage.getItem('user_token'))
 const storedUser = useLocalStorage<StoredUserInfo>('user_info', {}).get()
 
 const content = ref('')

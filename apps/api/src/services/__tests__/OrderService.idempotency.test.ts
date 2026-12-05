@@ -9,7 +9,6 @@ vi.mock('../../data/index.js', () => ({
   readOrders: vi.fn(),
   readOrder: vi.fn(),
   getOrdersPaginated: vi.fn(),
-  readEmployeeById: vi.fn(),
   readUser: vi.fn().mockResolvedValue({ teamName: '测试团队' }),
   insertOrder: vi.fn(),
   readDeletedOrders: vi.fn(),

@@ -15,7 +15,6 @@ vi.mock('../../data/index.js', () => ({
   insertOperationLog: vi.fn(),
   readAdminById: vi.fn(),
   readManager: vi.fn(),
-  readEmployeeById: vi.fn(),
   readUser: vi.fn(),
 }))
 
@@ -23,7 +22,6 @@ import {
   insertOperationLog,
   readAdminById,
   readManager,
-  readEmployeeById,
   readUser,
 } from '../../data/index.js'
 import { logAdminOperation } from '../auditLog.js'
@@ -65,19 +63,12 @@ describe('logAdminOperation 操作人姓名', () => {
     )
   })
 
-  it('员工与普通用户回查各自账号昵称', async () => {
-    vi.mocked(readEmployeeById).mockResolvedValue({ id: 'emp_1', nickname: '员工4401' } as never)
+  it('普通用户回查 users 表昵称', async () => {
     vi.mocked(readUser).mockResolvedValue({ id: 'u_1', nickname: '用户3503' } as never)
 
-    await logAdminOperation(makeReq({ id: 'emp_1', phone: '13700000000', role: 'employee' }), info)
     await logAdminOperation(makeReq({ id: 'u_1', phone: '13600000000', role: 'user' }), info)
 
-    expect(insertOperationLog).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ adminName: '员工4401' })
-    )
-    expect(insertOperationLog).toHaveBeenNthCalledWith(
-      2,
+    expect(insertOperationLog).toHaveBeenCalledWith(
       expect.objectContaining({ adminName: '用户3503' })
     )
   })

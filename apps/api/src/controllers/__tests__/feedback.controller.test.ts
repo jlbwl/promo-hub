@@ -29,10 +29,6 @@ vi.mock('../../data/user.js', () => ({
   readUser: vi.fn(),
 }))
 
-vi.mock('../../data/employee.js', () => ({
-  readEmployeeById: vi.fn(),
-}))
-
 import {
   countAdminFeedback,
   countUnreadFeedback,
@@ -42,7 +38,6 @@ import {
   updateFeedbackStatus,
 } from '../../data/userFeedback.js'
 import { readUser } from '../../data/user.js'
-import { readEmployeeById } from '../../data/employee.js'
 import { logAdminOperation } from '../../utils/auditLog.js'
 import {
   adminFeedbackUnreadCount,
@@ -102,7 +97,6 @@ describe('意见反馈提交', () => {
     await submitFeedback(makeReq({ body: { content: '  希望增加批量导出功能  ' } }), res)
 
     expect(readUser).not.toHaveBeenCalled()
-    expect(readEmployeeById).not.toHaveBeenCalled()
     expect(insertFeedback).toHaveBeenCalledWith(
       expect.stringMatching(/^fb_/),
       expect.objectContaining({
@@ -142,42 +136,6 @@ describe('意见反馈提交', () => {
         submitterName: '张三',
         submitterPhone: '13800000000',
         teamName: '华东一队',
-      })
-    )
-  })
-
-  it('员工提交时身份为 employee，团队名取主账户', async () => {
-    vi.mocked(readEmployeeById).mockResolvedValue({
-      id: 'e_1',
-      nickname: '小李',
-      phone: '13700000000',
-    } as never)
-    vi.mocked(readUser).mockResolvedValue({
-      id: 'u_1',
-      nickname: '张三',
-      phone: '13800000000',
-      teamName: '华南二队',
-    } as never)
-    vi.mocked(insertFeedback).mockResolvedValue(feedbackRow() as never)
-
-    await submitFeedback(
-      makeReq({
-        body: { content: '员工端希望支持快捷复制' },
-        user: { id: 'e_1', phone: '13700000000', role: 'employee', userId: 'u_1' },
-      }),
-      makeRes()
-    )
-
-    expect(readEmployeeById).toHaveBeenCalledWith('e_1')
-    expect(readUser).toHaveBeenCalledWith('u_1')
-    expect(insertFeedback).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        submitterId: 'e_1',
-        submitterRole: 'employee',
-        submitterName: '小李',
-        submitterPhone: '13700000000',
-        teamName: '华南二队',
       })
     )
   })

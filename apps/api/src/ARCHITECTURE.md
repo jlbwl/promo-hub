@@ -11,7 +11,6 @@ src/
 │   ├── user-login.controller.ts      # 用户登录/登出/密码
 │   ├── user-sms.controller.ts        # 短信验证码
 │   ├── user-admin.controller.ts      # 管理后台用户管理
-│   ├── employee.controller.ts
 │   ├── product.controller.ts
 │   ├── order.controller.ts
 │   ├── cart.controller.ts
@@ -24,7 +23,6 @@ src/
 │   ├── admin.routes.ts
 │   ├── manager.routes.ts
 │   ├── user.routes.ts
-│   ├── employee.routes.ts
 │   ├── product.routes.ts
 │   ├── order.routes.ts
 │   ├── cart.routes.ts
@@ -78,7 +76,6 @@ src/
 - [x] 创建 admin controller & routes（示例）
 - [x] 创建 manager controller & routes
 - [x] 创建 user controller & routes
-- [x] 创建 employee controller & routes
 - [x] 创建 product controller & routes
 - [x] 创建 order controller & routes
 - [x] 创建 cart controller & routes

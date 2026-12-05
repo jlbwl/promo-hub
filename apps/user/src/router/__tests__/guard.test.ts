@@ -90,9 +90,8 @@ describe('路由守卫：已登录用户正常访问', () => {
     expect(showToast).not.toHaveBeenCalled()
   })
 
-  it('已登录员工可正常进入 /commissions', async () => {
-    localStorage.setItem('employee_token', 'employee-token')
-    localStorage.setItem('login_type', 'employee')
+  it('已登录用户可正常进入 /commissions', async () => {
+    localStorage.setItem('user_token', 'user-token')
     const router = createTestRouter()
 
     await router.push('/commissions')

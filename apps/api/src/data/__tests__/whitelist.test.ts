@@ -10,7 +10,6 @@ vi.mock('../../db.js', () => ({
 import { query, queryOne } from '../../db.js'
 import { updateUser } from '../user.js'
 import { updateManager } from '../manager.js'
-import { updateEmployee } from '../employee.js'
 import { updateAdmin } from '../admin.js'
 import { updateCommission } from '../commission.js'
 import { updateQrCode } from '../qrcode.js'
@@ -96,19 +95,6 @@ describe('data 层动态 UPDATE 字段白名单', () => {
     const setClause = String(mockQuery.mock.calls[0][0]).match(/SET (.+?) WHERE/)![1]
     expect(setClause).toContain('updatedAt = NOW()')
     expect(setClause).not.toContain('updatedAt = ?')
-  })
-
-  it('updateEmployee 仅允许白名单字段（password/nickname/expiresAt）', async () => {
-    await updateEmployee('e_1', {
-      password: 'hashed',
-      nickname: '小王',
-      expiresAt: new Date(),
-      role: 'hacker',
-    })
-
-    const fields = extractSetFields(String(mockQuery.mock.calls[0][0]), 'employees')
-    expect(fields).toEqual(expect.arrayContaining(['password', 'nickname', 'expiresAt']))
-    expect(fields).not.toContain('role')
   })
 
   it('updateAdmin 仅允许 phone/password/status', async () => {

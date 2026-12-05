@@ -39,7 +39,7 @@ import {
 
 const router: Router = Router()
 
-// 用户端收款信息：仅团队主账户本人可访问，经理/员工/管理员均由 controller 拒绝
+// 用户端收款信息：仅推广人员本人可访问，经理/管理员均由 controller 拒绝
 const paymentQrSingleFile = createQrcodeUpload().single('file')
 
 router.get('/users/me/payment-card', requireAuth, getMyPaymentCard)
@@ -75,7 +75,7 @@ router.post(
 )
 router.post('/users/me/payment-verify', requireAuth, loginLimiter, verifyMyPaymentSmsCode)
 
-// 价格可见性偏好：主账户读写本人值；员工只读并实时继承所属主账户值，写一律 403（员工端无开关）
+// 价格可见性偏好：用户读写本人值，其它角色一律 403
 router.get('/users/me/price-visibility', requireAuth, getMyPriceVisibility)
 router.put('/users/me/price-visibility', requireAuth, updateMyPriceVisibility)
 

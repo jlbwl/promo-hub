@@ -105,10 +105,7 @@
                   {{ item.userName || '--' }} · {{ item.userPhone ? maskPhone(item.userPhone) : '--' }}
                 </span>
               </div>
-              <div
-                v-if="!item.priceMasked"
-                class="merged-item-row"
-              >
+              <div class="merged-item-row">
                 <span class="merged-item-label">佣金</span>
                 <span class="merged-item-value">
                   {{ item.commissionAmount === null || item.commissionAmount === undefined ? '--' : `¥${Number(item.commissionAmount).toFixed(2)}` }}

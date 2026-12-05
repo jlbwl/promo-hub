@@ -35,7 +35,6 @@ const dataMock = vi.hoisted(() => ({
   readUser: vi.fn(),
   readManager: vi.fn(),
   readAdminById: vi.fn(),
-  readEmployeeById: vi.fn(),
 }))
 
 vi.mock('../../data/index.js', () => dataMock)

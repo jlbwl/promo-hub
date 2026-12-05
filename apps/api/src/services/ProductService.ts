@@ -150,7 +150,7 @@ interface ProductExistingRow {
   publishedAt?: string | Date | null
 }
 
-export type ProductActorRole = 'admin' | 'manager' | 'user' | 'employee'
+export type ProductActorRole = 'admin' | 'manager' | 'user'
 
 export interface ProductService {
   getProducts(params: ProductListParams): Promise<{ list: ProductWithSales[]; total: number }>
@@ -462,7 +462,6 @@ const db: DatabaseService = {
   readProducts,
   readOrders,
   readUsers: async () => [],
-  readEmployees: async () => [],
   readCommissions: async () => [],
   readManagers: async () => [],
 }

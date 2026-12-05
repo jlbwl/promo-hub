@@ -12,7 +12,7 @@
         未登录
       </h2>
       <p class="guest-desc">
-        登录后可查看佣金、收藏夹与员工管理
+        登录后可查看佣金与收藏夹
       </p>
       <van-button
         class="login-btn"

@@ -8,10 +8,7 @@
       >
         回收站
       </span>
-      <div
-        v-if="!overview.priceMasked"
-        class="total-commission"
-      >
+      <div class="total-commission">
         <span class="label">累计佣金 · 已发放</span>
         <span class="amount"><i class="cur">¥</i>{{ (Number(overview.settledAmount) || 0).toFixed(2) }}</span>
       </div>
@@ -47,8 +44,6 @@ defineProps<{
     settled: number
     settledAmount: number
     rejected: number
-    /** 员工子账户继承主账户隐藏价格：金额遮挡，状态条数保留 */
-    priceMasked?: boolean
   }
 }>()
 

@@ -3,7 +3,6 @@
  * 纯逻辑与 DOM 跳转策略独立于视图，便于复用与测试
  */
 import { logger } from '@promo/shared/utils/logger'
-import { isEmployee } from '@promo/shared/utils/helpers'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
 import type { ProductOption } from '@promo/shared/types'
 
@@ -15,7 +14,6 @@ export interface OrderPayload {
   userId: string
   userName?: string
   userPhone?: string
-  employeeId?: string
   sharerId?: string
   optionLabel?: string
   redirectUrl?: string
@@ -61,7 +59,7 @@ export const resolveSharerId = (productId: string): string => {
 }
 
 /**
- * 组装做单 payload 并计算选中的跳转链接（员工身份由模块内自行解析）
+ * 组装做单 payload 并计算选中的跳转链接
  */
 export const buildOrderPayload = (input: {
   productId: string
@@ -82,10 +80,6 @@ export const buildOrderPayload = (input: {
   // 展示价随请求带上，由服务端比对；金额仍以服务端标价为准
   if (typeof productPrice === 'number') {
     payload.productPrice = productPrice
-  }
-  const employeeId = getEmployeeId()
-  if (employeeId) {
-    payload.employeeId = employeeId
   }
   if (sharerId) {
     payload.sharerId = sharerId
@@ -183,23 +177,6 @@ export const rotateOrderIdempotencyKey = (signature: string): void => {
     sessionStorage.removeItem(idempotencyStorageKey(signature))
   } catch {
     // sessionStorage 不可用时无副作用
-  }
-}
-
-/**
- * 是否员工账户登录
- */
-export const isEmployeeAccount = (): boolean => isEmployee()
-
-/**
- * 获取员工子账户 ID（非员工登录返回 undefined）
- */
-export const getEmployeeId = (): string | undefined => {
-  if (!isEmployeeAccount()) return undefined
-  try {
-    return (JSON.parse(localStorage.getItem('employee_info') || '{}') as { id?: string }).id || undefined
-  } catch {
-    return undefined
   }
 }
 

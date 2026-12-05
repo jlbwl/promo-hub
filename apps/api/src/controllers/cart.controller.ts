@@ -25,13 +25,9 @@ const CART_ITEM_LIMIT = 200
 /**
  * 购物车身份解析：
  * - user 角色：强制使用会话身份（防传他人 userId 越权）
- * - employee 角色：仅允许访问其主账户（req.user.userId）的购物车，忽略请求传入值
  * - manager 角色：仅允许访问本团队用户；跨团队返回空，按参数缺失处理
  */
 async function resolveCartUserId(req: Request, requested: unknown): Promise<string> {
-  if (req.user?.role === 'employee') {
-    return req.user.userId || ''
-  }
   if (req.user?.role === 'user') return req.user.id
   if (req.user?.role === 'manager') {
     const target = requested as string
@@ -190,11 +186,6 @@ export const addItemToCart = async (req: Request, res: Response): Promise<void> 
  */
 export const removeItemFromCart = async (req: Request, res: Response): Promise<void> => {
   try {
-    // 子账户为只读角色，不允许移除收藏
-    if (req.user?.role === 'employee') {
-      return sendError(res, '子账户为只读角色，不能移除收藏', 403, 403)
-    }
-
     const id = req.params.id as string
 
     // user 角色仅可移除自己名下的收藏条目
@@ -221,14 +212,9 @@ export const removeItemFromCart = async (req: Request, res: Response): Promise<v
 
 /**
  * 批量移除收藏
- * 仅主账户可用；子账户为只读角色，直接拒绝
  */
 export const removeItemsFromCart = async (req: Request, res: Response): Promise<void> => {
   try {
-    if (req.user?.role === 'employee') {
-      return sendError(res, '子账户为只读角色，不能移除收藏', 403, 403)
-    }
-
     const rawIds = (req.body as { ids?: unknown })?.ids
     if (!Array.isArray(rawIds) || rawIds.length === 0) {
       return sendError(res, '缺少必要参数', 400)

@@ -12,7 +12,6 @@ import {
   type UserRecord,
 } from '../data/index.js'
 import { verifySmsCode } from '../utils/sms.js'
-import { revokeAllEmployeeSessions } from '../middleware/auth.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail } from '../utils/auditDetail.js'
 import {
@@ -174,8 +173,6 @@ export const deleteUser = asyncHandler(
       )
     }
 
-    // 执行删除前先失效该主账户名下所有员工会话，避免删除瞬间仍有员工在用旧 token
-    await revokeAllEmployeeSessions(userId)
     await deleteUserById(userId)
     await logAdminOperation(req, {
       operationType: 'delete',
@@ -183,7 +180,7 @@ export const deleteUser = asyncHandler(
       targetId: userId,
       targetName: targetUser.nickname || targetUser.phone || userId,
       reason: '管理员删除用户',
-      detail: '已停用该用户账号并清理员工账号；订单与佣金等资金记录保留，不再物理删除',
+      detail: '已停用该用户账号并清理登录态；订单与佣金等资金记录保留，不再物理删除',
     })
 
     logger.info('User deleted', { userId, deletedBy: maskPhone(adminInfo.phone) })
@@ -192,7 +189,7 @@ export const deleteUser = asyncHandler(
 )
 
 async function deleteUserById(userId: string): Promise<void> {
-  // H6：不再物理删除资金记录。停用账号并清理员工登录凭证，
+  // H6：不再物理删除资金记录。停用账号并清理登录态，
   // orders / commissions 保留用于对账、审计与纠纷举证
   await userService.disableUserAndPurge(userId)
 }
@@ -232,10 +229,6 @@ export const updateUserStatus = asyncHandler(
     if (user) {
       // 定点更新，避免全量读改写
       await updateUser(userId, { status })
-      // 禁用/冻结主账户：立即失效其名下所有员工会话（access + refresh）
-      if (status === 'disabled') {
-        await revokeAllEmployeeSessions(userId)
-      }
       logger.info('User status updated', { userId, status })
       const oldStatusLabel = statusLabel(user.status)
       const newStatusLabel = status === 'active' ? '启用' : '禁用'

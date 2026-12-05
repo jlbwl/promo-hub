@@ -291,7 +291,7 @@ const detailVisible = ref(false)
 const detail = ref<AdminFeedback | null>(null)
 
 const roleLabel = (role: FeedbackSubmitterRole): string =>
-  ({ user: '团队主账户', employee: '员工', guest: '游客' })[role] || '游客'
+  ({ user: '推广人员', guest: '游客' })[role] || '游客'
 
 const formatTime = (value: string | null | undefined): string =>
   value ? formatDate(value, 'YYYY-MM-DD HH:mm') : '—'

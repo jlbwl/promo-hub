@@ -1,7 +1,7 @@
 import { injectable } from 'tsyringe'
-import type { Product, Employee, Commission, Manager } from '@promo/shared'
+import type { Product, Commission, Manager } from '@promo/shared'
 import type { OrderRow } from '../data-memory.js'
-import { readUsers, readProducts, readEmployees, readOrders, readCommissions, readManagers, type UserRow } from '../data/index.js'
+import { readUsers, readProducts, readOrders, readCommissions, readManagers, type UserRow } from '../data/index.js'
 
 /**
  * 只读数据访问门面（DI 容器注册）。
@@ -17,10 +17,6 @@ export class DatabaseService {
 
   async readProducts(): Promise<Product[]> {
     return await readProducts()
-  }
-
-  async readEmployees(): Promise<Array<Omit<Employee, 'expiresAt'> & { expiresAt: string | null }>> {
-    return await readEmployees()
   }
 
   async readOrders(): Promise<OrderRow[]> {

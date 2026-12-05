@@ -7,11 +7,6 @@ import { commissionSettlementService, orderService } from '../services/index.js'
 import type { OrderViewer } from '../services/OrderService.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
-import {
-  maskMergedOrdersForEmployee,
-  maskOrderForEmployee,
-  maskOrdersForEmployee,
-} from '../utils/employeePriceMask.js'
 import { readUser, readOrderReceiptsByOrderIds } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
 
@@ -21,19 +16,16 @@ const ORDER_FILTER_STATUSES = ['pending', 'approved', 'rejected', 'pending_payme
 /**
  * 解析订单归属的用户ID（用于用户端订单操作）：
  * - user/manager/admin：归属当前登录人（req.user.id）
- * - employee：归属其关联的主账户（req.user.userId）
  * 一律以会话身份为准，忽略请求体/查询中的 userId，防止越权操作他人订单。
  */
 function resolveOrderUserId(req: Request): string | undefined {
   const u = req.user
   if (!u || !u.id) return undefined
-  if (u.role === 'employee') return u.userId
   return u.id
 }
 
 interface OrderAttribution {
   userId: string
-  employeeId?: string
   /** 无登录态、仅靠分享链接归因的访客单 */
   isGuestShareOrder: boolean
 }
@@ -42,7 +34,7 @@ interface OrderAttribution {
  * 下单归属裁决（产品口径，必须严格保持）：
  * - 分享链接下单归属分享者：无登录态 + 有 sharerId，且分享人存在并启用
  * - 游客无分享者不生成订单：无登录态且无 sharerId 必须 401，严禁落库
- * - 登录用户/员工/管理员按会话身份归属（员工归主账号）；经理账号禁止做单
+ * - 登录用户/管理员按会话身份归属；经理账号禁止做单
  * 客户端传入的 userId 一律忽略，防止业绩污染。
  */
 async function resolveOrderAttribution(
@@ -50,12 +42,6 @@ async function resolveOrderAttribution(
   sharerId: string | undefined
 ): Promise<OrderAttribution> {
   if (currentUser && currentUser.id) {
-    if (currentUser.role === 'employee') {
-      if (!currentUser.userId) {
-        throw new AppError('员工账户未关联用户，无法做单', ErrorCode.FORBIDDEN, HttpStatus.FORBIDDEN)
-      }
-      return { userId: currentUser.userId, employeeId: currentUser.id, isGuestShareOrder: false }
-    }
     if (currentUser.role === 'manager') {
       throw new AppError(
         '经理账号不可直接做单，请使用推广人员账号下单',
@@ -92,8 +78,7 @@ async function resolveOrderAttribution(
  * 验证产品存在性和状态，检查库存，扣减库存，创建订单记录
  *
  * 归属规则（业绩归属唯一且由服务端裁决）：
- * - 登录推广人员（user/manager/admin）：userId 强制 = req.user.id（当前登录的推广人员）
- * - 员工子账号代做单：userId = 关联的主用户，employeeId = 员工本人
+ * - 登录推广人员（user/admin）：userId 强制 = req.user.id（当前登录的推广人员）
  * - 访客：仅当携带 sharerId（分享链接归因）时允许，业绩归属分享的推广人员
  * - 无任何归属依据：401 拒绝，严禁生成无归属订单
  *
@@ -168,14 +153,12 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
     const currentUser = req.user
     const {
       userId: realUserId,
-      employeeId: realEmployeeId,
       isGuestShareOrder,
     } = await resolveOrderAttribution(currentUser, sharerId)
 
     const { order, remainingStock, dedupedByWindow } = await orderService.createOrder({
       productId,
       userId: realUserId,
-      employeeId: realEmployeeId,
       optionLabel,
       redirectUrl,
       userName,
@@ -185,13 +168,12 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
       expectedPrice,
     })
 
-    // 做单响应也会回传订单对象，同样按员工继承的隐藏状态裁剪
     // 访客未携带价格（价格被脱敏）时订单已按服务端标价成交，附上独立提示码与登录引导
     const priceUnverified = isGuestShareOrder && !priceProvided
     sendSuccess(
       res,
       {
-        order: await maskOrderForEmployee(currentUser, order),
+        order,
         remainingStock,
         ...(priceUnverified
           ? {
@@ -219,12 +201,11 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
 
 /**
  * 获取订单列表
- * 支持分页、用户筛选、经理筛选、员工筛选、状态筛选和管理类型筛选
+ * 支持分页、用户筛选、经理筛选、状态筛选和管理类型筛选
  * 使用数据库级别的分页和筛选优化性能
- * 
+ *
  * 安全设计（P1-7）：
  * - user 角色：强制 userId = req.user.id，只能查自己的订单
- * - employee 角色：强制 userId = req.user.userId，只能查所属用户的订单
  * - manager 角色：强制 managerId = req.user.id，只能查自己团队的订单
  * - admin 角色：无限制，可查询所有订单
  * 
@@ -271,7 +252,6 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
 
     let queryUserId: string | undefined
     let queryManagerId: string | undefined
-    let queryEmployeeId: string | undefined
     let queryUserPhone: string | undefined
     let queryTeamName: string | undefined
 
@@ -279,19 +259,11 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       // 管理员：可查询所有订单，支持手动筛选
       queryUserId = req.query.userId as string | undefined
       queryManagerId = req.query.managerId as string | undefined
-      queryEmployeeId = req.query.employeeId as string | undefined
       queryUserPhone = req.query.userPhone as string | undefined
       queryTeamName = req.query.teamName as string | undefined
     } else if (currentUser.role === 'manager') {
       // 经理：强制只查自己团队的订单，忽略客户端传入的 userId/managerId
       queryManagerId = currentUser.id
-    } else if (currentUser.role === 'employee') {
-      // 员工：强制只查所属用户的订单
-      if (!currentUser.userId) {
-        return sendError(res, '员工账户未关联用户', 403)
-      }
-      queryUserId = currentUser.userId
-      queryEmployeeId = currentUser.id
     } else if (currentUser.role === 'user') {
       // 普通用户：强制只查自己的订单
       queryUserId = currentUser.id
@@ -304,7 +276,6 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       result = await orderService.getOrders({
         userId: queryUserId,
         managerId: queryManagerId,
-        employeeId: queryEmployeeId,
         status: normalizedStatus,
         userPhone: queryUserPhone,
         teamName: queryTeamName,
@@ -323,7 +294,6 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         api: 'GET /orders',
         userId: queryUserId,
         managerId: queryManagerId,
-        employeeId: queryEmployeeId,
         durationMs: Date.now() - startedAt,
         errorCode: (dbError as { code?: unknown })?.code,
         error: getErrorMessage(dbError),
@@ -339,7 +309,6 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       result = await getOrdersPaginated({
         userId: queryUserId,
         managerId: queryManagerId,
-        employeeId: queryEmployeeId,
         status: normalizedStatus,
         userPhone: queryUserPhone,
         teamName: queryTeamName,
@@ -372,9 +341,9 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       }
     }
 
-    // 佣金阶段摘要：管理端与用户端（本人/员工所属用户）订单列表展示预付进度；经理端不下发
+    // 佣金阶段摘要：管理端与用户端订单列表展示预付进度；经理端不下发
     if (
-      (currentUser.role === 'admin' || currentUser.role === 'user' || currentUser.role === 'employee') &&
+      (currentUser.role === 'admin' || currentUser.role === 'user') &&
       result.list.length > 0
     ) {
       try {
@@ -390,9 +359,6 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       }
     }
 
-    // 员工子账户继承主账户「隐藏价格」时：金额与结算字段一律不下发（主账号不受影响）
-    result.list = await maskOrdersForEmployee(currentUser, result.list)
-
     sendPagination(res, result.list, result.total, clampedPage, clampedPageSize)
   } catch (error) {
     logger.error('[获取订单] 错误:', { error: getErrorMessage(error) })
@@ -406,7 +372,6 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
  * - admin：全部
  * - manager：仅本团队主记录
  * - user：仅本人订单
- * - employee：仅本员工子账号代做的订单
  * 越权与不存在统一返回 404，不泄露订单存在性
  */
 export const getMergedOrders = async (req: Request, res: Response): Promise<void> => {
@@ -419,11 +384,8 @@ export const getMergedOrders = async (req: Request, res: Response): Promise<void
     const viewer: OrderViewer = {
       id: currentUser.id,
       role: currentUser.role,
-      ...(currentUser.role === 'employee' ? { userId: currentUser.userId } : {}),
     }
-    let data = await orderService.getMergedOrders(req.params.id as string, viewer)
-    // 合并底账里的佣金金额同样受员工价格脱敏约束
-    data = { ...data, list: await maskMergedOrdersForEmployee(currentUser, data.list) }
+    const data = await orderService.getMergedOrders(req.params.id as string, viewer)
     sendSuccess(res, data, 'success')
   } catch (error) {
     sendServerError(res, error, '获取合并记录失败')
@@ -538,7 +500,7 @@ export const deleteUserOrder = async (req: Request, res: Response): Promise<void
 
 /**
  * 获取用户已删除的订单（回收站）
- * 仅返回当前登录用户（或员工所属主账户）的回收站订单
+ * 仅返回当前登录用户的回收站订单
  */
 export const getDeletedOrders = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -547,8 +509,7 @@ export const getDeletedOrders = async (req: Request, res: Response): Promise<voi
       return sendError(res, '未登录或会话已过期', 401)
     }
     const orders = await orderService.getDeletedOrders(userId)
-    // 回收站同样按员工继承的隐藏状态裁剪金额与结算字段
-    sendSuccess(res, await maskOrdersForEmployee(req.user, orders))
+    sendSuccess(res, orders)
   } catch (error) {
     sendServerError(res, error, '获取失败')
   }

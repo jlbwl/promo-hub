@@ -11,7 +11,6 @@ vi.mock('../../data/index.js', () => ({
   readOrders: vi.fn(),
   readOrder: vi.fn(),
   getOrdersPaginated: vi.fn(),
-  readEmployeeById: vi.fn(),
   readUser: vi.fn().mockResolvedValue({ teamName: '测试团队' }),
   insertOrder: vi.fn(),
   readDeletedOrders: vi.fn(),
@@ -720,17 +719,6 @@ describe('OrderService', () => {
 
       await expect(
         orderService.getMergedOrders('o_master', { id: 'u_own', role: 'user' })
-      ).resolves.toMatchObject({ mergedCount: 2, totalCount: 3 })
-    })
-
-    it('员工只能查本员工子账号代做的订单，同主用户其他员工 404', async () => {
-      await expect(
-        orderService.getMergedOrders('o_master', { id: 'e_other', role: 'employee', userId: 'u_own' })
-      ).rejects.toMatchObject({ code: 404, statusCode: 404 })
-      expect(readMergedOrders).not.toHaveBeenCalled()
-
-      await expect(
-        orderService.getMergedOrders('o_master', { id: 'e_own', role: 'employee', userId: 'u_own' })
       ).resolves.toMatchObject({ mergedCount: 2, totalCount: 3 })
     })
 

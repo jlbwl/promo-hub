@@ -52,7 +52,7 @@
       >
         产品大厅
       </van-tabbar-item>
-      <!-- 收藏（仅登录用户可见：主账户和员工账户） -->
+      <!-- 收藏（仅登录用户可见） -->
       <van-tabbar-item
         v-if="isLoggedIn"
         to="/cart"
@@ -62,7 +62,7 @@
       >
         收藏
       </van-tabbar-item>
-      <!-- 佣金（仅登录用户可见：主账户和员工账户） -->
+      <!-- 佣金（仅登录用户可见） -->
       <van-tabbar-item
         v-if="isLoggedIn"
         to="/commissions"
@@ -72,11 +72,11 @@
         佣金
       </van-tabbar-item>
       <van-tabbar-item
-        :to="isEmployee ? '/employee-profile' : '/profile'"
+        to="/profile"
         icon="user-o"
-        :name="isEmployee ? 'employee-profile' : 'profile'"
+        name="profile"
       >
-        {{ isEmployee ? '员工中心' : '我的' }}
+        我的
       </van-tabbar-item>
     </van-tabbar>
   </div>
@@ -89,7 +89,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog } from 'vant'
 import { get } from '@promo/shared/utils/request'
 import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
-import { isEmployee as isEmployeeLogin } from '@promo/shared/utils/helpers'
 import type { CartItem } from '@promo/shared/types'
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 
@@ -102,14 +101,9 @@ const activeTab = ref('home')
 // 收藏数量（接口仍沿用 /cart，UI 文案统一为「收藏」）
 const favoriteCount = ref(0)
 
-// 获取当前用户ID（支持员工账户）
+// 获取当前用户ID
 const getUserId = () => {
   try {
-    const loginType = localStorage.getItem('login_type')
-    if (loginType === 'employee') {
-      const employeeInfo = JSON.parse(localStorage.getItem('employee_info') || '{}') as { userId?: string; id?: string }
-      return employeeInfo.userId || employeeInfo.id || ''
-    }
     const info = JSON.parse(localStorage.getItem('user_info') || '{}') as { id?: string }
     return info.id || ''
   } catch { return '' }
@@ -145,21 +139,16 @@ const router = useRouter()
 // 是否为产品详情页
 const isProductDetail = computed(() => route.path.startsWith('/product'))
 
-// 是否为员工账户（shared 统一判定）
-const isEmployee = computed(() => {
-  return isEmployeeLogin()
-})
-
-// 是否已登录（主账户或员工账户）
+// 是否已登录
 // 依赖 route.path：localStorage 非响应式，登录/登出发生页面跳转时随路由重新求值
 const isLoggedIn = computed(() => {
   void route.path
-  return !!localStorage.getItem('user_token') || !!localStorage.getItem('employee_token')
+  return !!localStorage.getItem('user_token')
 })
 
 // Tab 切换前拦截：访客不允许进入收藏/佣金页
 const onBeforeTabChange = (name: string | number) => {
-  const isGuest = !localStorage.getItem('user_token') && !localStorage.getItem('employee_token')
+  const isGuest = !localStorage.getItem('user_token')
   if (isGuest && (name === 'cart' || name === 'commissions')) {
     const guestDialogOptions = {
       title: '提示',
@@ -182,9 +171,7 @@ const navItems = computed(() => {
     items.push({ name: 'commissions', label: '佣金', icon: 'gold-coin', path: '/commissions' })
   }
   items.push(
-    isEmployee.value
-      ? { name: 'employee-profile', label: '员工中心', icon: 'user-o', path: '/employee-profile' }
-      : { name: 'profile', label: '我的', icon: 'user-o', path: '/profile' }
+    { name: 'profile', label: '我的', icon: 'user-o', path: '/profile' }
   )
   return items
 })
@@ -195,8 +182,8 @@ const desktopActive = computed(() => {
   if (path.startsWith('/home') || path.startsWith('/product')) return 'home'
   if (path.startsWith('/cart')) return 'cart'
   if (path.startsWith('/commissions')) return 'commissions'
-  if (path.startsWith('/profile') || path.startsWith('/employee-profile')) {
-    return isEmployee.value ? 'employee-profile' : 'profile'
+  if (path.startsWith('/profile')) {
+    return 'profile'
   }
   return ''
 })
@@ -217,8 +204,8 @@ watch(
       activeTab.value = 'home'
     } else if (newPath.startsWith('/commissions')) {
       activeTab.value = 'commissions'
-    } else if (newPath.startsWith('/profile') || newPath.startsWith('/employee-profile')) {
-      activeTab.value = isEmployee.value ? 'employee-profile' : 'profile'
+    } else if (newPath.startsWith('/profile')) {
+      activeTab.value = 'profile'
     }
   },
   { immediate: true }

@@ -12,7 +12,6 @@ import {
   type UserFeedbackRow,
 } from '../data/userFeedback.js'
 import { readUser } from '../data/user.js'
-import { readEmployeeById } from '../data/employee.js'
 import type { AuthUser } from '../middleware/auth.js'
 
 const STATUSES: FeedbackStatus[] = ['unread', 'processed']
@@ -55,7 +54,7 @@ function readText(value: unknown, label: string, maxLength: number, required = f
 /**
  * 意见反馈业务规则：
  * - 正文 5~1000 字，纯文本存储；
- * - 提交时按登录身份回查 users / employees 做快照（Token 内没有昵称与团队名）；
+ * - 提交时按登录身份回查 users 做快照（Token 内没有昵称与团队名）；
  * - 查询失败或游客一律降级 guest，不因身份缺失阻断提交；
  * - 后台只允许 unread / processed 互相切换。
  */
@@ -143,19 +142,6 @@ export class UserFeedbackService {
         submitterName: account.nickname || '',
         submitterPhone: account.phone || user.phone || '',
         teamName: account.teamName || '',
-      }
-    }
-
-    if (user.role === 'employee') {
-      const employee = await readEmployeeById(user.id)
-      // 员工团队名取主账户（userId 指向团队主账户）
-      const owner = user.userId ? await readUser(user.userId) : null
-      return {
-        submitterId: user.id,
-        submitterRole: 'employee',
-        submitterName: employee?.nickname || '',
-        submitterPhone: employee?.phone || user.phone || '',
-        teamName: owner?.teamName || '',
       }
     }
 
