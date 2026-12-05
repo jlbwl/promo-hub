@@ -336,6 +336,37 @@ onBeforeUnmount(() => {
     outline-offset: -2px;
   }
 
+  /* 按压流光框：与用户端产品大厅同一套金色（#e6a23c + #f5c77e）、2px 边缘框；
+     mask 合成只画边框不遮内容；根节点 contain: paint 会裁掉外发光，故不叠加 box-shadow */
+  &::before {
+    content: '';
+    position: absolute;
+    z-index: 2;
+    inset: 0;
+    padding: 2px;
+    border-radius: inherit;
+    background: conic-gradient(from var(--press-flow-angle, 0deg), #e6a23c, #f5c77e 90deg, #e6a23c 180deg, #f5c77e 270deg, #e6a23c 360deg);
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask-composite: exclude;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    pointer-events: none;
+  }
+
+  &:active::before {
+    opacity: 1;
+    animation: swipe-cell-press-flow 1.6s linear infinite;
+  }
+
+  /* 触屏按压体验：长按不弹系统菜单、不选中文字；桌面端保留文字选择能力 */
+  @media (hover: none) {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
   /* 视觉隐藏的展开控件：保留在可访问性树中，不参与布局，也不进入 Tab 序列 */
   .swipe-a11y-toggle {
     position: absolute;
@@ -441,5 +472,22 @@ onBeforeUnmount(() => {
       filter: none;
     }
   }
+}
+
+/* scoped 块内声明并引用同名 keyframes：编译器会一起哈希改名，引用不会失配 */
+@keyframes swipe-cell-press-flow {
+  to {
+    --press-flow-angle: 360deg;
+  }
+}
+</style>
+
+<style lang="scss">
+/* 流光角度变量注册为 <angle> 才能平滑插值（全局规则，custom property 不参与 scoped 改名）；
+   不支持 @property 的旧浏览器退化为静态金框 */
+@property --press-flow-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
 }
 </style>
