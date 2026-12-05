@@ -133,7 +133,9 @@ describe('OrderService 用户端交单', () => {
       const [staleBefore, userId] = vi.mocked(softDeleteStaleUnsubmittedOrders).mock.calls[0]
       expect(userId).toBe('u_1')
       // 阈值应落在「调用前 3 天」附近（允许秒级误差）
-      const threshold = new Date(String(staleBefore).replace(' ', 'T')).getTime()
+      // staleBefore 是北京墙钟（formatMySQLDateTime 固定 +08:00），
+      // 解析时必须显式带时区，否则 CI（UTC 环境）会差出 8 小时
+      const threshold = new Date(String(staleBefore).replace(' ', 'T') + '+08:00').getTime()
       const expected = before - 3 * 24 * 60 * 60 * 1000
       expect(Math.abs(threshold - expected)).toBeLessThan(60 * 1000)
     })
