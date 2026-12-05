@@ -23,6 +23,7 @@ import {
 import {
   batchMarkDailyPrepayPaid,
   getDailyOrders,
+  receiveSubmittedOrders,
   updateDailyOrderReceived,
   updateDailyOrderRemark,
 } from '../controllers/dailyOrder.controller.js'
@@ -90,6 +91,8 @@ router.put('/admin/daily-orders/:orderId/received', requireAdmin, updateDailyOrd
 router.put('/admin/daily-orders/:orderId/remark', requireAdmin, updateDailyOrderRemark)
 // 每日收单：按团队批量标记预付已打款（逐笔复用核销规则，单事务）
 router.post('/admin/daily-orders/prepay-batch-paid', requireAdmin, batchMarkDailyPrepayPaid)
+// 每日收单：一键收下当日全部已交单（逐笔复用收单+预付联动，单笔失败不影响其它单）
+router.post('/admin/daily-orders/receive-submitted', requireAdmin, receiveSubmittedOrders)
 
 // 客户档案：全局共享，仅管理端维护
 router.get('/admin/customers', requireAdmin, getCustomers)

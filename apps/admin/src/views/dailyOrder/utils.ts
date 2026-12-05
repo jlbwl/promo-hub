@@ -64,6 +64,7 @@ export const DAILY_ORDER_EXPORT_HEADERS = [
   '当天预付比例',
   '状态',
   '审核结果',
+  '已交单',
   '已收单',
   '发放日期',
   '应发预付款(元)',
@@ -75,8 +76,8 @@ export type DailyOrderExportScope = 'all' | 'received'
 /** 导出排序视角：交单模式（渠道→团队）/ 预付模式（团队→渠道） */
 export type DailyOrderExportMode = 'submit' | 'prepay'
 
-/** 团队筛选：与页面「只看已收单 / 只看未收单」一致 */
-export type DailyOrderTeamFilterValue = 'all' | 'received' | 'unreceived'
+/** 团队筛选：与页面「只看已收单 / 只看未收单 / 只看已交单 / 只看未交单」一致 */
+export type DailyOrderTeamFilterValue = 'all' | 'received' | 'unreceived' | 'submitted' | 'unsubmitted'
 
 /**
  * 页面与导出共用的团队筛选键：
@@ -291,6 +292,8 @@ const filterExportOrders = (
   const filter = filters[block.filterKey] || 'all'
   if (filter === 'received') return block.orders.filter((order) => order.received)
   if (filter === 'unreceived') return block.orders.filter((order) => !order.received)
+  if (filter === 'submitted') return block.orders.filter((order) => order.submitted)
+  if (filter === 'unsubmitted') return block.orders.filter((order) => !order.submitted)
   return block.orders
 }
 
@@ -373,6 +376,7 @@ export async function buildDailyOrdersWorkbook(
           ratio.hint ? `${ratio.text}（${ratio.hint}）` : ratio.text,
           statusText(order.status),
           auditResultText(order),
+          order.submitted ? '已交单' : '',
           order.received ? '已收单' : '',
           order.settledAt ? formatTime(order.settledAt, '--') : '--',
           '',
@@ -396,6 +400,7 @@ export async function buildDailyOrdersWorkbook(
         '',
         '',
         '',
+        '',
         formatCents(block.prepayAmountCents),
       ])
       applySubtotalStyle(blockSubtotal)
@@ -413,6 +418,7 @@ export async function buildDailyOrdersWorkbook(
       '',
       '',
       section.amount,
+      '',
       '',
       '',
       '',
@@ -443,7 +449,7 @@ export async function buildDailyOrdersWorkbook(
   ])
   applySubtotalStyle(totalRow)
 
-  const widths = [12, 16, 20, 18, 28, 12, 20, 12, 14, 12, 16, 10, 16, 10, 18, 16]
+  const widths = [12, 16, 20, 18, 28, 12, 20, 12, 14, 12, 16, 10, 16, 10, 10, 18, 16]
   widths.forEach((width, index) => {
     worksheet.getColumn(index + 1).width = width
   })

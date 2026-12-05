@@ -1,0 +1,171 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+// Mock 数据库连接层：data/order.ts 依赖 ../db.js 的 query/queryOne/withTransaction
+vi.mock('../../db.js', () => ({
+  query: vi.fn(),
+  queryOne: vi.fn(),
+  withTransaction: vi.fn(),
+}))
+
+import { query, queryOne, withTransaction } from '../../db.js'
+import {
+  markOrdersSubmitted,
+  markOrdersUnsubmitted,
+  softDeleteStaleUnsubmittedOrders,
+  readSubmissionSummary,
+} from '../order.js'
+
+const mockQuery = vi.mocked(query)
+const mockQueryOne = vi.mocked(queryOne)
+const mockWithTransaction = vi.mocked(withTransaction)
+
+// 从 withTransaction 的回调参数类型中提取连接类型，避免显式 any
+type Conn = Parameters<Parameters<typeof withTransaction>[0]>[0]
+
+/** conn.query 按调用顺序返回 [rows] 元组（SELECT 给行集，UPDATE 给 ResultSetHeader） */
+function setupConn(results: unknown[][]) {
+  const conn = {
+    query: vi.fn(),
+  } as unknown as Conn & { query: ReturnType<typeof vi.fn> }
+  results.forEach((rows) => conn.query.mockResolvedValueOnce([rows]))
+  mockWithTransaction.mockImplementation(async (fn) => fn(conn))
+  return conn
+}
+
+const sqlsOf = (conn: { query: ReturnType<typeof vi.fn> }) =>
+  conn.query.mock.calls.map((call) => String(call[0]))
+
+describe('data/order.ts 用户端交单', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockQuery.mockResolvedValue({ affectedRows: 1 })
+  })
+
+  describe('markOrdersSubmitted 批量交单', () => {
+    it('指定式：按 orderIds 锁定候选并批量标记', async () => {
+      const conn = setupConn([
+        [{ id: 'o_1', productName: '产品A', optionLabel: '选项1' }],
+        [{ affectedRows: 1 }],
+      ])
+
+      const rows = await markOrdersSubmitted({ userId: 'u_1', orderIds: ['o_1'] })
+
+      const sqls = sqlsOf(conn)
+      expect(sqls[0]).toContain("status = 'pending'")
+      expect(sqls[0]).toContain('submitted = 0')
+      expect(sqls[0]).toContain('id IN (?)')
+      expect(sqls[0]).toContain('FOR UPDATE')
+      expect(sqls[1]).toContain('submitted = 1')
+      expect(sqls[1]).toContain('submittedAt = NOW()')
+      expect(rows).toHaveLength(1)
+      expect(rows[0].productName).toBe('产品A')
+    })
+
+    it('排除式：excludeIds 生成 NOT IN，空数组时交全部', async () => {
+      const conn = setupConn([
+        [{ id: 'o_1', productName: '产品A', optionLabel: '' }, { id: 'o_2', productName: '产品B', optionLabel: '' }],
+        [{ affectedRows: 2 }],
+      ])
+
+      const rows = await markOrdersSubmitted({ userId: 'u_1', excludeIds: ['o_x'] })
+
+      const sqls = sqlsOf(conn)
+      expect(sqls[0]).toContain('id NOT IN (?)')
+      expect(rows).toHaveLength(2)
+    })
+
+    it('无候选订单时不执行 UPDATE', async () => {
+      const conn = setupConn([[]])
+
+      const rows = await markOrdersSubmitted({ userId: 'u_1', excludeIds: [] })
+
+      expect(rows).toHaveLength(0)
+      expect(sqlsOf(conn)).toHaveLength(1)
+    })
+
+    it('UPDATE 带状态复核条件：事务间隙被审核/删除的单不会误标', async () => {
+      const conn = setupConn([
+        [{ id: 'o_1', productName: '产品A', optionLabel: '' }],
+        [{ affectedRows: 1 }],
+      ])
+
+      await markOrdersSubmitted({ userId: 'u_1', orderIds: ['o_1'] })
+
+      const updateSql = sqlsOf(conn)[1]
+      expect(updateSql).toContain("status = 'pending'")
+      expect(updateSql).toContain('submitted = 0')
+      expect(updateSql).toContain('deleted = 0')
+    })
+  })
+
+  describe('markOrdersUnsubmitted 撤回交单', () => {
+    it('UPDATE 排除已收单（NOT EXISTS receipts），返回更新与跳过计数', async () => {
+      mockQuery
+        .mockResolvedValueOnce({ affectedRows: 2 })
+        .mockResolvedValueOnce([{ id: 'o_3' }])
+
+      const result = await markOrdersUnsubmitted('u_1', ['o_1', 'o_2', 'o_3'])
+
+      const updateSql = String(mockQuery.mock.calls[0][0])
+      expect(updateSql).toContain('submitted = 0')
+      expect(updateSql).toContain('NOT EXISTS (SELECT 1 FROM daily_order_receipts')
+      expect(result).toEqual({ updated: 2, skippedReceived: 1 })
+    })
+
+    it('空 ID 列表直接返回零计数，不触碰数据库', async () => {
+      const result = await markOrdersUnsubmitted('u_1', [])
+
+      expect(result).toEqual({ updated: 0, skippedReceived: 0 })
+      expect(mockQuery).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('softDeleteStaleUnsubmittedOrders 保质期惰性清理', () => {
+    it('只清理超期未交单的待审核订单，排除已收单，释放去重键', async () => {
+      mockQuery.mockResolvedValueOnce({ affectedRows: 3 })
+
+      const count = await softDeleteStaleUnsubmittedOrders('2026-12-02 00:00:00', 'u_1')
+
+      const sql = String(mockQuery.mock.calls[0][0])
+      expect(sql).toContain("o.status = 'pending'")
+      expect(sql).toContain('o.submitted = 0')
+      expect(sql).toContain('NOT EXISTS (SELECT 1 FROM daily_order_receipts')
+      expect(sql).toContain('o.createdAt < ?')
+      expect(sql).toContain('o.updatedAt < ?')
+      expect(sql).toContain('o.dedupeKey = NULL')
+      expect(sql).toContain('o.userId = ?')
+      expect(count).toBe(3)
+    })
+
+    it('不传 userId 时全量清理（管理端触发）', async () => {
+      mockQuery.mockResolvedValueOnce({ affectedRows: 10 })
+
+      const count = await softDeleteStaleUnsubmittedOrders('2026-12-02 00:00:00')
+
+      const sql = String(mockQuery.mock.calls[0][0])
+      expect(sql).not.toContain('o.userId = ?')
+      expect(count).toBe(10)
+    })
+  })
+
+  describe('readSubmissionSummary 汇总计数', () => {
+    it('返回未交单/待收单/已收单三个计数', async () => {
+      mockQueryOne.mockResolvedValueOnce({ unsubmitted: '5', pendingReceipt: '2', received: '8' })
+
+      const summary = await readSubmissionSummary('u_1')
+
+      expect(summary).toEqual({ unsubmitted: 5, pendingReceipt: 2, received: 8 })
+      const sql = String(mockQueryOne.mock.calls[0][0])
+      expect(sql).toContain('daily_order_receipts')
+      expect(sql).toContain("o.status <> 'merged'")
+    })
+
+    it('空结果返回全零', async () => {
+      mockQueryOne.mockResolvedValueOnce(null)
+
+      const summary = await readSubmissionSummary('u_1')
+
+      expect(summary).toEqual({ unsubmitted: 0, pendingReceipt: 0, received: 0 })
+    })
+  })
+})

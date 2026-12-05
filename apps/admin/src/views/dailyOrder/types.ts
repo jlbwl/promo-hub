@@ -43,9 +43,14 @@ export interface DailyOrderManagerGroup {
   teams: DailyOrderTeamGroup[]
 }
 
+/** 「收下全部已交单」批量收单结果 */
+export interface ReceiveSubmittedResult {
+  receivedCount: number
+  skipped: Array<{ orderId: string; productName: string; reason: string }>
+}
+
 /** 按团队批量预付打款结果 */
-export interface DailyPrepayBatchPaidResult {
-  date: string
+export interface DailyPrepayBatchPaidResult {  date: string
   teamName: string
   managerId: string
   paidCount: number

@@ -398,8 +398,8 @@ describe('data/order.ts', () => {
 
       const master = await findPendingOrderByDedupeKey('key_1')
 
-      // DECIMAL 读取后统一归一为 number；复合码标记归一为布尔
-      expect(master).toEqual({ id: 'o_master', productPrice: 88.5, isCompoundCode: false })
+      // DECIMAL 读取后统一归一为 number；复合码标记归一为布尔；交单标记缺省归一为 false
+      expect(master).toEqual({ id: 'o_master', productPrice: 88.5, isCompoundCode: false, submitted: false })
       const sql = String(mockQueryOne.mock.calls[0][0])
       expect(sql).toContain('dedupeKey = ?')
       expect(sql).toContain(`status = 'pending'`)
@@ -416,7 +416,7 @@ describe('data/order.ts', () => {
 
       const master = await findPendingOrderByDedupeKey('key_2')
 
-      expect(master).toEqual({ id: 'o_compound', productPrice: 9, isCompoundCode: true })
+      expect(master).toEqual({ id: 'o_compound', productPrice: 9, isCompoundCode: true, submitted: false })
     })
 
     it('复合码 180 秒窗口按账号 + 产品 + 选项查询', async () => {

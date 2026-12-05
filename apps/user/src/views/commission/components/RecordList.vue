@@ -57,6 +57,13 @@
               >
                 {{ record.fundAccount }}
               </van-tag><van-tag
+                v-if="record.submitted && !record.received"
+                type="warning"
+                size="medium"
+                style="vertical-align: middle; margin-left: 4px;"
+              >
+                已交单
+              </van-tag><van-tag
                 v-if="record.received"
                 type="success"
                 size="medium"

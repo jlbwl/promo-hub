@@ -56,6 +56,14 @@
 
           <div class="card-body">
             <div class="tag-row">
+              <!-- 已交单标记：只读展示，交单入口在用户端「交单」页 -->
+              <el-tag
+                size="small"
+                :type="row.submitted ? 'warning' : 'info'"
+                :effect="row.submitted ? 'dark' : 'plain'"
+              >
+                {{ row.submitted ? '已交单' : '未交单' }}
+              </el-tag>
               <!-- 已收单标记：只读展示，维护入口在「每日收单」页 -->
               <el-tag
                 size="small"

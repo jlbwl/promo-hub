@@ -701,7 +701,7 @@ describe('每日收单页面', () => {
 
     expect(tableData()).toHaveLength(2)
     const buttons = wrapper.findAll('.team-filter-btn')
-    expect(buttons.map((button) => button.text())).toEqual(['只看已收单', '只看未收单'])
+    expect(buttons.map((button) => button.text())).toEqual(['只看已收单', '只看未收单', '只看已交单', '只看未交单'])
     expect(buttons[0].classes()).not.toContain('active')
     expect(wrapper.find('.team-stat-hint').exists()).toBe(false)
 
@@ -758,7 +758,7 @@ describe('每日收单页面', () => {
     await nextTick()
 
     expect(wrapper.findAll('.order-card')).toHaveLength(2)
-    expect(wrapper.findAll('.team-filter-btn')).toHaveLength(2)
+    expect(wrapper.findAll('.team-filter-btn')).toHaveLength(4)
 
     await wrapper.findAll('.team-filter-btn')[0].trigger('click')
     await nextTick()

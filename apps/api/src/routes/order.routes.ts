@@ -12,6 +12,9 @@ import {
   restoreUserOrder,
   purgeUserOrder,
   submitFundAccount,
+  submitMyOrders,
+  unsubmitMyOrders,
+  getMySubmissionSummary,
   reviewOrder,
   settleOrder,
   updateOrderTeamName,
@@ -39,6 +42,12 @@ router.post('/user/orders/:id/restore', requireAuth, restoreUserOrder)
 router.delete('/user/orders/:id/purge', requireAuth, purgeUserOrder)
 // 用户提交资金号
 router.post('/user/orders/fund-account', requireAuth, submitFundAccount)
+// 用户交单（指定式 orderIds / 排除式 excludeIds）
+router.post('/user/orders/submit', requireAuth, submitMyOrders)
+// 用户撤回交单（已收单的单服务端跳过）
+router.post('/user/orders/unsubmit', requireAuth, unsubmitMyOrders)
+// 交单中心汇总计数（底部菜单角标/页签计数）
+router.get('/user/orders/submission-summary', requireAuth, getMySubmissionSummary)
 // 经理/管理员审核订单
 router.put('/orders/:id/review', requireManager, reviewOrder)
 // 经理/管理员结算订单

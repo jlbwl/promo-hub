@@ -18,16 +18,19 @@ const ORDER_COLUMNS =
   'id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, remark, redirectUrl, ' +
   'userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, ' +
   'settledAt, transferredFromManager, transferredAt, managedBy, createdAt, updatedAt, deleted, ' +
-  'deletedAt, dedupeKey, compoundDedupeKey, mergedIntoId, mergedAt, mergedCount, payoutBatchId, stockDeducted, completedAt, isCompoundCode'
+  'deletedAt, dedupeKey, compoundDedupeKey, mergedIntoId, mergedAt, mergedCount, payoutBatchId, stockDeducted, completedAt, isCompoundCode, ' +
+  'submitted, submittedAt'
 const ORDER_SELECT = `SELECT ${ORDER_COLUMNS} FROM orders`
 
 function normalizeOrderRow(row: OrderDbRow): OrderRow {
   const { productPriceCents, ...rest } = row
   const rawCompound = (row as { isCompoundCode?: unknown }).isCompoundCode
+  const rawSubmitted = (row as { submitted?: unknown }).submitted
   return {
     ...rest,
     productPrice: readYuan(productPriceCents, row.productPrice),
     isCompoundCode: rawCompound === 1 || rawCompound === true,
+    submitted: rawSubmitted === 1 || rawSubmitted === true,
   }
 }
 
@@ -534,7 +537,9 @@ export async function deleteOrder(id: string): Promise<void> {
 }
 
 export async function restoreOrder(id: string, dedupeKey: string | null = null, conn?: TxConn): Promise<void> {
-  const sql = 'UPDATE orders SET deleted = 0, deletedAt = NULL, dedupeKey = ? WHERE id = ?'
+  // 同时刷新 updatedAt：交单保质期的惰性清理以 createdAt/updatedAt 双时间判定，
+  // 恢复的单从回收站回来视为「重新激活」，保质期从恢复时刻重新计算
+  const sql = 'UPDATE orders SET deleted = 0, deletedAt = NULL, dedupeKey = ?, updatedAt = NOW() WHERE id = ?'
   if (conn) {
     await conn.query(sql, [dedupeKey, id])
     return
@@ -631,6 +636,7 @@ export async function readOrdersByCreatedDate(date: string): Promise<OrderRow[]>
     return {
       ...rest,
       productPrice: readYuan((order as OrderDbRow).productPriceCents, order.productPrice),
+      submitted: (order as { submitted?: unknown }).submitted === 1 || (order as { submitted?: unknown }).submitted === true,
       teamName: order.teamName || userTeamName || '',
       received: !!receivedMarkedAt,
       receivedAt: receivedMarkedAt || undefined,
@@ -661,6 +667,10 @@ export async function getOrdersPaginated(params: {
   teamName?: string
   keyword?: string
   onlyDuplicate?: boolean
+  /** 交单标记筛选（用户端交单中心）：true=仅已交单，false=仅未交单 */
+  submitted?: boolean
+  /** 收单标记筛选（交单中心待收单/已收单页签）：true=仅已收单，false=仅未收单 */
+  received?: boolean
   /** 审核日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai） */
   reviewedStartDate?: string
   reviewedEndDate?: string
@@ -740,6 +750,18 @@ export async function getOrdersPaginated(params: {
     // 与状态、关键词、做单/审核日期、经理归属等条件 AND 叠加；分页与 COUNT 共用同一条件
     whereConditions.push('mergedCount > 0')
   }
+  if (params.submitted !== undefined) {
+    whereConditions.push('submitted = ?')
+    values.push(params.submitted ? 1 : 0)
+  }
+  if (params.received !== undefined) {
+    // 收单标记在 daily_order_receipts 独立表，用 EXISTS 子查询避免给 COUNT/分页查询引入 JOIN
+    whereConditions.push(
+      params.received
+        ? 'EXISTS (SELECT 1 FROM daily_order_receipts r WHERE r.orderId = orders.id)'
+        : 'NOT EXISTS (SELECT 1 FROM daily_order_receipts r WHERE r.orderId = orders.id)'
+    )
+  }
 
   const whereClause = whereConditions.join(' AND ')
 
@@ -781,6 +803,7 @@ export async function getOrdersPaginated(params: {
     const normalized = orders.map(order => ({
       ...order,
       productPrice: readYuan((order as OrderDbRow).productPriceCents, order.productPrice),
+      submitted: (order as { submitted?: unknown }).submitted === 1 || (order as { submitted?: unknown }).submitted === true,
       teamName: order.teamName || usersMap.get(order.userId) || '',
     }))
 
@@ -790,5 +813,142 @@ export async function getOrdersPaginated(params: {
     const err = new Error('获取订单列表失败') as Error & { code?: number }
     err.code = 500
     throw err
+  }
+}
+
+// ============ 用户端交单（submitted 正交标记） ============
+
+/**
+ * 批量交单：把本人待审核且未交单的有效订单标记为已交单。
+ *
+ * 双模式（二选一，都传时 orderIds 优先）：
+ * - orderIds：指定式，零星小批量
+ * - excludeIds：排除式（主路径），本人全部待交单刨掉例外
+ *
+ * 事务内 SELECT ... FOR UPDATE 锁定候选行后再 UPDATE，以服务端当前集合为准：
+ * 交单瞬间被审核/收单/删除的单自动跳过，天然幂等防竞态。
+ * 返回实际交单的行（含产品名/选项），供调用方组装分组计数响应。
+ */
+export async function markOrdersSubmitted(input: {
+  userId: string
+  orderIds?: string[]
+  excludeIds?: string[]
+}): Promise<Array<Pick<OrderRow, 'id' | 'productName' | 'optionLabel'>>> {
+  const useInclude = Array.isArray(input.orderIds) && input.orderIds.length > 0
+
+  return withTransaction(async (conn) => {
+    const conditions = ['userId = ?', 'deleted = 0', "status = 'pending'", 'submitted = 0']
+    const values: unknown[] = [input.userId]
+    if (useInclude) {
+      conditions.push(`id IN (${input.orderIds!.map(() => '?').join(', ')})`)
+      values.push(...input.orderIds!)
+    } else if (Array.isArray(input.excludeIds) && input.excludeIds.length > 0) {
+      conditions.push(`id NOT IN (${input.excludeIds.map(() => '?').join(', ')})`)
+      values.push(...input.excludeIds)
+    }
+
+    const [candidateRows] = await conn.query(
+      `SELECT id, productName, optionLabel FROM orders WHERE ${conditions.join(' AND ')} ORDER BY createdAt ASC FOR UPDATE`,
+      values
+    )
+    const candidates = candidateRows as Array<Pick<OrderRow, 'id' | 'productName' | 'optionLabel'>>
+    if (candidates.length === 0) return []
+
+    const ids = candidates.map((row) => row.id)
+    await conn.query(
+      `UPDATE orders SET submitted = 1, submittedAt = NOW()
+       WHERE id IN (${ids.map(() => '?').join(', ')}) AND submitted = 0 AND status = 'pending' AND deleted = 0`,
+      ids
+    )
+    return candidates
+  })
+}
+
+/**
+ * 撤回交单：仅未收单（无 daily_order_receipts 记录）的已交单订单可撤回。
+ * 已收单的订单已联动预付流水，撤回会造成账实不符，直接跳过并计数。
+ * 幂等：未交单/不可撤回的单不报错，仅反映在两个计数里。
+ */
+export async function markOrdersUnsubmitted(
+  userId: string,
+  orderIds: string[]
+): Promise<{ updated: number; skippedReceived: number }> {
+  if (orderIds.length === 0) return { updated: 0, skippedReceived: 0 }
+  const placeholders = orderIds.map(() => '?').join(', ')
+
+  const result = (await query(
+    `UPDATE orders o SET o.submitted = 0, o.submittedAt = NULL
+     WHERE o.userId = ? AND o.id IN (${placeholders}) AND o.submitted = 1 AND o.deleted = 0
+       AND NOT EXISTS (SELECT 1 FROM daily_order_receipts r WHERE r.orderId = o.id)`,
+    [userId, ...orderIds]
+  )) as { affectedRows?: number }
+
+  const receivedRows = (await query(
+    `SELECT o.id FROM orders o
+     WHERE o.userId = ? AND o.id IN (${placeholders}) AND o.submitted = 1 AND o.deleted = 0
+       AND EXISTS (SELECT 1 FROM daily_order_receipts r WHERE r.orderId = o.id)`,
+    [userId, ...orderIds]
+  )) as Array<{ id: string }>
+
+  return { updated: Number(result?.affectedRows) || 0, skippedReceived: receivedRows.length }
+}
+
+/**
+ * 交单保质期惰性清理：超期（默认 3 天）未交单的待审核订单自动软删进回收站。
+ *
+ * - 排除已收单订单（NOT EXISTS receipts）：收单是平台已确认的单，绝不因未点交单被清
+ * - createdAt/updatedAt 双时间判定：回收站恢复会刷新 updatedAt，恢复的单保质期重新计算
+ * - 软删与手动删除同口径（释放去重键、不归还库存），可恢复、超期回收站自动彻底清除
+ * - 传 userId 时只清理该用户（用户端触发）；不传则全量（管理端每日收单页触发）
+ * 幂等：重复执行只影响新增超期单，已删除的不会重复处理。
+ */
+export async function softDeleteStaleUnsubmittedOrders(
+  staleBefore: string,
+  userId?: string
+): Promise<number> {
+  const conditions = [
+    'o.deleted = 0',
+    "o.status = 'pending'",
+    'o.submitted = 0',
+    'o.createdAt < ?',
+    'o.updatedAt < ?',
+    'NOT EXISTS (SELECT 1 FROM daily_order_receipts r WHERE r.orderId = o.id)',
+  ]
+  const values: unknown[] = [staleBefore, staleBefore]
+  if (userId) {
+    conditions.push('o.userId = ?')
+    values.push(userId)
+  }
+
+  const result = (await query(
+    `UPDATE orders o SET o.deleted = 1, o.deletedAt = NOW(), o.dedupeKey = NULL, o.compoundDedupeKey = NULL
+     WHERE ${conditions.join(' AND ')}`,
+    values
+  )) as { affectedRows?: number }
+  return Number(result?.affectedRows) || 0
+}
+
+/**
+ * 交单中心汇总计数（菜单角标/页签计数）：
+ * 未交单（待审核且未交单）/ 待收单（已交单未收单）/ 已收单。
+ */
+export async function readSubmissionSummary(
+  userId: string
+): Promise<{ unsubmitted: number; pendingReceipt: number; received: number }> {
+  const row = (await queryOne(
+    `SELECT
+       SUM(CASE WHEN o.status = 'pending' AND o.submitted = 0 THEN 1 ELSE 0 END) AS unsubmitted,
+       SUM(CASE WHEN o.submitted = 1 AND r.orderId IS NULL THEN 1 ELSE 0 END) AS pendingReceipt,
+       SUM(CASE WHEN r.orderId IS NOT NULL THEN 1 ELSE 0 END) AS received
+     FROM orders o
+     LEFT JOIN daily_order_receipts r ON r.orderId = o.id
+     WHERE o.deleted = 0 AND o.status <> 'merged' AND o.userId = ?`,
+    [userId]
+  )) as { unsubmitted?: number | string | null; pendingReceipt?: number | string | null; received?: number | string | null } | null
+
+  return {
+    unsubmitted: Number(row?.unsubmitted) || 0,
+    pendingReceipt: Number(row?.pendingReceipt) || 0,
+    received: Number(row?.received) || 0,
   }
 }

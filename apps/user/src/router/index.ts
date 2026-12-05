@@ -44,6 +44,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '佣金', requiresAuth: true }
       },
       {
+        path: 'submission',
+        name: 'Submission',
+        component: () => import('../views/SubmissionView.vue'),
+        meta: { title: '交单', requiresAuth: true }
+      },
+      {
         path: 'cart',
         name: 'Cart',
         component: () => import('../views/CartView.vue'),
@@ -117,9 +123,9 @@ export const authGuard = (to: RouteLocationNormalized, _from: RouteLocationNorma
         next()
         return
       }
-      // 访客访问收藏/佣金页：提示后跳登录页并带回跳路径。
+      // 访客访问收藏/佣金/交单页：提示后跳登录页并带回跳路径。
       // 不能 next(false)：首次导航被中止会导致根路由组件从未渲染，整页白屏。
-      if (to.path === '/cart' || to.path === '/commissions') {
+      if (to.path === '/cart' || to.path === '/commissions' || to.path === '/submission') {
         showToast('访客模式不支持该功能')
       }
       next({ name: 'Login', query: { redirect: to.fullPath } })

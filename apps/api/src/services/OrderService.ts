@@ -34,6 +34,10 @@ import {
   insertCommissionSnapshotTx,
   completeOrderTx,
   rejectOrderSettlementTx,
+  markOrdersSubmitted,
+  markOrdersUnsubmitted,
+  softDeleteStaleUnsubmittedOrders,
+  readSubmissionSummary,
   type OrderUserOption,
 } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
@@ -71,6 +75,10 @@ export interface OrderListParams {
   keyword?: string
   managedBy?: string
   onlyDuplicate?: boolean
+  /** 交单标记筛选（交单中心页签）：true=仅已交单，false=仅未交单 */
+  submitted?: boolean
+  /** 收单标记筛选（交单中心待收单/已收单页签）：true=仅已收单，false=仅未收单 */
+  received?: boolean
   /** 审核日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai） */
   reviewedStartDate?: string
   reviewedEndDate?: string
@@ -95,6 +103,22 @@ export interface OrderCreateData {
    * 跳过比对并按服务端标价成交。
    */
   expectedPrice?: number
+}
+
+// ============ 用户端交单 ============
+
+/** 交单保质期（天）：待审核订单超期未交单将被惰性清理进回收站 */
+export const SUBMISSION_STALE_DAYS = 3
+
+export interface OrderSubmissionGroup {
+  productName: string
+  optionLabel: string
+  count: number
+}
+
+export interface OrderSubmissionResult {
+  submittedCount: number
+  groups: OrderSubmissionGroup[]
 }
 
 /** 审核/结算操作者范围：经理只能操作本团队订单，管理员不受限 */
@@ -148,6 +172,18 @@ export interface OrderService {
   purgeOrder(orderId: string, userId: string): Promise<OrderRow>
 
   submitFundAccount(orderId: string, userId: string, fundAccount: string): Promise<void>
+
+  /** 交单保质期惰性清理：超期未交单的待审核订单软删进回收站，返回清理数量 */
+  cleanupStaleUnsubmittedOrders(userId?: string): Promise<number>
+
+  /** 用户交单：指定式（orderIds）或排除式（excludeIds），返回实际交单数与按产品分组计数 */
+  submitOrders(userId: string, input: { orderIds?: string[]; excludeIds?: string[] }): Promise<OrderSubmissionResult>
+
+  /** 撤回交单：已收单的单跳过并计数（skippedReceived），幂等 */
+  unsubmitOrders(userId: string, orderIds: string[]): Promise<{ updated: number; skippedReceived: number }>
+
+  /** 交单中心汇总计数：未交单 / 待收单 / 已收单 */
+  getSubmissionSummary(userId: string): Promise<{ unsubmitted: number; pendingReceipt: number; received: number }>
 
   reviewOrder(orderId: string, params: OrderReviewParams): Promise<OrderRow>
 
@@ -262,7 +298,7 @@ function assertTransitionAllowed(
 @injectable()
 export class OrderServiceImpl implements OrderService {
   async getOrders(params: OrderListParams) {
-    const { page = 1, pageSize = 20, userId, managerId, status, userPhone, teamName, keyword, managedBy, onlyDuplicate, reviewedStartDate, reviewedEndDate, createdStartDate, createdEndDate } = params
+    const { page = 1, pageSize = 20, userId, managerId, status, userPhone, teamName, keyword, managedBy, onlyDuplicate, submitted, received, reviewedStartDate, reviewedEndDate, createdStartDate, createdEndDate } = params
     const result = await getOrdersPaginated({
       page, pageSize, userId, managerId, status, userPhone, teamName, keyword, managedBy,
       // 仅在开启筛选时传参，保持既有调用方断言对象不变
@@ -271,6 +307,8 @@ export class OrderServiceImpl implements OrderService {
       ...(createdStartDate ? { createdStartDate } : {}),
       ...(createdEndDate ? { createdEndDate } : {}),
       ...(onlyDuplicate ? { onlyDuplicate: true } : {}),
+      ...(submitted !== undefined ? { submitted } : {}),
+      ...(received !== undefined ? { received } : {}),
     })
     // B5：列表默认脱敏，完整号码只在订单详情按角色提供
     return {
@@ -662,6 +700,75 @@ export class OrderServiceImpl implements OrderService {
     }
 
     await deleteOrder(orderId)
+  }
+
+  /**
+   * 交单保质期惰性清理：超期未交单的待审核订单软删进回收站。
+   * 触发点：用户端拉订单列表/交单/汇总（按本人）、管理端每日收单页（全量）。
+   * 清理失败不抛出——读路径可用性优先，残留由下次触发兜底。
+   */
+  async cleanupStaleUnsubmittedOrders(userId?: string): Promise<number> {
+    const staleBefore = formatMySQLDateTime(new Date(Date.now() - SUBMISSION_STALE_DAYS * 24 * 60 * 60 * 1000))
+    if (!staleBefore) return 0
+    const count = await softDeleteStaleUnsubmittedOrders(staleBefore, userId)
+    if (count > 0) {
+      logger.info('[交单保质期] 超期未交单自动废弃进回收站', { userId: userId || 'all', count, staleBefore })
+    }
+    return count
+  }
+
+  /**
+   * 用户交单：指定式（orderIds）或排除式（excludeIds）。
+   * 服务端以当前待交单集合为准，事务内锁定后批量标记，幂等防竞态。
+   */
+  async submitOrders(
+    userId: string,
+    input: { orderIds?: string[]; excludeIds?: string[] }
+  ): Promise<OrderSubmissionResult> {
+    const hasInclude = Array.isArray(input.orderIds) && input.orderIds.length > 0
+    const hasExclude = Array.isArray(input.excludeIds)
+    if (!hasInclude && !hasExclude) {
+      throwBadRequest('请选择要交单的订单')
+    }
+
+    const rows = await markOrdersSubmitted({
+      userId,
+      orderIds: hasInclude ? input.orderIds : undefined,
+      excludeIds: hasInclude ? undefined : input.excludeIds,
+    })
+
+    // 按产品分组计数：前端直接展示，供与微信群报数对账
+    const groupMap = new Map<string, OrderSubmissionGroup>()
+    for (const row of rows) {
+      const productName = row.productName || ''
+      const optionLabel = row.optionLabel || ''
+      const key = `${productName}${optionLabel}`
+      const existing = groupMap.get(key)
+      if (existing) {
+        existing.count += 1
+      } else {
+        groupMap.set(key, { productName, optionLabel, count: 1 })
+      }
+    }
+    return { submittedCount: rows.length, groups: [...groupMap.values()] }
+  }
+
+  /** 撤回交单：已收单的单跳过并计数；未交单的单幂等忽略 */
+  async unsubmitOrders(
+    userId: string,
+    orderIds: string[]
+  ): Promise<{ updated: number; skippedReceived: number }> {
+    if (orderIds.length === 0) {
+      throwBadRequest('请选择要撤回的订单')
+    }
+    return markOrdersUnsubmitted(userId, orderIds)
+  }
+
+  /** 交单中心汇总计数（底部菜单角标 / 页签计数） */
+  async getSubmissionSummary(
+    userId: string
+  ): Promise<{ unsubmitted: number; pendingReceipt: number; received: number }> {
+    return readSubmissionSummary(userId)
   }
 
   /** 回收站列表：逐行下发能否永久删除与阻断清单，文案由客户端组装 */

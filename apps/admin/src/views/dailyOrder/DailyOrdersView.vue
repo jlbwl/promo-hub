@@ -248,6 +248,20 @@
           <span class="summary-value received">{{ receivedTotal }} / {{ data?.total.orderCount || 0 }} 单</span>
         </div>
         <div class="summary-item">
+          <span class="summary-label">待收单</span>
+          <span class="summary-value">
+            <el-button
+              size="small"
+              type="primary"
+              :disabled="submittedUnreceivedTotal === 0"
+              :loading="receivingSubmitted"
+              @click="handleReceiveSubmitted"
+            >
+              收下全部已交单（{{ submittedUnreceivedTotal }}）
+            </el-button>
+          </span>
+        </div>
+        <div class="summary-item">
           <span class="summary-label">渠道经理</span>
           <span class="summary-value">{{ groups.length }} 位</span>
         </div>
@@ -308,6 +322,22 @@
                   @click="toggleFilter(section.filterKey, 'unreceived')"
                 >
                   只看未收单
+                </button>
+                <button
+                  type="button"
+                  class="team-filter-btn"
+                  :class="{ active: filterOf(section.filterKey) === 'submitted' }"
+                  @click="toggleFilter(section.filterKey, 'submitted')"
+                >
+                  只看已交单
+                </button>
+                <button
+                  type="button"
+                  class="team-filter-btn"
+                  :class="{ active: filterOf(section.filterKey) === 'unsubmitted' }"
+                  @click="toggleFilter(section.filterKey, 'unsubmitted')"
+                >
+                  只看未交单
                 </button>
               </div>
               <div class="manager-subtotal">
@@ -377,6 +407,22 @@
                     @click="toggleFilter(block.filterKey, 'unreceived')"
                   >
                     只看未收单
+                  </button>
+                  <button
+                    type="button"
+                    class="team-filter-btn"
+                    :class="{ active: filterOf(block.filterKey) === 'submitted' }"
+                    @click="toggleFilter(block.filterKey, 'submitted')"
+                  >
+                    只看已交单
+                  </button>
+                  <button
+                    type="button"
+                    class="team-filter-btn"
+                    :class="{ active: filterOf(block.filterKey) === 'unsubmitted' }"
+                    @click="toggleFilter(block.filterKey, 'unsubmitted')"
+                  >
+                    只看未交单
                   </button>
                 </div>
                 <span class="team-subtotal">
@@ -484,6 +530,21 @@
                 >
                   <template #default="{ row }">
                     <span :style="row.status === 'rejected' ? 'color: #f56c6c;' : ''">{{ auditResultText(row) }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column
+                  label="已交单"
+                  width="90"
+                  align="center"
+                >
+                  <template #default="{ row }">
+                    <el-tag
+                      size="small"
+                      :type="row.submitted ? 'warning' : 'info'"
+                      :effect="row.submitted ? 'dark' : 'plain'"
+                    >
+                      {{ row.submitted ? '已交单' : '未交单' }}
+                    </el-tag>
                   </template>
                 </el-table-column>
                 <el-table-column
@@ -670,6 +731,22 @@
                 >
                   只看未收单
                 </button>
+                <button
+                  type="button"
+                  class="team-filter-btn"
+                  :class="{ active: filterOf(section.filterKey) === 'submitted' }"
+                  @click="toggleFilter(section.filterKey, 'submitted')"
+                >
+                  只看已交单
+                </button>
+                <button
+                  type="button"
+                  class="team-filter-btn"
+                  :class="{ active: filterOf(section.filterKey) === 'unsubmitted' }"
+                  @click="toggleFilter(section.filterKey, 'unsubmitted')"
+                >
+                  只看未交单
+                </button>
               </div>
               <span
                 v-if="filterOf(section.filterKey) !== 'all'"
@@ -764,6 +841,22 @@
                       >
                         只看未收单
                       </button>
+                      <button
+                        type="button"
+                        class="team-filter-btn"
+                        :class="{ active: filterOf(block.filterKey) === 'submitted' }"
+                        @click="toggleFilter(block.filterKey, 'submitted')"
+                      >
+                        只看已交单
+                      </button>
+                      <button
+                        type="button"
+                        class="team-filter-btn"
+                        :class="{ active: filterOf(block.filterKey) === 'unsubmitted' }"
+                        @click="toggleFilter(block.filterKey, 'unsubmitted')"
+                      >
+                        只看未交单
+                      </button>
                     </div>
                   </div>
                   <span class="team-subtotal">
@@ -813,6 +906,13 @@
                     <div class="card-top">
                       <span class="card-product">{{ order.productName || '-' }}</span>
                       <div class="card-tags">
+                        <el-tag
+                          size="small"
+                          :type="order.submitted ? 'warning' : 'info'"
+                          :effect="order.submitted ? 'dark' : 'plain'"
+                        >
+                          {{ order.submitted ? '已交单' : '未交单' }}
+                        </el-tag>
                         <el-tag
                           size="small"
                           :type="order.received ? 'success' : 'info'"
@@ -1026,6 +1126,7 @@ import type {
   DailyOrderTeamGroup,
   DailyOrderTeamPayment,
   DailyPrepayBatchPaidResult,
+  ReceiveSubmittedResult,
 } from './types'
 
 const { isMobile } = useIsMobile()
@@ -1051,6 +1152,8 @@ const openOrderId = ref<string | null>(null)
 const togglingId = ref<string | null>(null)
 // 正在批量打款的团队键，防止重复提交
 const batchPayingKey = ref<string | null>(null)
+// 「收下全部已交单」进行中标记，防止重复提交
+const receivingSubmitted = ref(false)
 // 移动端底部日期抽屉
 const dateDrawerVisible = ref(false)
 const calendarDate = ref(new Date(`${date.value}T00:00:00`))
@@ -1072,6 +1175,20 @@ const remarkTargetOrder = computed(() => remarkTarget.value?.order || null)
 const groups = computed<DailyOrderManagerGroup[]>(() => data.value?.groups || [])
 const hasData = computed(() => (data.value?.total.orderCount || 0) > 0)
 const receivedTotal = computed(() => data.value?.total.receivedCount || 0)
+
+/** 当日已交单且未收单的单数：批量收单按钮的数量展示与可用性判断 */
+const submittedUnreceivedTotal = computed(() => {
+  if (!data.value) return 0
+  let count = 0
+  for (const group of data.value.groups) {
+    for (const team of group.teams) {
+      for (const order of team.orders) {
+        if (order.submitted && !order.received) count += 1
+      }
+    }
+  }
+  return count
+})
 
 const groupKey = (group: DailyOrderManagerGroup) => group.managerId || 'unassigned'
 
@@ -1219,10 +1336,10 @@ const sectionPendingPrepayAmount = (section: OrderSection) =>
   section.blocks.reduce((sum, block) => sum + pendingPrepayAmountOfOrders(block.orders), 0)
 
 /**
- * 团队内收单状态筛选：仅影响列表行显示，不参与任何金额/单数汇总。
+ * 团队内收单/交单状态筛选：仅影响列表行显示，不参与任何金额/单数汇总。
  * 键带模式前缀，交单模式按「经理 + 团队」隔离，预付模式按团队聚合。
  */
-type TeamFilter = 'all' | 'received' | 'unreceived'
+type TeamFilter = 'all' | 'received' | 'unreceived' | 'submitted' | 'unsubmitted'
 const teamFilters = reactive<Record<string, TeamFilter>>({})
 
 const filterOf = (key?: string | null): TeamFilter => (key && teamFilters[key]) || 'all'
@@ -1237,11 +1354,22 @@ const filteredBlockOrders = (block: OrderBlock): Order[] => {
   const filter = filterOf(block.filterKey)
   if (filter === 'received') return block.orders.filter((order) => order.received)
   if (filter === 'unreceived') return block.orders.filter((order) => !order.received)
+  if (filter === 'submitted') return block.orders.filter((order) => order.submitted)
+  if (filter === 'unsubmitted') return block.orders.filter((order) => !order.submitted)
   return block.orders
 }
 
-const filterEmptyText = (key?: string | null) =>
-  filterOf(key) === 'unreceived' ? '该分组暂无未收单订单' : '该分组暂无已收单订单'
+const FILTER_EMPTY_TEXTS: Record<Exclude<TeamFilter, 'all'>, string> = {
+  received: '该分组暂无已收单订单',
+  unreceived: '该分组暂无未收单订单',
+  submitted: '该分组暂无已交单订单',
+  unsubmitted: '该分组暂无未交单订单',
+}
+
+const filterEmptyText = (key?: string | null) => {
+  const filter = filterOf(key)
+  return filter === 'all' ? '' : FILTER_EMPTY_TEXTS[filter]
+}
 
 const blockEmptyText = (block: OrderBlock) => filterEmptyText(block.filterKey)
 
@@ -1254,6 +1382,13 @@ const visibleBlocks = (section: OrderSection): OrderBlock[] => {
   return section.blocks.filter((block) => filteredBlockOrders(block).length)
 }
 
+const FILTER_LABELS: Record<Exclude<TeamFilter, 'all'>, string> = {
+  received: '只看已收单',
+  unreceived: '只看未收单',
+  submitted: '只看已交单',
+  unsubmitted: '只看未交单',
+}
+
 // 当前视角下生效的团队筛选说明，导出时写入表头
 const activeFilterLabels = computed<string[]>(() => {
   const labels: string[] = []
@@ -1261,18 +1396,14 @@ const activeFilterLabels = computed<string[]>(() => {
     if (section.filterKey) {
       const value = filterOf(section.filterKey)
       if (value !== 'all') {
-        labels.push(`${section.title}：${value === 'received' ? '只看已收单' : '只看未收单'}`)
+        labels.push(`${section.title}：${FILTER_LABELS[value]}`)
       }
     }
     section.blocks.forEach((block) => {
       if (!block.showFilter) return
       const value = filterOf(block.filterKey)
       if (value !== 'all') {
-        labels.push(
-          `${block.title.replace(/^团队：/, '')}：${
-            value === 'received' ? '只看已收单' : '只看未收单'
-          }`
-        )
+        labels.push(`${block.title.replace(/^团队：/, '')}：${FILTER_LABELS[value]}`)
       }
     })
   })
@@ -1570,6 +1701,42 @@ const handleBatchPrepayPaid = async (options: {
     ElMessage.error(getErrorMessage(error, '批量打款失败，请重试'))
   } finally {
     batchPayingKey.value = null
+  }
+}
+
+/**
+ * 「收下全部已交单」：把当日已交单且未收单的订单批量标记已收单。
+ * 服务端逐笔复用收单 + 预付联动逻辑，单笔失败记入跳过清单不影响其它单。
+ */
+const handleReceiveSubmitted = async () => {
+  if (receivingSubmitted.value || submittedUnreceivedTotal.value === 0) return
+  try {
+    await ElMessageBox.confirm(
+      `将把当日 ${submittedUnreceivedTotal.value} 笔已交单的订单全部标记为已收单，并同步生成预付流水。`,
+      '收下全部已交单',
+      { confirmButtonText: '确认收单', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+
+  receivingSubmitted.value = true
+  try {
+    const res = await post<ReceiveSubmittedResult>('/admin/daily-orders/receive-submitted', {
+      date: date.value,
+    })
+    const receivedCount = res.data?.receivedCount || 0
+    const skippedCount = res.data?.skipped?.length || 0
+    if (skippedCount > 0) {
+      ElMessage.warning(`已收单 ${receivedCount} 笔，${skippedCount} 笔失败（可逐条重试）`)
+    } else {
+      ElMessage.success(`已收单 ${receivedCount} 笔`)
+    }
+    await fetchData({ preserveView: true })
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '批量收单失败，请重试'))
+  } finally {
+    receivingSubmitted.value = false
   }
 }
 

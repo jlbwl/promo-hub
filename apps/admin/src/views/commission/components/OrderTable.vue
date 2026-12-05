@@ -118,6 +118,21 @@
         </el-tag>
       </template>
     </el-table-column>
+    <!-- 已交单标记：只读展示，交单入口在用户端「交单」页 -->
+    <el-table-column
+      label="已交单"
+      width="90"
+      align="center"
+    >
+      <template #default="{ row }">
+        <el-tag
+          :type="row.submitted ? 'warning' : 'info'"
+          :effect="row.submitted ? 'dark' : 'plain'"
+        >
+          {{ row.submitted ? '已交单' : '未交单' }}
+        </el-tag>
+      </template>
+    </el-table-column>
     <!-- 已收单标记：只读展示，维护入口在「每日收单」页 -->
     <el-table-column
       label="已收单"

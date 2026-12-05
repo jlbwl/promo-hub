@@ -219,6 +219,14 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
     const { status, page = '1', pageSize = '20', keyword, managedBy, onlyDuplicate, reviewedStartDate, reviewedEndDate, createdStartDate, createdEndDate } = req.query
     // 「只看重单」：服务端筛选，兼容 true/1 两种传值
     const onlyDuplicateFilter = onlyDuplicate === 'true' || onlyDuplicate === '1'
+    // 交单/收单标记筛选（交单中心页签）：仅接受明确的 1/0/true/false，其余忽略
+    const parseBoolQuery = (value: unknown): boolean | undefined => {
+      if (value === '1' || value === 'true') return true
+      if (value === '0' || value === 'false') return false
+      return undefined
+    }
+    const submittedFilter = parseBoolQuery(req.query.submitted)
+    const receivedFilter = parseBoolQuery(req.query.received)
     // 审核/做单日期：仅接受 YYYY-MM-DD，非法值直接忽略，避免构造无意义查询
     const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
     const reviewedStart = DATE_PATTERN.test(String(reviewedStartDate ?? '')) ? String(reviewedStartDate) : undefined
@@ -267,6 +275,12 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
     } else if (currentUser.role === 'user') {
       // 普通用户：强制只查自己的订单
       queryUserId = currentUser.id
+      // 交单保质期惰性清理：用户打开做单/佣金列表时顺带废弃超期未交单（失败不阻断列表）
+      try {
+        await orderService.cleanupStaleUnsubmittedOrders(currentUser.id)
+      } catch (cleanupError) {
+        logger.warn('[交单保质期] 惰性清理失败，本次跳过:', { error: getErrorMessage(cleanupError) })
+      }
     } else {
       return sendError(res, '不支持的用户角色', 403)
     }
@@ -282,6 +296,8 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         keyword: keyword as string,
         managedBy: managedBy as string,
         onlyDuplicate: onlyDuplicateFilter,
+        submitted: submittedFilter,
+        received: receivedFilter,
         reviewedStartDate: reviewedStart,
         reviewedEndDate: reviewedEnd,
         createdStartDate: createdStart,
@@ -315,6 +331,8 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         keyword: keyword as string,
         managedBy: managedBy as string,
         onlyDuplicate: onlyDuplicateFilter || undefined,
+        submitted: submittedFilter,
+        received: receivedFilter,
         reviewedStartDate: reviewedStart,
         reviewedEndDate: reviewedEnd,
         page: clampedPage,
@@ -495,6 +513,133 @@ export const deleteUserOrder = async (req: Request, res: Response): Promise<void
     sendSuccess(res, null, '已移至回收站')
   } catch (error) {
     sendServerError(res, error, '删除失败')
+  }
+}
+
+// ============ 用户端交单 ============
+
+/** 单次交单/撤回的订单 ID 上限：排除式主路径在服务端展开，客户端只需传少量例外 */
+const SUBMISSION_IDS_MAX = 500
+
+/**
+ * 解析订单 ID 数组：全部为非空字符串且数量不超上限才接受，否则返回 null。
+ * allowEmpty=false 时（指定式/撤回）空数组也视为非法。
+ */
+function parseSubmissionIds(value: unknown, allowEmpty: boolean): string[] | null {
+  if (!Array.isArray(value)) return null
+  if (!allowEmpty && value.length === 0) return null
+  if (value.length > SUBMISSION_IDS_MAX) return null
+  const ids: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || !item.trim()) return null
+    ids.push(item.trim())
+  }
+  return ids
+}
+
+/**
+ * POST /user/orders/submit 用户交单
+ * - 指定式：{ orderIds: [...] } 零星小批量
+ * - 排除式：{ excludeIds: [...] } 本人全部待交单刨掉例外（主路径，可传空数组=全部交）
+ * 交单前先跑保质期惰性清理，保证「全部交单」不含刚超期的陈单。
+ */
+export const submitMyOrders = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = resolveOrderUserId(req)
+    if (!userId) {
+      return sendError(res, '未登录或会话已过期', 401)
+    }
+
+    const { orderIds, excludeIds } = req.body || {}
+    let parsedOrderIds: string[] | undefined
+    let parsedExcludeIds: string[] | undefined
+    if (orderIds !== undefined) {
+      const parsed = parseSubmissionIds(orderIds, false)
+      if (!parsed) {
+        return sendError(res, `orderIds 必须是 1-${SUBMISSION_IDS_MAX} 个有效订单ID`, 400)
+      }
+      parsedOrderIds = parsed
+    }
+    if (excludeIds !== undefined) {
+      const parsed = parseSubmissionIds(excludeIds, true)
+      if (!parsed) {
+        return sendError(res, `excludeIds 必须是不超过 ${SUBMISSION_IDS_MAX} 个有效订单ID`, 400)
+      }
+      parsedExcludeIds = parsed
+    }
+    if (!parsedOrderIds && !parsedExcludeIds) {
+      return sendError(res, '请选择要交单的订单', 400)
+    }
+
+    // 清理失败直接报错：宁可本次交单失败，也不能把刚超期的陈单混进「全部交单」
+    await orderService.cleanupStaleUnsubmittedOrders(userId)
+
+    const result = await orderService.submitOrders(userId, {
+      orderIds: parsedOrderIds,
+      excludeIds: parsedExcludeIds,
+    })
+
+    sendSuccess(
+      res,
+      result,
+      result.submittedCount > 0 ? `已交单 ${result.submittedCount} 单` : '没有可交单的订单'
+    )
+  } catch (error) {
+    sendServerError(res, error, '交单失败')
+  }
+}
+
+/**
+ * POST /user/orders/unsubmit 撤回交单
+ * 已收单的单服务端跳过并在 skippedReceived 中计数（已联动预付流水，不可撤回）。
+ */
+export const unsubmitMyOrders = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = resolveOrderUserId(req)
+    if (!userId) {
+      return sendError(res, '未登录或会话已过期', 401)
+    }
+
+    const parsed = parseSubmissionIds(req.body?.orderIds, false)
+    if (!parsed) {
+      return sendError(res, `orderIds 必须是 1-${SUBMISSION_IDS_MAX} 个有效订单ID`, 400)
+    }
+
+    const result = await orderService.unsubmitOrders(userId, parsed)
+
+    sendSuccess(
+      res,
+      result,
+      result.skippedReceived > 0
+        ? `已撤回 ${result.updated} 单，${result.skippedReceived} 单已收单不可撤回`
+        : `已撤回 ${result.updated} 单`
+    )
+  } catch (error) {
+    sendServerError(res, error, '撤回交单失败')
+  }
+}
+
+/**
+ * GET /user/orders/submission-summary 交单中心汇总计数
+ * 底部菜单角标与页签计数共用；先跑惰性清理保证计数不含超期陈单（清理失败不阻断计数）。
+ */
+export const getMySubmissionSummary = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = resolveOrderUserId(req)
+    if (!userId) {
+      return sendError(res, '未登录或会话已过期', 401)
+    }
+
+    try {
+      await orderService.cleanupStaleUnsubmittedOrders(userId)
+    } catch (cleanupError) {
+      logger.warn('[交单保质期] 惰性清理失败，本次跳过:', { error: getErrorMessage(cleanupError) })
+    }
+
+    const summary = await orderService.getSubmissionSummary(userId)
+    sendSuccess(res, summary, '获取成功')
+  } catch (error) {
+    sendServerError(res, error, '获取交单汇总失败')
   }
 }
 

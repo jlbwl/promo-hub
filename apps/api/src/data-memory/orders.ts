@@ -185,7 +185,8 @@ export async function restoreOrder(id: string, dedupeKey: string | null = null):
   const orders = await readFileData<OrderRow>('orders')
   const updated = orders.map((o) => {
     if (o.id === id) {
-      return { ...o, deleted: 0, deletedAt: null, dedupeKey, compoundDedupeKey: null }
+      // 刷新 updatedAt：交单保质期的惰性清理以恢复时间重新计算（与 DB 版口径一致）
+      return { ...o, deleted: 0, deletedAt: null, dedupeKey, compoundDedupeKey: null, updatedAt: new Date().toISOString() }
     }
     return o
   })
@@ -215,6 +216,10 @@ export async function getOrdersPaginated(params: {
   teamName?: string
   keyword?: string
   onlyDuplicate?: boolean
+  /** 交单标记筛选：true=仅已交单，false=仅未交单 */
+  submitted?: boolean
+  /** 收单标记筛选：内存模式无收单标记表，received=true 返回空集 */
+  received?: boolean
   /** 审核日期范围（YYYY-MM-DD，自然日闭区间） */
   reviewedStartDate?: string
   reviewedEndDate?: string
@@ -285,6 +290,15 @@ export async function getOrdersPaginated(params: {
     // 只看重单：筛选被自动合并过的待审核主记录（mergedCount > 0），
     // 与 SQL 分支口径一致，被合并掉的 merged 记录已在上游排除
     orders = orders.filter((o) => (o.mergedCount || 0) > 0)
+  }
+
+  if (params.submitted !== undefined) {
+    orders = orders.filter((o) => Boolean(o.submitted) === params.submitted)
+  }
+  // received 筛选：内存模式没有收单标记表（收单为 DB 模式能力），
+  // received=true 必然为空集；received=false 不额外过滤
+  if (params.received === true) {
+    orders = []
   }
 
   orders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())

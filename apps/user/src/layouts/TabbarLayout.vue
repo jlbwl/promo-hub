@@ -62,6 +62,16 @@
       >
         收藏
       </van-tabbar-item>
+      <!-- 交单（仅登录用户可见；角标 = 待交单数量，提醒 3 天保质期） -->
+      <van-tabbar-item
+        v-if="isLoggedIn"
+        to="/submission"
+        icon="todo-list-o"
+        name="submission"
+        :badge="unsubmittedCount > 0 ? unsubmittedCount : ''"
+      >
+        交单
+      </van-tabbar-item>
       <!-- 佣金（仅登录用户可见） -->
       <van-tabbar-item
         v-if="isLoggedIn"
@@ -101,6 +111,9 @@ const activeTab = ref('home')
 // 收藏数量（接口仍沿用 /cart，UI 文案统一为「收藏」）
 const favoriteCount = ref(0)
 
+// 待交单数量（交单菜单角标：3 天保质期下需要显眼提醒）
+const unsubmittedCount = ref(0)
+
 // 获取当前用户ID
 const getUserId = () => {
   try {
@@ -123,13 +136,29 @@ const fetchFavoriteCount = async () => {
   }
 }
 
+// 获取待交单数量（交单菜单角标；失败保持旧值，不清零闪烁）
+const fetchUnsubmittedCount = async () => {
+  if (!localStorage.getItem('user_token')) return
+  try {
+    const res = await get<{ unsubmitted: number }>('/user/orders/submission-summary')
+    if (res.code === 0 && res.data) {
+      unsubmittedCount.value = res.data.unsubmitted || 0
+    }
+  } catch (error) {
+    logger.error('获取待交单数量失败:', error)
+  }
+}
+
 onMounted(() => {
   fetchFavoriteCount()
+  fetchUnsubmittedCount()
   window.addEventListener('favorites-changed', fetchFavoriteCount)
+  window.addEventListener('submission-changed', fetchUnsubmittedCount)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('favorites-changed', fetchFavoriteCount)
+  window.removeEventListener('submission-changed', fetchUnsubmittedCount)
 })
 
 // 获取当前路由
@@ -146,10 +175,10 @@ const isLoggedIn = computed(() => {
   return !!localStorage.getItem('user_token')
 })
 
-// Tab 切换前拦截：访客不允许进入收藏/佣金页
+// Tab 切换前拦截：访客不允许进入收藏/佣金/交单页
 const onBeforeTabChange = (name: string | number) => {
   const isGuest = !localStorage.getItem('user_token')
-  if (isGuest && (name === 'cart' || name === 'commissions')) {
+  if (isGuest && (name === 'cart' || name === 'commissions' || name === 'submission')) {
     const guestDialogOptions = {
       title: '提示',
       message: '访客模式不支持此功能，请登录后使用',
@@ -168,6 +197,7 @@ const navItems = computed(() => {
   const items = [{ name: 'home', label: '产品大厅', icon: 'home-o', path: '/home' }]
   if (isLoggedIn.value) {
     items.push({ name: 'cart', label: '收藏', icon: 'star-o', path: '/cart' })
+    items.push({ name: 'submission', label: '交单', icon: 'todo-list-o', path: '/submission' })
     items.push({ name: 'commissions', label: '佣金', icon: 'gold-coin', path: '/commissions' })
   }
   items.push(
@@ -181,6 +211,7 @@ const desktopActive = computed(() => {
   const path = route.path
   if (path.startsWith('/home') || path.startsWith('/product')) return 'home'
   if (path.startsWith('/cart')) return 'cart'
+  if (path.startsWith('/submission')) return 'submission'
   if (path.startsWith('/commissions')) return 'commissions'
   if (path.startsWith('/profile')) {
     return 'profile'
@@ -202,6 +233,8 @@ watch(
   (newPath) => {
     if (newPath.startsWith('/home') || newPath.startsWith('/product')) {
       activeTab.value = 'home'
+    } else if (newPath.startsWith('/submission')) {
+      activeTab.value = 'submission'
     } else if (newPath.startsWith('/commissions')) {
       activeTab.value = 'commissions'
     } else if (newPath.startsWith('/profile')) {

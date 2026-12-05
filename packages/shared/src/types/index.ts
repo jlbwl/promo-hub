@@ -169,6 +169,10 @@ export interface Order {
   receivedAt?: string
   /** 标记人（管理员名称，便于追溯） */
   receivedByName?: string
+  /** 用户端「已交单」标记：工作室确认该单有效并提交平台收单；与审核状态机正交，不参与任何统计口径 */
+  submitted?: boolean
+  /** 交单时间（未交单时为空） */
+  submittedAt?: string
   /** 确认完成时间：管理员手动确认订单已完成，作为尾款结算触发基准 */
   completedAt?: string
   /** 佣金阶段摘要（管理端与用户端订单列表返回，用于展示预付/尾款进度） */

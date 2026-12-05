@@ -15,7 +15,7 @@ import {
   readOrdersByCreatedDate,
   updateOrderRemark,
 } from '../data/index.js'
-import { commissionSettlementService } from '../services/index.js'
+import { commissionSettlementService, orderService } from '../services/index.js'
 import { getOrdersPaginated } from '../data-memory.js'
 import type { OrderRow } from '../data-memory.js'
 import { sendError, sendServerError, sendSuccess } from '../utils/response.js'
@@ -127,6 +127,13 @@ export const getDailyOrders = async (req: Request, res: Response): Promise<void>
   }
 
   try {
+    // 交单保质期惰性清理（全量）：收单页打开时顺带废弃超期未交单，失败不阻断页面
+    try {
+      await orderService.cleanupStaleUnsubmittedOrders()
+    } catch (cleanupError) {
+      logger.warn('[交单保质期] 惰性清理失败，本次跳过:', { error: getErrorMessage(cleanupError) })
+    }
+
     const orders = await readDailyOrders(date)
 
     // 经理名称仅用于展示；读取失败时退化为显示 managerId，不影响订单数据本身
@@ -288,6 +295,75 @@ export const updateDailyOrderRemark = async (req: Request, res: Response): Promi
     return
   } catch (error) {
     sendServerError(res, error, '更新订单备注失败')
+  }
+}
+
+/**
+ * POST /admin/daily-orders/receive-submitted
+ * 「收下全部已交单」：把指定日期内已交单且未收单的订单批量标记已收单。
+ * 逐笔复用 markOrderReceived（收单标记 + 预付流水同事务），单笔失败只记入跳过清单，不影响其它单。
+ */
+export const receiveSubmittedOrders = async (req: Request, res: Response): Promise<void> => {
+  const rawDate = req.body?.date
+  const date = typeof rawDate === 'string' ? rawDate.trim() : ''
+
+  if (!isValidDate(date)) {
+    sendError(res, '日期格式不正确，需为 YYYY-MM-DD', 400)
+    return
+  }
+
+  try {
+    const orders = await readDailyOrders(date)
+    const candidates = orders.filter((order) => order.submitted && !order.received)
+
+    if (candidates.length === 0) {
+      sendSuccess(res, { receivedCount: 0, skipped: [] }, '该日期没有待收单的已交单订单')
+      return
+    }
+
+    const admin = req.user?.id ? await readAdminById(req.user.id) : null
+    const adminName = admin?.name || req.user?.nickname || req.user?.phone || req.user?.id || ''
+    const actor = {
+      id: req.user?.id || '',
+      name: adminName,
+      role: req.user?.role || '',
+      ip: req.ip || '',
+      userAgent: String(req.headers['user-agent'] || '').slice(0, 500),
+    }
+
+    const skipped: Array<{ orderId: string; productName: string; reason: string }> = []
+    let receivedCount = 0
+    for (const order of candidates) {
+      try {
+        await commissionSettlementService.markOrderReceived(order.id, true, actor)
+        receivedCount += 1
+      } catch (error) {
+        skipped.push({
+          orderId: order.id,
+          productName: order.productName || '',
+          reason: getErrorMessage(error, '标记失败'),
+        })
+      }
+    }
+
+    await logAdminOperation(req, {
+      operationType: 'update',
+      targetType: 'order',
+      targetId: `receive-submitted:${date}`,
+      targetName: `每日收单批量收下已交单 ${date}`,
+      detail: `成功 ${receivedCount} 笔，跳过 ${skipped.length} 笔`,
+    })
+
+    sendSuccess(
+      res,
+      { receivedCount, skipped },
+      skipped.length > 0
+        ? `已收单 ${receivedCount} 笔，${skipped.length} 笔失败`
+        : `已收单 ${receivedCount} 笔`
+    )
+    return
+  } catch (error) {
+    sendServerError(res, error, '批量收单失败')
   }
 }
 
