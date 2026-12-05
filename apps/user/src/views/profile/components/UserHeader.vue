@@ -12,7 +12,7 @@
           {{ userInfo.teamName || userInfo.nickname }}
         </h3>
         <p class="user-id">
-          ID: {{ userInfo.id }}
+          {{ maskPhone(userInfo.phone) }}
         </p>
       </div>
     </div>
@@ -21,6 +21,7 @@
 
 <script setup lang="ts">
 import UserAvatar from '@/components/UserAvatar.vue'
+import { maskPhone } from '../utils'
 
 defineProps<{
   userInfo: {
