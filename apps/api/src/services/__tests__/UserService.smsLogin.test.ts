@@ -13,13 +13,8 @@ const cardMocks = vi.hoisted(() => ({
   createUserWithTeamCard: vi.fn(),
 }))
 
-const referralMocks = vi.hoisted(() => ({
-  onUserCreatedTx: vi.fn(),
-}))
-
 vi.mock('../../data/index.js', () => dataMocks)
 vi.mock('../PaymentCardService.js', () => cardMocks)
-vi.mock('../ReferralService.js', () => ({ referralService: referralMocks }))
 vi.mock('../TeamNameService.js', () => ({
   assertTeamNameAvailable: vi.fn(),
   normalizeTeamName: vi.fn((name?: string) => String(name ?? '').trim()),
@@ -34,13 +29,6 @@ vi.mock('../../utils/logger.js', () => ({
 }))
 
 import { userService } from '../UserService.js'
-
-const attribution = {
-  inviteCode: '23456789',
-  inviteTouchId: 'ie_click',
-  ip: '10.0.0.1',
-  userAgent: 'vitest',
-}
 
 const existingUser = {
   id: 'u_old',
@@ -59,42 +47,29 @@ beforeEach(() => {
   dataMocks.touchUserLastLogin.mockResolvedValue(undefined)
   dataMocks.updateUser.mockResolvedValue(undefined)
   cardMocks.createUserWithTeamCard.mockResolvedValue('新团队')
-  referralMocks.onUserCreatedTx.mockResolvedValue(undefined)
 })
 
-describe('短信登录归因边界', () => {
-  it('新用户建号时把邀请码与 touch 传入归因钩子', async () => {
+describe('短信登录', () => {
+  it('新用户验证通过后建号建卡并标记 isNewUser', async () => {
     dataMocks.queryOne.mockResolvedValue(null)
 
-    const result = await userService.smsLogin('13800001111', '123456', '新团队', attribution)
+    const result = await userService.smsLogin('13800001111', '123456', '新团队')
 
     expect(result.isNewUser).toBe(true)
+    expect(cardMocks.createUserWithTeamCard).toHaveBeenCalledTimes(1)
     const input = cardMocks.createUserWithTeamCard.mock.calls[0][0]
-    expect(input.onCreated).toBeTypeOf('function')
-
-    const conn = { id: 'fake-conn' }
-    await input.onCreated(conn)
-    expect(referralMocks.onUserCreatedTx).toHaveBeenCalledWith(
-      conn,
-      expect.objectContaining({
-        inviteCode: '23456789',
-        inviteTouchId: 'ie_click',
-        ip: '10.0.0.1',
-        userAgent: 'vitest',
-      })
-    )
+    expect(input.rawTeamName).toBe('新团队')
+    expect(result.user.phone).toBe('13800001111')
   })
 
-  it('老账号登录即使携带邀请码也不会触发归因', async () => {
+  it('老账号登录直接返回，不重复建卡', async () => {
     dataMocks.queryOne
       .mockResolvedValueOnce(existingUser)
       .mockResolvedValueOnce({ ...existingUser })
-    cardMocks.createUserWithTeamCard.mockResolvedValue('老团队')
 
-    const result = await userService.smsLogin('13800001111', '123456', undefined, attribution)
+    const result = await userService.smsLogin('13800001111', '123456')
 
     expect(result.isNewUser).toBe(false)
     expect(cardMocks.createUserWithTeamCard).not.toHaveBeenCalled()
-    expect(referralMocks.onUserCreatedTx).not.toHaveBeenCalled()
   })
 })

@@ -6,10 +6,6 @@ import { beijingWallClockToIso } from './utils.js'
 import { TxAbort, type TxConn } from './settlement.js'
 import type { CommissionSnapshotDraft } from '../utils/commissionSnapshot.js'
 import { toYuan } from '../utils/moneyDualWrite.js'
-import {
-  reverseReferralOnOrderRejectedTx,
-  settleReferralForOrderTx,
-} from './referralSettlement.js'
 
 /**
  * 佣金分阶段结算数据层（M2：快照 + 预付）。
@@ -736,7 +732,6 @@ export async function syncOrderSettledTx(conn: TxConn, orderId: string): Promise
      WHERE orderId = ? AND status <> 'paid'`,
     [orderId]
   )
-  await settleReferralForOrderTx(conn, orderId)
   return true
 }
 
@@ -1003,8 +998,6 @@ export async function rejectOrderSettlementTx(
   const order = (orderRows as Array<{ id: string; payoutBatchId?: string | null }>)[0]
   if (!order) return { ok: false, reason: 'ORDER_NOT_FOUND' }
   if (order.payoutBatchId) return { ok: false, reason: 'ORDER_IN_LEGACY_BATCH' }
-
-  await reverseReferralOnOrderRejectedTx(conn, input.orderId)
 
   const remark = `订单审核驳回：${input.reason || '未填写原因'}`
   let canceledTail = false

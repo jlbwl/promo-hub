@@ -186,7 +186,7 @@ export async function refreshTokens(): Promise<string> {
  * 需要实时的 GET 前缀：交易、购物车、个人数据必须绕过 WebView 与中间代理的启发式缓存；
  * 产品/分类等公开目录保持可缓存，减少弱网首屏开销与流量
  */
-const REALTIME_GET_PREFIXES = ['/orders', '/cart', '/user/', '/users/', '/employees', '/referral/']
+const REALTIME_GET_PREFIXES = ['/orders', '/cart', '/user/', '/users/', '/employees']
 
 const needsCacheBust = (url?: string): boolean =>
   !!url && REALTIME_GET_PREFIXES.some((prefix) => url.startsWith(prefix))

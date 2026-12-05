@@ -6,7 +6,6 @@ import { query, queryOne, withTransaction } from '../db.js'
 import { likeContains } from '../utils/like.js'
 import { readYuan, toCents } from '../utils/moneyDualWrite.js'
 import type { OrderRow } from '../data-memory.js'
-import { settleReferralForOrderTx } from './referralSettlement.js'
 
 type TxConn = Parameters<Parameters<typeof withTransaction>[0]>[0]
 
@@ -524,7 +523,6 @@ export async function applyOrderSettlement(
         ['paid', paidAt || settledAt, commissionId]
       )
     }
-    await settleReferralForOrderTx(conn, orderId)
     return true
   })
 }

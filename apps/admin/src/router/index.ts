@@ -79,42 +79,6 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '佣金核销' }
       },
       {
-        path: 'referral/levels',
-        name: 'ReferralLevels',
-        component: () => import('../views/referral/ReferralLevelsView.vue'),
-        meta: { title: '拉新等级配置' }
-      },
-      {
-        path: 'referral/relations',
-        name: 'ReferralRelations',
-        component: () => import('../views/referral/ReferralRelationsView.vue'),
-        meta: { title: '拉新关系与风控' }
-      },
-      {
-        path: 'referral/verifications',
-        name: 'ReferralVerifications',
-        component: () => import('../views/referral/ReferralVerificationsView.vue'),
-        meta: { title: '实名审核' }
-      },
-      {
-        path: 'referral/withdrawals',
-        name: 'ReferralWithdrawals',
-        component: () => import('../views/referral/ReferralWithdrawalsView.vue'),
-        meta: { title: '提现管理' }
-      },
-      {
-        path: 'referral/wallets',
-        name: 'ReferralWallets',
-        component: () => import('../views/referral/ReferralWalletsView.vue'),
-        meta: { title: '钱包管理' }
-      },
-      {
-        path: 'referral/reconciliation',
-        name: 'ReferralReconciliation',
-        component: () => import('../views/referral/ReferralReconciliationView.vue'),
-        meta: { title: '对账中心' }
-      },
-      {
         path: 'settings',
         name: 'Settings',
         component: () => import('../views/SettingsView.vue'),

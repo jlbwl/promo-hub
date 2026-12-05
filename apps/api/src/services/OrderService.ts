@@ -40,9 +40,7 @@ import {
 import type { OrderRow } from '../data-memory.js'
 import { buildOrderDedupeKey, buildCompoundOrderDedupeKey } from '../utils/orderDedupe.js'
 import { maskPhone } from '../utils/phone.js'
-import { buildCommissionSnapshot, buildCommissionSnapshotV2 } from '../utils/commissionSnapshot.js'
-import { getUserLevel } from '../data/referral.js'
-import { referralFlags } from '../config/referral.js'
+import { buildCommissionSnapshot } from '../utils/commissionSnapshot.js'
 import { isUnlimitedStock, UNLIMITED_STOCK } from '../utils/stock.js'
 import { validatePlainText } from '../utils/textInput.js'
 import { withTransaction } from '../db.js'
@@ -547,31 +545,13 @@ export class OrderServiceImpl implements OrderService {
       const order: OrderRow = { ...buildOrderBase(), status: 'pending', dedupeKey, stockDeducted: unlimited ? 0 : 1 }
       try {
         // 订单与佣金快照同事务：快照是后续预付/尾款结算的唯一依据，不能出现无快照订单
-        // 等级加成开关关闭时保持 v1 口径，确保灰度期间新订单与历史结算零差异
-        let snapshot
-        if (referralFlags.prepayBonusEnabled) {
-          const level = await getUserLevel(finalUserId)
-          snapshot = buildCommissionSnapshotV2({
-            orderId: order.id,
-            productId: product.id,
-            productName: product.title,
-            priceCents: Math.round((Number(product.price) || 0) * 100),
-            prepayRatio: product.prepayRatio ?? null,
-            level: {
-              levelCode: level?.currentLevelCode ?? 'bronze',
-              prepayBonusPoints: Number(level?.prepayBonusPoints ?? 0),
-              prepayFrozen: Boolean(Number(level?.prepayFrozen ?? 0)),
-            },
-          })
-        } else {
-          snapshot = buildCommissionSnapshot({
-            orderId: order.id,
-            productId: product.id,
-            productName: product.title,
-            priceCents: Math.round((Number(product.price) || 0) * 100),
-            prepayRatio: product.prepayRatio ?? null,
-          })
-        }
+        const snapshot = buildCommissionSnapshot({
+          orderId: order.id,
+          productId: product.id,
+          productName: product.title,
+          priceCents: Math.round((Number(product.price) || 0) * 100),
+          prepayRatio: product.prepayRatio ?? null,
+        })
         await withTransaction(async (conn) => {
           if (!unlimited) {
             const [updateResult] = await conn.query<ResultSetHeader>(

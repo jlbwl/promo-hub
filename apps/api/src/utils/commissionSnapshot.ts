@@ -8,7 +8,6 @@ import { randomUUID } from 'node:crypto'
  */
 
 export const COMMISSION_SNAPSHOT_SCHEMA_VERSION = 1
-export const COMMISSION_SNAPSHOT_SCHEMA_VERSION_V2 = 2
 
 /** 新写入产品的预付比例上限；存量 >85 的历史产品按 R1 保持原值 */
 export const PREPAY_RATIO_CAP = 85
@@ -90,12 +89,6 @@ export interface CommissionSnapshotDraft {
   prepayFrozenSnapshot?: boolean
 }
 
-export interface PrepayLevelContext {
-  levelCode: string
-  prepayBonusPoints: number
-  prepayFrozen: boolean
-}
-
 function assertSnapshotBase(input: CommissionSnapshotInput): {
   priceCents: number
   baseRatio: number | null
@@ -152,80 +145,6 @@ export function buildCommissionSnapshot(input: CommissionSnapshotInput): Commiss
       ratioSource: 'products.prepayRatio',
       prepayRatio,
       ratioBps,
-      rounding: 'round_half_up',
-      priceYuan: priceCents / 100,
-    },
-  }
-}
-
-/**
- * 快照 v2：基础比例 + 用户等级加点，封顶 85%。
- *
- * - 基础比例为空或 0：不预付，等级加点一律不生效（D4）；
- * - 存量基础比例 >85：按 R1 保持原值，不加成、不下调；
- * - 预付冻结：加点按 0 计，仍保留基础比例；
- * - 一期特批恒为 0，仅写入快照供审计。
- */
-export function buildCommissionSnapshotV2(
-  input: CommissionSnapshotInput & { level: PrepayLevelContext }
-): CommissionSnapshotDraft {
-  const { priceCents, baseRatio } = assertSnapshotBase(input)
-  const base = baseRatio
-  const level = input.level
-  if (!level) {
-    throw new Error('佣金快照缺少用户等级信息')
-  }
-
-  const levelCode = String(level.levelCode || 'bronze').slice(0, 32)
-  const configuredBonus = Math.max(0, Math.trunc(Number(level.prepayBonusPoints) || 0))
-  const prepayFrozen = Boolean(level.prepayFrozen)
-  const hasPrepayBase = base !== null && base > 0
-  const legacyAboveCap = base !== null && base > PREPAY_RATIO_CAP
-  const bonusEligible = hasPrepayBase && !prepayFrozen && !legacyAboveCap
-  const levelBonusApplied = bonusEligible
-    ? Math.min(configuredBonus, Math.max(PREPAY_RATIO_CAP - (base as number), 0))
-    : 0
-  const capApplied =
-    bonusEligible && (base as number) + configuredBonus > PREPAY_RATIO_CAP
-
-  const finalRatio = base === null
-    ? null
-    : legacyAboveCap
-      ? base
-      : Math.round((base + levelBonusApplied) * 100) / 100
-  const { ratioBps, prepayAmountCents, tailAmountCents } = splitPrepayAmount(priceCents, finalRatio)
-
-  return {
-    id: `csnap_${randomUUID().replace(/-/g, '')}`,
-    orderId: input.orderId,
-    productId: input.productId,
-    productNameSnapshot: (input.productName || '').slice(0, 500),
-    productPriceCents: priceCents,
-    prepayRatio: finalRatio,
-    prepayAmountCents,
-    tailAmountCents,
-    basePrepayRatio: base,
-    levelBonusPoints: levelBonusApplied,
-    specialBonusPoints: 0,
-    levelCodeSnapshot: levelCode,
-    prepayFrozenSnapshot: prepayFrozen,
-    calcFactors: {
-      schemaVersion: COMMISSION_SNAPSHOT_SCHEMA_VERSION_V2,
-      source: 'order_create',
-      currency: 'CNY',
-      unit: 'cent',
-      ratioSource: 'products.prepayRatio+user_level.prepayBonusPoints',
-      prepayRatio: finalRatio,
-      ratioBps,
-      basePrepayRatio: base,
-      levelCode,
-      levelBonusConfiguredPoints: configuredBonus,
-      levelBonusAppliedPoints: levelBonusApplied,
-      specialBonusPoints: 0,
-      prepayFrozenSnapshot: prepayFrozen,
-      prepayCapPercent: PREPAY_RATIO_CAP,
-      capApplied,
-      legacyAboveCap,
       rounding: 'round_half_up',
       priceYuan: priceCents / 100,
     },

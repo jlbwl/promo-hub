@@ -671,9 +671,8 @@ fi
 step "6. canary 探活（ready：DB 必须可用，不影响线上进程）"
 PM2="$(find_pm2)"
 "$PM2" delete "$CANARY_NAME" >/dev/null 2>&1 || true
-# canary 只做健康探测：显式关闭后台调度器，避免探活窗口与线上实例并发执行
-# 观察期检查/等级重算/钱包结算/提现批次等资金类任务
-PORT="$CANARY_PORT" REFERRAL_JOBS_ENABLED=false "$PM2" start "$REL_ABS/api/index.js" --name "$CANARY_NAME" --cwd "$REL_ABS/api" >/dev/null
+# canary 只做健康探测：独立端口与进程名，不与线上实例互相影响
+PORT="$CANARY_PORT" "$PM2" start "$REL_ABS/api/index.js" --name "$CANARY_NAME" --cwd "$REL_ABS/api" >/dev/null
 if ! wait_health "$CANARY_PORT" 20; then
   echo "--- canary 错误日志 ---" >&2
   tail -30 /root/.pm2/logs/${CANARY_NAME}-error.log 2>/dev/null >&2 || true

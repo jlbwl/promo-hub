@@ -151,39 +151,3 @@ export const paymentUploadLimiter = createLimiter({
   }
 })
 
-// 拉新落地页点击记录：公开接口，按 IP 限制枚举与刷写
-export const referralTouchLimiter = createLimiter({
-  windowMs: 60 * 1000,
-  max: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    code: 429,
-    message: '操作过于频繁，请稍后再试'
-  }
-})
-
-// 实名资料提交：低频敏感操作，失败重试留出余量
-export const referralVerificationLimiter = createLimiter({
-  windowMs: 60 * 60 * 1000,
-  max: 5,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    code: 429,
-    message: '提交过于频繁，请稍后再试'
-  }
-})
-
-// 提现申请：资金操作，限制频次并配合幂等键防重复
-export const referralWithdrawLimiter = createLimiter({
-  windowMs: 60 * 1000,
-  max: 10,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    code: 429,
-    message: '提现操作过于频繁，请稍后再试'
-  }
-})
-

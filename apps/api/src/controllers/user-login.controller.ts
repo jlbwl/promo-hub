@@ -81,23 +81,14 @@ export const userLogin = asyncHandler(
  */
 export const userSmsLogin = asyncHandler(
   async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
-    const { phone, code, teamName, inviteCode, inviteTouchId } = req.body
+    const { phone, code, teamName } = req.body
     logger.info('SMS login attempt started', { phone: maskPhone(phone), hasTeamName: !!teamName })
 
     if (!phone || !code) {
       throw new AppError('手机号和验证码不能为空', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
     }
 
-    const userAgentHeader = req.headers?.['user-agent']
-    const userAgent = Array.isArray(userAgentHeader)
-      ? userAgentHeader.join(',')
-      : userAgentHeader || ''
-    const { user, isNewUser } = await userService.smsLogin(phone, code, teamName, {
-      inviteCode: typeof inviteCode === 'string' ? inviteCode : undefined,
-      inviteTouchId: typeof inviteTouchId === 'string' ? inviteTouchId : undefined,
-      ip: req.ip,
-      userAgent,
-    })
+    const { user, isNewUser } = await userService.smsLogin(phone, code, teamName)
 
     logger.info('User logged in successfully', { userId: user.id, method: 'sms', isNewUser })
 

@@ -142,7 +142,6 @@ export const ORDER_FINANCIAL_REFERENCES: ReadonlyArray<{ table: string; label: s
   { table: 'order_refunds', label: '退款记录' },
   { table: 'prepay_refund_tasks', label: '预付退款任务' },
   { table: 'team_tail_settlement_items', label: '团队尾款明细' },
-  { table: 'wallet_record', label: '拉新钱包流水' },
 ]
 
 interface OrderReferenceCountRow {

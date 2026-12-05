@@ -7,10 +7,6 @@ const dbMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../../db.js', () => dbMocks)
-vi.mock('../referralSettlement.js', () => ({
-  reverseReferralOnOrderRejectedTx: vi.fn().mockResolvedValue(undefined),
-  settleReferralForOrderTx: vi.fn().mockResolvedValue(undefined),
-}))
 
 import { rejectOrderSettlementTx } from '../commissionSettlement.js'
 

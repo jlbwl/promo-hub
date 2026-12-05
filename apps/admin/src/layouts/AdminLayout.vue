@@ -79,20 +79,11 @@
               收款信息管理
             </el-menu-item>
           </el-sub-menu>
-          <el-sub-menu index="/marketing-referral">
+          <el-sub-menu index="/marketing">
             <template #title>
               <el-icon><Present /></el-icon>
               <span>营销与拉新</span>
             </template>
-            <el-menu-item index="/referral/verifications">
-              实名审核
-            </el-menu-item>
-            <el-menu-item index="/referral/relations">
-              拉新关系与风控
-            </el-menu-item>
-            <el-menu-item index="/referral/levels">
-              拉新等级配置
-            </el-menu-item>
             <el-menu-item index="/promo-materials">
               宣传资料
             </el-menu-item>
@@ -117,21 +108,9 @@
             <el-icon><Coin /></el-icon>
             <span>结算管理</span>
           </el-menu-item>
-          <el-menu-item index="/referral/withdrawals">
-            <el-icon><DocumentChecked /></el-icon>
-            <span>提现管理</span>
-          </el-menu-item>
           <el-menu-item index="/commissions">
             <el-icon><Wallet /></el-icon>
             <span>佣金管理</span>
-          </el-menu-item>
-          <el-menu-item index="/referral/wallets">
-            <el-icon><Grid /></el-icon>
-            <span>钱包管理</span>
-          </el-menu-item>
-          <el-menu-item index="/referral/reconciliation">
-            <el-icon><Tickets /></el-icon>
-            <span>对账中心</span>
           </el-menu-item>
 
           <div class="menu-group-title">
@@ -193,7 +172,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Odometer, UserFilled, Setting, Wallet, Files, Grid, Tickets, Coin, ChatDotRound, Menu as MenuIcon, Close, List, Present, DocumentChecked } from '@element-plus/icons-vue'
+import { Odometer, UserFilled, Setting, Wallet, Files, Tickets, Coin, ChatDotRound, Menu as MenuIcon, Close, List, Present } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'

@@ -3,7 +3,6 @@ import { query, queryOne, withTransaction } from '../db.js'
 import { formatMySQLDateTime } from './utils.js'
 import { likeContains } from '../utils/like.js'
 import { toYuan } from '../utils/moneyDualWrite.js'
-import { settleReferralForOrderTx } from './referralSettlement.js'
 
 /**
  * 线下结算记账闭环 · 数据访问层
@@ -1231,8 +1230,6 @@ export async function confirmSettlementItem(
           [now, current.orderId]
         )
       }
-
-      await settleReferralForOrderTx(conn, current.orderId)
 
       const counters = await refreshBatchCounters(conn, current.batchId)
       let batchStatus: string
