@@ -175,6 +175,11 @@ jobs:
           # 复制 knexfile（迁移配置，服务器上由 tsx 加载执行）
           cp knexfile.ts dist/knexfile.ts
           echo "✅ knexfile.ts 已复制到 dist"
+          # 复制运维脚本（如存量清理，自包含不依赖 src/，服务器上由 tsx 直接执行）
+          if [ -d "scripts" ]; then
+            cp -r scripts dist/scripts
+            echo "✅ scripts 目录已复制到 dist"
+          fi
           
           # 3. 修改 package.json：移除 workspace 依赖，并把生产依赖钉到 pnpm 锁的精确版本
           node << 'EOF'
