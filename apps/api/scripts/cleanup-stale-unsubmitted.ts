@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+/* eslint-disable no-console -- CLI 脚本：console 即用户界面，与既有 scripts 一致 */
 /**
  * 存量超期未交单订单清理（交单保质期 3 天，一次性脚本）。
  *
