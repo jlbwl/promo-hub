@@ -249,6 +249,14 @@
             @click="closeInfoForm"
           />
         </div>
+        <!-- 已选产品选项：静态展示选项组与选项值，帮助用户核对，不参与交互 -->
+        <div
+          v-if="chosenOption"
+          class="info-form-option"
+        >
+          <span class="info-form-option__group">产品选项</span>
+          <span class="info-form-option__value">{{ chosenOption.label }}</span>
+        </div>
         <van-form @submit="submitInfoForm">
           <van-cell-group inset>
             <van-field
@@ -460,6 +468,11 @@ const handleDescContentClick = (event: MouseEvent) => {
 
 // 信息填写弹窗（做单流程）
 const infoFormVisible = ref(false)
+// 当前选中的选项：弹窗内静态展示「选项组 + 选项值」，帮助用户核对，避免选错
+const chosenOption = computed(() => {
+  if (selectedOption.value < 0) return null
+  return product.options[selectedOption.value] || null
+})
 // O2：做单请求进行中禁用提交，避免双击产生重复订单
 const submitting = ref(false)
 const infoForm = reactive({

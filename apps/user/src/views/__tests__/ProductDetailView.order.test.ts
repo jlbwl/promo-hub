@@ -64,6 +64,7 @@ vi.mock('../../composables/usePriceVisibility', async () => {
 const detailState = vi.hoisted(() => ({
   fetchProductDetail: null as unknown as ReturnType<typeof vi.fn>,
   initDetail: null as unknown as ReturnType<typeof vi.fn>,
+  selectedOption: null as unknown as { value: number },
   priceMasked: null as unknown as { value: boolean },
   shareVisible: null as unknown as { value: boolean },
   shareQrCode: null as unknown as { value: string },
@@ -90,6 +91,7 @@ vi.mock('@promo/user/composables/useProductDetail', () => {
   const shareQrCode = ref('')
   detailState.fetchProductDetail = vi.fn()
   detailState.initDetail = vi.fn()
+  detailState.selectedOption = selectedOption
   detailState.priceMasked = priceMasked
   detailState.shareVisible = shareVisible
   detailState.shareQrCode = shareQrCode
@@ -276,7 +278,9 @@ beforeEach(() => {
   visibilityState.priceHidden = false
   visibilityState.canToggle = true
   detailState.posterTexts.length = 0
+  detailState.selectedOption.value = -1
   detailState.priceMasked.value = false
+  productState.options = []
   productState.price = '9.90'
   mockPost.mockReset()
   mockToast.mockReset()
@@ -292,6 +296,26 @@ afterEach(() => {
 })
 
 describe('做单信息弹窗', () => {
+  it('弹窗内静态展示已选中的选项组与选项值', async () => {
+    productState.options = [{ label: '中泰' }, { label: '平安' }]
+    detailState.selectedOption.value = 1
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    const option = wrapper.find('.info-form-option')
+    expect(option.exists()).toBe(true)
+    expect(option.text()).toContain('产品选项')
+    expect(option.text()).toContain('平安')
+    expect(option.text()).not.toContain('中泰')
+  })
+
+  it('产品无选项时不展示选项信息', async () => {
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    expect(wrapper.find('.info-form-option').exists()).toBe(false)
+  })
+
   it('提交失败时弹窗不关闭、已填内容保留，并在弹窗内提示错误', async () => {
     mockPost.mockRejectedValueOnce(new Error('网络异常，请稍后重试'))
     const wrapper = mountView()

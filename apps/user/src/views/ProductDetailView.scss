@@ -276,6 +276,35 @@
     }
   }
 
+  // 已选产品选项：与表单同宽的浅色信息条，左选项组、右选项值
+  .info-form-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    margin: 12px 16px 0;
+    padding: 10px 12px;
+    background: var(--surface-2, #f7f8fa);
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    line-height: 1.4;
+
+    &__group {
+      flex: none;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    &__value {
+      flex: 1;
+      min-width: 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+      text-align: right;
+      overflow-wrap: anywhere;
+    }
+  }
+
   .recent-contacts {
     padding: 12px 20px 0;
 
