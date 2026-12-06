@@ -3,17 +3,19 @@
     class="submission-page"
     :class="{ 'has-submit-bar': showSubmitBar }"
   >
-    <!-- 页头：标题 + 保质期规则提示（规则透明，减少售后解释） -->
-    <header class="page-header">
-      <h2 class="page-title">
-        交单中心
-      </h2>
-      <p
-        v-if="activeTab === 'unsubmitted'"
-        class="shelf-life-tip"
-      >
-        超过 3 天未交单的待审核订单将自动废弃进回收站
-      </p>
+    <!-- 顶部主视觉：与收藏 / 我的等页面同款浅色背景标题栏 -->
+    <header class="submission-mast">
+      <div class="mast-inner">
+        <div class="title-row">
+          <h1>交单中心</h1>
+        </div>
+        <p
+          v-if="activeTab === 'unsubmitted'"
+          class="shelf-life-tip"
+        >
+          超过 3 天未交单的待审核订单将自动废弃进回收站
+        </p>
+      </div>
     </header>
 
     <!-- 页签：与佣金页状态胶囊同一形态，带实时计数 -->
@@ -388,22 +390,48 @@ const onSelectTab = (id: string) => {
   }
 }
 
-.page-header {
-  padding: 18px 18px 4px;
+// 顶部主视觉：沿用收藏 / 我的等页面的浅色渐变、斜纹与字号规范
+.submission-mast {
+  position: relative;
+  overflow: hidden;
+  padding: 16px 14px 14px;
+  background: var(--mast);
+  border-bottom: 1px solid var(--mast-bottom);
+  color: var(--mast-ink);
 
-  .page-title {
-    font-size: 20px;
-    font-weight: 650;
-    color: var(--mast-ink);
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      96deg,
+      var(--stripe) 0 1px,
+      transparent 1px 7px
+    );
+  }
+}
+
+.mast-inner {
+  position: relative;
+  z-index: 1;
+}
+
+.title-row {
+  h1 {
     margin: 0;
+    font-size: var(--fs-display);
+    font-weight: 650;
+    letter-spacing: 0.01em;
+    color: var(--mast-ink);
   }
+}
 
-  .shelf-life-tip {
-    margin: 8px 0 0;
-    font-size: 12px;
-    line-height: 1.5;
-    color: var(--muted);
-  }
+.shelf-life-tip {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--mast-muted);
 }
 
 .status-bar {
