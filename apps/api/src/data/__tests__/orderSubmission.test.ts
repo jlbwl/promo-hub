@@ -13,6 +13,7 @@ import {
   markOrdersUnsubmitted,
   softDeleteStaleUnsubmittedOrders,
   readSubmissionSummary,
+  getOrdersPaginated,
 } from '../order.js'
 
 const mockQuery = vi.mocked(query)
@@ -166,6 +167,31 @@ describe('data/order.ts 用户端交单', () => {
       const summary = await readSubmissionSummary('u_1')
 
       expect(summary).toEqual({ unsubmitted: 0, pendingReceipt: 0, received: 0 })
+    })
+
+    it('待交单汇总与交单列表使用同一筛选口径', async () => {
+      mockQueryOne.mockResolvedValueOnce({ unsubmitted: 3, pendingReceipt: 0, received: 0 })
+      await readSubmissionSummary('u_1')
+      const summarySql = String(mockQueryOne.mock.calls[0][0])
+
+      mockQueryOne.mockResolvedValueOnce({ total: 3 })
+      mockQuery.mockResolvedValueOnce([])
+      await getOrdersPaginated({ userId: 'u_1', status: 'pending', submitted: false, pageSize: 10 })
+      const listSql = String(mockQueryOne.mock.calls[1][0])
+      const listParams = (mockQueryOne.mock.calls[1][1] || []) as unknown[]
+
+      // 汇总侧：待审核 + 未交单；列表侧以参数化条件表达同一语义
+      expect(summarySql).toContain("o.status = 'pending'")
+      expect(summarySql).toContain('o.submitted = 0')
+      expect(listSql).toContain('status = ?')
+      expect(listSql).toContain('submitted = ?')
+      expect(listParams).toEqual(['u_1', 'pending', 0])
+
+      // 两侧共同排除已删除、已合并，并限定同一归属用户
+      for (const fragment of ['deleted = 0', "status <> 'merged'", 'userId = ?']) {
+        expect(summarySql).toContain(fragment)
+        expect(listSql).toContain(fragment)
+      }
     })
   })
 })

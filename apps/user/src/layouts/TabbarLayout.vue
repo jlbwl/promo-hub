@@ -68,7 +68,7 @@
         to="/submission"
         icon="todo-list-o"
         name="submission"
-        :badge="unsubmittedCount > 0 ? unsubmittedCount : ''"
+        :badge="submissionSummary.unsubmitted > 0 ? submissionSummary.unsubmitted : ''"
       >
         交单
       </van-tabbar-item>
@@ -101,6 +101,7 @@ import { get } from '@promo/shared/utils/request'
 import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
 import type { CartItem } from '@promo/shared/types'
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'
+import { useSubmissionSummary } from '../composables/useSubmissionSummary'
 
 // 从环境变量读取 ICP 备案号（未配置时使用三端统一兜底值）
 const icpNumber = import.meta.env.VITE_ICP_NUMBER || DEFAULT_ICP_NUMBER
@@ -111,8 +112,8 @@ const activeTab = ref('home')
 // 收藏数量（接口仍沿用 /cart，UI 文案统一为「收藏」）
 const favoriteCount = ref(0)
 
-// 待交单数量（交单菜单角标：3 天保质期下需要显眼提醒）
-const unsubmittedCount = ref(0)
+// 待交单数量（交单菜单角标）：与交单中心页签共用同一份模块级状态，数字恒等
+const { summary: submissionSummary, loadSummary: loadSubmissionSummary } = useSubmissionSummary()
 
 // 获取当前用户ID
 const getUserId = () => {
@@ -136,29 +137,21 @@ const fetchFavoriteCount = async () => {
   }
 }
 
-// 获取待交单数量（交单菜单角标；失败保持旧值，不清零闪烁）
-const fetchUnsubmittedCount = async () => {
+// 刷新待交单数量（交单菜单角标；失败保持旧值，不清零闪烁）
+const refreshUnsubmittedCount = (): void => {
   if (!localStorage.getItem('user_token')) return
-  try {
-    const res = await get<{ unsubmitted: number }>('/user/orders/submission-summary')
-    if (res.code === 0 && res.data) {
-      unsubmittedCount.value = res.data.unsubmitted || 0
-    }
-  } catch (error) {
-    logger.error('获取待交单数量失败:', error)
-  }
+  void loadSubmissionSummary()
 }
 
 onMounted(() => {
   fetchFavoriteCount()
-  fetchUnsubmittedCount()
   window.addEventListener('favorites-changed', fetchFavoriteCount)
-  window.addEventListener('submission-changed', fetchUnsubmittedCount)
+  window.addEventListener('submission-changed', refreshUnsubmittedCount)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('favorites-changed', fetchFavoriteCount)
-  window.removeEventListener('submission-changed', fetchUnsubmittedCount)
+  window.removeEventListener('submission-changed', refreshUnsubmittedCount)
 })
 
 // 获取当前路由
@@ -240,6 +233,8 @@ watch(
     } else if (newPath.startsWith('/profile')) {
       activeTab.value = 'profile'
     }
+    // 路由切换时刷新待交单：从产品详情做单后返回列表页，角标与页面需拿到同一份最新计数
+    refreshUnsubmittedCount()
   },
   { immediate: true }
 )

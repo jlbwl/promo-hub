@@ -4,12 +4,7 @@ import { showToast, showConfirmDialog } from 'vant'
 import { get, post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { Order } from '@promo/shared/types'
-
-export interface SubmissionSummary {
-  unsubmitted: number
-  pendingReceipt: number
-  received: number
-}
+import { useSubmissionSummary } from '../../../composables/useSubmissionSummary'
 
 export interface SubmitResult {
   submittedCount: number
@@ -37,22 +32,9 @@ const LIST_PAGE_SIZE = 10
  */
 export function useSubmission() {
   const activeTab = ref<'unsubmitted' | 'pendingReceipt' | 'received'>('unsubmitted')
-  const summary = reactive<SubmissionSummary>({ unsubmitted: 0, pendingReceipt: 0, received: 0 })
+  // 汇总计数（页签计数 + 底部菜单角标共用同一份模块级状态，避免两处数字不一致）
+  const { summary, loadSummary } = useSubmissionSummary()
   const refreshing = ref(false)
-
-  // ============ 汇总计数（页签计数 + 底部菜单角标共用） ============
-  const loadSummary = async (): Promise<void> => {
-    try {
-      const res = await get<SubmissionSummary>('/user/orders/submission-summary')
-      if (res.code === 0 && res.data) {
-        summary.unsubmitted = res.data.unsubmitted || 0
-        summary.pendingReceipt = res.data.pendingReceipt || 0
-        summary.received = res.data.received || 0
-      }
-    } catch (error) {
-      logger.error('获取交单汇总失败:', error)
-    }
-  }
 
   // ============ 待交单（全量加载 + 排除式勾选） ============
   const unsubmittedOrders = ref<Order[]>([])

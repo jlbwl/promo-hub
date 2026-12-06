@@ -87,6 +87,7 @@ import { showDialog, showToast } from 'vant'
 import { post, clearAuthStorage, getRefreshToken } from '@promo/shared/utils/request'
 import { clearOrderContacts } from '../composables/useOrderContacts'
 import { resetPriceVisibility } from '../composables/usePriceVisibility'
+import { resetSubmissionSummary } from '../composables/useSubmissionSummary'
 import UserHeader from './profile/components/UserHeader.vue'
 import PasswordDialog from './profile/components/PasswordDialog.vue'
 import { useUserInfo } from './profile/composables/useUserInfo'
@@ -162,6 +163,8 @@ const doLogout = async () => {
     clearOrderContacts()
     // 复位价格可见性状态：偏好按账号存服务端，本地不得保留上一个账号的可见性
     resetPriceVisibility()
+    // 复位交单汇总：角标与页签共用的计数不得带到下一个账号
+    resetSubmissionSummary()
     // 统一清除本地认证信息（token、refresh token、login_type 等）
     clearAuthStorage()
     showToast('已退出登录')

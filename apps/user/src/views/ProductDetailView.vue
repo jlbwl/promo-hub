@@ -768,6 +768,9 @@ const submitGoOrder = async (
       return
     }
 
+    // 新单已落库：通知底部「交单」角标刷新（与交单页共用同一份汇总状态）
+    window.dispatchEvent(new Event('submission-changed'))
+
     // 访客价格被脱敏、未携带展示价：订单已按服务端标价成交。
     // 仅展示不打扰的软提示（产品页顶部登录入口 + 一句 toast），不弹窗、不阻断跳转
     const priceUnverified =
