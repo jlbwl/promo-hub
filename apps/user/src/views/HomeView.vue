@@ -7,14 +7,17 @@
       <!-- 顶部主视觉：搜索 / 分类 -->
       <div class="home-mast">
         <div class="mast-inner">
-          <!-- 顶部搜索栏 -->
-          <van-search
-            v-model="searchKeyword"
-            class="mast-search"
-            shape="round"
-            placeholder="搜索产品"
-            @search="handleSearch"
-          />
+          <!-- 顶部搜索栏 + 使用说明入口 -->
+          <div class="mast-top-row">
+            <van-search
+              v-model="searchKeyword"
+              class="mast-search"
+              shape="round"
+              placeholder="搜索产品"
+              @search="handleSearch"
+            />
+            <UsageGuideButton v-bind="HOME_USAGE_GUIDE" />
+          </div>
 
           <!-- 产品分类横向滚动 -->
           <CategoryList
@@ -181,6 +184,8 @@ import type { CartItem, Product } from '@promo/shared/types'
 import { showToast, showConfirmDialog } from 'vant'
 import ProductCard from '../components/ProductCard.vue'
 import CategoryList from '../components/CategoryList.vue'
+import UsageGuideButton from '../components/UsageGuideButton.vue'
+import { HOME_USAGE_GUIDE } from '../components/usageGuides'
 import { useUser } from '../composables/useLocalStorage'
 import { usePriceVisibility } from '../composables/usePriceVisibility'
 import { useProductCategories } from '../composables/useProductCategories'
@@ -723,7 +728,16 @@ const onRefresh = async () => {
   z-index: 1;
 }
 
+// 搜索框与右上角使用说明图标同一行
+.mast-top-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .mast-search {
+  flex: 1;
+  min-width: 0;
   padding: 0 !important;
   background: transparent;
 

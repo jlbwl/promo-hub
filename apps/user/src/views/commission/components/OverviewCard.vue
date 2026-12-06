@@ -2,12 +2,15 @@
   <!-- 佣金概览卡片 -->
   <div class="commission-overview">
     <div class="overview-card">
-      <span
-        class="recycle-link"
-        @click="emit('open-recycle')"
-      >
-        回收站
-      </span>
+      <div class="overview-actions">
+        <UsageGuideButton v-bind="COMMISSION_USAGE_GUIDE" />
+        <span
+          class="recycle-link"
+          @click="emit('open-recycle')"
+        >
+          回收站
+        </span>
+      </div>
       <div class="total-commission">
         <span class="label">累计佣金 · 已发放</span>
         <span class="amount"><i class="cur">¥</i>{{ (Number(overview.settledAmount) || 0).toFixed(2) }}</span>
@@ -35,6 +38,9 @@
 </template>
 
 <script setup lang="ts">
+import UsageGuideButton from '../../../components/UsageGuideButton.vue'
+import { COMMISSION_USAGE_GUIDE } from '../../../components/usageGuides'
+
 defineProps<{
   overview: {
     total: number
@@ -86,11 +92,17 @@ const emit = defineEmits<{
   z-index: 1;
 }
 
-.recycle-link {
+.overview-actions {
   position: absolute;
   top: 12px;
   right: 14px;
   z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.recycle-link {
   font-size: 12px;
   line-height: 1;
   color: var(--mast-accent);

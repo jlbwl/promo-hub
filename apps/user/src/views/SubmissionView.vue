@@ -8,6 +8,7 @@
       <div class="mast-inner">
         <div class="title-row">
           <h1>交单中心</h1>
+          <UsageGuideButton v-bind="SUBMISSION_USAGE_GUIDE" />
         </div>
         <p
           v-if="activeTab === 'unsubmitted'"
@@ -331,6 +332,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import CategoryList from '../components/CategoryList.vue'
+import UsageGuideButton from '../components/UsageGuideButton.vue'
+import { SUBMISSION_USAGE_GUIDE } from '../components/usageGuides'
 import { useSubmission } from './submission/composables/useSubmission'
 import { formatMoney } from '@promo/shared/utils/helpers'
 import { formatTime, maskPhone, statusType, statusLabel } from './commission/utils'
@@ -418,6 +421,11 @@ const onSelectTab = (id: string) => {
 }
 
 .title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+
   h1 {
     margin: 0;
     font-size: var(--fs-display);

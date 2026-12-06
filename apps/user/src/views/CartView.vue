@@ -5,14 +5,17 @@
       <div class="mast-inner">
         <div class="mast-row">
           <span class="mast-brand">COLLECTION</span>
-          <button
-            v-if="canManage"
-            type="button"
-            class="manage-toggle"
-            @click="toggleManage"
-          >
-            {{ manageMode ? '完成' : '管理' }}
-          </button>
+          <div class="mast-actions">
+            <UsageGuideButton v-bind="CART_USAGE_GUIDE" />
+            <button
+              v-if="canManage"
+              type="button"
+              class="manage-toggle"
+              @click="toggleManage"
+            >
+              {{ manageMode ? '完成' : '管理' }}
+            </button>
+          </div>
         </div>
         <div class="title-row">
           <h1>收藏</h1>
@@ -157,6 +160,8 @@ import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { CartItem as CartItemEntity } from '@promo/shared/types'
 import { showToast, showConfirmDialog } from 'vant'
 import CartItem from '../components/CartItem.vue'
+import UsageGuideButton from '../components/UsageGuideButton.vue'
+import { CART_USAGE_GUIDE } from '../components/usageGuides'
 import { useUser } from '../composables/useLocalStorage'
 import { useSwipeRow } from '../composables/useSwipeRow'
 import { loadPriceVisibility } from '../composables/usePriceVisibility'
@@ -429,6 +434,12 @@ onMounted(() => {
     letter-spacing: 0.22em;
     color: var(--mast-accent);
   }
+}
+
+.mast-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .title-row {
