@@ -55,7 +55,7 @@
           <span
             v-if="!priceHidden"
             class="product-price"
-          ><span class="cur">¥</span><b>{{ product.price }}</b></span>
+          ><span class="cur">¥</span><b>{{ priceText }}</b></span>
           <span
             v-else-if="isGuestMasked"
             class="product-price product-price--guest"
@@ -141,6 +141,18 @@ const showAddButton = computed(() => {
  * 访客脱敏：服务端标记或价格为空时，不渲染真实价格
  */
 const isGuestMasked = computed(() => props.product.priceMasked === true || props.product.price == null)
+
+/**
+ * 价格展示：按实际价格值显示，去掉末尾多余的 0，不做四舍五入。
+ * 8.00 → 8，8.50 → 8.5，8.88 → 8.88。
+ */
+const priceText = computed(() => {
+  const raw = props.product.price
+  if (raw === null || raw === undefined) return ''
+  const value = Number(raw)
+  if (!Number.isFinite(value)) return String(raw)
+  return String(value)
+})
 
 /**
  * 价格是否需要遮挡：手动隐藏或访客脱敏

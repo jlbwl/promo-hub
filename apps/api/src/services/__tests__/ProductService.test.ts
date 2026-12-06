@@ -223,6 +223,29 @@ describe('ProductService', () => {
       )
     })
 
+    it('单选框组内的选项名称允许重复', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(queryOne).mockResolvedValueOnce(null)
+      vi.mocked(insertProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p_new' } as never)
+
+      await productService.createProduct({
+        title: '重复选项产品',
+        price: 8,
+        managerId: 'm1',
+        options: [{ label: '国都证券' }, { label: '国都证券' }],
+      })
+
+      expect(insertProduct).toHaveBeenCalledWith(
+        expect.objectContaining({
+          options: [
+            { label: '国都证券', limit: '', redirectUrl: '', compoundCode: false },
+            { label: '国都证券', limit: '', redirectUrl: '', compoundCode: false },
+          ],
+        })
+      )
+    })
+
     it('经理不能创建 admin_offline 状态，publishedBy 强制为本人', async () => {
       vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
       vi.mocked(queryOne).mockResolvedValueOnce(null)
@@ -418,6 +441,35 @@ describe('ProductService', () => {
 
       expect(queryOne).not.toHaveBeenCalled()
       expect(updateProduct).not.toHaveBeenCalled()
+    })
+
+    it('编辑保存允许重复选项，且选项数据不会被重复拼接', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({
+        id: 'p1',
+        managerId: 'm1',
+        status: 'offline',
+        title: '建行三方-数据x',
+        publishedAt: null,
+      })
+      vi.mocked(updateProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p1' } as never)
+
+      const options = [{ label: '国都证券' }, { label: '国都证券' }]
+      await productService.updateProduct('p1', 'm1', { price: 8.5, options }, 'manager')
+
+      expect(updateProduct).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({
+          price: 8.5,
+          options: [
+            { label: '国都证券', limit: '', redirectUrl: '', compoundCode: false },
+            { label: '国都证券', limit: '', redirectUrl: '', compoundCode: false },
+          ],
+        })
+      )
+      // 选项只应写入一次，不能与已有数据再拼接一份
+      const patch = vi.mocked(updateProduct).mock.calls[0][1] as { options: unknown[] }
+      expect(patch.options).toHaveLength(options.length)
     })
   })
 

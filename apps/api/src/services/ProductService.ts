@@ -48,20 +48,13 @@ export type ProductDetail = Product & { sales?: number }
 
 /**
  * 选项归一化：只保留已知字段，compoundCode 仅严格 true 生效。
- * 同一产品内选项名必须唯一，否则下单时按 label 匹配「复合码」标记会错位。
+ * 单选框组内的选项名称允许重复（业务规则），因此这里不做去重/唯一性校验。
  */
 function normalizeProductOptions(raw?: unknown[]): ProductOption[] | undefined {
   if (!Array.isArray(raw)) return undefined
-  const seen = new Set<string>()
   return raw.map((item) => {
     const record = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
     const label = String(record.label ?? '').trim()
-    if (label) {
-      if (seen.has(label)) {
-        throwBadRequest('选项名称不能重复')
-      }
-      seen.add(label)
-    }
     return {
       label,
       limit: record.limit === undefined || record.limit === null ? '' : String(record.limit).trim(),

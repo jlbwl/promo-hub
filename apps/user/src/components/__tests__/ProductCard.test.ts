@@ -40,6 +40,15 @@ describe('ProductCard', () => {
     expect(w.find('.product-price').text()).toBe('¥99')
   })
 
+  it('价格按实际值去尾零显示，不做四舍五入', () => {
+    expect(mountCard({ product: { ...product, price: 8 } }).find('.product-price').text()).toBe('¥8')
+    expect(mountCard({ product: { ...product, price: 8.5 } }).find('.product-price').text()).toBe('¥8.5')
+    expect(mountCard({ product: { ...product, price: 8.88 } }).find('.product-price').text()).toBe('¥8.88')
+    // 接口返回字符串小数时同样去掉末尾的 0
+    expect(mountCard({ product: { ...product, price: '8.00' } }).find('.product-price').text()).toBe('¥8')
+    expect(mountCard({ product: { ...product, price: '8.50' } }).find('.product-price').text()).toBe('¥8.5')
+  })
+
   it('手动隐藏价格时不渲染价格元素，也不留空行', () => {
     const w = mountCard({ maskPrice: true })
     expect(w.find('.product-price').exists()).toBe(false)
