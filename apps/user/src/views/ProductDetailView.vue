@@ -105,6 +105,8 @@
               :key="idx"
               :title="opt.label"
               clickable
+              class="option-cell press-flow"
+              :class="{ 'press-flow--flowing': selectedOption === idx }"
               @click="selectedOption = idx"
             >
               <template #right-icon>

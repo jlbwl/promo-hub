@@ -170,7 +170,9 @@ img {
     pointer-events: none;
   }
 
-  &:active::before {
+  // 按压时短暂流光；选中态（如产品选项）用 --flowing 常驻同一套流光
+  &:active::before,
+  &.press-flow--flowing::before {
     opacity: 1;
     animation: press-flow-rotate 1.6s linear infinite;
   }

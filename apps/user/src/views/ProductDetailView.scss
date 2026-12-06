@@ -168,6 +168,12 @@
     border-radius: 10px;
   }
 
+  // 选中项复用全局 .press-flow 金色流水边框（与产品大厅卡片同一套金色与动画）；
+  // 圆角与选项组保持一致，流光框贴合行边缘
+  .option-cell {
+    border-radius: 10px;
+  }
+
   .option-meta {
     display: flex;
     gap: 12px;
