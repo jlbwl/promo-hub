@@ -292,6 +292,10 @@ export function useSubmission() {
   const selectTab = (tab: 'unsubmitted' | 'pendingReceipt' | 'received'): void => {
     if (tab === activeTab.value) return
     activeTab.value = tab
+    // 切换页签时恢复默认时间筛选（全部日期）：待交单没有交单时间不参与筛选；
+    // 待收单 / 已收单重新进入时也从默认状态开始。直接赋值而非走 setSubmittedDate，
+    // 避免与下面的 loadList 造成重复拉取。
+    submittedDate.value = ''
     if (tab === 'unsubmitted') {
       void loadUnsubmitted()
     } else {

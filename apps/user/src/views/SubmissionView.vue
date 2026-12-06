@@ -469,15 +469,12 @@ const showSubmitBar = computed(() =>
 )
 
 // ============ 数据汇总栏 ============
-// 待收单 / 已收单的 total 由服务端按当前日期条件返回，天然带筛选口径；
-// 待交单没有交单时间、不参与日期筛选，直接取全量长度。
+// 仅待收单 / 已收单显示：待交单没有交单时间、不参与日期筛选，整栏隐藏，
+// 列表随 v-if 自动向上对齐，不留空白。
+// 待收单 / 已收单的 total 由服务端按当前日期条件返回，天然带筛选口径。
 // 首屏加载中或加载失败时隐藏汇总栏，避免与面板内的加载 / 重试占位重复。
 const filterSummary = computed(() => {
-  if (activeTab.value === 'unsubmitted') {
-    const total = unsubmittedOrders.value.length
-    const busy = unsubmittedLoading.value && total === 0
-    return { visible: !busy && !unsubmittedError.value, total }
-  }
+  if (activeTab.value === 'unsubmitted') return { visible: false, total: 0 }
   const state = activeTab.value === 'pendingReceipt' ? pendingReceiptState : receivedState
   const busy = state.loading && state.list.length === 0
   return { visible: !busy && !state.error, total: state.total }

@@ -23,7 +23,12 @@ const mockGet = vi.mocked(get)
 const CategoryListStub = defineComponent({
   name: 'CategoryList',
   emits: ['select'],
-  template: '<button class="select-received" @click="$emit(\'select\', \'received\')">已收单</button>',
+  template: `
+    <div>
+      <button class="select-unsubmitted" @click="$emit('select', 'unsubmitted')">待交单</button>
+      <button class="select-received" @click="$emit('select', 'received')">已收单</button>
+    </div>
+  `,
 })
 
 const PassthroughStub = defineComponent({
@@ -143,5 +148,38 @@ describe('SubmissionView 日期筛选', () => {
         orderBy: 'submittedAt',
       }),
     )
+  })
+
+  it('待交单页签隐藏日期行与汇总栏，切回时恢复默认时间筛选', async () => {
+    const wrapper = await mountSubmission() // 已切到「已收单」
+
+    // 先选一个交单日期
+    await wrapper.find('.date-trigger').trigger('click')
+    await flushPromises()
+    await wrapper.find('.calendar-confirm').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.date-trigger-text').text()).toBe('2026-12-05')
+
+    // 切到「待交单」：日期行与汇总栏都隐藏，列表上移不留空白
+    await wrapper.find('.select-unsubmitted').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.date-inner').exists()).toBe(false)
+    expect(wrapper.find('.filter-summary').exists()).toBe(false)
+
+    // 切回「已收单」：日期行与汇总栏恢复显示，时间筛选重置为默认「全部」
+    mockGet.mockClear()
+    await wrapper.find('.select-received').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.date-inner').exists()).toBe(true)
+    expect(wrapper.find('.date-trigger-text').text()).toBe('全部日期')
+    expect(wrapper.find('.filter-summary').exists()).toBe(true)
+    expect(wrapper.find('.filter-summary').text()).toContain('暂无数据')
+
+    // 重新拉取列表时不带日期参数
+    const calls = mockGet.mock.calls.filter(([url]) => url === '/orders')
+    const [, params] = calls[calls.length - 1] || []
+    expect(params).toEqual(expect.objectContaining({ page: 1, received: 1 }))
+    expect(params).not.toHaveProperty('submittedStartDate')
+    expect(params).not.toHaveProperty('submittedEndDate')
   })
 })
