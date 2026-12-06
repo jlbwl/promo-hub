@@ -23,6 +23,9 @@
       /* 微信内首次加载闪屏优化 */
       #app {
         min-height: 100vh;
+        /* iOS Safari / 微信地址栏展开时 100vh 大于可视高度，会把整页撑高，
+           底部内容（分页条等）落到固定 Tabbar 之下且可整页回弹；用 dvh 跟随可视视口 */
+        min-height: 100dvh;
       }
     </style>
   </head>

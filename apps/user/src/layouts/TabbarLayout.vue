@@ -245,6 +245,10 @@ watch(
   display: flex;
   flex-direction: column;
   height: 100%;
+  // iOS Safari / 微信地址栏展开时 100% 仍按布局视口计算，比可视高度大，
+  // 会让内容底部（分页条）沉到固定 Tabbar 之下并产生整页回弹；用 dvh 锁定可视视口
+  height: 100dvh;
+  overflow: hidden;
   background: var(--paper);
 }
 
