@@ -629,7 +629,8 @@ const handleDelete = async (record: Order) => {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 6px 2px 18px;
+  // 底部留白与交单中心同一口径
+  padding: 6px 2px var(--list-bottom-gap);
 
   &__hint {
     flex-shrink: 0;

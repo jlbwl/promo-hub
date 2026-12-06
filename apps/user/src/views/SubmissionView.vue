@@ -1,5 +1,8 @@
 <template>
-  <div class="submission-page">
+  <div
+    class="submission-page"
+    :class="{ 'has-submit-bar': showSubmitBar }"
+  >
     <!-- 页头：标题 + 保质期规则提示（规则透明，减少售后解释） -->
     <header class="page-header">
       <h2 class="page-title">
@@ -305,7 +308,7 @@
 
     <!-- 待交单底部操作栏：已选计数 + 一键交单（安全区适配） -->
     <footer
-      v-if="activeTab === 'unsubmitted' && unsubmittedGroups.length > 0"
+      v-if="showSubmitBar"
       class="submit-bar"
     >
       <span class="submit-count">已选 {{ selectedCount }} 单</span>
@@ -356,6 +359,11 @@ const {
   retryCurrent,
 } = useSubmission()
 
+// 底部交单操作栏：仅待交单页签且有分组时出现，页面只为它预留底部高度
+const showSubmitBar = computed(() =>
+  activeTab.value === 'unsubmitted' && unsubmittedGroups.value.length > 0
+)
+
 // 页签胶囊：名称带实时计数
 const tabCategories = computed(() => [
   { id: 'unsubmitted', name: `待交单 ${summary.unsubmitted}`, value: 'unsubmitted' },
@@ -373,7 +381,11 @@ const onSelectTab = (id: string) => {
 .submission-page {
   min-height: 100%;
   background: var(--paper);
-  padding-bottom: 96px; // 给底部固定操作栏留位
+
+  // 仅底部操作栏出现时为其预留高度，其他页签不额外留白
+  &.has-submit-bar {
+    padding-bottom: 96px;
+  }
 }
 
 .page-header {
@@ -402,7 +414,7 @@ const onSelectTab = (id: string) => {
 }
 
 .tab-panel {
-  padding: 4px 14px 16px;
+  padding: 4px 14px var(--list-bottom-gap);
 }
 
 .panel-loading {
@@ -600,8 +612,8 @@ const onSelectTab = (id: string) => {
 .submit-bar {
   position: fixed;
   right: 0;
-  // 避让底部 Tabbar（50px + 安全区）：操作栏贴在其上方
-  bottom: calc(50px + env(safe-area-inset-bottom));
+  // 避让底部 Tabbar：与收藏页批量操作栏同一口径，贴在其上方
+  bottom: calc(var(--van-tabbar-height) + env(safe-area-inset-bottom));
   left: 0;
   z-index: 10;
   display: flex;
