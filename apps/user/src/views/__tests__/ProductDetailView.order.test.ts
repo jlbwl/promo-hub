@@ -371,6 +371,82 @@ describe('做单信息弹窗', () => {
   })
 })
 
+describe('软键盘弹起时的弹窗布局', () => {
+  let resizeHandler: (() => void) | undefined
+  let viewportMock: {
+    height: number
+    offsetTop: number
+    addEventListener: (type: string, handler: () => void) => void
+    removeEventListener: () => void
+  }
+
+  const mockVisualViewport = (height: number, offsetTop = 0) => {
+    viewportMock = {
+      height,
+      offsetTop,
+      addEventListener: (type, handler) => {
+        if (type === 'resize') resizeHandler = handler
+      },
+      removeEventListener: () => {},
+    }
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: viewportMock,
+    })
+  }
+
+  beforeEach(() => {
+    resizeHandler = undefined
+  })
+
+  afterEach(() => {
+    resizeHandler = undefined
+    delete (window as unknown as Record<string, unknown>).visualViewport
+    vi.restoreAllMocks()
+  })
+
+  it('键盘弹起时弹窗抬到键盘上方，并限制高度让表单内部滚动', async () => {
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(800)
+    mockVisualViewport(400)
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    const style = wrapper.find('.van-popup-stub').attributes('style') || ''
+    expect(style).toContain('bottom: 400px')
+    expect(style).toContain('--info-form-max-height: 392px')
+    // 提交按钮在滚动区域之外，不会随最近使用变多而被顶出可视区
+    expect(wrapper.find('.info-form-scroll .info-form-footer').exists()).toBe(false)
+    expect(wrapper.find('.info-form-main > .info-form-footer').exists()).toBe(true)
+  })
+
+  it('键盘收起后弹窗恢复贴底，高度限制回到可视视口', async () => {
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(800)
+    mockVisualViewport(400)
+    const wrapper = mountView()
+    await openForm(wrapper)
+
+    // 模拟键盘收起：可视视口恢复，触发 resize
+    viewportMock.height = 800
+    resizeHandler?.()
+    await nextTick()
+
+    const style = wrapper.find('.van-popup-stub').attributes('style') || ''
+    expect(style).not.toContain('bottom:')
+    expect(style).toContain('--info-form-max-height: 792px')
+  })
+
+  it('可视视口差值小于键盘阈值时视为工具栏噪声，不抬升弹窗', async () => {
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(800)
+    mockVisualViewport(700)
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    const style = wrapper.find('.van-popup-stub').attributes('style') || ''
+    expect(style).not.toContain('bottom:')
+    expect(style).toContain('--info-form-max-height: 692px')
+  })
+})
+
 describe('访客价格脱敏', () => {
   it('priceMasked 时价格行显示登录引导，不渲染空价格', async () => {
     detailState.priceMasked.value = true

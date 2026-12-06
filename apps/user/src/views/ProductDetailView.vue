@@ -239,7 +239,7 @@
       position="bottom"
       round
       :close-on-click-overlay="!submitting"
-      :style="{ height: 'auto' }"
+      :style="infoFormPopupStyle"
     >
       <div class="info-form-container">
         <div class="info-form-header">
@@ -249,70 +249,76 @@
             @click="closeInfoForm"
           />
         </div>
-        <!-- 已选产品选项：静态展示选项组与选项值，帮助用户核对，不参与交互 -->
-        <div
-          v-if="chosenOption"
-          class="info-form-option"
+        <van-form
+          class="info-form-main"
+          @submit="submitInfoForm"
         >
-          <span class="info-form-option__group">产品选项</span>
-          <span class="info-form-option__value">{{ chosenOption.label }}</span>
-        </div>
-        <van-form @submit="submitInfoForm">
-          <van-cell-group inset>
-            <van-field
-              v-model="infoForm.name"
-              name="name"
-              label="姓名"
-              placeholder="请输入姓名"
-              :rules="[{ required: true, message: '请填写姓名' }]"
-            />
-            <van-field
-              v-model="infoForm.phone"
-              name="phone"
-              label="手机号"
-              type="tel"
-              placeholder="请输入手机号"
-              :rules="[
-                { required: true, message: '请填写手机号' },
-                { pattern: PHONE_PATTERN, message: '请输入正确的手机号' }
-              ]"
-            />
-          </van-cell-group>
-          <!-- 最近使用的被推广人：点选回填，12 小时未再使用自动过期 -->
-          <div
-            v-if="recentContacts.length"
-            class="recent-contacts"
-          >
-            <div class="recent-contacts-head">
-              <span class="recent-contacts-title">最近使用（12 小时内）</span>
-              <button
-                type="button"
-                class="recent-contacts-clear"
-                @click="handleClearRecentContacts"
-              >
-                清空
-              </button>
+          <!-- 表单内容独立滚动，底部提交按钮始终留在可视区域内 -->
+          <div class="info-form-scroll">
+            <!-- 已选产品选项：静态展示选项组与选项值，帮助用户核对，不参与交互 -->
+            <div
+              v-if="chosenOption"
+              class="info-form-option"
+            >
+              <span class="info-form-option__group">产品选项</span>
+              <span class="info-form-option__value">{{ chosenOption.label }}</span>
             </div>
-            <div class="recent-contacts-list">
-              <div
-                v-for="contact in recentContacts"
-                :key="`${contact.name}|${contact.phone}`"
-                class="recent-contact"
-                role="button"
-                tabindex="0"
-                @click="handleSelectRecentContact(contact)"
-                @keydown.enter.prevent="handleSelectRecentContact(contact)"
-              >
-                <span class="recent-contact-name">{{ contact.name }}</span>
-                <span class="recent-contact-phone">{{ maskOrderContactPhone(contact.phone) }}</span>
+            <van-cell-group inset>
+              <van-field
+                v-model="infoForm.name"
+                name="name"
+                label="姓名"
+                placeholder="请输入姓名"
+                :rules="[{ required: true, message: '请填写姓名' }]"
+              />
+              <van-field
+                v-model="infoForm.phone"
+                name="phone"
+                label="手机号"
+                type="tel"
+                placeholder="请输入手机号"
+                :rules="[
+                  { required: true, message: '请填写手机号' },
+                  { pattern: PHONE_PATTERN, message: '请输入正确的手机号' }
+                ]"
+              />
+            </van-cell-group>
+            <!-- 最近使用的被推广人：点选回填，12 小时未再使用自动过期 -->
+            <div
+              v-if="recentContacts.length"
+              class="recent-contacts"
+            >
+              <div class="recent-contacts-head">
+                <span class="recent-contacts-title">最近使用（12 小时内）</span>
                 <button
                   type="button"
-                  class="recent-contact-remove"
-                  aria-label="删除该记录"
-                  @click.stop="handleRemoveRecentContact(contact)"
+                  class="recent-contacts-clear"
+                  @click="handleClearRecentContacts"
                 >
-                  ×
+                  清空
                 </button>
+              </div>
+              <div class="recent-contacts-list">
+                <div
+                  v-for="contact in recentContacts"
+                  :key="`${contact.name}|${contact.phone}`"
+                  class="recent-contact"
+                  role="button"
+                  tabindex="0"
+                  @click="handleSelectRecentContact(contact)"
+                  @keydown.enter.prevent="handleSelectRecentContact(contact)"
+                >
+                  <span class="recent-contact-name">{{ contact.name }}</span>
+                  <span class="recent-contact-phone">{{ maskOrderContactPhone(contact.phone) }}</span>
+                  <button
+                    type="button"
+                    class="recent-contact-remove"
+                    aria-label="删除该记录"
+                    @click.stop="handleRemoveRecentContact(contact)"
+                  >
+                    ×
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -342,7 +348,7 @@
 
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
-import { computed, reactive, ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { computed, reactive, ref, onMounted, onBeforeUnmount, watch, type CSSProperties } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { showToast, showDialog, showImagePreview } from 'vant'
 import { post } from '@promo/shared/utils/request'
@@ -468,6 +474,48 @@ const handleDescContentClick = (event: MouseEvent) => {
 
 // 信息填写弹窗（做单流程）
 const infoFormVisible = ref(false)
+// iOS 键盘弹起时布局视口不变、只有 visualViewport 缩小：
+// 把底部弹窗抬到键盘上方，并把可用高度限制在可视视口内，
+// 让表单内容内部滚动，保证底部提交按钮始终可见、可直接点击。
+const KEYBOARD_MIN_INSET = 120
+const keyboardInset = ref(0)
+const visualViewportHeight = ref(0)
+
+const syncKeyboardInset = () => {
+  const viewport = window.visualViewport
+  if (!viewport) return
+  // 键盘遮挡 = 布局视口底部 - 可视视口底部；小于阈值视为浏览器工具栏收起等噪声
+  const obscured = window.innerHeight - viewport.height - viewport.offsetTop
+  keyboardInset.value = obscured > KEYBOARD_MIN_INSET ? Math.round(obscured) : 0
+  visualViewportHeight.value = Math.round(viewport.height)
+}
+
+const infoFormPopupStyle = computed<CSSProperties>(() => {
+  const style: CSSProperties = { height: 'auto' }
+  if (keyboardInset.value > 0) {
+    style.bottom = `${keyboardInset.value}px`
+  }
+  if (visualViewportHeight.value > 0) {
+    // 预留 8px 间隙，避免弹窗顶到可视区域最上方
+    style['--info-form-max-height'] = `${Math.max(0, visualViewportHeight.value - 8)}px`
+  }
+  return style
+})
+
+const bindKeyboardInset = () => {
+  syncKeyboardInset()
+  window.visualViewport?.addEventListener('resize', syncKeyboardInset)
+  window.visualViewport?.addEventListener('scroll', syncKeyboardInset)
+}
+
+const unbindKeyboardInset = () => {
+  window.visualViewport?.removeEventListener('resize', syncKeyboardInset)
+  window.visualViewport?.removeEventListener('scroll', syncKeyboardInset)
+}
+
+onMounted(bindKeyboardInset)
+onBeforeUnmount(unbindKeyboardInset)
+
 // 当前选中的选项：弹窗内静态展示「选项组 + 选项值」，帮助用户核对，避免选错
 const chosenOption = computed(() => {
   if (selectedOption.value < 0) return null

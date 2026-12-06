@@ -258,11 +258,17 @@
 
 // 信息填写弹窗
 .info-form-container {
+  // 键盘弹起时由 JS 写入可视视口高度，超出部分在表单内部滚动
+  display: flex;
+  flex-direction: column;
+  max-height: var(--info-form-max-height, none);
+  overflow: hidden;
   background: var(--surface);
   border-radius: var(--r-lg) var(--r-lg) 0 0;
   padding-bottom: 24px;
 
   .info-form-header {
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -274,6 +280,22 @@
       font-weight: 650;
       color: var(--ink);
     }
+  }
+
+  // van-form 根节点：上半部分滚动，底部按钮固定可见
+  .info-form-main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .info-form-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
   }
 
   // 已选产品选项：与表单同宽的浅色信息条，左选项组、右选项值
@@ -370,7 +392,9 @@
   }
 
   .info-form-footer {
+    flex: none;
     padding: 16px 20px 24px;
+    background: var(--surface);
 
     .info-form-error {
       margin-bottom: 12px;
