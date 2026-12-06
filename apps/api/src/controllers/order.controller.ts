@@ -216,7 +216,21 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
 export const getOrders = async (req: Request, res: Response): Promise<void> => {
   const startedAt = Date.now()
   try {
-    const { status, page = '1', pageSize = '20', keyword, managedBy, onlyDuplicate, reviewedStartDate, reviewedEndDate, createdStartDate, createdEndDate } = req.query
+    const {
+      status,
+      page = '1',
+      pageSize = '20',
+      keyword,
+      managedBy,
+      onlyDuplicate,
+      reviewedStartDate,
+      reviewedEndDate,
+      createdStartDate,
+      createdEndDate,
+      submittedStartDate,
+      submittedEndDate,
+      orderBy,
+    } = req.query
     // 「只看重单」：服务端筛选，兼容 true/1 两种传值
     const onlyDuplicateFilter = onlyDuplicate === 'true' || onlyDuplicate === '1'
     // 交单/收单标记筛选（交单中心页签）：仅接受明确的 1/0/true/false，其余忽略
@@ -227,12 +241,25 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
     }
     const submittedFilter = parseBoolQuery(req.query.submitted)
     const receivedFilter = parseBoolQuery(req.query.received)
-    // 审核/做单日期：仅接受 YYYY-MM-DD，非法值直接忽略，避免构造无意义查询
+    // 日期参数：仅接受真实存在的 YYYY-MM-DD，非法值直接忽略，避免构造无意义查询
     const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
-    const reviewedStart = DATE_PATTERN.test(String(reviewedStartDate ?? '')) ? String(reviewedStartDate) : undefined
-    const reviewedEnd = DATE_PATTERN.test(String(reviewedEndDate ?? '')) ? String(reviewedEndDate) : undefined
-    const createdStart = DATE_PATTERN.test(String(createdStartDate ?? '')) ? String(createdStartDate) : undefined
-    const createdEnd = DATE_PATTERN.test(String(createdEndDate ?? '')) ? String(createdEndDate) : undefined
+    const parseDateQuery = (value: unknown): string | undefined => {
+      const text = String(value ?? '')
+      if (!DATE_PATTERN.test(text)) return undefined
+      const parsed = new Date(`${text}T00:00:00Z`)
+      if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text) return undefined
+      return text
+    }
+    const reviewedStart = parseDateQuery(reviewedStartDate)
+    const reviewedEnd = parseDateQuery(reviewedEndDate)
+    const createdStart = parseDateQuery(createdStartDate)
+    const createdEnd = parseDateQuery(createdEndDate)
+    // 交单日期：单日查看时起止传同一个值
+    const submittedStart = parseDateQuery(submittedStartDate)
+    const submittedEnd = parseDateQuery(submittedEndDate)
+    // 排序白名单：默认做单时间倒序；交单中心按交单日期筛选时可显式改为交单时间倒序
+    const ORDER_BY_WHITELIST = ['createdAt', 'submittedAt'] as const
+    const normalizedOrderBy = ORDER_BY_WHITELIST.find((item) => item === orderBy)
 
     const pageNum = parseInt(page as string, 10)
     const pageSizeNum = parseInt(pageSize as string, 10)
@@ -302,6 +329,9 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         reviewedEndDate: reviewedEnd,
         createdStartDate: createdStart,
         createdEndDate: createdEnd,
+        submittedStartDate: submittedStart,
+        submittedEndDate: submittedEnd,
+        orderBy: normalizedOrderBy,
         page: clampedPage,
         pageSize: clampedPageSize,
       })
@@ -335,6 +365,11 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         received: receivedFilter,
         reviewedStartDate: reviewedStart,
         reviewedEndDate: reviewedEnd,
+        createdStartDate: createdStart,
+        createdEndDate: createdEnd,
+        submittedStartDate: submittedStart,
+        submittedEndDate: submittedEnd,
+        orderBy: normalizedOrderBy,
         page: clampedPage,
         pageSize: clampedPageSize,
       })

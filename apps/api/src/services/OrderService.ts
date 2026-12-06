@@ -172,6 +172,11 @@ export interface OrderListParams {
   /** 做单日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai） */
   createdStartDate?: string
   createdEndDate?: string
+  /** 交单日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai）；单日查看时起止同值 */
+  submittedStartDate?: string
+  submittedEndDate?: string
+  /** 列表排序字段（白名单）：默认 createdAt 倒序，交单日期场景用 submittedAt 倒序 */
+  orderBy?: 'createdAt' | 'submittedAt'
 }
 
 export interface OrderCreateData {
@@ -385,7 +390,7 @@ function assertTransitionAllowed(
 @injectable()
 export class OrderServiceImpl implements OrderService {
   async getOrders(params: OrderListParams) {
-    const { page = 1, pageSize = 20, userId, managerId, status, userPhone, teamName, keyword, managedBy, onlyDuplicate, submitted, received, reviewedStartDate, reviewedEndDate, createdStartDate, createdEndDate } = params
+    const { page = 1, pageSize = 20, userId, managerId, status, userPhone, teamName, keyword, managedBy, onlyDuplicate, submitted, received, reviewedStartDate, reviewedEndDate, createdStartDate, createdEndDate, submittedStartDate, submittedEndDate, orderBy } = params
     const result = await getOrdersPaginated({
       page, pageSize, userId, managerId, status, userPhone, teamName, keyword, managedBy,
       // 仅在开启筛选时传参，保持既有调用方断言对象不变
@@ -393,6 +398,9 @@ export class OrderServiceImpl implements OrderService {
       ...(reviewedEndDate ? { reviewedEndDate } : {}),
       ...(createdStartDate ? { createdStartDate } : {}),
       ...(createdEndDate ? { createdEndDate } : {}),
+      ...(submittedStartDate ? { submittedStartDate } : {}),
+      ...(submittedEndDate ? { submittedEndDate } : {}),
+      ...(orderBy ? { orderBy } : {}),
       ...(onlyDuplicate ? { onlyDuplicate: true } : {}),
       ...(submitted !== undefined ? { submitted } : {}),
       ...(received !== undefined ? { received } : {}),

@@ -28,6 +28,50 @@
           @select="onSelectTab"
         />
       </div>
+
+      <!-- 交单日期筛选：仅待收单 / 已收单可用，待交单没有交单时间 -->
+      <div
+        v-if="activeTab !== 'unsubmitted'"
+        class="date-inner"
+      >
+        <button
+          type="button"
+          class="date-trigger"
+          aria-label="选择交单日期"
+          @click="showDatePopup = true"
+        >
+          <van-icon name="calendar-o" />
+          <span class="date-trigger-text">{{ submittedDate || '全部日期' }}</span>
+          <van-icon
+            name="arrow-down"
+            class="date-trigger-arrow"
+          />
+        </button>
+
+        <div class="date-quick">
+          <button
+            type="button"
+            :class="{ active: !submittedDate }"
+            @click="setSubmittedDate('')"
+          >
+            全部
+          </button>
+          <button
+            type="button"
+            :class="{ active: submittedDate === todayStr }"
+            @click="setSubmittedDate(todayStr)"
+          >
+            今天
+          </button>
+          <button
+            type="button"
+            :class="{ active: submittedDate === yesterdayStr }"
+            @click="setSubmittedDate(yesterdayStr)"
+          >
+            昨天
+          </button>
+        </div>
+      </div>
     </div>
 
     <van-pull-refresh
@@ -198,7 +242,7 @@
                   {{ order.optionLabel }}
                 </van-tag>
               </h4>
-              <span class="card-time">交单时间：{{ formatTime(order.submittedAt || '') }}</span>
+              <span class="card-time">交单时间：{{ formatTime(order.submittedAt) || '交单时间未知' }}</span>
               <span class="card-customer">
                 {{ order.userName || '-' }}
                 <span v-if="order.userPhone">{{ maskPhone(order.userPhone) }}</span>
@@ -280,6 +324,7 @@
                 </van-tag>
               </h4>
               <span class="card-time">收单时间：{{ formatTime(order.receivedAt || '') }}</span>
+              <span class="card-time">交单时间：{{ formatTime(order.submittedAt) || '交单时间未知' }}</span>
               <span class="card-customer">
                 {{ order.userName || '-' }}
                 <span v-if="order.userPhone">{{ maskPhone(order.userPhone) }}</span>
@@ -309,6 +354,23 @@
       </div>
     </van-pull-refresh>
 
+    <!-- 交单日期日历：单日选择，默认定位当前筛选日期或今天 -->
+    <van-popup
+      v-model:show="showDatePopup"
+      position="bottom"
+      round
+      teleport="body"
+    >
+      <van-calendar
+        v-if="showDatePopup"
+        :default-date="calendarDefaultDate"
+        :min-date="calendarMinDate"
+        :max-date="calendarMaxDate"
+        title="选择交单日期"
+        @confirm="onDateConfirm"
+      />
+    </van-popup>
+
     <!-- 待交单底部操作栏：已选计数 + 一键交单（安全区适配） -->
     <footer
       v-if="showSubmitBar"
@@ -330,7 +392,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import CategoryList from '../components/CategoryList.vue'
 import UsageGuideButton from '../components/UsageGuideButton.vue'
 import { SUBMISSION_USAGE_GUIDE } from '../components/usageGuides'
@@ -357,12 +419,41 @@ const {
   discardOrder,
   pendingReceiptState,
   receivedState,
+  submittedDate,
+  setSubmittedDate,
   changeListPage,
   unsubmitOrder,
   selectTab,
   refreshData,
   retryCurrent,
 } = useSubmission()
+
+// ============ 交单日期筛选 ============
+const showDatePopup = ref(false)
+
+/** 本地日历日期串（YYYY-MM-DD）：不能用 toISOString，避免 UTC 偏移导致日期前后错一天 */
+const formatLocalDate = (date: Date): string =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+
+const todayStr = computed(() => formatLocalDate(new Date()))
+const yesterdayStr = computed(() => {
+  const date = new Date()
+  date.setDate(date.getDate() - 1)
+  return formatLocalDate(date)
+})
+const calendarDefaultDate = computed(() =>
+  submittedDate.value ? new Date(`${submittedDate.value}T00:00:00`) : new Date()
+)
+// 交单中心上线时间在 2026 年，留足两年历史区间；未来日期不可选
+const calendarMinDate = computed(() => new Date(new Date().getFullYear() - 2, 0, 1))
+const calendarMaxDate = computed(() => new Date())
+
+const onDateConfirm = (date: Date | Date[]): void => {
+  const picked = Array.isArray(date) ? date[0] : date
+  if (!picked) return
+  setSubmittedDate(formatLocalDate(picked))
+  showDatePopup.value = false
+}
 
 // 底部交单操作栏：仅待交单页签且有分组时出现，页面只为它预留底部高度
 const showSubmitBar = computed(() =>
@@ -447,6 +538,63 @@ const onSelectTab = (id: string) => {
   top: 0;
   z-index: 5;
   background: var(--paper);
+}
+
+// ============ 交单日期筛选条 ============
+.date-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 14px 10px;
+}
+
+.date-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--mast-chip-line);
+  border-radius: 8px;
+  background: var(--mast-chip-bg);
+  color: var(--mast-chip-ink);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+
+  .date-trigger-text {
+    font-weight: 650;
+  }
+
+  .date-trigger-arrow {
+    color: var(--muted);
+  }
+}
+
+.date-quick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  button {
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+
+    &.active {
+      border-color: var(--brand);
+      background: var(--brand);
+      color: #fff;
+      font-weight: 650;
+    }
+  }
 }
 
 .tab-panel {

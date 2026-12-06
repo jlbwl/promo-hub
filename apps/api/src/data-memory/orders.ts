@@ -226,6 +226,11 @@ export async function getOrdersPaginated(params: {
   /** 做单日期范围（YYYY-MM-DD，自然日闭区间） */
   createdStartDate?: string
   createdEndDate?: string
+  /** 交单日期范围（YYYY-MM-DD，自然日闭区间）；无交单时间的历史单不命中 */
+  submittedStartDate?: string
+  submittedEndDate?: string
+  /** 列表排序字段（白名单）：createdAt=做单时间倒序（默认），submittedAt=交单时间倒序 */
+  orderBy?: 'createdAt' | 'submittedAt'
   page?: number
   pageSize?: number
 }): Promise<{ list: OrderRow[]; total: number }> {
@@ -286,6 +291,17 @@ export async function getOrdersPaginated(params: {
     })
   }
 
+  if (params.submittedStartDate || params.submittedEndDate) {
+    // 与 SQL 分支一致：按 submittedAt 的日期部分比较自然日闭区间；无交单时间的历史单不命中
+    orders = orders.filter((o) => {
+      const submittedDate = (o.submittedAt || '').slice(0, 10)
+      if (!submittedDate) return false
+      if (params.submittedStartDate && submittedDate < params.submittedStartDate) return false
+      if (params.submittedEndDate && submittedDate > params.submittedEndDate) return false
+      return true
+    })
+  }
+
   if (params.onlyDuplicate) {
     // 只看重单：筛选被自动合并过的待审核主记录（mergedCount > 0），
     // 与 SQL 分支口径一致，被合并掉的 merged 记录已在上游排除
@@ -301,7 +317,15 @@ export async function getOrdersPaginated(params: {
     orders = []
   }
 
-  orders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  if (params.orderBy === 'submittedAt') {
+    // 交单时间倒序；无交单时间的历史单排在最后，与 SQL NULL 在 DESC 下的位置一致
+    orders.sort((a, b) => {
+      const diff = (b.submittedAt || '').localeCompare(a.submittedAt || '')
+      return diff !== 0 ? diff : b.id.localeCompare(a.id)
+    })
+  } else {
+    orders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  }
 
   const total = orders.length
   const page = Math.max(1, params.page || 1)

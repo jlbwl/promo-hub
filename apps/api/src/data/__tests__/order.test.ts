@@ -601,5 +601,40 @@ describe('data/order.ts', () => {
       const sql = String(mockQueryOne.mock.calls[0][0])
       expect(sql).not.toContain('createdAt >=')
     })
+
+    it('交单日期按自然日边界过滤，单日与区间共用同一条件', async () => {
+      mockQueryOne.mockResolvedValue({ total: 0 })
+
+      await getOrdersPaginated({ submittedStartDate: '2026-12-05', submittedEndDate: '2026-12-05' })
+
+      const sql = String(mockQueryOne.mock.calls[0][0])
+      const params = (mockQueryOne.mock.calls[0][1] || []) as unknown[]
+
+      expect(sql).toContain('submittedAt >= ?')
+      expect(sql).toContain('submittedAt < DATE_ADD(?, INTERVAL 1 DAY)')
+      expect(params).toContain('2026-12-05 00:00:00')
+      // 交单日期不会混入做单/审核时间条件
+      expect(sql).not.toContain('createdAt >=')
+      expect(sql).not.toContain('reviewedAt')
+
+      mockQueryOne.mockClear()
+      await getOrdersPaginated({ submittedStartDate: '2026-12-01', submittedEndDate: '2026-12-05' })
+
+      const rangeParams = (mockQueryOne.mock.calls[0][1] || []) as unknown[]
+      expect(rangeParams).toContain('2026-12-01 00:00:00')
+      expect(rangeParams).toContain('2026-12-05 00:00:00') // 结束日整天覆盖
+    })
+
+    it('orderBy=submittedAt 时按交单时间倒序，默认仍按做单时间倒序', async () => {
+      mockQueryOne.mockResolvedValue({ total: 1 })
+      mockQuery.mockResolvedValue([])
+
+      await getOrdersPaginated({ submittedStartDate: '2026-12-05', submittedEndDate: '2026-12-05', orderBy: 'submittedAt', pageSize: 10 })
+      expect(lastSql()).toContain('ORDER BY submittedAt DESC, id DESC')
+
+      mockQuery.mockClear()
+      await getOrdersPaginated({ pageSize: 10 })
+      expect(lastSql()).toContain('ORDER BY createdAt DESC')
+    })
   })
 })

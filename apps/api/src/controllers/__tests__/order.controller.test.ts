@@ -347,6 +347,47 @@ describe('order.controller', () => {
       expect(payload.reviewedStartDate).toBeUndefined()
     })
 
+    it('交单日期与排序参数透传，非法日期和非法排序忽略', async () => {
+      vi.mocked(orderService.getOrders).mockResolvedValue(pageResult)
+      await getOrders(
+        makeReq({
+          query: {
+            submittedStartDate: '2026-12-05',
+            submittedEndDate: '2026-12-05',
+            orderBy: 'submittedAt',
+            createdStartDate: '2026-13-40',
+          },
+          user: { id: 'u_1', role: 'user' },
+        }),
+        makeRes()
+      )
+
+      expect(orderService.getOrders).toHaveBeenCalledWith(
+        expect.objectContaining({
+          submittedStartDate: '2026-12-05',
+          submittedEndDate: '2026-12-05',
+          orderBy: 'submittedAt',
+        })
+      )
+      // 不存在的日历日期与白名单外的排序字段都不会下传
+      const payload = vi.mocked(orderService.getOrders).mock.calls.at(-1)?.[0] as Record<string, unknown>
+      expect(payload.createdStartDate).toBeUndefined()
+    })
+
+    it('orderBy 仅接受白名单字段', async () => {
+      vi.mocked(orderService.getOrders).mockResolvedValue(pageResult)
+      await getOrders(
+        makeReq({
+          query: { orderBy: 'productPrice' },
+          user: { id: 'u_1', role: 'user' },
+        }),
+        makeRes()
+      )
+
+      const payload = vi.mocked(orderService.getOrders).mock.calls.at(-1)?.[0] as Record<string, unknown>
+      expect(payload.orderBy).toBeUndefined()
+    })
+
     it('page 参数无效应返回 400', async () => {
       const res = makeRes()
 

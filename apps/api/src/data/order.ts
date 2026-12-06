@@ -677,6 +677,11 @@ export async function getOrdersPaginated(params: {
   /** 做单日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai） */
   createdStartDate?: string
   createdEndDate?: string
+  /** 交单日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai）；无交单时间的历史单不会被日期条件命中 */
+  submittedStartDate?: string
+  submittedEndDate?: string
+  /** 列表排序字段（白名单）：createdAt=做单时间倒序（默认），submittedAt=交单时间倒序 */
+  orderBy?: 'createdAt' | 'submittedAt'
   page?: number
   pageSize?: number
 }): Promise<{ list: OrderRow[]; total: number }> {
@@ -745,6 +750,16 @@ export async function getOrdersPaginated(params: {
     whereConditions.push('createdAt < DATE_ADD(?, INTERVAL 1 DAY)')
     values.push(`${params.createdEndDate} 00:00:00`)
   }
+  if (params.submittedStartDate) {
+    // 交单日期：DATETIME 存北京时间墙钟，直接按自然日边界比较；
+    // submittedAt 为 NULL 的历史单不参与比较，自然被排除
+    whereConditions.push('submittedAt >= ?')
+    values.push(`${params.submittedStartDate} 00:00:00`)
+  }
+  if (params.submittedEndDate) {
+    whereConditions.push('submittedAt < DATE_ADD(?, INTERVAL 1 DAY)')
+    values.push(`${params.submittedEndDate} 00:00:00`)
+  }
   if (params.onlyDuplicate) {
     // 只看重单：筛选被自动合并过的待审核主记录（mergedCount > 0），
     // 与状态、关键词、做单/审核日期、经理归属等条件 AND 叠加；分页与 COUNT 共用同一条件
@@ -778,8 +793,11 @@ export async function getOrdersPaginated(params: {
 
     let orders: OrderRow[] = []
     if (total > 0) {
+      // 排序字段白名单：只允许按做单时间（默认）或交单时间倒序，禁止外部拼接
+      const orderByClause =
+        params.orderBy === 'submittedAt' ? 'submittedAt DESC, id DESC' : 'createdAt DESC'
       orders = (await query(
-        `${ORDER_SELECT} WHERE ${whereClause} ORDER BY createdAt DESC LIMIT ? OFFSET ?`,
+        `${ORDER_SELECT} WHERE ${whereClause} ORDER BY ${orderByClause} LIMIT ? OFFSET ?`,
         [...values, pageSize, offset]
       )) as OrderRow[]
     }

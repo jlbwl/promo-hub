@@ -198,6 +198,9 @@ export function useSubmission() {
   const newListState = (): ListState => ({ list: [], page: 1, total: 0, loading: false, error: false })
   const pendingReceiptState = reactive<ListState>(newListState())
   const receivedState = reactive<ListState>(newListState())
+  /** 交单日期筛选（YYYY-MM-DD，北京时间自然日）；空串=全部日期 */
+  const submittedDate = ref('')
+  const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
   const loadList = async (tab: 'pendingReceipt' | 'received', targetPage = 1): Promise<boolean> => {
     const state = tab === 'pendingReceipt' ? pendingReceiptState : receivedState
@@ -209,6 +212,12 @@ export function useSubmission() {
         params.received = 0
       } else {
         params.received = 1
+      }
+      // 单日查看：起止传同一个日期；按交单时间倒序，让当天先交的单排在前面
+      if (submittedDate.value) {
+        params.submittedStartDate = submittedDate.value
+        params.submittedEndDate = submittedDate.value
+        params.orderBy = 'submittedAt'
       }
       const res = await get<{ list: Order[]; total: number }>('/orders', params)
       state.list = res.data?.list || []
@@ -236,6 +245,16 @@ export function useSubmission() {
     const state = tab === 'pendingReceipt' ? pendingReceiptState : receivedState
     if (target === state.page || target < 1 || target > listPageCount(state)) return
     void loadList(tab, target)
+  }
+
+  /** 切换交单日期：空串表示全部日期；日期变化后回到第 1 页重新拉取 */
+  const setSubmittedDate = (date: string): void => {
+    const next = DATE_PATTERN.test(date) ? date : ''
+    if (next === submittedDate.value) return
+    submittedDate.value = next
+    if (activeTab.value !== 'unsubmitted') {
+      void loadList(activeTab.value, 1)
+    }
   }
 
   /** 撤回交单：收单前可用；已收单的单服务端会跳过并在提示中说明 */
@@ -327,6 +346,8 @@ export function useSubmission() {
     // 待收单 / 已收单
     pendingReceiptState,
     receivedState,
+    submittedDate,
+    setSubmittedDate,
     listPageCount,
     changeListPage,
     unsubmitOrder,

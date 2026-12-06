@@ -39,6 +39,21 @@ beforeEach(() => {
   resetSubmissionSummary()
 })
 
+/** 挂载一个只用于驱动 useSubmission 的宿主组件 */
+const mountSubmission = async (): Promise<ReturnType<typeof useSubmission>> => {
+  let api!: ReturnType<typeof useSubmission>
+  mount(
+    defineComponent({
+      setup() {
+        api = useSubmission()
+        return () => h('div')
+      },
+    }),
+  )
+  await flushPromises()
+  return api
+}
+
 describe('useSubmission 汇总计数', () => {
   it('页签计数与底部角标读取同一个汇总对象', async () => {
     mockGet.mockImplementation((url: string) => {
@@ -48,16 +63,7 @@ describe('useSubmission 汇总计数', () => {
       return Promise.resolve(summaryResponse(68))
     })
 
-    let api!: ReturnType<typeof useSubmission>
-    mount(
-      defineComponent({
-        setup() {
-          api = useSubmission()
-          return () => h('div')
-        },
-      }),
-    )
-    await flushPromises()
+    const api = await mountSubmission()
 
     const { summary } = useSubmissionSummary()
     expect(api.summary).toBe(summary)
@@ -67,5 +73,62 @@ describe('useSubmission 汇总计数', () => {
     mockGet.mockResolvedValueOnce(summaryResponse(70))
     await loadSubmissionSummary()
     expect(api.summary.unsubmitted).toBe(70)
+  })
+})
+
+describe('useSubmission 交单日期筛选', () => {
+  // total 设为 50 以便翻到第 2 页，验证切换日期会回到第 1 页
+  const pageResponse = () => ({ code: 0, message: 'ok', data: { list: [], total: 50 } })
+
+  beforeEach(() => {
+    mockGet.mockImplementation(() => Promise.resolve(pageResponse()))
+  })
+
+  it('选择日期后带交单日期与交单时间排序参数拉取，并回到第 1 页', async () => {
+    const api = await mountSubmission()
+
+    api.selectTab('pendingReceipt')
+    await flushPromises()
+    api.changeListPage('pendingReceipt', 2)
+    await flushPromises()
+
+    mockGet.mockClear()
+    api.setSubmittedDate('2026-12-05')
+    await flushPromises()
+
+    const calls = mockGet.mock.calls
+    const [url, params] = calls[calls.length - 1] || []
+    expect(url).toBe('/orders')
+    expect(params).toEqual(
+      expect.objectContaining({
+        page: 1,
+        pageSize: 10,
+        submitted: 1,
+        received: 0,
+        submittedStartDate: '2026-12-05',
+        submittedEndDate: '2026-12-05',
+        orderBy: 'submittedAt',
+      }),
+    )
+  })
+
+  it('清除日期后不再携带交单日期与交单时间排序参数', async () => {
+    const api = await mountSubmission()
+
+    api.selectTab('received')
+    await flushPromises()
+    api.setSubmittedDate('2026-12-05')
+    await flushPromises()
+
+    mockGet.mockClear()
+    api.setSubmittedDate('')
+    await flushPromises()
+
+    const calls = mockGet.mock.calls
+    const [, params] = calls[calls.length - 1] || []
+    expect(params).toEqual(expect.objectContaining({ received: 1, page: 1 }))
+    expect(params).not.toHaveProperty('submittedStartDate')
+    expect(params).not.toHaveProperty('submittedEndDate')
+    expect(params).not.toHaveProperty('orderBy')
   })
 })
