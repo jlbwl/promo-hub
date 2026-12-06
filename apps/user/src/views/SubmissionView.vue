@@ -19,7 +19,7 @@
       </div>
     </header>
 
-    <!-- 页签：与佣金页状态胶囊同一形态，带实时计数 -->
+    <!-- 筛选区第一行：状态页签（与佣金页状态胶囊同一形态，带实时计数） -->
     <div class="status-bar">
       <div class="status-inner">
         <CategoryList
@@ -29,7 +29,7 @@
         />
       </div>
 
-      <!-- 交单日期筛选：仅待收单 / 已收单可用，待交单没有交单时间 -->
+      <!-- 筛选区第二行：交单日期筛选（弱化样式），仅待收单 / 已收单可用，待交单没有交单时间 -->
       <div
         v-if="activeTab !== 'unsubmitted'"
         class="date-inner"
@@ -78,6 +78,19 @@
       v-model="refreshing"
       @refresh="refreshData"
     >
+      <!-- 数据汇总栏：随页签与日期条件联动，加载中 / 加载失败时不显示（面板内已有对应占位） -->
+      <div
+        v-if="filterSummary.visible"
+        class="filter-summary"
+      >
+        <template v-if="filterSummary.total > 0">
+          共筛选出 <span class="filter-summary-count">{{ filterSummary.total }}</span> 条记录
+        </template>
+        <template v-else>
+          暂无数据
+        </template>
+      </div>
+
       <!-- ============ 待交单：分组汇总 + 排除式勾选 ============ -->
       <div
         v-if="activeTab === 'unsubmitted'"
@@ -455,6 +468,21 @@ const showSubmitBar = computed(() =>
   activeTab.value === 'unsubmitted' && unsubmittedGroups.value.length > 0
 )
 
+// ============ 数据汇总栏 ============
+// 待收单 / 已收单的 total 由服务端按当前日期条件返回，天然带筛选口径；
+// 待交单没有交单时间、不参与日期筛选，直接取全量长度。
+// 首屏加载中或加载失败时隐藏汇总栏，避免与面板内的加载 / 重试占位重复。
+const filterSummary = computed(() => {
+  if (activeTab.value === 'unsubmitted') {
+    const total = unsubmittedOrders.value.length
+    const busy = unsubmittedLoading.value && total === 0
+    return { visible: !busy && !unsubmittedError.value, total }
+  }
+  const state = activeTab.value === 'pendingReceipt' ? pendingReceiptState : receivedState
+  const busy = state.loading && state.list.length === 0
+  return { visible: !busy && !state.error, total: state.total }
+})
+
 // 页签胶囊：名称带实时计数
 const tabCategories = computed(() => [
   { id: 'unsubmitted', name: `待交单 ${summary.unsubmitted}`, value: 'unsubmitted' },
@@ -535,34 +563,36 @@ const onSelectTab = (id: string) => {
   background: var(--paper);
 }
 
-// ============ 交单日期筛选条 ============
+// ============ 筛选区第二行：交单日期筛选（字号缩小、颜色弱化，与页签行拉开间距） ============
 .date-inner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 0 14px 10px;
+  margin: 12px 0;
+  padding: 0 14px;
 }
 
 .date-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--mast-chip-line);
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--mast-chip-bg);
-  color: var(--mast-chip-ink);
-  font-size: 12px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
   line-height: 1;
   cursor: pointer;
 
   .date-trigger-text {
-    font-weight: 650;
+    font-weight: 600;
   }
 
   .date-trigger-arrow {
+    font-size: 11px;
     color: var(--muted);
   }
 }
@@ -573,13 +603,13 @@ const onSelectTab = (id: string) => {
   gap: 6px;
 
   button {
-    height: 26px;
-    padding: 0 10px;
+    height: 24px;
+    padding: 0 9px;
     border: 1px solid var(--line);
     border-radius: 999px;
     background: transparent;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 11.5px;
     line-height: 1;
     cursor: pointer;
 
@@ -589,6 +619,23 @@ const onSelectTab = (id: string) => {
       color: #fff;
       font-weight: 650;
     }
+  }
+}
+
+// ============ 数据汇总栏：筛选区与列表之间的轻量提示条 ============
+.filter-summary {
+  margin: 0 14px 10px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--mast-chip-bg);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+
+  .filter-summary-count {
+    font-weight: 650;
+    color: var(--brand-deep);
   }
 }
 
