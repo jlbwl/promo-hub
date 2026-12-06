@@ -11,6 +11,8 @@ import {
   resolveOrderIdempotencyKey,
   rotateOrderIdempotencyKey,
   jumpToUrl,
+  normalizeJumpUrl,
+  PRODUCT_UNAVAILABLE_MESSAGE,
 } from '../useProductOrder'
 import type { ProductOption } from '@promo/shared/types'
 
@@ -108,6 +110,49 @@ describe('buildOrderPayload', () => {
     const { payload } = buildOrderPayload({ ...baseInput, sharerId: 'u_9' })
     expect(payload.sharerId).toBe('u_9')
   })
+
+  it('配置了链接但地址非法时，标记 hasConfiguredRedirectUrl 且不生成 jumpUrl', () => {
+    const { jumpUrl, hasConfiguredRedirectUrl } = buildOrderPayload({
+      ...baseInput,
+      options: [{ label: '坏链接', redirectUrl: 'javascript:alert(1)' } as ProductOption],
+      selectedOption: 0,
+    })
+    expect(hasConfiguredRedirectUrl).toBe(true)
+    expect(jumpUrl).toBe('')
+  })
+
+  it('未配置链接时不标记 hasConfiguredRedirectUrl', () => {
+    const { jumpUrl, hasConfiguredRedirectUrl } = buildOrderPayload({
+      ...baseInput,
+      options: [{ label: '无链接' } as ProductOption],
+      selectedOption: 0,
+    })
+    expect(hasConfiguredRedirectUrl).toBe(false)
+    expect(jumpUrl).toBe('')
+  })
+})
+
+describe('normalizeJumpUrl', () => {
+  it('接受 http(s) 与无协议域名，清理反引号和首尾空白', () => {
+    expect(normalizeJumpUrl('` example.com/path `')).toBe('https://example.com/path')
+    expect(normalizeJumpUrl('https://a.com/x?y=1')).toBe('https://a.com/x?y=1')
+    expect(normalizeJumpUrl('http://a.com')).toBe('http://a.com')
+    expect(normalizeJumpUrl('example.com:8080/path')).toBe('https://example.com:8080/path')
+  })
+
+  it('拒绝空值、非法协议与无法解析的地址', () => {
+    expect(normalizeJumpUrl('')).toBe('')
+    expect(normalizeJumpUrl('   ')).toBe('')
+    expect(normalizeJumpUrl('javascript:alert(1)')).toBe('')
+    expect(normalizeJumpUrl('data:text/html,hi')).toBe('')
+    expect(normalizeJumpUrl('ftp://a.com/file')).toBe('')
+    expect(normalizeJumpUrl('weixin://dl/business')).toBe('')
+    expect(normalizeJumpUrl('https://')).toBe('')
+  })
+
+  it('统一提示文案固定，避免各页面各写一份', () => {
+    expect(PRODUCT_UNAVAILABLE_MESSAGE).toBe('该产品暂时不可用，请重试或者联系群管理核实原因')
+  })
 })
 
 describe('做单幂等键生命周期', () => {
@@ -190,25 +235,38 @@ describe('jumpToUrl', () => {
     const fakeWindow = makeWindow()
     vi.stubGlobal('window', fakeWindow)
     vi.stubGlobal('navigator', { userAgent: 'MicroMessenger' })
-    jumpToUrl('https://a.com')
+    const result = jumpToUrl('https://a.com')
     expect(fakeWindow.location.href).toBe('https://a.com')
     expect(fakeWindow.open).not.toHaveBeenCalled()
+    expect(result).toEqual({ ok: true, mode: 'same-tab' })
   })
 
   it('非微信环境优先 window.open 新窗口', () => {
     const fakeWindow = makeWindow()
     vi.stubGlobal('window', fakeWindow)
     vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0' })
-    jumpToUrl('https://a.com')
+    const result = jumpToUrl('https://a.com')
     expect(fakeWindow.open).toHaveBeenCalledWith('https://a.com', '_blank')
     expect(fakeWindow.location.href).toBe('')
+    expect(result).toEqual({ ok: true, mode: 'popup' })
   })
 
   it('window.open 被拦截（返回空）时降级 location.href', () => {
     const fakeWindow = makeWindow(() => null)
     vi.stubGlobal('window', fakeWindow)
     vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0' })
-    jumpToUrl('https://a.com')
+    const result = jumpToUrl('https://a.com')
     expect(fakeWindow.location.href).toBe('https://a.com')
+    expect(result).toEqual({ ok: true, mode: 'same-tab' })
+  })
+
+  it('地址非法时不发起任何跳转，返回 invalid-url', () => {
+    const fakeWindow = makeWindow()
+    vi.stubGlobal('window', fakeWindow)
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0' })
+    const result = jumpToUrl('javascript:alert(1)')
+    expect(fakeWindow.open).not.toHaveBeenCalled()
+    expect(fakeWindow.location.href).toBe('')
+    expect(result).toEqual({ ok: false, reason: 'invalid-url' })
   })
 })

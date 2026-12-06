@@ -9,6 +9,7 @@ import { showToast, showDialog } from 'vant'
 import { post } from '@promo/shared/utils/request'
 import { ErrorCode } from '@promo/shared/utils/errors'
 import ProductDetailView from '../ProductDetailView.vue'
+import { PRODUCT_UNAVAILABLE_MESSAGE } from '../../composables/useProductOrder'
 import {
   ORDER_CONTACTS_TTL_MS,
   loadOrderContacts,
@@ -314,6 +315,20 @@ describe('做单信息弹窗', () => {
 
     await openForm(wrapper)
     expect(wrapper.find('.info-form-option').exists()).toBe(false)
+  })
+
+  it('已选选项的跳转链接非法时，打开做单直接提示不可用且不提交订单', async () => {
+    productState.options = [{ label: '坏链接', redirectUrl: 'javascript:alert(1)' }]
+    detailState.selectedOption.value = 0
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({ message: PRODUCT_UNAVAILABLE_MESSAGE })
+    )
+    expect(wrapper.find('.van-popup-stub').exists()).toBe(false)
+    expect(mockPost).not.toHaveBeenCalled()
   })
 
   it('提交失败时弹窗不关闭、已填内容保留，并在弹窗内提示错误', async () => {

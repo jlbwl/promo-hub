@@ -361,6 +361,8 @@ import {
   buildOrderPayload,
   endShareVisit,
   jumpToUrl,
+  normalizeJumpUrl,
+  PRODUCT_UNAVAILABLE_MESSAGE,
   resolveOrderIdempotencyKey,
   resolveSharerId,
   rotateOrderIdempotencyKey,
@@ -523,6 +525,56 @@ const chosenOption = computed(() => {
 })
 // O2：做单请求进行中禁用提交，避免双击产生重复订单
 const submitting = ref(false)
+
+/**
+ * 整页跳转后的兜底提示。
+ *
+ * 浏览器/微信一旦发起跨域导航，不会把目标页面的加载结果回调给当前页：
+ * - 微信风控页、DNS 失败等会由浏览器自己展示错误/警告页，用户能感知；
+ * - 若 WebView 或安全策略静默拦截了导航，页面不会离开，也收不到任何事件。
+ * 因此同标签页跳转后监听 pagehide；若 5 秒后页面仍可见，视为跳转未发生，
+ * 给出统一提示，避免「点了没反应」。
+ */
+const JUMP_FALLBACK_HINT_MS = 5000
+let jumpFallbackTimer: ReturnType<typeof setTimeout> | null = null
+
+const clearJumpFallbackTimer = () => {
+  if (jumpFallbackTimer !== null) {
+    clearTimeout(jumpFallbackTimer)
+    jumpFallbackTimer = null
+  }
+}
+
+const notifyProductUnavailable = () => {
+  showToast({ message: PRODUCT_UNAVAILABLE_MESSAGE, duration: 4000, teleport: 'body' })
+}
+
+const handlePageLeave = () => {
+  clearJumpFallbackTimer()
+}
+
+const watchJumpFallback = () => {
+  clearJumpFallbackTimer()
+  jumpFallbackTimer = setTimeout(() => {
+    jumpFallbackTimer = null
+    // 页面仍在前台可见：导航没有真正离开，按不可用处理
+    if (document.visibilityState === 'visible') {
+      notifyProductUnavailable()
+    }
+  }, JUMP_FALLBACK_HINT_MS)
+}
+
+onMounted(() => {
+  window.addEventListener('pagehide', handlePageLeave)
+  window.addEventListener('beforeunload', handlePageLeave)
+})
+
+onBeforeUnmount(() => {
+  clearJumpFallbackTimer()
+  window.removeEventListener('pagehide', handlePageLeave)
+  window.removeEventListener('beforeunload', handlePageLeave)
+})
+
 const infoForm = reactive({
   name: '',
   phone: ''
@@ -592,6 +644,14 @@ const handleGoOrder = async () => {
   // 如果有单选框组，必须先选择
   if (product.options.length > 0 && selectedOption.value < 0) {
     showToast('请先选择推广选项')
+    return
+  }
+
+  // 已选选项配置了跳转链接但地址非法：直接提示，避免填完表单才失败
+  const chosen = selectedOption.value >= 0 ? product.options[selectedOption.value] : null
+  const chosenRedirectUrl = (chosen?.redirectUrl || '').replace(/`/g, '').trim()
+  if (chosenRedirectUrl && !normalizeJumpUrl(chosenRedirectUrl)) {
+    notifyProductUnavailable()
     return
   }
 
@@ -716,7 +776,7 @@ const submitGoOrder = async (
       ? undefined
       : Number(product.price) || 0
 
-  const { payload, jumpUrl } = buildOrderPayload({
+  const { payload, jumpUrl, hasConfiguredRedirectUrl } = buildOrderPayload({
     productId: product.id,
     options: product.options,
     selectedOption: selectedOption.value,
@@ -731,6 +791,12 @@ const submitGoOrder = async (
   if (!isLoggedIn() && !payload.sharerId) {
     showToast('请先登录后再下单')
     router.push({ name: 'Login', query: { redirect: route.fullPath } })
+    return
+  }
+
+  // 配置了跳转链接但地址非法：不落单，避免生成无法交付的订单
+  if (hasConfiguredRedirectUrl && !jumpUrl) {
+    notifyProductUnavailable()
     return
   }
 
@@ -784,7 +850,18 @@ const submitGoOrder = async (
     if (jumpUrl) {
       logger.debug('[做单] 订单提交成功，准备跳转:', jumpUrl)
       if (priceUnverified) showToast('想查看订单进度？登录一下')
-      jumpToUrl(jumpUrl)
+      const jumpResult = jumpToUrl(jumpUrl)
+      if (!jumpResult.ok) {
+        // 地址非法/降级跳转抛错：订单已落库，但产品页无法打开
+        notifyProductUnavailable()
+        return
+      }
+      if (jumpResult.mode === 'same-tab') {
+        watchJumpFallback()
+      }
+    } else if (hasConfiguredRedirectUrl) {
+      // 理论上已被提交前校验拦截；保留兜底，避免静默无反馈
+      notifyProductUnavailable()
     } else {
       // 没有跳转链接时刷新详情
       fetchProductDetail()

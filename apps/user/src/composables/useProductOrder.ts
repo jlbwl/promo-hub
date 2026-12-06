@@ -59,6 +59,62 @@ export const resolveSharerId = (productId: string): string => {
 }
 
 /**
+ * 产品关联链接不可用时的统一提示：
+ * 涵盖地址非法、浏览器/微信风控拦截、目标站点不可达等无法正常跳转的场景。
+ */
+export const PRODUCT_UNAVAILABLE_MESSAGE = '该产品暂时不可用，请重试或者联系群管理核实原因'
+
+/**
+ * 跳转结果。
+ * 注意：跨域整页导航一旦发起，浏览器不会把目标页面的结果回调给当前页，
+ * 因此这里只能反映「发起跳转前」就能确定的失败；同标签页是否真正离开
+ * 由调用方结合 pagehide + 延时兜底判断。
+ */
+export type JumpResult =
+  | { ok: true; mode: 'same-tab' | 'popup' }
+  | { ok: false; reason: 'invalid-url' | 'blocked' | 'exception' }
+
+const HTTP_URL_PREFIX = /^https?:\/\//i
+const NON_HTTP_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i
+const DANGEROUS_SCHEME = /^(javascript|data|vbscript|file|blob):/i
+// host:port 形式（如 example.com:8080/path）允许补 https 前缀；其余 scheme 一律拒绝
+const HOST_PORT = /^[^/?#]+:\d+(?:[/?#]|$)/
+
+/**
+ * 规整并校验外部跳转链接：
+ * - 去掉反引号、零宽字符与首尾空白（后台粘贴常见）
+ * - 无协议时补 https://
+ * - 只允许 http(s)，非法地址返回空串
+ */
+export const normalizeJumpUrl = (raw?: string | null): string => {
+  if (typeof raw !== 'string') return ''
+  const cleaned = raw
+    .replace(/`/g, '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+  if (!cleaned) return ''
+
+  const hasHttpScheme = HTTP_URL_PREFIX.test(cleaned)
+  if (!hasHttpScheme) {
+    if (DANGEROUS_SCHEME.test(cleaned)) return ''
+    // 显式的非 http(s) 协议（ftp://、weixin:// 等）不允许被误当成域名
+    if (NON_HTTP_SCHEME.test(cleaned)) return ''
+    // 无 // 的 scheme（javascript:alert(1) 等）同样拒绝；host:port 形式放行
+    if (/^[a-z][a-z0-9+.-]*:/i.test(cleaned) && !HOST_PORT.test(cleaned)) return ''
+  }
+
+  const candidate = hasHttpScheme ? cleaned : `https://${cleaned}`
+  try {
+    const parsed = new URL(candidate)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+    if (!parsed.hostname) return ''
+  } catch {
+    return ''
+  }
+  return candidate
+}
+
+/**
  * 组装做单 payload 并计算选中的跳转链接
  */
 export const buildOrderPayload = (input: {
@@ -70,7 +126,7 @@ export const buildOrderPayload = (input: {
   userId: string
   sharerId?: string
   productPrice?: number
-}): { payload: OrderPayload; jumpUrl: string } => {
+}): { payload: OrderPayload; jumpUrl: string; hasConfiguredRedirectUrl: boolean } => {
   const { productId, options, selectedOption, userName, userPhone, userId, sharerId, productPrice } = input
   const chosenOption = options.length > 0 ? options[selectedOption] : null
 
@@ -87,22 +143,22 @@ export const buildOrderPayload = (input: {
 
   // 获取跳转链接
   let jumpUrl = ''
+  let hasConfiguredRedirectUrl = false
   if (chosenOption) {
     payload.optionLabel = chosenOption.label
     // 清理 redirectUrl 中的反引号和首尾空格/换行
-    payload.redirectUrl = (chosenOption.redirectUrl || '').replace(/`/g, '').trim()
+    const redirectUrl = (chosenOption.redirectUrl || '').replace(/`/g, '').trim()
+    payload.redirectUrl = redirectUrl
+    hasConfiguredRedirectUrl = redirectUrl.length > 0
     logger.debug('[做单] 原始redirectUrl:', chosenOption.redirectUrl)
     logger.debug('[做单] 清理后redirectUrl:', payload.redirectUrl)
 
-    jumpUrl = payload.redirectUrl
-    if (jumpUrl && !jumpUrl.startsWith('http://') && !jumpUrl.startsWith('https://')) {
-      jumpUrl = 'https://' + jumpUrl
-    }
+    jumpUrl = normalizeJumpUrl(redirectUrl)
     logger.debug('[做单] 跳转链接:', jumpUrl)
   }
 
   logger.debug('[做单] 开始提交, payload:', JSON.stringify(payload))
-  return { payload, jumpUrl }
+  return { payload, jumpUrl, hasConfiguredRedirectUrl }
 }
 
 /**
@@ -181,26 +237,47 @@ export const rotateOrderIdempotencyKey = (signature: string): void => {
 }
 
 /**
- * 提交成功后的跳转策略：微信内直接跳，其余优先新窗口、被拦截则降级当前页
+ * 提交成功后的跳转策略：微信内直接跳，其余优先新窗口、被拦截则降级当前页。
+ *
+ * 返回值只表示「是否成功发起跳转」：
+ * - invalid-url：地址非法/协议不允许，可直接提示产品不可用；
+ * - popup：新窗口已打开，原页面保留；
+ * - same-tab：已发起整页跳转，但浏览器不会回调结果，需调用方用
+ *   pagehide + 延时兜底判断是否被静默拦截（微信风控页/WebView 禁止外跳）。
  */
-export const jumpToUrl = (url: string) => {
+export const jumpToUrl = (url: string): JumpResult => {
+  const target = normalizeJumpUrl(url)
+  if (!target) {
+    logger.warn('[做单] 跳转链接无效:', url)
+    return { ok: false, reason: 'invalid-url' }
+  }
+
   try {
     if (navigator.userAgent.includes('MicroMessenger')) {
       logger.debug('[做单] 微信环境检测')
-      window.location.href = url
-    } else {
-      // window.open 成功时返回的窗口对象 closed === false；
-      // 被拦截时返回 null 或一个已关闭（closed === true）的对象
-      const newWindow = window.open(url, '_blank')
-      // 切断 window.opener，避免第三方落地页通过 opener 反向操作本页
-      if (newWindow) newWindow.opener = null
-      if (!newWindow || newWindow.closed) {
-        logger.debug('[做单] window.open 被拦截，降级为当前页跳转')
-        window.location.href = url
-      }
+      window.location.href = target
+      return { ok: true, mode: 'same-tab' }
     }
+
+    // window.open 成功时返回的窗口对象 closed === false；
+    // 被拦截时返回 null 或一个已关闭（closed === true）的对象
+    const newWindow = window.open(target, '_blank')
+    // 切断 window.opener，避免第三方落地页通过 opener 反向操作本页
+    if (newWindow) newWindow.opener = null
+    if (!newWindow || newWindow.closed) {
+      logger.debug('[做单] window.open 被拦截，降级为当前页跳转')
+      window.location.href = target
+      return { ok: true, mode: 'same-tab' }
+    }
+    return { ok: true, mode: 'popup' }
   } catch (err) {
     logger.error('[做单] 跳转失败:', err)
-    window.location.href = url
+    try {
+      window.location.href = target
+      return { ok: true, mode: 'same-tab' }
+    } catch (fallbackErr) {
+      logger.error('[做单] 降级跳转失败:', fallbackErr)
+      return { ok: false, reason: 'exception' }
+    }
   }
 }
