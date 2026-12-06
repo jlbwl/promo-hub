@@ -1,0 +1,147 @@
+/**
+ * 交单中心日期筛选回归测试：
+ * 左侧日期入口必须能打开日历。Calendar 内部自带弹出层（poppable 默认 true），
+ * 如果外面再套 van-popup 且不传 poppable=false，日历会因自身 show=false 渲染为空。
+ */
+/* eslint-disable vue/one-component-per-file */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { defineComponent } from 'vue'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import SubmissionView from '../SubmissionView.vue'
+import { get } from '@promo/shared/utils/request'
+
+enableAutoUnmount(afterEach)
+
+vi.mock('@promo/shared/utils/request', () => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  del: vi.fn(),
+}))
+
+const mockGet = vi.mocked(get)
+
+const CategoryListStub = defineComponent({
+  name: 'CategoryList',
+  emits: ['select'],
+  template: '<button class="select-received" @click="$emit(\'select\', \'received\')">已收单</button>',
+})
+
+const PassthroughStub = defineComponent({
+  template: '<div><slot /></div>',
+})
+
+const VanPopupStub = defineComponent({
+  name: 'VanPopup',
+  props: { show: { type: Boolean, default: false } },
+  emits: ['update:show'],
+  template: '<div v-if="show" class="popup-stub"><slot /></div>',
+})
+
+const VanCalendarStub = defineComponent({
+  name: 'VanCalendar',
+  props: {
+    show: { type: Boolean, default: false },
+    defaultDate: { type: Object, default: undefined },
+    minDate: { type: Object, default: undefined },
+    maxDate: { type: Object, default: undefined },
+    title: { type: String, default: '' },
+    teleport: { type: String, default: '' },
+  },
+  emits: ['update:show', 'confirm'],
+  setup(_, { emit }) {
+    return {
+      confirm: (): void => emit('confirm', new Date(2026, 11, 5)),
+    }
+  },
+  template: `
+    <div v-if="show" class="calendar-stub">
+      <span class="calendar-title">{{ title }}</span>
+      <button class="calendar-confirm" @click="confirm">确定</button>
+    </div>
+  `,
+})
+
+const mountSubmission = async () => {
+  mockGet.mockImplementation((url: string) => {
+    if (url === '/user/orders/submission-summary') {
+      return Promise.resolve({
+        code: 0,
+        message: 'ok',
+        data: { unsubmitted: 0, pendingReceipt: 0, received: 0 },
+      })
+    }
+    return Promise.resolve({ code: 0, message: 'ok', data: { list: [], total: 0 } })
+  })
+
+  const wrapper = mount(SubmissionView, {
+    global: {
+      stubs: {
+        UsageGuideButton: true,
+        CategoryList: CategoryListStub,
+        'van-pull-refresh': PassthroughStub,
+        'van-popup': VanPopupStub,
+        'van-calendar': VanCalendarStub,
+        'van-icon': true,
+        'van-button': true,
+        'van-tag': true,
+        'van-empty': true,
+        'van-loading': true,
+        'van-pagination': true,
+      },
+    },
+  })
+  await flushPromises()
+  // 默认在「待交单」，切到「已收单」后才会出现日期筛选条
+  await wrapper.find('.select-received').trigger('click')
+  await flushPromises()
+  return wrapper
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  localStorage.clear()
+  localStorage.setItem('user_token', 't')
+})
+
+describe('SubmissionView 日期筛选', () => {
+  it('点击左侧日期入口能打开日历弹层', async () => {
+    const wrapper = await mountSubmission()
+
+    expect(wrapper.find('.date-trigger').exists()).toBe(true)
+    expect(wrapper.find('.calendar-stub').exists()).toBe(false)
+
+    await wrapper.find('.date-trigger').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.calendar-stub').exists()).toBe(true)
+    expect(wrapper.find('.calendar-title').text()).toBe('选择交单日期')
+  })
+
+  it('选择日期后按交单日期重新拉取列表并关闭日历', async () => {
+    const wrapper = await mountSubmission()
+
+    await wrapper.find('.date-trigger').trigger('click')
+    await flushPromises()
+
+    mockGet.mockClear()
+    await wrapper.find('.calendar-confirm').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.calendar-stub').exists()).toBe(false)
+    expect(wrapper.find('.date-trigger-text').text()).toBe('2026-12-05')
+
+    const calls = mockGet.mock.calls
+    const [url, params] = calls[calls.length - 1] || []
+    expect(url).toBe('/orders')
+    expect(params).toEqual(
+      expect.objectContaining({
+        page: 1,
+        pageSize: 10,
+        received: 1,
+        submittedStartDate: '2026-12-05',
+        submittedEndDate: '2026-12-05',
+        orderBy: 'submittedAt',
+      }),
+    )
+  })
+})

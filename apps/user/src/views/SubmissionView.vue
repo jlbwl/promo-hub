@@ -354,22 +354,17 @@
       </div>
     </van-pull-refresh>
 
-    <!-- 交单日期日历：单日选择，默认定位当前筛选日期或今天 -->
-    <van-popup
+    <!-- 交单日期日历：直接使用 Calendar 自带的弹出层（poppable），
+         不能再套 van-popup，否则 Calendar 自身 show=false 会导致弹层内容为空 -->
+    <van-calendar
       v-model:show="showDatePopup"
-      position="bottom"
-      round
+      :default-date="calendarDefaultDate"
+      :min-date="calendarMinDate"
+      :max-date="calendarMaxDate"
+      title="选择交单日期"
       teleport="body"
-    >
-      <van-calendar
-        v-if="showDatePopup"
-        :default-date="calendarDefaultDate"
-        :min-date="calendarMinDate"
-        :max-date="calendarMaxDate"
-        title="选择交单日期"
-        @confirm="onDateConfirm"
-      />
-    </van-popup>
+      @confirm="onDateConfirm"
+    />
 
     <!-- 待交单底部操作栏：已选计数 + 一键交单（安全区适配） -->
     <footer
