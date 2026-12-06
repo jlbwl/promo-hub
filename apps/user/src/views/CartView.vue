@@ -4,7 +4,6 @@
     <div class="cart-mast">
       <div class="mast-inner">
         <div class="mast-row">
-          <span class="mast-brand">COLLECTION</span>
           <div class="mast-actions">
             <UsageGuideButton v-bind="CART_USAGE_GUIDE" />
             <button
@@ -425,15 +424,8 @@ onMounted(() => {
 .mast-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   min-height: 28px;
-
-  .mast-brand {
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.22em;
-    color: var(--mast-accent);
-  }
 }
 
 .mast-actions {

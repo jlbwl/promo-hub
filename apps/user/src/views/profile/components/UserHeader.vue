@@ -15,12 +15,18 @@
           {{ maskPhone(userInfo.phone) }}
         </p>
       </div>
+      <UsageGuideButton
+        v-bind="PROFILE_USAGE_GUIDE"
+        class="user-guide"
+      />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import UserAvatar from '@/components/UserAvatar.vue'
+import UsageGuideButton from '@/components/UsageGuideButton.vue'
+import { PROFILE_USAGE_GUIDE } from '@/components/usageGuides'
 import { maskPhone } from '../utils'
 
 defineProps<{
@@ -63,6 +69,11 @@ defineProps<{
   display: flex;
   align-items: center;
   gap: 14px;
+}
+
+.user-guide {
+  flex: none;
+  margin-left: auto;
 }
 
 .user-detail {

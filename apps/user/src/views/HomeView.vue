@@ -728,11 +728,11 @@ const onRefresh = async () => {
   z-index: 1;
 }
 
-// 搜索框与右上角使用说明图标同一行
+// 搜索框与右上角使用说明图标同一行，留出明确间距
 .mast-top-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
 .mast-search {
@@ -747,6 +747,13 @@ const onRefresh = async () => {
     background: var(--mast-search-bg);
     border: 1px solid var(--mast-search-line);
     border-radius: 10px;
+    // 裁掉内部输入区直角背景，保证右侧圆角在任何构建顺序下都完整
+    overflow: hidden;
+  }
+
+  // 输入区必须透明，避免白色直角背景盖住右侧圆角
+  :deep(.van-search__field) {
+    background-color: transparent;
   }
 
   :deep(.van-field__control) {
