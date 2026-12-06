@@ -446,6 +446,7 @@ async function readPrepayTx(
  *
  * 规则：
  * - 重复标记幂等，不会产生第二条预付；
+ * - 标记已收单时同步把订单补为已交单（微信群交单场景），取消收单不回退交单标记；
  * - 未配置比例（快照缺失 / NULL / 0）不生成预付，仅写收单标记；
  * - 已在旧结算批次的订单不再生成预付，避免两套流程重复结算；
  * - 取消时若预付已打款则拒绝；否则写 cancel 动作；
@@ -477,6 +478,16 @@ export async function markOrderReceivedTx(
 
       if (input.received) {
         const receipt = await upsertReceiptTx(conn, input)
+
+        // 收单即视为已交单：管理后台直接收下微信群报数的订单时同步补交单标记，
+        // 保证「已收单」与「已交单」标签联动。只补提交状态字段，已有交单时间保留原值。
+        await conn.query(
+          `UPDATE orders o
+           JOIN daily_order_receipts r ON r.orderId = o.id
+           SET o.submitted = 1, o.submittedAt = COALESCE(o.submittedAt, r.markedAt)
+           WHERE o.id = ? AND o.submitted = 0`,
+          [input.orderId]
+        )
 
         if (prepay) {
           const actions = await readActionsTx(conn, prepay.id)

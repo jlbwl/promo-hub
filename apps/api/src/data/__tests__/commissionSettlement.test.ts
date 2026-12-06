@@ -26,6 +26,10 @@ function setupConn(responses: unknown[]): FakeConn {
       if (String(sql).includes('commission_settlements SET paidAt')) {
         return [{ affectedRows: 1 }]
       }
+      // 收单联动交单标记：内部维护的派生状态，测试队列无需逐条消耗
+      if (String(sql).includes('SET o.submitted = 1')) {
+        return [{ affectedRows: 1 }]
+      }
       return queue.length > 0 ? queue.shift() : [[]]
     }),
   }
@@ -182,6 +186,23 @@ describe('markOrderReceivedTx 收单与预付', () => {
     })
   })
 
+  it('标记已收单时同事务把未交单订单补为已交单', async () => {
+    const conn = setupConn([[[orderRow]], [[]], [insertResult], [receiptRow], [[]]])
+
+    const result = await markOrderReceivedTx(input)
+
+    expect(result.ok).toBe(true)
+    const linkage = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('SET o.submitted = 1')
+    )
+    expect(linkage).toBeTruthy()
+    const sql = String(linkage?.[0])
+    expect(sql).toContain('JOIN daily_order_receipts r ON r.orderId = o.id')
+    expect(sql).toContain('COALESCE(o.submittedAt, r.markedAt)')
+    expect(sql).toContain('o.submitted = 0')
+    expect(linkage?.[1]).toEqual(['o1'])
+  })
+
   it('比例为 0 或预付金额为 0 时不生成预付', async () => {
     setupConn([
       [[orderRow]],
@@ -262,6 +283,8 @@ describe('markOrderReceivedTx 收单与预付', () => {
     )
     expect(opCall?.[1]).toContain('cancel')
     expect(sqls(conn).some((sql) => sql.includes('DELETE FROM daily_order_receipts'))).toBe(true)
+    // 取消收单不回退交单标记：工作室已经交过单，只是平台撤销收单确认
+    expect(sqls(conn).some((sql) => sql.includes('SET o.submitted = 1'))).toBe(false)
   })
 
   it('已打款的预付不允许取消收单', async () => {
