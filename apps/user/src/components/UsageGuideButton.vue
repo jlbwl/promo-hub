@@ -19,6 +19,10 @@
       :title="title"
       cancel-text="关闭"
       class="usage-guide-sheet"
+      teleport="body"
+      :z-index="3000"
+      safe-area-inset-bottom
+      overlay-class="usage-guide-overlay"
     >
       <div class="usage-guide__content">
         <p
@@ -115,7 +119,7 @@ const visible = ref(false)
 
 // 弹层内容：沿用现有弹层的字号与间距，保证移动端可读
 .usage-guide__content {
-  padding: 4px 18px calc(20px + env(safe-area-inset-bottom));
+  padding: 4px 18px 20px;
 }
 
 .usage-guide__intro {
@@ -168,7 +172,13 @@ const visible = ref(false)
   }
 }
 
-// 弹层内容滚动容器：与回收站弹层同一口径，避免惯性滚动破坏裁剪
+// 弹层挂载到 body：固定定位并压过页面标题栏、底部菜单；
+// 限制最大高度，内容区内部滚动，关闭按钮不随内容滚走
+:global(.usage-guide-sheet.van-action-sheet) {
+  --van-action-sheet-max-height: 86dvh;
+  max-height: 86dvh;
+}
+
 :global(.usage-guide-sheet .van-action-sheet__content) {
   -webkit-overflow-scrolling: auto;
   overscroll-behavior: contain;

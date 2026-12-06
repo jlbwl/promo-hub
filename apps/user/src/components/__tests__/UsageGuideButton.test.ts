@@ -45,5 +45,11 @@ describe('UsageGuideButton', () => {
         expect(text).toContain(item)
       }
     }
+
+    // 弹层必须挂到 body，而不是留在页面 header / 滚动容器内被裁剪
+    const sheet = document.body.querySelector('.usage-guide-sheet') as HTMLElement | null
+    expect(sheet).not.toBeNull()
+    expect(wrapper.element.contains(sheet)).toBe(false)
+    expect(sheet?.style.zIndex).toBe('3000')
   })
 })
