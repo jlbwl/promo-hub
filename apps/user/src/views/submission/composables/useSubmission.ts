@@ -5,6 +5,11 @@ import { get, post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { Order } from '@promo/shared/types'
 import { useSubmissionSummary } from '../../../composables/useSubmissionSummary'
+import {
+  buildSubmissionListParams,
+  exportSubmissionOrders,
+  type SubmissionExportTab,
+} from '../exportOrders'
 
 export interface SubmitResult {
   submittedCount: number
@@ -206,19 +211,8 @@ export function useSubmission() {
     const state = tab === 'pendingReceipt' ? pendingReceiptState : receivedState
     state.loading = true
     try {
-      const params: Record<string, string | number> = { page: targetPage, pageSize: LIST_PAGE_SIZE }
-      if (tab === 'pendingReceipt') {
-        params.submitted = 1
-        params.received = 0
-      } else {
-        params.received = 1
-      }
-      // 单日查看：起止传同一个日期；按交单时间倒序，让当天先交的单排在前面
-      if (submittedDate.value) {
-        params.submittedStartDate = submittedDate.value
-        params.submittedEndDate = submittedDate.value
-        params.orderBy = 'submittedAt'
-      }
+      // 列表与导出共用同一套筛选参数，避免两处口径漂移
+      const params = buildSubmissionListParams(tab, submittedDate.value, targetPage, LIST_PAGE_SIZE)
       const res = await get<{ list: Order[]; total: number }>('/orders', params)
       state.list = res.data?.list || []
       state.total = res.data?.total || 0
@@ -254,6 +248,27 @@ export function useSubmission() {
     submittedDate.value = next
     if (activeTab.value !== 'unsubmitted') {
       void loadList(activeTab.value, 1)
+    }
+  }
+
+  /** 导出当前页签 + 交单日期下的全部匹配记录（分页循环拉全量后生成 Excel） */
+  const exporting = ref(false)
+  const exportFilteredOrders = async (): Promise<void> => {
+    if (exporting.value || activeTab.value === 'unsubmitted') return
+    exporting.value = true
+    try {
+      const tab: SubmissionExportTab = activeTab.value
+      const { count } = await exportSubmissionOrders(tab, submittedDate.value)
+      if (count === 0) {
+        showToast('当前筛选下没有可导出的记录')
+        return
+      }
+      showToast(`已导出 ${count} 条记录`)
+    } catch (error) {
+      logger.error('导出交单数据失败:', error)
+      showToast(getErrorMessage(error, '导出失败，请稍后重试'))
+    } finally {
+      exporting.value = false
     }
   }
 
@@ -352,6 +367,8 @@ export function useSubmission() {
     receivedState,
     submittedDate,
     setSubmittedDate,
+    exporting,
+    exportFilteredOrders,
     listPageCount,
     changeListPage,
     unsubmitOrder,

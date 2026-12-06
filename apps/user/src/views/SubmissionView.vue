@@ -83,12 +83,26 @@
         v-if="filterSummary.visible"
         class="filter-summary"
       >
-        <template v-if="filterSummary.total > 0">
-          共筛选出 <span class="filter-summary-count">{{ filterSummary.total }}</span> 条记录
-        </template>
-        <template v-else>
-          暂无数据
-        </template>
+        <span class="filter-summary-text">
+          <template v-if="filterSummary.total > 0">
+            共筛选出 <span class="filter-summary-count">{{ filterSummary.total }}</span> 条记录
+          </template>
+          <template v-else>
+            暂无数据
+          </template>
+        </span>
+        <van-button
+          class="filter-summary-export"
+          size="mini"
+          plain
+          type="primary"
+          icon="down"
+          :loading="exporting"
+          :disabled="filterSummary.total === 0"
+          @click="exportFilteredOrders"
+        >
+          导出 Excel
+        </van-button>
       </div>
 
       <!-- ============ 待交单：分组汇总 + 排除式勾选 ============ -->
@@ -429,6 +443,8 @@ const {
   receivedState,
   submittedDate,
   setSubmittedDate,
+  exporting,
+  exportFilteredOrders,
   changeListPage,
   unsubmitOrder,
   selectTab,
@@ -621,6 +637,10 @@ const onSelectTab = (id: string) => {
 
 // ============ 数据汇总栏：筛选区与列表之间的轻量提示条 ============
 .filter-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   margin: 0 14px 10px;
   padding: 7px 12px;
   border: 1px solid var(--line);
@@ -630,9 +650,18 @@ const onSelectTab = (id: string) => {
   line-height: 1.4;
   color: var(--muted);
 
+  .filter-summary-text {
+    flex: 1;
+    min-width: 0;
+  }
+
   .filter-summary-count {
     font-weight: 650;
     color: var(--brand-deep);
+  }
+
+  .filter-summary-export {
+    flex-shrink: 0;
   }
 }
 

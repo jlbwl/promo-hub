@@ -7,6 +7,7 @@ import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { get } from '@promo/shared/utils/request'
 import { useSubmission } from '../useSubmission'
+import { exportSubmissionOrders } from '../../exportOrders'
 import {
   loadSubmissionSummary,
   resetSubmissionSummary,
@@ -24,7 +25,14 @@ vi.mock('vant', () => ({
   showConfirmDialog: vi.fn(),
 }))
 
+// 保留参数构造函数，仅替换真正执行导出的副作用函数
+vi.mock('../../exportOrders', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../exportOrders')>()
+  return { ...actual, exportSubmissionOrders: vi.fn() }
+})
+
 const mockGet = vi.mocked(get)
+const mockExportOrders = vi.mocked(exportSubmissionOrders)
 
 const summaryResponse = (unsubmitted: number) => ({
   code: 0,
@@ -130,5 +138,35 @@ describe('useSubmission 交单日期筛选', () => {
     expect(params).not.toHaveProperty('submittedStartDate')
     expect(params).not.toHaveProperty('submittedEndDate')
     expect(params).not.toHaveProperty('orderBy')
+  })
+})
+
+describe('useSubmission 导出', () => {
+  const pageResponse = () => ({ code: 0, message: 'ok', data: { list: [], total: 50 } })
+
+  beforeEach(() => {
+    mockGet.mockImplementation(() => Promise.resolve(pageResponse()))
+  })
+
+  it('按当前页签与交单日期触发导出', async () => {
+    mockExportOrders.mockResolvedValue({ count: 12, fileName: 'x.xlsx' })
+    const api = await mountSubmission()
+
+    api.selectTab('received')
+    await flushPromises()
+    api.setSubmittedDate('2026-12-05')
+    await flushPromises()
+
+    await api.exportFilteredOrders()
+
+    expect(mockExportOrders).toHaveBeenCalledWith('received', '2026-12-05')
+  })
+
+  it('待交单页签不触发导出（没有交单时间、不参与日期筛选）', async () => {
+    const api = await mountSubmission()
+
+    await api.exportFilteredOrders()
+
+    expect(mockExportOrders).not.toHaveBeenCalled()
   })
 })

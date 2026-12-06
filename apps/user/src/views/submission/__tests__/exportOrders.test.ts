@@ -1,0 +1,154 @@
+/**
+ * 交单中心导出：必须覆盖当前筛选下的全部记录（循环分页），而不只是当前页。
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import type { Order } from '@promo/shared/types'
+import { get } from '@promo/shared/utils/request'
+import { saveBlob } from '@promo/shared/utils/download'
+import {
+  buildSubmissionListParams,
+  buildSubmissionWorkbook,
+  exportSubmissionOrders,
+  fetchAllFilteredOrders,
+} from '../exportOrders'
+
+vi.mock('@promo/shared/utils/request', () => ({ get: vi.fn() }))
+vi.mock('@promo/shared/utils/download', () => ({ saveBlob: vi.fn() }))
+
+const mockGet = vi.mocked(get)
+const mockSaveBlob = vi.mocked(saveBlob)
+
+const makeOrder = (index: number): Order =>
+  ({
+    id: `o_${index}`,
+    productName: '产品A',
+    productPrice: 100 + index,
+    status: 'pending',
+    userName: '张三',
+    userPhone: '13800138000',
+    createdAt: '2026-12-06 10:00:00',
+    submittedAt: '2026-12-06 09:00:00',
+    receivedAt: '2026-12-06 11:00:00',
+  }) as Order
+
+beforeEach(() => {
+  vi.clearAllMocks()
+})
+
+describe('buildSubmissionListParams', () => {
+  it('待收单带 submitted=1/received=0，单日筛选带交单日期与交单时间排序', () => {
+    expect(buildSubmissionListParams('pendingReceipt', '2026-12-05', 1, 100)).toEqual({
+      page: 1,
+      pageSize: 100,
+      submitted: 1,
+      received: 0,
+      submittedStartDate: '2026-12-05',
+      submittedEndDate: '2026-12-05',
+      orderBy: 'submittedAt',
+    })
+  })
+
+  it('已收单只带 received=1，全部日期时不带交单日期参数', () => {
+    expect(buildSubmissionListParams('received', '', 2, 100)).toEqual({
+      page: 2,
+      pageSize: 100,
+      received: 1,
+    })
+  })
+})
+
+describe('fetchAllFilteredOrders', () => {
+  it('按页循环拉取直到覆盖 total，导出范围大于当前页', async () => {
+    const page1 = Array.from({ length: 100 }, (_, i) => makeOrder(i))
+    const page2 = Array.from({ length: 20 }, (_, i) => makeOrder(100 + i))
+    mockGet
+      .mockResolvedValueOnce({ code: 0, message: 'ok', data: { list: page1, total: 120 } } as never)
+      .mockResolvedValueOnce({ code: 0, message: 'ok', data: { list: page2, total: 120 } } as never)
+
+    const orders = await fetchAllFilteredOrders('received', '2026-12-05')
+
+    expect(orders).toHaveLength(120)
+    expect(mockGet).toHaveBeenCalledTimes(2)
+    expect(mockGet.mock.calls[1][1]).toEqual(
+      expect.objectContaining({ page: 2, pageSize: 100, received: 1, orderBy: 'submittedAt' })
+    )
+  })
+
+  it('跨页重复 id 只保留一条', async () => {
+    const page1 = Array.from({ length: 100 }, (_, i) => makeOrder(i + 1))
+    // 第 2 页重复返回 o_100，再补一条新单 o_101
+    const page2 = [makeOrder(100), makeOrder(101)]
+    mockGet
+      .mockResolvedValueOnce({
+        code: 0,
+        message: 'ok',
+        data: { list: page1, total: 101 },
+      } as never)
+      .mockResolvedValueOnce({
+        code: 0,
+        message: 'ok',
+        data: { list: page2, total: 101 },
+      } as never)
+
+    const orders = await fetchAllFilteredOrders('received', '')
+
+    expect(orders).toHaveLength(101)
+    expect(new Set(orders.map((order) => order.id)).size).toBe(101)
+    expect(orders.map((order) => order.id)).toContain('o_101')
+  })
+})
+
+describe('buildSubmissionWorkbook', () => {
+  it('表头与行数据对齐，交单时间为空时标记未知', async () => {
+    const order = { ...makeOrder(1), submittedAt: '' } as Order
+    const workbook = await buildSubmissionWorkbook(
+      'received',
+      [order],
+      '2026-12-05',
+      new Date('2026-12-06T10:00:00+08:00')
+    )
+    const worksheet = workbook.getWorksheet('已收单')
+
+    expect(worksheet?.getRow(1).getCell(1).value).toContain('已收单 · 2026-12-05')
+    expect(worksheet?.getRow(3).getCell(10).value).toBe('交单时间')
+    expect(worksheet?.getRow(4).getCell(2).value).toBe('o_1')
+    expect(worksheet?.getRow(4).getCell(10).value).toBe('交单时间未知')
+    expect(worksheet?.getRow(4).getCell(11).value).toBe('2026-12-06 11:00')
+  })
+})
+
+describe('exportSubmissionOrders', () => {
+  it('有数据时生成 xlsx 并触发下载，文件名带页签与日期', async () => {
+    mockGet.mockResolvedValueOnce({
+      code: 0,
+      message: 'ok',
+      data: { list: [makeOrder(1), makeOrder(2)], total: 2 },
+    } as never)
+
+    const result = await exportSubmissionOrders(
+      'received',
+      '2026-12-05',
+      new Date('2026-12-06T10:00:00+08:00')
+    )
+
+    expect(result.count).toBe(2)
+    expect(result.fileName).toBe('交单中心_已收单_2026-12-05_2026-12-06_100000.xlsx')
+    expect(mockSaveBlob).toHaveBeenCalledTimes(1)
+    const [blob, fileName] = mockSaveBlob.mock.calls[0]
+    expect(blob).toBeInstanceOf(Blob)
+    expect(fileName).toBe(result.fileName)
+  })
+
+  it('筛选结果为空时不生成文件', async () => {
+    mockGet.mockResolvedValueOnce({
+      code: 0,
+      message: 'ok',
+      data: { list: [], total: 0 },
+    } as never)
+
+    const result = await exportSubmissionOrders('pendingReceipt', '')
+
+    expect(result).toEqual({ count: 0, fileName: '' })
+    expect(mockSaveBlob).not.toHaveBeenCalled()
+  })
+})
