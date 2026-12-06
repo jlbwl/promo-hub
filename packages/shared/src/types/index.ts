@@ -18,6 +18,8 @@ export interface ProductOption {
   redirectUrl?: string
   /** 复合码：一次点击可完成多个任务，下单不做四要素合并 */
   compoundCode?: boolean
+  /** 仅产品详情响应计算，不落库：有限量时为剩余可做单数 */
+  remaining?: number
 }
 
 /**

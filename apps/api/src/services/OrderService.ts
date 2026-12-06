@@ -45,10 +45,15 @@ import { buildOrderDedupeKey, buildCompoundOrderDedupeKey } from '../utils/order
 import { maskPhone } from '../utils/phone.js'
 import { buildCommissionSnapshot } from '../utils/commissionSnapshot.js'
 import { isUnlimitedStock, UNLIMITED_STOCK } from '../utils/stock.js'
+import {
+  OPTION_QUOTA_OCCUPYING_STATUSES,
+  parseOptionLimit,
+} from '../utils/optionQuota.js'
 import { validatePlainText } from '../utils/textInput.js'
 import { withTransaction } from '../db.js'
+import { deserialize } from '../data/utils.js'
 import { AppError, ErrorCode, HttpStatus, formatDeletionBlockers, throwNotFound, throwBadRequest, throwForbidden, CommissionStatus } from '@promo/shared'
-import type { DeletionBlocker, MergedOrderDetail, MergedOrderDetailResult, Product } from '@promo/shared'
+import type { DeletionBlocker, MergedOrderDetail, MergedOrderDetailResult, Product, ProductOption } from '@promo/shared'
 import { getOrderDeletionBlockers, ORDER_FINANCIAL_REFERENCES } from './DeletionGuardService.js'
 import { formatMySQLDateTime } from '../data/utils.js'
 import { withRedisLock } from '../utils/redisLock.js'
@@ -62,6 +67,88 @@ async function withOrderDedupeLock<T>(key: string, task: () => Promise<T>): Prom
 function isDuplicateOrderKeyError(error: unknown): boolean {
   const err = error as { code?: string; errno?: number }
   return err?.code === 'ER_DUP_ENTRY' || err?.errno === 1062
+}
+
+type TxConn = Parameters<Parameters<typeof withTransaction>[0]>[0]
+
+/** 产品有选项时，做单必须选择真实存在的选项；重复名称按同一选项处理 */
+function assertOptionLabelValid(options: ProductOption[] | undefined, optionLabel: string): void {
+  if (!options || options.length === 0) return
+  if (!optionLabel) {
+    throwBadRequest('请选择产品选项')
+  }
+  if (!options.some((opt) => (opt.label || '').trim() === optionLabel)) {
+    throwBadRequest('产品选项不存在，请刷新后重试')
+  }
+}
+
+/**
+ * 解析该选项的限量：同名选项若配置不同，取最严格（最小）的限制，避免重复名称绕过额度。
+ * 空值/历史自由文本视为不限量。
+ */
+function resolveOptionLimit(options: ProductOption[] | undefined, optionLabel: string): number | undefined {
+  const limits = (options || [])
+    .filter((opt) => (opt.label || '').trim() === optionLabel)
+    .map((opt) => parseOptionLimit(opt.limit))
+    .filter((value): value is number => value !== undefined)
+  return limits.length > 0 ? Math.min(...limits) : undefined
+}
+
+/**
+ * 事务内锁定产品行后校验选项额度：同一产品的做单串行，避免先查后插的并发超卖。
+ * 统计口径：待审核/已通过/待发放/已结算占用；驳回、删除、合并单不占用。
+ */
+async function assertOptionQuotaTx(
+  conn: TxConn,
+  productId: string,
+  optionLabel: string
+): Promise<void> {
+  const [rows] = await conn.query('SELECT options FROM products WHERE id = ? FOR UPDATE', [productId])
+  const lockedOptions = deserialize<ProductOption>(
+    (rows as Array<{ options?: unknown }>)[0]?.options
+  )
+  assertOptionLabelValid(lockedOptions, optionLabel)
+
+  const limit = resolveOptionLimit(lockedOptions, optionLabel)
+  if (limit === undefined) return
+
+  const placeholders = OPTION_QUOTA_OCCUPYING_STATUSES.map(() => '?').join(',')
+  const [countRows] = await conn.query(
+    `SELECT COUNT(1) AS count FROM orders
+     WHERE productId = ? AND optionLabel = ? AND deleted = 0
+       AND status IN (${placeholders})`,
+    [productId, optionLabel, ...OPTION_QUOTA_OCCUPYING_STATUSES]
+  )
+  const used = Number((countRows as Array<{ count?: number | string }>)[0]?.count || 0)
+  if (used < limit) return
+
+  throw new AppError(
+    `该选项已限量（限 ${limit} 单）`,
+    ErrorCode.OPTION_LIMIT_REACHED,
+    HttpStatus.CONFLICT,
+    {
+      reason: 'OPTION_LIMIT_REACHED',
+      productId,
+      optionLabel,
+      limit,
+      used,
+    }
+  )
+}
+
+/**
+ * 驳回/删除/恢复会改变选项已占用量，尽力失效产品详情缓存；
+ * 失败只记日志，不影响订单主流程。
+ */
+async function invalidateProductQuotaCache(productId?: string): Promise<void> {
+  if (!productId) return
+  try {
+    const cacheService = getGlobalCacheService()
+    await cacheService.delete(CacheKeys.PRODUCT_DETAIL(productId))
+    await cacheService.deletePattern('product:list:*')
+  } catch (cacheError) {
+    logger.warn('[订单] 产品额度缓存失效失败:', { productId, error: (cacheError as Error).message })
+  }
 }
 
 export interface OrderListParams {
@@ -480,11 +567,18 @@ export class OrderServiceImpl implements OrderService {
     const cleanRedirectUrl = (redirectUrl || '').replace(/`/g, '')
     const cleanOptionLabel = (optionLabel || '').trim()
 
+    // 有选项的产品必须提交真实选项，避免空选项/伪造选项绕过按选项限量
+    assertOptionLabelValid(product.options, cleanOptionLabel)
+
     // 复合码选项（如中行三方一拖三）：一次点击可完成多个任务，不做四要素合并
     const optionConfig = (product.options || []).find(
       (opt) => (opt.label || '').trim() === cleanOptionLabel
     )
     const isCompoundCode = optionConfig?.compoundCode === true
+    // 只有存在有限量选项时才需要在事务内锁产品行，避免不限量产品被无谓串行
+    const hasFiniteOptionLimit = (product.options || []).some(
+      (opt) => parseOptionLimit(opt.limit) !== undefined
+    )
 
     // 待审核重复单自动合并键：产品标题 + 产品选项 + 用户姓名 + 用户手机号
     // 复合码订单恒为 NULL，不参与合并，也不占用唯一索引
@@ -576,6 +670,10 @@ export class OrderServiceImpl implements OrderService {
           prepayRatio: product.prepayRatio ?? null,
         })
         await withTransaction(async (conn) => {
+          // 选项额度与库存扣减、订单落库必须同一事务：额度校验失败时不会扣库存也不会建单
+          if (hasFiniteOptionLimit) {
+            await assertOptionQuotaTx(conn, product.id, cleanOptionLabel)
+          }
           if (!unlimited) {
             const [updateResult] = await conn.query<ResultSetHeader>(
               'UPDATE products SET stock = stock - 1, updatedAt = NOW() WHERE id = ? AND stock > 0',
@@ -613,14 +711,8 @@ export class OrderServiceImpl implements OrderService {
         throw error
       }
 
-      // O11：下单会改变库存与销量，立即失效产品详情/列表缓存，避免 5 分钟内数据不一致
-      try {
-        const cacheService = getGlobalCacheService()
-        await cacheService.delete(CacheKeys.PRODUCT_DETAIL(productId))
-        await cacheService.deletePattern('product:list:*')
-      } catch (cacheError) {
-        logger.warn('[做单] 产品缓存失效失败:', { error: (cacheError as Error).message })
-      }
+      // O11：下单会改变库存、销量与选项额度，立即失效产品详情/列表缓存，避免 5 分钟内数据不一致
+      await invalidateProductQuotaCache(productId)
 
       return { order, remainingStock }
     }
@@ -679,6 +771,7 @@ export class OrderServiceImpl implements OrderService {
     }
 
     await deleteOrder(orderId)
+    await invalidateProductQuotaCache(order.productId)
     // 返回被删除订单，供调用方写入可定位的审计日志
     return order
   }
@@ -700,6 +793,7 @@ export class OrderServiceImpl implements OrderService {
     }
 
     await deleteOrder(orderId)
+    await invalidateProductQuotaCache(order.productId)
   }
 
   /**
@@ -824,10 +918,12 @@ export class OrderServiceImpl implements OrderService {
       const existingMaster = await findPendingOrderByDedupeKey(dedupeKey)
       if (existingMaster && existingMaster.id !== orderId) {
         await mergeRestoredInto(existingMaster.id)
+        await invalidateProductQuotaCache(order.productId)
         return
       }
       try {
         await restoreOrder(orderId, dedupeKey)
+        await invalidateProductQuotaCache(order.productId)
         return
       } catch (error) {
         if (!isDuplicateOrderKeyError(error)) {
@@ -840,11 +936,13 @@ export class OrderServiceImpl implements OrderService {
         } else {
           await restoreOrder(orderId, null)
         }
+        await invalidateProductQuotaCache(order.productId)
         return
       }
     }
 
     await restoreOrder(orderId)
+    await invalidateProductQuotaCache(order.productId)
   }
 
   /** 永久删除订单（物理删除，仅限本人回收站中的订单，不可恢复） */
@@ -1020,6 +1118,11 @@ export class OrderServiceImpl implements OrderService {
     if (!updated) {
       // 并发下订单已被审核
       throwBadRequest('该订单已审核')
+    }
+
+    // 驳回会释放该选项额度，失效产品详情缓存，避免用户端继续显示 0 剩余
+    if (action === 'reject') {
+      await invalidateProductQuotaCache(order.productId)
     }
 
     return {

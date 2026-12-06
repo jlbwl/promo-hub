@@ -106,16 +106,29 @@
               :title="opt.label"
               clickable
               class="option-cell press-flow"
-              :class="{ 'press-flow--flowing': selectedOption === idx }"
-              @click="selectedOption = idx"
+              :class="{
+                'press-flow--flowing': selectedOption === idx,
+                'option-cell--disabled': isOptionExhausted(opt)
+              }"
+              @click="selectOption(idx)"
             >
               <template #right-icon>
-                <van-radio :name="idx" />
+                <van-radio
+                  :name="idx"
+                  :disabled="isOptionExhausted(opt)"
+                />
               </template>
               <template #label>
                 <div class="option-meta">
                   <span
-                    v-if="opt.limit"
+                    v-if="opt.remaining !== undefined"
+                    class="option-limit"
+                    :class="{ 'option-limit--empty': opt.remaining === 0 }"
+                  >
+                    {{ opt.remaining > 0 ? `剩余 ${opt.remaining} 单` : '已限量' }}
+                  </span>
+                  <span
+                    v-else-if="opt.limit"
                     class="option-limit"
                   >
                     限量 {{ opt.limit }} 单
@@ -145,6 +158,7 @@
       <van-action-bar-button
         type="primary"
         text="去做单"
+        :disabled="allOptionsExhausted"
         @click="handleGoOrder"
       />
     </van-action-bar>
@@ -349,6 +363,7 @@
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
 import { computed, reactive, ref, onMounted, onBeforeUnmount, watch, type CSSProperties } from 'vue'
+import type { ProductOption } from '@promo/shared/types'
 import { useRouter, useRoute } from 'vue-router'
 import { showToast, showDialog, showImagePreview } from 'vant'
 import { post } from '@promo/shared/utils/request'
@@ -523,6 +538,21 @@ const chosenOption = computed(() => {
   if (selectedOption.value < 0) return null
   return product.options[selectedOption.value] || null
 })
+
+/** 剩余额度为 0 视为已限量；未返回 remaining 的旧数据按可做单处理 */
+const isOptionExhausted = (opt: ProductOption): boolean => opt.remaining === 0
+const allOptionsExhausted = computed(
+  () => product.options.length > 0 && product.options.every(isOptionExhausted)
+)
+const selectOption = (idx: number) => {
+  const option = product.options[idx]
+  if (!option) return
+  if (isOptionExhausted(option)) {
+    showToast('该选项已限量')
+    return
+  }
+  selectedOption.value = idx
+}
 // O2：做单请求进行中禁用提交，避免双击产生重复订单
 const submitting = ref(false)
 
@@ -647,8 +677,13 @@ const handleGoOrder = async () => {
     return
   }
 
-  // 已选选项配置了跳转链接但地址非法：直接提示，避免填完表单才失败
   const chosen = selectedOption.value >= 0 ? product.options[selectedOption.value] : null
+  if (chosen && isOptionExhausted(chosen)) {
+    showToast('该选项已限量')
+    return
+  }
+
+  // 已选选项配置了跳转链接但地址非法：直接提示，避免填完表单才失败
   const chosenRedirectUrl = (chosen?.redirectUrl || '').replace(/`/g, '').trim()
   if (chosenRedirectUrl && !normalizeJumpUrl(chosenRedirectUrl)) {
     notifyProductUnavailable()

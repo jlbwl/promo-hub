@@ -66,11 +66,16 @@
               />
             </td>
             <td data-label="限制做单量">
-              <el-input
-                :model-value="opt.limit"
-                placeholder="请输入"
+              <el-input-number
+                :model-value="limitNumber(opt.limit)"
+                :min="0"
+                :precision="0"
+                :step="1"
+                controls-position="right"
+                placeholder="不限量"
                 size="small"
-                @update:model-value="emit('update-field', idx, 'limit', $event)"
+                style="width: 100%;"
+                @update:model-value="value => emit('update-field', idx, 'limit', value === undefined || value === null ? '' : String(value))"
               />
             </td>
             <td data-label="复合码">
@@ -171,6 +176,12 @@ const emit = defineEmits<{
 
 // 批量添加弹窗
 const batchDialogVisible = ref(false)
+
+/** 历史自由文本（如「限量100」）按未配置处理，避免数字输入框显示 NaN */
+const limitNumber = (value: string): number | undefined => {
+  const num = Number(value)
+  return value !== '' && Number.isFinite(num) && num >= 0 ? num : undefined
+}
 
 // 清空所有选项
 const confirmClear = () => {

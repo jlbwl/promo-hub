@@ -158,6 +158,31 @@ describe('ProductService', () => {
 
       await expect(productService.getProductById('p999')).rejects.toThrow('产品不存在')
     })
+
+    it('详情按选项统计剩余额度：待审核/已通过占用，驳回不占用，未配置限量不返回剩余', async () => {
+      const mockProduct = {
+        id: 'p1',
+        title: '测试产品',
+        options: [
+          { label: '选项A', limit: '2' },
+          { label: '选项B', limit: '' },
+        ],
+      }
+      const mockOrders = [
+        { id: 'o1', productId: 'p1', optionLabel: '选项A', status: 'pending' },
+        { id: 'o2', productId: 'p1', optionLabel: '选项A', status: 'approved' },
+        { id: 'o3', productId: 'p1', optionLabel: '选项A', status: 'rejected' },
+        { id: 'o4', productId: 'p1', optionLabel: '选项B', status: 'pending' },
+      ]
+
+      vi.mocked(readProducts).mockResolvedValue([mockProduct])
+      vi.mocked(readOrders).mockResolvedValue(mockOrders)
+
+      const result = await productService.getProductById('p1')
+
+      expect(result.product.options?.[0].remaining).toBe(0)
+      expect(result.product.options?.[1].remaining).toBeUndefined()
+    })
   })
 
   describe('createProduct', () => {
@@ -470,6 +495,42 @@ describe('ProductService', () => {
       // 选项只应写入一次，不能与已有数据再拼接一份
       const patch = vi.mocked(updateProduct).mock.calls[0][1] as { options: unknown[] }
       expect(patch.options).toHaveLength(options.length)
+    })
+
+    it('选项限量为非负整数：合法值归一化，负数/小数/自由文本拒绝', async () => {
+      vi.mocked(queryOne).mockResolvedValue({
+        id: 'p1',
+        managerId: 'm1',
+        status: 'offline',
+        title: '测试产品',
+        publishedAt: null,
+      })
+      vi.mocked(updateProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p1' } as never)
+
+      await productService.updateProduct(
+        'p1',
+        'm1',
+        { options: [{ label: '选项A', limit: '01' }] },
+        'manager'
+      )
+      expect(updateProduct).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({
+          options: [{ label: '选项A', limit: '1', redirectUrl: '', compoundCode: false }],
+        })
+      )
+
+      for (const invalidLimit of ['-1', '1.5', '限量100']) {
+        await expect(
+          productService.updateProduct(
+            'p1',
+            'm1',
+            { options: [{ label: '选项A', limit: invalidLimit }] },
+            'manager'
+          )
+        ).rejects.toThrow('选项限制做单量必须为非负整数')
+      }
     })
   })
 

@@ -80,7 +80,7 @@ const productState = reactive({
   stock: -1,
   rate: '99%',
   description: '<p>描述</p>',
-  options: [] as Array<{ label: string; limit?: number; redirectUrl?: string; price?: number }>,
+  options: [] as Array<{ label: string; limit?: string; redirectUrl?: string; price?: number; remaining?: number }>,
   jumpUrl: '',
 })
 
@@ -117,6 +117,20 @@ const mockToast = vi.mocked(showToast)
 const mockDialog = vi.mocked(showDialog)
 
 const PassthroughStub = defineComponent({ template: '<div><slot /></div>' })
+
+// van-cell 需要渲染 label 插槽，才能断言选项的限量文案
+const VanCellStub = defineComponent({
+  props: { title: { type: String, default: '' } },
+  setup(props, { slots, attrs }) {
+    return () =>
+      h('div', { ...attrs, class: ['van-cell', attrs.class] }, [
+        h('span', {}, props.title),
+        slots.label?.(),
+        slots.default?.(),
+        slots['right-icon']?.(),
+      ])
+  },
+})
 
 const VanPopupStub = defineComponent({
   name: 'VanPopup',
@@ -185,8 +199,20 @@ const VanButtonStub = defineComponent({
 const ActionBarStub = defineComponent({ template: '<div><slot /></div>' })
 const ActionBarIconStub = defineComponent({ template: '<button class="share-btn"><slot /></button>' })
 const ActionBarButtonStub = defineComponent({
+  props: { disabled: { type: Boolean, default: false } },
   emits: ['click'],
-  template: '<button class="go-order-btn" @click="$emit(\'click\')"><slot /></button>',
+  setup(props, { emit }) {
+    return () =>
+      h(
+        'button',
+        {
+          class: 'go-order-btn',
+          disabled: props.disabled,
+          onClick: () => emit('click'),
+        },
+        '去做单'
+      )
+  },
 })
 
 const mountView = () =>
@@ -194,10 +220,10 @@ const mountView = () =>
     global: {
       stubs: {
         'van-nav-bar': true,
-        'van-radio-group': true,
+        'van-radio-group': PassthroughStub,
         'van-radio': true,
         'van-cell-group': PassthroughStub,
-        'van-cell': PassthroughStub,
+        'van-cell': VanCellStub,
         'van-icon': true,
         'van-loading': true,
         'van-action-bar': ActionBarStub,
@@ -315,6 +341,32 @@ describe('做单信息弹窗', () => {
 
     await openForm(wrapper)
     expect(wrapper.find('.info-form-option').exists()).toBe(false)
+  })
+
+  it('有限量选项展示剩余额度，额度为 0 时禁用该选项与去做单', async () => {
+    productState.options = [
+      { label: '已限量', limit: '1', remaining: 0 },
+      { label: '可做单', limit: '2', remaining: 1 },
+    ]
+    const wrapper = mountView()
+    await flushPromises()
+
+    const cells = wrapper.findAll('.option-cell')
+    expect(cells[0].classes()).toContain('option-cell--disabled')
+    expect(cells[0].text()).toContain('已限量')
+    expect(cells[1].classes()).not.toContain('option-cell--disabled')
+    expect(cells[1].text()).toContain('剩余 1 单')
+    expect(wrapper.find('.go-order-btn').attributes('disabled')).toBeUndefined()
+  })
+
+  it('全部选项额度为 0 时禁用去做单', async () => {
+    productState.options = [
+      { label: '已限量', limit: '1', remaining: 0 },
+    ]
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('.go-order-btn').attributes('disabled')).toBeDefined()
   })
 
   it('已选选项的跳转链接非法时，打开做单直接提示不可用且不提交订单', async () => {

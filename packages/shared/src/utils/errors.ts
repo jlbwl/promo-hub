@@ -46,6 +46,8 @@ export enum ErrorCode {
   PRICE_CHANGED = 3003,
   /** 访客价格被脱敏、请求未携带展示价：订单已按服务端标价成交，需提示登录查看实际价格 */
   GUEST_PRICE_UNVERIFIED = 3004,
+  /** 产品选项达到限量，拒绝继续做单 */
+  OPTION_LIMIT_REACHED = 3005,
 }
 
 /**

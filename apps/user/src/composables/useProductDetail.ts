@@ -82,12 +82,14 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
         product.options = p.options || []
         logger.debug('[产品详情] options:', JSON.stringify(product.options))
         if (product.options.length > 0) {
-          selectedOption.value = 0
+          const isSelectable = (opt: ProductOption) => opt.remaining === undefined || opt.remaining > 0
+          const firstAvailable = product.options.findIndex(isSelectable)
+          selectedOption.value = firstAvailable
           // 从收藏页「直接做单」进入时，按收藏时保存的选项文案回填
           const optionLabel = route.query.option
           if (typeof optionLabel === 'string') {
             const matched = product.options.findIndex((opt) => opt.label === optionLabel)
-            if (matched > -1) {
+            if (matched > -1 && isSelectable(product.options[matched])) {
               selectedOption.value = matched
             }
           }

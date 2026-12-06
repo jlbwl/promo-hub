@@ -27,6 +27,11 @@ import { normalizeStockInput } from '../utils/stock.js'
 import { PREPAY_RATIO_CAP, parsePrepayRatio } from '../utils/commissionSnapshot.js'
 import { likeContains } from '../utils/like.js'
 import { isSaleOrderStatus } from '../utils/orderSales.js'
+import {
+  isOptionQuotaOccupyingStatus,
+  normalizeOptionLimitInput,
+  parseOptionLimit,
+} from '../utils/optionQuota.js'
 import { formatBeijingDateTime } from '../utils/timezone.js'
 
 /** 携带做单量的产品（列表场景） */
@@ -55,9 +60,13 @@ function normalizeProductOptions(raw?: unknown[]): ProductOption[] | undefined {
   return raw.map((item) => {
     const record = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
     const label = String(record.label ?? '').trim()
+    const limit = normalizeOptionLimitInput(record.limit)
+    if (limit === null) {
+      throwBadRequest('选项限制做单量必须为非负整数')
+    }
     return {
       label,
-      limit: record.limit === undefined || record.limit === null ? '' : String(record.limit).trim(),
+      limit,
       redirectUrl: record.redirectUrl === undefined || record.redirectUrl === null ? '' : String(record.redirectUrl).trim(),
       compoundCode: record.compoundCode === true,
     }
@@ -228,7 +237,24 @@ export class ProductServiceImpl implements ProductService {
     const orders = await this.db.readOrders()
     // 销量只统计成交口径订单（已通过/待发放/已结算），待审核与已驳回不计入
     const sales = orders.filter((o) => o.productId === product.id && isSaleOrderStatus(o.status)).length
-    const result = { product, sales }
+
+    // 选项剩余额度：待审核/已通过/待发放/已结算占用，驳回与删除不占用（readOrders 已排除删除/合并）
+    const optionUsage = new Map<string, number>()
+    orders.forEach((o) => {
+      if (o.productId !== product.id || !isOptionQuotaOccupyingStatus(o.status)) return
+      const label = (o.optionLabel || '').trim()
+      optionUsage.set(label, (optionUsage.get(label) || 0) + 1)
+    })
+    const options = (product.options || []).map((option) => {
+      const limit = parseOptionLimit(option.limit)
+      if (limit === undefined) return option
+      const used = optionUsage.get((option.label || '').trim()) || 0
+      return { ...option, remaining: Math.max(0, limit - used) }
+    })
+    const result = {
+      product: options.length > 0 ? { ...product, options } : product,
+      sales,
+    }
 
     await this.cache.set(cacheKey, result, CacheTTL.MEDIUM)
     return result
