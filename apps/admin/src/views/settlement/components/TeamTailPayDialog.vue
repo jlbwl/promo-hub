@@ -14,7 +14,14 @@
         {{ settlement.settlementNo }}
       </el-form-item>
       <el-form-item label="团队">
-        {{ settlement.teamNameSnapshot }}
+        <div class="team-line">
+          <span class="team-name">{{ settlement.teamNameSnapshot }}</span>
+          <TeamPaymentSummary
+            :team-name="settlement.teamNameSnapshot"
+            :team-user-id="settlement.teamPayment?.teamUserId"
+            :payment="settlement.teamPayment"
+          />
+        </div>
       </el-form-item>
       <el-form-item label="应打款金额">
         <strong class="amount">
@@ -77,6 +84,7 @@ import { ElMessage } from 'element-plus'
 import { formatCentsWithSymbol } from '@promo/shared/utils/helpers'
 import type { TeamTailSettlementRecord } from '@promo/shared/types'
 import VoucherField from './VoucherField.vue'
+import TeamPaymentSummary from '../../dailyOrder/components/TeamPaymentSummary.vue'
 import { payTeamTailSettlement, uploadTeamTailVoucher } from '../api'
 import { showSettlementError } from '../utils'
 
@@ -150,6 +158,19 @@ const handleSubmit = async () => {
 </script>
 
 <style lang="scss" scoped>
+.team-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  min-width: 0;
+}
+
+.team-name {
+  font-weight: 600;
+  color: #303133;
+}
+
 .amount {
   margin-right: 8px;
   font-size: 16px;

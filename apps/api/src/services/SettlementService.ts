@@ -30,6 +30,8 @@ import {
   reopenTeamTailSettlement,
   adjustTeamTailSettlement,
   listTeamTailSettlementsByBatch,
+  listTeamUserIdsBySettlementIds,
+  readCustomersByTeamUserIds,
   listTeamTailSettlementItemsBySettlementIds,
   readOrdersForTeamTailExport,
   readCommissionSnapshotsForTeamTailExport,
@@ -56,10 +58,13 @@ import {
   type SettlementBatchListParams,
   type SettlementItemListParams,
   type SettlementReconciliationParams,
+  type CustomerRecord,
 } from '../data/index.js'
 import { formatMySQLDateTime, toBeijingText } from '../data/utils.js'
 import { toVoucherApiUrl } from '../utils/settlementVoucherStorage.js'
 import { maskPhone } from '../utils/phone.js'
+import { toTeamPaymentView } from '../utils/dailyOrders.js'
+import logger from '../utils/logger.js'
 
 /** 单批最多订单数，避免一次事务过大 */
 export const MAX_BATCH_ITEMS = 500
@@ -69,6 +74,43 @@ export const MAX_TEAM_TAIL_BATCH = 200
 
 /** 团队尾款订单明细导出单次上限（超限返回业务错误，不截断） */
 export const MAX_TEAM_TAIL_EXPORT_ROWS = 5000
+
+/**
+ * 为团队尾款结算单补充团队收款信息（脱敏摘要，只改展示字段）。
+ * 关联口径：结算单订单的团队用户 ID（orders.userId）→ customers.teamUserId，
+ * 不再按团队名匹配；读取失败不阻断列表，保持「未返回」语义。
+ */
+async function attachTeamPaymentSummary(
+  records: TeamTailSettlementRecord[]
+): Promise<TeamTailSettlementRecord[]> {
+  if (records.length === 0) return records
+  try {
+    const teamUserIdsBySettlement = await listTeamUserIdsBySettlementIds(
+      records.map((record) => record.id)
+    )
+    const cards = await readCustomersByTeamUserIds(
+      Array.from(teamUserIdsBySettlement.values()).flat()
+    )
+    const byTeamUser = new Map<string, CustomerRecord>()
+    for (const card of cards) {
+      if (card.teamUserId && !byTeamUser.has(card.teamUserId)) {
+        byTeamUser.set(card.teamUserId, card)
+      }
+    }
+    return records.map((record) => {
+      const card = (teamUserIdsBySettlement.get(record.id) || [])
+        .map((teamUserId) => byTeamUser.get(teamUserId))
+        .find(Boolean)
+      return { ...record, teamPayment: card ? toTeamPaymentView(card) : null }
+    })
+  } catch (error) {
+    logger.warn('[团队尾款] 读取团队收款信息失败，本次不展示收款方式', {
+      error,
+      count: records.length,
+    })
+    return records
+  }
+}
 
 /**
  * 生成导出列「产品/选项」：
@@ -1189,7 +1231,8 @@ export class SettlementService {
     assertAdmin(operator)
     const batch = await readSettlementBatch(batchId)
     if (!batch) throwNotFound('结算批次不存在')
-    return listTeamTailSettlementsByBatch(batchId)
+    const records = await listTeamTailSettlementsByBatch(batchId)
+    return attachTeamPaymentSummary(records)
   }
 
   /** 团队尾款快照详情（单头 + 逐单明细 + 重算日志） */

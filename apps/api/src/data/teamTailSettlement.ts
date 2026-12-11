@@ -863,6 +863,33 @@ export async function listTeamTailSettlementItemsBySettlementIds(
   return rows.map(mapItemRow)
 }
 
+/**
+ * 收付款关联用：结算单 → 团队用户 ID（orders.userId，去重保序）。
+ * 仅按 ID 关联，不再用团队名匹配；无归属订单的单不返回。
+ */
+export async function listTeamUserIdsBySettlementIds(
+  settlementIds: string[]
+): Promise<Map<string, string[]>> {
+  const result = new Map<string, string[]>()
+  if (settlementIds.length === 0) return result
+  const placeholders = settlementIds.map(() => '?').join(', ')
+  const rows = (await query(
+    `SELECT DISTINCT tsi.teamSettlementId AS teamSettlementId, o.userId AS userId
+       FROM team_tail_settlement_items tsi
+       JOIN orders o ON o.id = tsi.orderId
+      WHERE tsi.teamSettlementId IN (${placeholders})
+        AND o.userId <> ''
+      ORDER BY tsi.teamSettlementId ASC, o.userId ASC`,
+    settlementIds
+  )) as Array<{ teamSettlementId: string; userId: string }>
+  for (const row of rows) {
+    const list = result.get(row.teamSettlementId)
+    if (list) list.push(row.userId)
+    else result.set(row.teamSettlementId, [row.userId])
+  }
+  return result
+}
+
 /** 导出用订单补充信息；不过滤 deleted，导出需要保留并标注已删除订单 */
 export interface TeamTailExportOrderRow {
   id: string

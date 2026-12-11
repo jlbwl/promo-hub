@@ -772,6 +772,19 @@ export interface TeamTailPreviewResult {
 }
 
 // ============ 团队尾款结算单（P1：draft 快照） ============
+/** 团队收款信息摘要（脱敏）；登记打款时用于核对线下收款方式 */
+export interface TeamPaymentSummary {
+  /** 团队主账户 ID，用于按团队查看完整收款信息 */
+  teamUserId: string
+  contactName: string
+  payMethod: string
+  payMethodLabel: string
+  alipayAccountMasked: string
+  cardNoMasked: string
+  hasAlipayQr: boolean
+  hasWechatQr: boolean
+}
+
 export interface TeamTailSettlementRecord {
   id: string
   settlementNo: string
@@ -780,6 +793,8 @@ export interface TeamTailSettlementRecord {
   managerNameSnapshot: string
   teamKey: string
   teamNameSnapshot: string
+  /** 团队收款信息摘要（脱敏）；未建卡为 null，读取失败时不返回该字段 */
+  teamPayment?: TeamPaymentSummary | null
   status: string
   calcVersion: string
   orderCount: number
