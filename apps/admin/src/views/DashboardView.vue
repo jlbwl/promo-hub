@@ -163,208 +163,231 @@
           </span>
         </div>
 
-        <el-table
+        <div
           v-loading="productLoading"
-          :data="publishedProducts"
-          border
-          size="small"
-          max-height="450"
-          class="desktop-only"
-          style="width: 100%;"
+          class="desktop-only product-groups"
         >
-          <el-table-column
-            type="index"
-            label="#"
-            width="40"
-          />
-          <el-table-column
-            prop="coverImage"
-            label="封面"
-            width="70"
-            align="center"
+          <section
+            v-for="group in productGroups"
+            :key="group.key"
+            class="product-group"
+            :class="{ 'is-unassigned': group.key === UNASSIGNED_MANAGER_KEY }"
           >
-            <template #default="{ row }">
-              <el-image
-                v-if="row.coverImage"
-                :src="row.coverImage"
-                style="width: 56px; height: 42px; border-radius: 4px; background: #f5f7fa;"
-                fit="contain"
-                :preview-src-list="[row.coverImage]"
-                preview-teleported
+            <header class="product-group-header">
+              <div class="product-group-title">
+                <span class="product-group-name">{{ group.managerName }}</span>
+                <span
+                  v-if="group.teamName && group.teamName !== group.managerName"
+                  class="product-group-team"
+                >{{ group.teamName }}</span>
+              </div>
+              <span class="product-group-count">共 {{ group.products.length }} 个产品</span>
+            </header>
+            <el-table
+              :data="group.products"
+              border
+              size="small"
+              style="width: 100%;"
+            >
+              <el-table-column
+                type="index"
+                label="#"
+                width="40"
               />
-              <span
-                v-else
-                style="color: #ccc;"
-              >无图</span>
-            </template>
-          </el-table-column>
-          <el-table-column
-            prop="title"
-            label="产品名称"
-            min-width="140"
-            show-overflow-tooltip
-          />
-          <el-table-column
-            prop="price"
-            label="推广费"
-            width="70"
-            align="right"
-          >
-            <template #default="{ row }">
-              <span style="font-weight: 600;">{{ row.price }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column
-            label="预付比例"
-            width="86"
-            align="center"
-          >
-            <template #default="{ row }">
-              <span :class="{ 'prepay-off': isPrepayOff(row.prepayRatio) }">
-                {{ formatPrepayRatio(row.prepayRatio) }}
-              </span>
-            </template>
-          </el-table-column>
-          <el-table-column
-            prop="stock"
-            label="库存"
-            width="60"
-            align="center"
-          >
-            <template #default="{ row }">
-              <span :style="{ color: row.stock === 0 ? '#f56c6c' : row.stock > 0 ? '#e6a23c' : '#67c23a' }">
-                {{ row.stock === 0 ? '售罄' : row.stock > 0 ? row.stock : '不限' }}
-              </span>
-            </template>
-          </el-table-column>
-          <el-table-column
-            prop="category"
-            label="分类"
-            width="90"
-            show-overflow-tooltip
-          >
-            <template #default="{ row }">
-              <el-tag size="small">
-                {{ getCategoryName(row.category) }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column
-            prop="managerId"
-            label="所属经理"
-            width="90"
-            show-overflow-tooltip
-          >
-            <template #default="{ row }">
-              <span>{{ getManagerName(row.managerId) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column
-            prop="publishedAt"
-            label="上架时间"
-            width="140"
-            align="center"
-          >
-            <template #default="{ row }">
-              <span>{{ formatTime(row.publishedAt || row.createdAt) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column
-            label="操作"
-            width="120"
-            align="center"
-          >
-            <template #default="{ row }">
-              <el-button
-                type="primary"
-                text
-                size="small"
-                @click="openPrepayDialog(row)"
+              <el-table-column
+                prop="coverImage"
+                label="封面"
+                width="70"
+                align="center"
               >
-                预付
-              </el-button>
-              <el-button
-                type="danger"
-                text
-                size="small"
-                @click="handleOffline(row)"
+                <template #default="{ row }">
+                  <el-image
+                    v-if="row.coverImage"
+                    :src="row.coverImage"
+                    style="width: 56px; height: 42px; border-radius: 4px; background: #f5f7fa;"
+                    fit="contain"
+                    :preview-src-list="[row.coverImage]"
+                    preview-teleported
+                  />
+                  <span
+                    v-else
+                    style="color: #ccc;"
+                  >无图</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                prop="title"
+                label="产品名称"
+                min-width="140"
+                show-overflow-tooltip
+              />
+              <el-table-column
+                prop="price"
+                label="推广费"
+                width="70"
+                align="right"
               >
-                下架
-              </el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+                <template #default="{ row }">
+                  <span style="font-weight: 600;">{{ row.price }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                label="预付比例"
+                width="86"
+                align="center"
+              >
+                <template #default="{ row }">
+                  <span :class="{ 'prepay-off': isPrepayOff(row.prepayRatio) }">
+                    {{ formatPrepayRatio(row.prepayRatio) }}
+                  </span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                prop="stock"
+                label="库存"
+                width="60"
+                align="center"
+              >
+                <template #default="{ row }">
+                  <span :style="{ color: row.stock === 0 ? '#f56c6c' : row.stock > 0 ? '#e6a23c' : '#67c23a' }">
+                    {{ row.stock === 0 ? '售罄' : row.stock > 0 ? row.stock : '不限' }}
+                  </span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                prop="category"
+                label="分类"
+                width="90"
+                show-overflow-tooltip
+              >
+                <template #default="{ row }">
+                  <el-tag size="small">
+                    {{ getCategoryName(row.category) }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column
+                prop="publishedAt"
+                label="上架时间"
+                width="140"
+                align="center"
+              >
+                <template #default="{ row }">
+                  <span>{{ formatTime(row.publishedAt || row.createdAt) }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                label="操作"
+                width="120"
+                align="center"
+              >
+                <template #default="{ row }">
+                  <el-button
+                    type="primary"
+                    text
+                    size="small"
+                    @click="openPrepayDialog(row)"
+                  >
+                    预付
+                  </el-button>
+                  <el-button
+                    type="danger"
+                    text
+                    size="small"
+                    @click="handleOffline(row)"
+                  >
+                    下架
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </section>
+        </div>
 
         <!-- 移动端：纵向卡片列表，信息与表格列一致，封面完整展示 -->
         <div
           v-loading="productLoading"
           class="mobile-list product-cards"
         >
-          <SwipeActionCell
-            v-for="(row, index) in publishedProducts"
-            :key="row.id"
-            class="product-swipe"
-            :open="openProductId === row.id"
-            @update:open="handleSwipeOpen(row.id, $event)"
+          <section
+            v-for="group in productGroups"
+            :key="group.key"
+            class="product-group"
+            :class="{ 'is-unassigned': group.key === UNASSIGNED_MANAGER_KEY }"
           >
-            <!-- 左滑露出操作区，手势与吸附参数由共享组件统一 -->
-            <article class="product-card">
-              <div class="product-cover">
-                <el-image
-                  v-if="row.coverImage"
-                  :src="row.coverImage"
-                  fit="contain"
-                  :preview-src-list="[row.coverImage]"
-                  preview-teleported
-                  class="product-cover-img"
-                />
+            <header class="product-group-header">
+              <div class="product-group-title">
+                <span class="product-group-name">{{ group.managerName }}</span>
                 <span
-                  v-else
-                  class="muted"
-                >无图</span>
+                  v-if="group.teamName && group.teamName !== group.managerName"
+                  class="product-group-team"
+                >{{ group.teamName }}</span>
               </div>
-              <div class="product-main">
-                <div class="product-title">
-                  <span class="product-index">{{ index + 1 }}</span>
-                  {{ row.title }}
+              <span class="product-group-count">共 {{ group.products.length }} 个产品</span>
+            </header>
+            <SwipeActionCell
+              v-for="(row, index) in group.products"
+              :key="row.id"
+              class="product-swipe"
+              :open="openProductId === row.id"
+              @update:open="handleSwipeOpen(row.id, $event)"
+            >
+              <!-- 左滑露出操作区，手势与吸附参数由共享组件统一 -->
+              <article class="product-card">
+                <div class="product-cover">
+                  <el-image
+                    v-if="row.coverImage"
+                    :src="row.coverImage"
+                    fit="contain"
+                    :preview-src-list="[row.coverImage]"
+                    preview-teleported
+                    class="product-cover-img"
+                  />
+                  <span
+                    v-else
+                    class="muted"
+                  >无图</span>
                 </div>
-                <div class="product-meta">
-                  <span>推广费 <strong>{{ row.price }}</strong></span>
-                  <span :class="{ 'prepay-off': isPrepayOff(row.prepayRatio) }">
-                    预付 {{ formatPrepayRatio(row.prepayRatio) }}
-                  </span>
-                  <span :style="{ color: stockColor(row.stock) }">
-                    库存 {{ stockText(row.stock) }}
-                  </span>
-                  <el-tag size="small">
-                    {{ getCategoryName(row.category) }}
-                  </el-tag>
+                <div class="product-main">
+                  <div class="product-title">
+                    <span class="product-index">{{ index + 1 }}</span>
+                    {{ row.title }}
+                  </div>
+                  <div class="product-meta">
+                    <span>推广费 <strong>{{ row.price }}</strong></span>
+                    <span :class="{ 'prepay-off': isPrepayOff(row.prepayRatio) }">
+                      预付 {{ formatPrepayRatio(row.prepayRatio) }}
+                    </span>
+                    <span :style="{ color: stockColor(row.stock) }">
+                      库存 {{ stockText(row.stock) }}
+                    </span>
+                    <el-tag size="small">
+                      {{ getCategoryName(row.category) }}
+                    </el-tag>
+                  </div>
+                  <div class="product-sub">
+                    上架时间：{{ formatTime(row.publishedAt || row.createdAt) }}
+                  </div>
                 </div>
-                <div class="product-sub">
-                  所属经理：{{ getManagerName(row.managerId) }}
-                </div>
-                <div class="product-sub">
-                  上架时间：{{ formatTime(row.publishedAt || row.createdAt) }}
-                </div>
-              </div>
-            </article>
-            <template #actions>
-              <button
-                type="button"
-                class="swipe-action is-payment"
-                @click="openPrepayDialog(row)"
-              >
-                预付
-              </button>
-              <button
-                type="button"
-                class="swipe-action is-offline"
-                @click="handleOffline(row)"
-              >
-                下架
-              </button>
-            </template>
-          </SwipeActionCell>
+              </article>
+              <template #actions>
+                <button
+                  type="button"
+                  class="swipe-action is-payment"
+                  @click="openPrepayDialog(row)"
+                >
+                  预付
+                </button>
+                <button
+                  type="button"
+                  class="swipe-action is-offline"
+                  @click="handleOffline(row)"
+                >
+                  下架
+                </button>
+              </template>
+            </SwipeActionCell>
+          </section>
           <div
             v-if="!productLoading && publishedProducts.length === 0"
             class="muted"
@@ -488,7 +511,7 @@
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
 import { formatTime as formatTimeBase } from '@promo/shared/utils/helpers'
-import { reactive, ref, onMounted } from 'vue'
+import { computed, reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { User, UserFilled, Goods, Tickets, Grid, ArrowRight } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -583,15 +606,63 @@ const fetchCategoryNames = async () => {
   }
 }
 
-// 获取经理名称
+// 经理映射：一次构建，分组标题与缺省名称都复用，避免逐行查找
+const managerMap = computed(() => {
+  const map = new Map<string, Manager>()
+  managers.value.forEach((manager) => map.set(manager.id, manager))
+  return map
+})
+
+// 下架结果弹窗等单条展示仍复用同一份经理映射
 const getManagerName = (managerId?: string) => {
   if (!managerId) return '--'
-  const manager = managers.value.find(m => m.id === managerId)
-  if (manager) {
-    return manager.name || manager.username || managerId
-  }
-  return managerId.slice(0, 8)
+  const manager = managerMap.value.get(managerId)
+  return manager?.name || manager?.username || managerId.slice(0, 8)
 }
+
+const UNASSIGNED_MANAGER_KEY = 'unassigned'
+const UNASSIGNED_MANAGER_LABEL = '未归属经理'
+
+interface ProductManagerGroup {
+  key: string
+  managerName: string
+  teamName?: string
+  products: Product[]
+}
+
+/**
+ * 上架产品按所属经理分组：
+ * - 同一经理的产品保持接口返回顺序（上架时间倒序）；
+ * - 分组按经理名称 zh-CN 升序排列，未归属经理的固定排在最后；
+ * - 经理已被删除但产品仍保留 managerId 时，回退展示 ID 前缀，不并入未归属分组。
+ */
+const productGroups = computed<ProductManagerGroup[]>(() => {
+  const groups = new Map<string, ProductManagerGroup>()
+
+  publishedProducts.value.forEach((product) => {
+    const managerId = product.managerId || ''
+    const key = managerId || UNASSIGNED_MANAGER_KEY
+    let group = groups.get(key)
+    if (!group) {
+      const manager = managerId ? managerMap.value.get(managerId) : undefined
+      group = {
+        key,
+        managerName: managerId ? getManagerName(managerId) : UNASSIGNED_MANAGER_LABEL,
+        teamName: manager?.teamName || undefined,
+        products: [],
+      }
+      groups.set(key, group)
+    }
+    group.products.push(product)
+  })
+
+  return [...groups.values()].sort((a, b) => {
+    const aUnassigned = a.key === UNASSIGNED_MANAGER_KEY
+    const bUnassigned = b.key === UNASSIGNED_MANAGER_KEY
+    if (aUnassigned !== bUnassigned) return aUnassigned ? 1 : -1
+    return a.managerName.localeCompare(b.managerName, 'zh-CN')
+  })
+})
 
 // 格式化时间（shared 统一北京时区实现）
 const formatTime = (iso: string) => formatTimeBase(iso, '--')
@@ -872,6 +943,66 @@ onMounted(() => {
     padding-top: 16px;
     border-top: 1px solid #ebeef5;
   }
+
+  // 按经理分组的卡片：组头沿用每日收单的浅灰底与信息层级
+  .product-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-height: 450px;
+    padding-right: 2px;
+    overflow-y: auto;
+  }
+
+  .product-group {
+    overflow: hidden;
+    background: #fff;
+    border: 1px solid #ebeef5;
+    border-radius: 8px;
+  }
+
+  .product-group-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 10px 16px;
+    background: #f5f7fa;
+  }
+
+  .product-group-title {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: baseline;
+    min-width: 0;
+  }
+
+  .product-group-name {
+    overflow-wrap: anywhere;
+    font-size: 15px;
+    font-weight: 600;
+    color: #303133;
+  }
+
+  .product-group-team {
+    overflow-wrap: anywhere;
+    font-size: 12px;
+    color: #909399;
+  }
+
+  .product-group-count {
+    flex-shrink: 0;
+    font-size: 13px;
+    color: #606266;
+    white-space: nowrap;
+  }
+
+  // 未归属经理不是真实渠道，视觉上弱化，避免与正常分组混淆
+  .product-group.is-unassigned .product-group-name {
+    color: #909399;
+  }
 }
 
 .offline-result {
@@ -1005,6 +1136,25 @@ onMounted(() => {
     font-size: 12px;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  // 移动端分组只做标题分隔，卡片本身已有边框，不再叠加整组外框
+  .product-cards {
+    .product-group {
+      overflow: visible;
+      background: transparent;
+      border: none;
+      border-radius: 0;
+
+      & + .product-group {
+        margin-top: 14px;
+      }
+    }
+
+    .product-group-header {
+      padding: 0 2px 8px;
+      background: transparent;
+    }
   }
 
   .dashboard {
