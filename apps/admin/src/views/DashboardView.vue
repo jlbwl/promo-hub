@@ -150,10 +150,7 @@
       append-to-body
       destroy-on-close
     >
-      <div
-        class="product-dialog-content"
-        style="overflow: hidden;"
-      >
+      <div class="product-dialog-content">
         <div class="payment-summary">
           <span>
             当前上架 <strong>{{ stats.publishedProductCount }}</strong> 个产品
@@ -950,11 +947,35 @@ onMounted(() => {
     flex-direction: column;
     gap: 12px;
     max-height: 450px;
-    padding-right: 2px;
+    overflow-x: hidden;
     overflow-y: auto;
+    // 固定预留滚动条槽位；只用 ::-webkit-* 定制，避免 scrollbar-width/color
+    // 覆盖自定义滚动条后回退成 macOS 自动隐藏的覆盖式滚动条
+    scrollbar-gutter: stable;
+
+    &::-webkit-scrollbar {
+      width: 8px;
+    }
+
+    &::-webkit-scrollbar-track {
+      background: #f5f7fa;
+      border-radius: 4px;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background: #c0c4cc;
+      border-radius: 4px;
+
+      &:hover {
+        background: #909399;
+      }
+    }
   }
 
   .product-group {
+    // flex-shrink 默认 1 + overflow:hidden 会让各组被压扁到 450px 内，
+    // 外层因此永远不产生溢出；固定为内容高度，限高交给 .product-groups 滚动
+    flex: 0 0 auto;
     overflow: hidden;
     background: #fff;
     border: 1px solid #ebeef5;
