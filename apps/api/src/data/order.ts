@@ -1,6 +1,6 @@
 
 import logger from '../utils/logger.js'
-import { getErrorMessage } from '@promo/shared'
+import { getErrorMessage, throwBadRequest } from '@promo/shared'
 import type { OrderStats } from '@promo/shared'
 import { query, queryOne, withTransaction } from '../db.js'
 import { likeContains } from '../utils/like.js'
@@ -822,6 +822,8 @@ export async function getOrdersPaginated(params: {
       ...order,
       productPrice: readYuan((order as OrderDbRow).productPriceCents, order.productPrice),
       submitted: (order as { submitted?: unknown }).submitted === 1 || (order as { submitted?: unknown }).submitted === true,
+      // MySQL 返回 1/0，统一收敛为布尔，前端按 isCompoundCode === true 判定复合码单
+      isCompoundCode: (order as { isCompoundCode?: unknown }).isCompoundCode === 1 || (order as { isCompoundCode?: unknown }).isCompoundCode === true,
       teamName: order.teamName || usersMap.get(order.userId) || '',
     }))
 
@@ -843,6 +845,10 @@ export async function getOrdersPaginated(params: {
  * - orderIds：指定式，零星小批量
  * - excludeIds：排除式（主路径），本人全部待交单刨掉例外
  *
+ * 复合码订单必须在 remarks 中逐单提供非空备注，否则整批拒绝：
+ * 复合码一次点击完成多个子任务，子任务名称只有用户自己知道，缺备注无法收单核对。
+ * 备注与交单标记在同一事务内写入 orders.remark（收单页与导出直接读取该列）。
+ *
  * 事务内 SELECT ... FOR UPDATE 锁定候选行后再 UPDATE，以服务端当前集合为准：
  * 交单瞬间被审核/收单/删除的单自动跳过，天然幂等防竞态。
  * 返回实际交单的行（含产品名/选项），供调用方组装分组计数响应。
@@ -851,8 +857,12 @@ export async function markOrdersSubmitted(input: {
   userId: string
   orderIds?: string[]
   excludeIds?: string[]
+  /** 逐单备注：key=订单ID，仅对本次实际交单的订单生效 */
+  remarks?: Record<string, string>
 }): Promise<Array<Pick<OrderRow, 'id' | 'productName' | 'optionLabel'>>> {
   const useInclude = Array.isArray(input.orderIds) && input.orderIds.length > 0
+  const remarks = input.remarks || {}
+  const remarkOf = (orderId: string): string => String(remarks[orderId] ?? '').trim()
 
   return withTransaction(async (conn) => {
     const conditions = ['userId = ?', 'deleted = 0', "status = 'pending'", 'submitted = 0']
@@ -865,12 +875,23 @@ export async function markOrdersSubmitted(input: {
       values.push(...input.excludeIds)
     }
 
+    type SubmissionCandidate = Pick<OrderRow, 'id' | 'productName' | 'optionLabel'> & {
+      isCompoundCode?: unknown
+    }
     const [candidateRows] = await conn.query(
-      `SELECT id, productName, optionLabel FROM orders WHERE ${conditions.join(' AND ')} ORDER BY createdAt ASC FOR UPDATE`,
+      `SELECT id, productName, optionLabel, isCompoundCode FROM orders WHERE ${conditions.join(' AND ')} ORDER BY createdAt ASC FOR UPDATE`,
       values
     )
-    const candidates = candidateRows as Array<Pick<OrderRow, 'id' | 'productName' | 'optionLabel'>>
+    const candidates = candidateRows as SubmissionCandidate[]
     if (candidates.length === 0) return []
+
+    // 复合码订单缺备注直接拒绝：在事务内、标记前拦截，整批不落库
+    const missingRemark = candidates.some(
+      (row) => (row.isCompoundCode === 1 || row.isCompoundCode === true) && !remarkOf(row.id)
+    )
+    if (missingRemark) {
+      throwBadRequest('复合码产品必须逐条填写备注后才能交单，请前往交单群完成复合码产品交单')
+    }
 
     const ids = candidates.map((row) => row.id)
     await conn.query(
@@ -878,6 +899,14 @@ export async function markOrdersSubmitted(input: {
        WHERE id IN (${ids.map(() => '?').join(', ')}) AND submitted = 0 AND status = 'pending' AND deleted = 0`,
       ids
     )
+
+    // 备注只写在候选集合内的订单上，与交单标记同事务提交；空备注不覆盖已有内容
+    for (const row of candidates) {
+      const remark = remarkOf(row.id)
+      if (!remark) continue
+      await conn.query('UPDATE orders SET remark = ? WHERE id = ?', [remark, row.id])
+    }
+
     return candidates
   })
 }

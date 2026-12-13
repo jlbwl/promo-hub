@@ -88,6 +88,7 @@ const mountSubmission = async () => {
         'van-calendar': VanCalendarStub,
         'van-icon': true,
         'van-button': true,
+        'van-field': true,
         'van-tag': true,
         'van-empty': true,
         'van-loading': true,

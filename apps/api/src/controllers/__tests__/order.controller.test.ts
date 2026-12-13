@@ -25,6 +25,8 @@ vi.mock('../../services/index.js', () => ({
     getDeletedOrders: vi.fn(),
     restoreOrder: vi.fn(),
     submitFundAccount: vi.fn(),
+    cleanupStaleUnsubmittedOrders: vi.fn(),
+    submitOrders: vi.fn(),
     reviewOrder: vi.fn(),
     settleOrder: vi.fn(),
     updateOrderTeamName: vi.fn(),
@@ -58,6 +60,7 @@ import {
   restoreUserOrder,
   purgeUserOrder,
   submitFundAccount,
+  submitMyOrders,
   reviewOrder,
   settleOrder,
 } from '../order.controller.js'
@@ -740,6 +743,55 @@ describe('order.controller', () => {
 
       expect(orderService.submitFundAccount).toHaveBeenCalledWith('o_1', 'u_1', 'FA123')
       expect(jsonPayload(res).code).toBe(0)
+    })
+  })
+
+  describe('submitMyOrders 交单备注', () => {
+    beforeEach(() => {
+      vi.mocked(orderService.submitOrders).mockResolvedValue({ submittedCount: 1, groups: [] })
+    })
+
+    const submittedInput = () => vi.mocked(orderService.submitOrders).mock.calls[0][1]
+
+    it('逐单备注去除首尾空白后透传，空白备注丢弃', async () => {
+      const res = makeRes()
+
+      await submitMyOrders(
+        makeReq({
+          body: { excludeIds: [], remarks: { o_1: '  子任务A ', o_2: '   ' } },
+          user: { id: 'u_1', role: 'user' },
+        }),
+        res
+      )
+
+      expect(orderService.submitOrders).toHaveBeenCalledWith('u_1', expect.objectContaining({ excludeIds: [] }))
+      expect(submittedInput().remarks).toEqual({ o_1: '子任务A' })
+      expect(jsonPayload(res).code).toBe(0)
+    })
+
+    it('未传备注时保持原有请求结构（不新增 remarks 键）', async () => {
+      const res = makeRes()
+
+      await submitMyOrders(
+        makeReq({ body: { excludeIds: [] }, user: { id: 'u_1', role: 'user' } }),
+        res
+      )
+
+      expect(submittedInput()).not.toHaveProperty('remarks')
+      expect(jsonPayload(res).code).toBe(0)
+    })
+
+    it.each([
+      ['数组', { excludeIds: [], remarks: ['x'] }],
+      ['备注非字符串', { excludeIds: [], remarks: { o_1: 1 } }],
+      ['备注超长', { excludeIds: [], remarks: { o_1: 'x'.repeat(501) } }],
+    ])('remarks 格式非法（%s）返回 400 且不调用 service', async (_name, body) => {
+      const res = makeRes()
+
+      await submitMyOrders(makeReq({ body, user: { id: 'u_1', role: 'user' } }), res)
+
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(orderService.submitOrders).not.toHaveBeenCalled()
     })
   })
 

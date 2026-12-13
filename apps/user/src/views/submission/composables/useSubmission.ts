@@ -124,9 +124,63 @@ export function useSubmission() {
   const groupSelectedCount = (group: SubmissionGroup): number =>
     group.orders.filter((order) => !isExcluded(order.id)).length
 
-  /** 一键交单（排除式）：二次确认后提交，成功后展示服务端实际交单数 */
+  /** 本次待交单中的复合码订单：子任务名逐单不同，必须逐条填写备注后才能交单 */
+  const compoundOrdersToRemark = computed<Order[]>(() =>
+    unsubmittedOrders.value.filter((order) => order.isCompoundCode === true && !isExcluded(order.id))
+  )
+
+  // ============ 复合码备注弹窗（逐单填写） ============
+  const remarkDialogVisible = ref(false)
+  /** 复合码逐单备注：key=订单ID，仅弹窗内临时保存，提交成功后清空 */
+  const compoundRemarks = reactive<Record<string, string>>({})
+
+  const openRemarkDialog = (): void => {
+    // 剔除已不在本次交单范围的旧输入，避免把备注写到被排除/已消失的订单上
+    const aliveIds = new Set(compoundOrdersToRemark.value.map((order) => order.id))
+    Object.keys(compoundRemarks).forEach((id) => {
+      if (!aliveIds.has(id)) delete compoundRemarks[id]
+    })
+    // 撤回后重交等场景：订单上已有备注时预填，避免用户重复录入
+    compoundOrdersToRemark.value.forEach((order) => {
+      if (compoundRemarks[order.id] === undefined) compoundRemarks[order.id] = order.remark || ''
+    })
+    remarkDialogVisible.value = true
+  }
+
+  /** 关闭备注弹窗但不交单：提示去交单群完成复合码产品交单 */
+  const cancelCompoundRemark = (): void => {
+    remarkDialogVisible.value = false
+    showToast('复合码产品请前往交单群完成交单')
+  }
+
+  /** 校验复合码备注：全部填写后进入原有二次确认并提交 */
+  const confirmCompoundRemarks = async (): Promise<void> => {
+    const orders = compoundOrdersToRemark.value
+    if (orders.some((order) => !(compoundRemarks[order.id] || '').trim())) {
+      showToast('请为每个复合码产品填写备注，或前往交单群完成复合码产品交单')
+      return
+    }
+    const remarks: Record<string, string> = {}
+    orders.forEach((order) => {
+      remarks[order.id] = (compoundRemarks[order.id] || '').trim()
+    })
+    remarkDialogVisible.value = false
+    await doSubmit(remarks)
+  }
+
+  /** 一键交单（排除式）：复合码订单先补逐单备注，再走原有二次确认 */
   const submitAll = async (): Promise<void> => {
     if (submitting.value || selectedCount.value <= 0) return
+    if (compoundOrdersToRemark.value.length > 0) {
+      openRemarkDialog()
+      return
+    }
+    await doSubmit({})
+  }
+
+  /** 二次确认 + 提交；remarks 只在包含复合码订单时非空 */
+  const doSubmit = async (remarks: Record<string, string>): Promise<void> => {
+    const remarkCount = Object.keys(remarks).length
     try {
       await showConfirmDialog({
         title: '确认交单',
@@ -142,12 +196,16 @@ export function useSubmission() {
 
     submitting.value = true
     try {
-      const res = await post<SubmitResult>('/user/orders/submit', { excludeIds: excludedIds.value })
+      const res = await post<SubmitResult>('/user/orders/submit', {
+        excludeIds: excludedIds.value,
+        ...(remarkCount > 0 ? { remarks } : {}),
+      })
       if (res.code === 0) {
         const count = res.data?.submittedCount || 0
         showToast(count > 0 ? `已交单 ${count} 单` : res.message || '没有可交单的订单')
         excludedIds.value = []
         expandedGroups.value = []
+        Object.keys(compoundRemarks).forEach((id) => delete compoundRemarks[id])
         window.dispatchEvent(new Event('submission-changed'))
         await Promise.all([loadUnsubmitted(), loadSummary()])
       } else {
@@ -361,6 +419,12 @@ export function useSubmission() {
     isGroupExpanded,
     groupSelectedCount,
     submitAll,
+    // 复合码逐单备注
+    compoundOrdersToRemark,
+    remarkDialogVisible,
+    compoundRemarks,
+    cancelCompoundRemark,
+    confirmCompoundRemarks,
     discardOrder,
     // 待收单 / 已收单
     pendingReceiptState,

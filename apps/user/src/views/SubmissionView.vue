@@ -393,6 +393,71 @@
       @confirm="onDateConfirm"
     />
 
+    <!-- 复合码备注弹窗：复合码子任务名逐单不同，必须逐条填写备注才能交单 -->
+    <van-popup
+      v-model:show="remarkDialogVisible"
+      position="bottom"
+      round
+      teleport="body"
+      :close-on-click-overlay="false"
+      class="remark-popup"
+    >
+      <div class="remark-popup-head">
+        <h3>填写复合码备注</h3>
+        <p>
+          共 {{ compoundOrdersToRemark.length }} 单复合码产品，请逐条填写子任务名称；
+          如无法填写，请前往交单群完成复合码产品交单。
+        </p>
+      </div>
+
+      <div class="remark-popup-list">
+        <div
+          v-for="order in compoundOrdersToRemark"
+          :key="order.id"
+          class="remark-item"
+        >
+          <div class="remark-item-head">
+            <span class="remark-item-name">{{ order.userName || '-' }}</span>
+            <span
+              v-if="order.userPhone"
+              class="remark-item-phone"
+            >{{ maskPhone(order.userPhone) }}</span>
+            <span class="remark-item-time">{{ formatTime(order.createdAt) }}</span>
+          </div>
+          <div class="remark-item-product">
+            {{ order.productName || '-' }}
+            <span v-if="order.optionLabel">· {{ order.optionLabel }}</span>
+          </div>
+          <van-field
+            v-model="compoundRemarks[order.id]"
+            class="remark-item-input"
+            type="textarea"
+            rows="2"
+            autosize
+            maxlength="500"
+            placeholder="填写复合码子任务名称/备注"
+          />
+        </div>
+      </div>
+
+      <footer class="remark-popup-foot">
+        <van-button
+          block
+          plain
+          @click="cancelCompoundRemark"
+        >
+          去交单群交单
+        </van-button>
+        <van-button
+          block
+          type="primary"
+          @click="confirmCompoundRemarks"
+        >
+          保存备注并交单
+        </van-button>
+      </footer>
+    </van-popup>
+
     <!-- 待交单底部操作栏：已选计数 + 一键交单（安全区适配） -->
     <footer
       v-if="showSubmitBar"
@@ -438,6 +503,11 @@ const {
   isGroupExpanded,
   groupSelectedCount,
   submitAll,
+  compoundOrdersToRemark,
+  remarkDialogVisible,
+  compoundRemarks,
+  cancelCompoundRemark,
+  confirmCompoundRemarks,
   discardOrder,
   pendingReceiptState,
   receivedState,
@@ -881,5 +951,91 @@ const onSelectTab = (id: string) => {
     color: var(--muted);
     white-space: nowrap;
   }
+}
+
+// ============ 复合码备注弹窗 ============
+.remark-popup {
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.remark-popup-head {
+  flex: 0 0 auto;
+  padding: 16px 16px 10px;
+
+  h3 {
+    margin: 0 0 6px;
+    font-size: 16px;
+    font-weight: 650;
+    color: var(--mast-ink);
+  }
+
+  p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+}
+
+.remark-popup-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 14px 6px;
+}
+
+.remark-item {
+  padding: 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+
+  .remark-item-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+
+    .remark-item-name {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--mast-ink);
+    }
+
+    .remark-item-phone {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .remark-item-time {
+      margin-left: auto;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+  }
+
+  .remark-item-product {
+    margin-top: 2px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  .remark-item-input {
+    margin-top: 8px;
+    border-radius: 8px;
+    background: #fff;
+  }
+}
+
+.remark-popup-foot {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 10px;
+  padding: 10px 16px 16px;
+  border-top: 1px solid var(--line);
+  background: #fff;
 }
 </style>

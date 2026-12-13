@@ -555,6 +555,8 @@ export const deleteUserOrder = async (req: Request, res: Response): Promise<void
 
 /** 单次交单/撤回的订单 ID 上限：排除式主路径在服务端展开，客户端只需传少量例外 */
 const SUBMISSION_IDS_MAX = 500
+/** 交单备注最大长度（与 orders.remark 列宽一致） */
+const SUBMISSION_REMARK_MAX_LENGTH = 500
 
 /**
  * 解析订单 ID 数组：全部为非空字符串且数量不超上限才接受，否则返回 null。
@@ -573,9 +575,32 @@ function parseSubmissionIds(value: unknown, allowEmpty: boolean): string[] | nul
 }
 
 /**
+ * 解析逐单备注：只接受「订单ID → 备注文本」的普通对象。
+ * 未提交时返回 undefined（不改备注）；格式非法返回 null。
+ * 空白备注视为未填写，不进入结果，避免覆盖已有备注。
+ */
+function parseSubmissionRemarks(value: unknown): Record<string, string> | null | undefined {
+  if (value === undefined) return undefined
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+  const entries = Object.entries(value as Record<string, unknown>)
+  if (entries.length > SUBMISSION_IDS_MAX) return null
+  const remarks: Record<string, string> = {}
+  for (const [rawId, rawRemark] of entries) {
+    if (typeof rawRemark !== 'string') return null
+    const orderId = rawId.trim()
+    const remark = rawRemark.trim()
+    if (!orderId) return null
+    if (remark.length > SUBMISSION_REMARK_MAX_LENGTH) return null
+    if (remark) remarks[orderId] = remark
+  }
+  return remarks
+}
+
+/**
  * POST /user/orders/submit 用户交单
  * - 指定式：{ orderIds: [...] } 零星小批量
  * - 排除式：{ excludeIds: [...] } 本人全部待交单刨掉例外（主路径，可传空数组=全部交）
+ * - 逐单备注：{ remarks: { 订单ID: 备注 } } 复合码订单必填（子任务名逐单不同）
  * 交单前先跑保质期惰性清理，保证「全部交单」不含刚超期的陈单。
  */
 export const submitMyOrders = async (req: Request, res: Response): Promise<void> => {
@@ -585,7 +610,7 @@ export const submitMyOrders = async (req: Request, res: Response): Promise<void>
       return sendError(res, '未登录或会话已过期', 401)
     }
 
-    const { orderIds, excludeIds } = req.body || {}
+    const { orderIds, excludeIds, remarks } = req.body || {}
     let parsedOrderIds: string[] | undefined
     let parsedExcludeIds: string[] | undefined
     if (orderIds !== undefined) {
@@ -605,6 +630,14 @@ export const submitMyOrders = async (req: Request, res: Response): Promise<void>
     if (!parsedOrderIds && !parsedExcludeIds) {
       return sendError(res, '请选择要交单的订单', 400)
     }
+    const parsedRemarks = parseSubmissionRemarks(remarks)
+    if (parsedRemarks === null) {
+      return sendError(
+        res,
+        `remarks 必须是订单ID到备注文本的映射，单条备注不超过 ${SUBMISSION_REMARK_MAX_LENGTH} 字`,
+        400
+      )
+    }
 
     // 清理失败直接报错：宁可本次交单失败，也不能把刚超期的陈单混进「全部交单」
     await orderService.cleanupStaleUnsubmittedOrders(userId)
@@ -612,6 +645,7 @@ export const submitMyOrders = async (req: Request, res: Response): Promise<void>
     const result = await orderService.submitOrders(userId, {
       orderIds: parsedOrderIds,
       excludeIds: parsedExcludeIds,
+      ...(parsedRemarks && Object.keys(parsedRemarks).length > 0 ? { remarks: parsedRemarks } : {}),
     })
 
     sendSuccess(

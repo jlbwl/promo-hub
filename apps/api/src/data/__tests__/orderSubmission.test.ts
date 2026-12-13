@@ -97,6 +97,52 @@ describe('data/order.ts 用户端交单', () => {
       expect(updateSql).toContain('submitted = 0')
       expect(updateSql).toContain('deleted = 0')
     })
+
+    it('复合码订单缺备注时整批拒绝，不执行交单 UPDATE', async () => {
+      const conn = setupConn([
+        [{ id: 'o_1', productName: '复合码产品', optionLabel: '任务A', isCompoundCode: 1 }],
+        [{ affectedRows: 1 }],
+      ])
+
+      await expect(
+        markOrdersSubmitted({ userId: 'u_1', orderIds: ['o_1'] })
+      ).rejects.toThrow('复合码产品')
+
+      // 只发生候选锁定查询，事务内直接拒绝，不会把 submitted 置 1
+      expect(sqlsOf(conn)).toHaveLength(1)
+    })
+
+    it('复合码订单备注与交单标记同事务写入', async () => {
+      const conn = setupConn([
+        [{ id: 'o_1', productName: '复合码产品', optionLabel: '任务A', isCompoundCode: 1 }],
+        [{ affectedRows: 1 }],
+        [{ affectedRows: 1 }],
+      ])
+
+      const rows = await markOrdersSubmitted({
+        userId: 'u_1',
+        orderIds: ['o_1'],
+        remarks: { o_1: '  子任务A  ' },
+      })
+
+      const sqls = sqlsOf(conn)
+      expect(sqls).toHaveLength(3)
+      expect(sqls[0]).toContain('isCompoundCode')
+      expect(sqls[2]).toContain('SET remark = ?')
+      expect(conn.query.mock.calls[2][1]).toEqual(['子任务A', 'o_1'])
+      expect(rows).toHaveLength(1)
+    })
+
+    it('非复合码订单不传备注时保持原有两次查询', async () => {
+      const conn = setupConn([
+        [{ id: 'o_1', productName: '产品A', optionLabel: '', isCompoundCode: 0 }],
+        [{ affectedRows: 1 }],
+      ])
+
+      await markOrdersSubmitted({ userId: 'u_1', orderIds: ['o_1'], remarks: {} })
+
+      expect(sqlsOf(conn)).toHaveLength(2)
+    })
   })
 
   describe('markOrdersUnsubmitted 撤回交单', () => {

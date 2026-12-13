@@ -268,8 +268,14 @@ export interface OrderService {
   /** 交单保质期惰性清理：超期未交单的待审核订单软删进回收站，返回清理数量 */
   cleanupStaleUnsubmittedOrders(userId?: string): Promise<number>
 
-  /** 用户交单：指定式（orderIds）或排除式（excludeIds），返回实际交单数与按产品分组计数 */
-  submitOrders(userId: string, input: { orderIds?: string[]; excludeIds?: string[] }): Promise<OrderSubmissionResult>
+  /**
+   * 用户交单：指定式（orderIds）或排除式（excludeIds），返回实际交单数与按产品分组计数。
+   * remarks 为逐单备注（key=订单ID），复合码订单必须在提交时带备注。
+   */
+  submitOrders(
+    userId: string,
+    input: { orderIds?: string[]; excludeIds?: string[]; remarks?: Record<string, string> }
+  ): Promise<OrderSubmissionResult>
 
   /** 撤回交单：已收单的单跳过并计数（skippedReceived），幂等 */
   unsubmitOrders(userId: string, orderIds: string[]): Promise<{ updated: number; skippedReceived: number }>
@@ -825,7 +831,7 @@ export class OrderServiceImpl implements OrderService {
    */
   async submitOrders(
     userId: string,
-    input: { orderIds?: string[]; excludeIds?: string[] }
+    input: { orderIds?: string[]; excludeIds?: string[]; remarks?: Record<string, string> }
   ): Promise<OrderSubmissionResult> {
     const hasInclude = Array.isArray(input.orderIds) && input.orderIds.length > 0
     const hasExclude = Array.isArray(input.excludeIds)
@@ -837,6 +843,7 @@ export class OrderServiceImpl implements OrderService {
       userId,
       orderIds: hasInclude ? input.orderIds : undefined,
       excludeIds: hasInclude ? undefined : input.excludeIds,
+      ...(input.remarks ? { remarks: input.remarks } : {}),
     })
 
     // 按产品分组计数：前端直接展示，供与微信群报数对账

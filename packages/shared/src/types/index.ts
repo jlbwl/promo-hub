@@ -135,8 +135,8 @@ export interface Order {
   productPrice: number
   optionLabel?: string
   /**
-   * 管理端收单备注：每日收单确认收单时填写，隶属该条做单数据，
-   * 用于区分复合码内的子任务名称，随订单在各端做单记录展示。
+   * 订单备注：用户交单时对复合码订单逐单填写（子任务名称），
+   * 或管理端每日收单确认收单时补充；隶属该条做单数据，随订单在各端做单记录展示。
    */
   remark?: string
   redirectUrl?: string

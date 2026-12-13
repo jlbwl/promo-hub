@@ -97,6 +97,28 @@ describe('OrderService 用户端交单', () => {
       expect(vi.mocked(markOrdersSubmitted)).not.toHaveBeenCalled()
     })
 
+    it('逐单备注透传数据层，未提供时不带 remarks 键', async () => {
+      vi.mocked(markOrdersSubmitted).mockResolvedValue([
+        { id: 'o_1', productName: '复合码产品', optionLabel: '任务A' },
+      ])
+
+      await orderService.submitOrders('u_1', {
+        excludeIds: [],
+        remarks: { o_1: '子任务A' },
+      })
+
+      expect(vi.mocked(markOrdersSubmitted)).toHaveBeenCalledWith({
+        userId: 'u_1',
+        orderIds: undefined,
+        excludeIds: [],
+        remarks: { o_1: '子任务A' },
+      })
+
+      vi.mocked(markOrdersSubmitted).mockClear()
+      await orderService.submitOrders('u_1', { excludeIds: [] })
+      expect(vi.mocked(markOrdersSubmitted).mock.calls[0][0]).not.toHaveProperty('remarks')
+    })
+
     it('无可交单订单时返回零计数与空分组', async () => {
       vi.mocked(markOrdersSubmitted).mockResolvedValue([])
 
