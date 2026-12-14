@@ -93,6 +93,7 @@ const mountView = async () => {
         'van-empty': true,
         'van-loading': true,
         'van-pagination': true,
+        'van-search': true,
       },
     },
   })
@@ -134,19 +135,27 @@ describe('SubmissionView 待交单列表行状态', () => {
     expect(wrapper.find('.detail-row .detail-state').text()).toBe('已选中')
   })
 
-  it('排序默认「姓名+手机号」，可切换为「产品名称」', async () => {
+  it('分组默认「姓名+手机号」，切换产品后保留已排除状态', async () => {
     const wrapper = await mountView()
 
-    const sortButtons = () => wrapper.findAll('.sort-inner .filter-chips button')
-    expect(sortButtons()).toHaveLength(2)
-    expect(sortButtons()[0].text()).toBe('姓名+手机号')
-    expect(sortButtons()[0].classes()).toContain('active')
-    expect(sortButtons()[1].classes()).not.toContain('active')
+    await wrapper.find('.detail-row .exclude-toggle').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.detail-row .detail-state').text()).toBe('已排除')
 
-    await sortButtons()[1].trigger('click')
+    const groupButtons = () => wrapper.findAll('.groupby-inner .filter-chips button')
+    expect(groupButtons()).toHaveLength(2)
+    expect(groupButtons()[0].text()).toBe('姓名+手机号')
+    expect(groupButtons()[0].classes()).toContain('active')
+
+    await groupButtons()[1].trigger('click')
     await flushPromises()
 
-    expect(sortButtons()[1].classes()).toContain('active')
-    expect(sortButtons()[0].classes()).not.toContain('active')
+    expect(groupButtons()[1].classes()).toContain('active')
+    expect(groupButtons()[0].classes()).not.toContain('active')
+
+    // 产品维度的展开状态独立：重新展开后，之前的排除状态仍在
+    await wrapper.find('.group-header').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.detail-row .detail-state').text()).toBe('已排除')
   })
 })

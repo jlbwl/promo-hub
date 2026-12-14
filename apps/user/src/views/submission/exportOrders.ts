@@ -31,7 +31,8 @@ export function buildSubmissionListParams(
   tab: SubmissionExportTab,
   submittedDate: string,
   page: number,
-  pageSize: number
+  pageSize: number,
+  keyword = ''
 ): Record<string, string | number> {
   const params: Record<string, string | number> = { page, pageSize }
   if (tab === 'pendingReceipt') {
@@ -43,7 +44,11 @@ export function buildSubmissionListParams(
   if (submittedDate) {
     params.submittedStartDate = submittedDate
     params.submittedEndDate = submittedDate
-    params.orderBy = 'submittedAt'
+  }
+  // 模糊搜索仅对已收单开放，服务端按姓名/手机号/产品/订单号匹配
+  const trimmed = keyword.trim()
+  if (tab === 'received' && trimmed) {
+    params.keyword = trimmed
   }
   return params
 }
@@ -51,7 +56,8 @@ export function buildSubmissionListParams(
 /** 循环拉取当前筛选下的全部记录（不只是当前页） */
 export async function fetchAllFilteredOrders(
   tab: SubmissionExportTab,
-  submittedDate: string
+  submittedDate: string,
+  keyword = ''
 ): Promise<Order[]> {
   const all: Order[] = []
   const seen = new Set<string>()
@@ -59,7 +65,7 @@ export async function fetchAllFilteredOrders(
   for (let page = 1; page <= EXPORT_MAX_PAGES; page += 1) {
     const res = await get<{ list: Order[]; total: number }>(
       '/orders',
-      buildSubmissionListParams(tab, submittedDate, page, EXPORT_PAGE_SIZE)
+      buildSubmissionListParams(tab, submittedDate, page, EXPORT_PAGE_SIZE, keyword)
     )
     const list = res.data?.list || []
     list.forEach((order) => {
@@ -152,9 +158,10 @@ export async function buildSubmissionWorkbook(
 export async function exportSubmissionOrders(
   tab: SubmissionExportTab,
   submittedDate: string,
-  exportedAt: Date = new Date()
+  exportedAt: Date = new Date(),
+  keyword = ''
 ): Promise<SubmissionExportResult> {
-  const orders = await fetchAllFilteredOrders(tab, submittedDate)
+  const orders = await fetchAllFilteredOrders(tab, submittedDate, keyword)
   if (orders.length === 0) {
     return { count: 0, fileName: '' }
   }

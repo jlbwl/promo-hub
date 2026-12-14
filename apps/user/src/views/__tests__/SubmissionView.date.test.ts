@@ -93,6 +93,7 @@ const mountSubmission = async () => {
         'van-empty': true,
         'van-loading': true,
         'van-pagination': true,
+        'van-search': true,
       },
     },
   })
@@ -146,8 +147,6 @@ describe('SubmissionView 日期筛选', () => {
         received: 1,
         submittedStartDate: '2026-12-05',
         submittedEndDate: '2026-12-05',
-        // 排序由页面排序选项控制，默认姓名+手机号
-        orderBy: 'customer',
       }),
     )
   })

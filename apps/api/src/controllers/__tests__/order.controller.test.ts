@@ -393,17 +393,6 @@ describe('order.controller', () => {
       expect(payload.orderBy).toBeUndefined()
     })
 
-    it.each(['customer', 'product'] as const)('交单中心排序 orderBy=%s 透传', async (orderBy) => {
-      vi.mocked(orderService.getOrders).mockResolvedValue(pageResult)
-      await getOrders(
-        makeReq({ query: { orderBy }, user: { id: 'u_1', role: 'user' } }),
-        makeRes()
-      )
-
-      const payload = vi.mocked(orderService.getOrders).mock.calls.at(-1)?.[0] as Record<string, unknown>
-      expect(payload.orderBy).toBe(orderBy)
-    })
-
     it('page 参数无效应返回 400', async () => {
       const res = makeRes()
 

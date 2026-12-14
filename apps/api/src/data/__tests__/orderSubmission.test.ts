@@ -265,10 +265,8 @@ describe('data/order.ts 用户端交单', () => {
     })
   })
 
-  describe('getOrdersPaginated 排序', () => {
+  describe('getOrdersPaginated 排序与搜索', () => {
     it.each([
-      ['customer', 'ORDER BY userName ASC, userPhone ASC, id ASC'],
-      ['product', 'ORDER BY productName ASC, optionLabel ASC, id ASC'],
       ['submittedAt', 'ORDER BY submittedAt DESC, id DESC'],
       ['createdAt', 'ORDER BY createdAt DESC'],
     ] as const)('orderBy=%s 使用固定排序子句', async (orderBy, expected) => {
@@ -281,6 +279,16 @@ describe('data/order.ts 用户端交单', () => {
 
       const listSql = String(mockQuery.mock.calls[0][0])
       expect(listSql).toContain(expected)
+    })
+
+    it('keyword 同时覆盖产品、客户与订单号', async () => {
+      mockQueryOne.mockResolvedValueOnce({ total: 0 })
+      await getOrdersPaginated({ keyword: 'JLB20261214', pageSize: 10 })
+
+      const countSql = String(mockQueryOne.mock.calls.at(-1)?.[0])
+      expect(countSql).toContain('id LIKE ?')
+      expect(countSql).toContain('userName LIKE ?')
+      expect(countSql).toContain('userPhone LIKE ?')
     })
   })
 })

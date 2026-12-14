@@ -36,7 +36,7 @@ beforeEach(() => {
 })
 
 describe('buildSubmissionListParams', () => {
-  it('待收单带 submitted=1/received=0，单日筛选带交单日期与交单时间排序', () => {
+  it('待收单带 submitted=1/received=0，单日筛选只带交单日期、不再强制交单时间排序', () => {
     expect(buildSubmissionListParams('pendingReceipt', '2026-12-05', 1, 100)).toEqual({
       page: 1,
       pageSize: 100,
@@ -44,7 +44,6 @@ describe('buildSubmissionListParams', () => {
       received: 0,
       submittedStartDate: '2026-12-05',
       submittedEndDate: '2026-12-05',
-      orderBy: 'submittedAt',
     })
   })
 
@@ -54,6 +53,16 @@ describe('buildSubmissionListParams', () => {
       pageSize: 100,
       received: 1,
     })
+  })
+
+  it('已收单关键词去空格后带 keyword；待收单不带搜索词', () => {
+    expect(buildSubmissionListParams('received', '', 1, 10, ' 张三 ')).toEqual(
+      expect.objectContaining({ keyword: '张三' })
+    )
+    expect(buildSubmissionListParams('received', '', 1, 10, '   ')).not.toHaveProperty('keyword')
+    expect(buildSubmissionListParams('pendingReceipt', '', 1, 10, '张三')).not.toHaveProperty(
+      'keyword'
+    )
   })
 })
 
@@ -70,7 +79,21 @@ describe('fetchAllFilteredOrders', () => {
     expect(orders).toHaveLength(120)
     expect(mockGet).toHaveBeenCalledTimes(2)
     expect(mockGet.mock.calls[1][1]).toEqual(
-      expect.objectContaining({ page: 2, pageSize: 100, received: 1, orderBy: 'submittedAt' })
+      expect.objectContaining({ page: 2, pageSize: 100, received: 1 })
+    )
+  })
+
+  it('已收单导出把搜索词带进请求参数', async () => {
+    mockGet.mockResolvedValue({
+      code: 0,
+      message: 'ok',
+      data: { list: [makeOrder(1)], total: 1 },
+    } as never)
+
+    await fetchAllFilteredOrders('received', '', '1380000')
+
+    expect(mockGet.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ received: 1, keyword: '1380000' })
     )
   })
 

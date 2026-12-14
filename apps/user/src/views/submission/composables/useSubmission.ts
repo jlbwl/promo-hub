@@ -1,5 +1,5 @@
 import { logger } from '@promo/shared/utils/logger'
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
 import { get, post, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -16,24 +16,109 @@ export interface SubmitResult {
   groups: Array<{ productName: string; optionLabel: string; count: number }>
 }
 
-/** 待交单分组键：产品名 + 选项（与订单去重四要素的产品粒度一致） */
+/** 分组维度：customer=姓名+手机号（默认），product=产品名称 */
+export type SubmissionGroupBy = 'customer' | 'product'
+
+/** 列表分组：客户组带手机号，产品组只按产品名称聚合 */
 export interface SubmissionGroup {
   key: string
-  productName: string
-  optionLabel: string
+  title: string
+  phone?: string
   orders: Order[]
 }
 
-/** 交单中心排序：customer=姓名+手机号（默认），product=产品名称 */
-export type SubmissionSortBy = 'customer' | 'product'
-
-export const groupKeyOf = (order: Order): string =>
-  `${order.productName || ''}${order.optionLabel || ''}`
-
+/** 全量拉取分页尺寸：每页 100 条循环拉取，避免一次接口过大 */
+const FULL_LOAD_PAGE_SIZE = 100
 /** 待交单全量拉取的安全上限：10 页 × 100 条（保质期 3 天内的单量远超不出此范围） */
 const UNSUBMITTED_MAX_PAGES = 10
-const UNSUBMITTED_PAGE_SIZE = 100
+/** 待收单全量拉取的安全上限：20 页 × 100 条；超出时提示按交单日期缩小范围 */
+const PENDING_RECEIPT_MAX_PAGES = 20
+/** 已收单保留服务端分页 */
 const LIST_PAGE_SIZE = 10
+/** 已收单搜索防抖，避免每次输入都打接口 */
+const RECEIVED_SEARCH_DEBOUNCE_MS = 300
+
+const textCompare = (a: string, b: string): number => a.localeCompare(b, 'zh-Hans-CN')
+
+/** 组内时间排序字段：待交单看做单时间，待收单看交单时间 */
+const orderTimeOf = (order: Order, field: 'createdAt' | 'submittedAt'): string =>
+  (field === 'submittedAt' ? order.submittedAt : order.createdAt) || ''
+
+/**
+ * 全量拉取：按页循环拉完（或触达上限），按 id 去重，返回是否被上限截断。
+ * 截断时页面会提示用户用筛选缩小范围，避免静默少数据。
+ */
+const fetchAllOrders = async (
+  baseParams: Record<string, string | number>,
+  maxPages: number
+): Promise<{ orders: Order[]; total: number; truncated: boolean }> => {
+  const map = new Map<string, Order>()
+  let total = 0
+  for (let page = 1; page <= maxPages; page += 1) {
+    const res = await get<{ list: Order[]; total: number }>('/orders', {
+      ...baseParams,
+      page,
+      pageSize: FULL_LOAD_PAGE_SIZE,
+    })
+    const list = res.data?.list || []
+    total = res.data?.total || 0
+    for (const order of list) map.set(order.id, order)
+    if (list.length < FULL_LOAD_PAGE_SIZE || map.size >= total) break
+  }
+  const orders = [...map.values()]
+  return { orders, total, truncated: orders.length < total }
+}
+
+/** 按当前维度分组，并在组内按稳定顺序排列 */
+const buildGroups = (
+  orders: Order[],
+  dimension: SubmissionGroupBy,
+  timeField: 'createdAt' | 'submittedAt'
+): SubmissionGroup[] => {
+  const map = new Map<string, SubmissionGroup>()
+  for (const order of orders) {
+    const name = (order.userName || '').trim()
+    const key =
+      dimension === 'customer'
+        ? `customer:${name}|${order.userPhone || ''}`
+        : `product:${order.productName || ''}`
+    const existing = map.get(key)
+    if (existing) {
+      existing.orders.push(order)
+      continue
+    }
+    map.set(key, {
+      key,
+      title: dimension === 'customer' ? name || '未填写姓名' : order.productName || '未命名产品',
+      phone: dimension === 'customer' ? order.userPhone || '' : undefined,
+      orders: [order],
+    })
+  }
+
+  const groups = [...map.values()]
+  for (const group of groups) {
+    group.orders.sort((a, b) => {
+      // 产品组内先按选项，再按时间；客户组直接按时间
+      if (dimension === 'product') {
+        const byOption = textCompare(a.optionLabel || '', b.optionLabel || '')
+        if (byOption !== 0) return byOption
+      }
+      const byTime = textCompare(orderTimeOf(a, timeField), orderTimeOf(b, timeField))
+      return byTime !== 0 ? byTime : a.id.localeCompare(b.id)
+    })
+  }
+  groups.sort((a, b) => {
+    if (dimension === 'customer') {
+      // 未填写姓名的组排最后，避免空值占住组列表开头
+      const aEmpty = a.title === '未填写姓名'
+      const bEmpty = b.title === '未填写姓名'
+      if (aEmpty !== bEmpty) return aEmpty ? 1 : -1
+      return textCompare(a.title, b.title) || textCompare(a.phone || '', b.phone || '')
+    }
+    return textCompare(a.title, b.title)
+  })
+  return groups
+}
 
 /**
  * 交单中心：待交单（排除式批量交单）、待收单（可撤回）、已收单（只读对账）
@@ -50,32 +135,28 @@ export function useSubmission() {
   const unsubmittedError = ref(false)
   /** 排除式勾选：默认全交，这里只记录被取消勾选的例外单 */
   const excludedIds = ref<string[]>([])
-  const expandedGroups = ref<string[]>([])
+  /** 展开状态按「页签 + 分组维度」分别记录，切换分组维度后切回来仍保留 */
+  const expandedGroupKeys = ref<string[]>([])
   const submitting = ref(false)
-  /** 三个页签共用同一份排序：默认姓名+手机号，可切回产品名称 */
-  const sortBy = ref<SubmissionSortBy>('customer')
+  /** 待交单 / 待收单共用分组维度，默认按客户（姓名+手机号） */
+  const groupBy = ref<SubmissionGroupBy>('customer')
+  const unsubmittedTruncated = ref(false)
 
   const loadUnsubmitted = async (): Promise<boolean> => {
     unsubmittedLoading.value = true
     try {
-      const all: Order[] = []
-      for (let page = 1; page <= UNSUBMITTED_MAX_PAGES; page += 1) {
-        const res = await get<{ list: Order[]; total: number }>('/orders', {
-          page,
-          pageSize: UNSUBMITTED_PAGE_SIZE,
-          status: 'pending',
-          submitted: 0,
-          orderBy: sortBy.value,
-        })
-        const list = res.data?.list || []
-        all.push(...list)
-        const total = res.data?.total || 0
-        if (list.length < UNSUBMITTED_PAGE_SIZE || all.length >= total) break
-      }
-      unsubmittedOrders.value = all
+      const { orders, truncated } = await fetchAllOrders(
+        { status: 'pending', submitted: 0 },
+        UNSUBMITTED_MAX_PAGES
+      )
+      unsubmittedOrders.value = orders
       unsubmittedError.value = false
-      // 数据刷新后剔除已不在待交单集合里的排除项/展开项，避免脏状态
-      const aliveIds = new Set(all.map((order) => order.id))
+      unsubmittedTruncated.value = truncated
+      if (truncated) {
+        showToast(`待交单数据较多，已加载前 ${orders.length} 条，请先交单后再刷新`)
+      }
+      // 数据刷新后剔除已不在待交单集合里的排除项，避免脏状态
+      const aliveIds = new Set(orders.map((order) => order.id))
       excludedIds.value = excludedIds.value.filter((id) => aliveIds.has(id))
       return true
     } catch (error) {
@@ -87,25 +168,10 @@ export function useSubmission() {
     }
   }
 
-  /** 按产品 + 选项分组（组内按做单时间升序，先做的先交） */
-  const unsubmittedGroups = computed<SubmissionGroup[]>(() => {
-    const map = new Map<string, SubmissionGroup>()
-    for (const order of unsubmittedOrders.value) {
-      const key = groupKeyOf(order)
-      const existing = map.get(key)
-      if (existing) {
-        existing.orders.push(order)
-      } else {
-        map.set(key, {
-          key,
-          productName: order.productName || '',
-          optionLabel: order.optionLabel || '',
-          orders: [order],
-        })
-      }
-    }
-    return [...map.values()]
-  })
+  /** 待交单分组：客户组内按做单时间升序，产品组内按选项 + 做单时间升序 */
+  const unsubmittedGroups = computed<SubmissionGroup[]>(() =>
+    buildGroups(unsubmittedOrders.value, groupBy.value, 'createdAt')
+  )
 
   /** 本次将交单数量 = 全部待交单 - 被排除的例外 */
   const selectedCount = computed(() => unsubmittedOrders.value.length - excludedIds.value.length)
@@ -118,13 +184,25 @@ export function useSubmission() {
       : [...excludedIds.value, id]
   }
 
-  const toggleGroupExpand = (key: string): void => {
-    expandedGroups.value = expandedGroups.value.includes(key)
-      ? expandedGroups.value.filter((item) => item !== key)
-      : [...expandedGroups.value, key]
+  /** 展开键带页签与维度前缀：同一组在不同页签/维度下互不影响，切回来仍保留 */
+  const expandKeyOf = (tab: 'unsubmitted' | 'pendingReceipt', key: string): string =>
+    `${tab}:${groupBy.value}:${key}`
+
+  const toggleGroupExpand = (tab: 'unsubmitted' | 'pendingReceipt', key: string): void => {
+    const scoped = expandKeyOf(tab, key)
+    expandedGroupKeys.value = expandedGroupKeys.value.includes(scoped)
+      ? expandedGroupKeys.value.filter((item) => item !== scoped)
+      : [...expandedGroupKeys.value, scoped]
   }
 
-  const isGroupExpanded = (key: string): boolean => expandedGroups.value.includes(key)
+  const isGroupExpanded = (tab: 'unsubmitted' | 'pendingReceipt', key: string): boolean =>
+    expandedGroupKeys.value.includes(expandKeyOf(tab, key))
+
+  /** 切换分组维度：纯前端重新分组，不重新拉取，勾选/排除与各维度展开状态都保留 */
+  const setGroupBy = (value: SubmissionGroupBy): void => {
+    if (value === groupBy.value) return
+    groupBy.value = value
+  }
 
   /** 组内未排除数量（分组头展示用） */
   const groupSelectedCount = (group: SubmissionGroup): number =>
@@ -281,7 +359,7 @@ export function useSubmission() {
         const count = res.data?.submittedCount || 0
         showToast(count > 0 ? `已交单 ${count} 单` : res.message || '没有可交单的订单')
         excludedIds.value = []
-        expandedGroups.value = []
+        expandedGroupKeys.value = []
         Object.keys(compoundRemarks).forEach((id) => delete compoundRemarks[id])
         window.dispatchEvent(new Event('submission-changed'))
         await Promise.all([loadUnsubmitted(), loadSummary()])
@@ -296,7 +374,7 @@ export function useSubmission() {
     }
   }
 
-  // ============ 待收单 / 已收单（分页列表） ============
+  // ============ 待收单（全量分组） / 已收单（分页 + 模糊搜索） ============
   interface ListState {
     list: Order[]
     page: number
@@ -308,58 +386,105 @@ export function useSubmission() {
   const newListState = (): ListState => ({ list: [], page: 1, total: 0, loading: false, error: false })
   const pendingReceiptState = reactive<ListState>(newListState())
   const receivedState = reactive<ListState>(newListState())
+  /** 待收单是否因全量拉取上限被截断（提示用户用日期筛选缩小范围） */
+  const pendingReceiptTruncated = ref(false)
   /** 交单日期筛选（YYYY-MM-DD，北京时间自然日）；空串=全部日期 */
   const submittedDate = ref('')
   const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
-  const loadList = async (tab: 'pendingReceipt' | 'received', targetPage = 1): Promise<boolean> => {
-    const state = tab === 'pendingReceipt' ? pendingReceiptState : receivedState
-    state.loading = true
+  /** 待收单：全量拉取后前端分组，取消分页 */
+  const loadPendingReceipt = async (): Promise<boolean> => {
+    pendingReceiptState.loading = true
     try {
-      // 列表与导出共用同一套筛选参数，避免两处口径漂移；排序按页面当前选项下发
-      const params = buildSubmissionListParams(tab, submittedDate.value, targetPage, LIST_PAGE_SIZE)
-      params.orderBy = sortBy.value
-      const res = await get<{ list: Order[]; total: number }>('/orders', params)
-      state.list = res.data?.list || []
-      state.total = res.data?.total || 0
-      state.page = targetPage
-      state.error = false
-      // 当前页因数据变化被清空：回退上一页
-      if (state.list.length === 0 && targetPage > 1) {
-        return loadList(tab, targetPage - 1)
+      const baseParams = buildSubmissionListParams(
+        'pendingReceipt',
+        submittedDate.value,
+        1,
+        FULL_LOAD_PAGE_SIZE
+      )
+      const { orders, total, truncated } = await fetchAllOrders(baseParams, PENDING_RECEIPT_MAX_PAGES)
+      pendingReceiptState.list = orders
+      pendingReceiptState.total = total
+      pendingReceiptState.page = 1
+      pendingReceiptState.error = false
+      pendingReceiptTruncated.value = truncated
+      if (truncated) {
+        showToast(`待收单数据较多，已加载前 ${orders.length} 条，请用交单日期缩小范围`)
       }
       return true
     } catch (error) {
-      logger.error('获取交单列表失败:', error)
-      if (state.list.length === 0) state.error = true
+      logger.error('获取待收单列表失败:', error)
+      if (pendingReceiptState.list.length === 0) pendingReceiptState.error = true
       return false
     } finally {
-      state.loading = false
+      pendingReceiptState.loading = false
     }
   }
+
+  /** 待收单分组：客户组内按交单时间升序，产品组内按选项 + 交单时间升序 */
+  const pendingReceiptGroups = computed<SubmissionGroup[]>(() =>
+    buildGroups(pendingReceiptState.list, groupBy.value, 'submittedAt')
+  )
+
+  /** 已收单搜索关键词：走服务端 keyword，覆盖全部已收单而不只是当前页 */
+  const receivedKeyword = ref('')
+  let searchTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** 已收单：保留服务端分页，日期 + 关键词一起下发 */
+  const loadReceived = async (targetPage = 1): Promise<boolean> => {
+    receivedState.loading = true
+    try {
+      const params = buildSubmissionListParams(
+        'received',
+        submittedDate.value,
+        targetPage,
+        LIST_PAGE_SIZE,
+        receivedKeyword.value
+      )
+      const res = await get<{ list: Order[]; total: number }>('/orders', params)
+      receivedState.list = res.data?.list || []
+      receivedState.total = res.data?.total || 0
+      receivedState.page = targetPage
+      receivedState.error = false
+      // 当前页因数据变化被清空：回退上一页
+      if (receivedState.list.length === 0 && targetPage > 1) {
+        return loadReceived(targetPage - 1)
+      }
+      return true
+    } catch (error) {
+      logger.error('获取已收单列表失败:', error)
+      if (receivedState.list.length === 0) receivedState.error = true
+      return false
+    } finally {
+      receivedState.loading = false
+    }
+  }
+
+  const loadList = (tab: 'pendingReceipt' | 'received', targetPage = 1): Promise<boolean> =>
+    tab === 'pendingReceipt' ? loadPendingReceipt() : loadReceived(targetPage)
 
   const listPageCount = (state: ListState): number =>
     Math.max(1, Math.ceil(state.total / LIST_PAGE_SIZE))
 
   const changeListPage = (tab: 'pendingReceipt' | 'received', target: number): void => {
-    const state = tab === 'pendingReceipt' ? pendingReceiptState : receivedState
-    if (target === state.page || target < 1 || target > listPageCount(state)) return
-    void loadList(tab, target)
+    // 待收单已取消分页，仅已收单保留翻页
+    if (tab !== 'received') return
+    if (target === receivedState.page || target < 1 || target > listPageCount(receivedState)) return
+    void loadReceived(target)
   }
 
-  /**
-   * 切换排序：三个页签共用。待交单按服务端顺序重新分组（组顺序 = 该组首个客户/产品），
-   * 排除与展开状态保留；待收单/已收单回到第 1 页按新排序重新拉取。
-   */
-  const setSortBy = (value: SubmissionSortBy): void => {
-    if (value === sortBy.value) return
-    sortBy.value = value
-    if (activeTab.value === 'unsubmitted') {
-      void loadUnsubmitted()
-    } else {
-      void loadList(activeTab.value, 1)
-    }
+  /** 已收单模糊搜索：输入防抖后回到第 1 页，从服务端全量检索 */
+  const setReceivedKeyword = (value: string): void => {
+    receivedKeyword.value = value
+    if (searchTimer) clearTimeout(searchTimer)
+    searchTimer = setTimeout(() => {
+      if (activeTab.value === 'received') void loadReceived(1)
+    }, RECEIVED_SEARCH_DEBOUNCE_MS)
   }
+
+  onUnmounted(() => {
+    if (searchTimer) clearTimeout(searchTimer)
+  })
 
   /** 切换交单日期：空串表示全部日期；日期变化后回到第 1 页重新拉取 */
   const setSubmittedDate = (date: string): void => {
@@ -378,7 +503,9 @@ export function useSubmission() {
     exporting.value = true
     try {
       const tab: SubmissionExportTab = activeTab.value
-      const { count } = await exportSubmissionOrders(tab, submittedDate.value)
+      // 已收单的搜索词一并带入导出，保证导出与列表口径一致
+      const keyword = tab === 'received' ? receivedKeyword.value : ''
+      const { count } = await exportSubmissionOrders(tab, submittedDate.value, new Date(), keyword)
       if (count === 0) {
         showToast('当前筛选下没有可导出的记录')
         return
@@ -413,7 +540,7 @@ export function useSubmission() {
       if (res.code === 0) {
         showToast(res.message || '已撤回')
         window.dispatchEvent(new Event('submission-changed'))
-        await Promise.all([loadList('pendingReceipt', pendingReceiptState.page), loadSummary()])
+        await Promise.all([loadPendingReceipt(), loadSummary()])
       } else {
         showToast(res.message || '撤回失败')
       }
@@ -427,10 +554,11 @@ export function useSubmission() {
   const selectTab = (tab: 'unsubmitted' | 'pendingReceipt' | 'received'): void => {
     if (tab === activeTab.value) return
     activeTab.value = tab
-    // 切换页签时恢复默认时间筛选（全部日期）：待交单没有交单时间不参与筛选；
-    // 待收单 / 已收单重新进入时也从默认状态开始。直接赋值而非走 setSubmittedDate，
-    // 避免与下面的 loadList 造成重复拉取。
+    // 切换页签时恢复默认筛选（全部日期、空关键词）：待交单没有交单时间不参与筛选；
+    // 待收单 / 已收单重新进入时也从默认状态开始。直接赋值而非走 setter，
+    // 避免与下面的加载造成重复拉取。
     submittedDate.value = ''
+    receivedKeyword.value = ''
     if (tab === 'unsubmitted') {
       void loadUnsubmitted()
     } else {
@@ -481,8 +609,9 @@ export function useSubmission() {
     isGroupExpanded,
     groupSelectedCount,
     submitAll,
-    sortBy,
-    setSortBy,
+    groupBy,
+    setGroupBy,
+    unsubmittedTruncated,
     // 复合码逐单备注
     compoundOrdersToRemark,
     remarkDialogVisible,
@@ -492,7 +621,11 @@ export function useSubmission() {
     goToGroupSubmission,
     // 待收单 / 已收单
     pendingReceiptState,
+    pendingReceiptGroups,
+    pendingReceiptTruncated,
     receivedState,
+    receivedKeyword,
+    setReceivedKeyword,
     submittedDate,
     setSubmittedDate,
     exporting,

@@ -501,7 +501,7 @@ describe('data/order.ts', () => {
       expect(sql).toContain('deleted = 0')
     })
 
-    it('关键词同时匹配通用产品名与具体产品名（optionLabel）', async () => {
+    it('关键词同时匹配产品、客户与订单号', async () => {
       mockQueryOne.mockResolvedValue({ total: 0 })
 
       await getOrdersPaginated({ keyword: '1163', pageSize: 10 })
@@ -513,7 +513,8 @@ describe('data/order.ts', () => {
       expect(sql).toContain('optionLabel LIKE ?')
       expect(sql).toContain('userName LIKE ?')
       expect(sql).toContain('userPhone LIKE ?')
-      expect(params.filter(p => p === '%1163%')).toHaveLength(4)
+      expect(sql).toContain('id LIKE ?')
+      expect(params.filter(p => p === '%1163%')).toHaveLength(5)
     })
 
     it('关键词中的 LIKE 通配符会被转义，避免越界匹配', async () => {
@@ -525,7 +526,7 @@ describe('data/order.ts', () => {
       const params = (mockQueryOne.mock.calls[0][1] || []) as unknown[]
 
       expect(sql).toContain("ESCAPE '!'")
-      expect(params.filter(p => p === '%50!%!_off%')).toHaveLength(4)
+      expect(params.filter(p => p === '%50!%!_off%')).toHaveLength(5)
       expect(params).not.toContain('%50%_off%')
     })
 

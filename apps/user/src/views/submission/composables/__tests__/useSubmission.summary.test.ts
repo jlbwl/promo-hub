@@ -92,7 +92,7 @@ describe('useSubmission 交单日期筛选', () => {
     mockGet.mockImplementation(() => Promise.resolve(pageResponse()))
   })
 
-  it('选择日期后带交单日期参数与当前排序拉取，并回到第 1 页', async () => {
+  it('待收单选择日期后按全量分页参数拉取，不再强制交单时间排序', async () => {
     const api = await mountSubmission()
 
     api.selectTab('pendingReceipt')
@@ -110,18 +110,18 @@ describe('useSubmission 交单日期筛选', () => {
     expect(params).toEqual(
       expect.objectContaining({
         page: 1,
-        pageSize: 10,
+        pageSize: 100,
         submitted: 1,
         received: 0,
         submittedStartDate: '2026-12-05',
         submittedEndDate: '2026-12-05',
-        // 排序由页面排序选项统一控制，默认姓名+手机号，不再被日期筛选覆盖为交单时间
-        orderBy: 'customer',
       }),
     )
+    // 日期筛选不再附带交单时间排序，列表顺序由前端分组与组内规则决定
+    expect(params).not.toHaveProperty('orderBy')
   })
 
-  it('清除日期后不再携带交单日期参数，排序仍按当前选项下发', async () => {
+  it('清除日期后不再携带交单日期参数', async () => {
     const api = await mountSubmission()
 
     api.selectTab('received')
@@ -135,9 +135,10 @@ describe('useSubmission 交单日期筛选', () => {
 
     const calls = mockGet.mock.calls
     const [, params] = calls[calls.length - 1] || []
-    expect(params).toEqual(expect.objectContaining({ received: 1, page: 1, orderBy: 'customer' }))
+    expect(params).toEqual(expect.objectContaining({ received: 1, page: 1 }))
     expect(params).not.toHaveProperty('submittedStartDate')
     expect(params).not.toHaveProperty('submittedEndDate')
+    expect(params).not.toHaveProperty('orderBy')
   })
 })
 
@@ -159,7 +160,12 @@ describe('useSubmission 导出', () => {
 
     await api.exportFilteredOrders()
 
-    expect(mockExportOrders).toHaveBeenCalledWith('received', '2026-12-05')
+    expect(mockExportOrders).toHaveBeenCalledWith(
+      'received',
+      '2026-12-05',
+      expect.any(Date),
+      ''
+    )
   })
 
   it('待交单页签不触发导出（没有交单时间、不参与日期筛选）', async () => {

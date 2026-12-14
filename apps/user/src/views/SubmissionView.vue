@@ -29,7 +29,51 @@
         />
       </div>
 
-      <!-- 筛选区第二行：交单日期筛选（弱化样式），仅待收单 / 已收单可用，待交单没有交单时间 -->
+      <!-- 已收单：服务端模糊搜索（姓名/手机号/产品/订单号），覆盖全部已收单而非当前页 -->
+      <div
+        v-if="activeTab === 'received'"
+        class="search-inner"
+      >
+        <van-search
+          :model-value="receivedKeyword"
+          shape="round"
+          clearable
+          placeholder="搜索姓名 / 手机号 / 产品 / 订单号"
+          @update:model-value="setReceivedKeyword"
+        />
+      </div>
+
+      <!-- 待交单 / 待收单：分组维度切换（全量加载后在前端分组，无分页） -->
+      <div
+        v-if="activeTab !== 'received'"
+        class="groupby-inner"
+      >
+        <span class="groupby-label">分组</span>
+        <div
+          class="filter-chips"
+          role="group"
+          aria-label="列表分组"
+        >
+          <button
+            type="button"
+            :class="{ active: groupBy === 'customer' }"
+            :aria-pressed="groupBy === 'customer'"
+            @click="setGroupBy('customer')"
+          >
+            姓名+手机号
+          </button>
+          <button
+            type="button"
+            :class="{ active: groupBy === 'product' }"
+            :aria-pressed="groupBy === 'product'"
+            @click="setGroupBy('product')"
+          >
+            产品名称
+          </button>
+        </div>
+      </div>
+
+      <!-- 筛选区：交单日期（弱化样式），仅待收单 / 已收单可用，待交单没有交单时间 -->
       <div
         v-if="activeTab !== 'unsubmitted'"
         class="date-inner"
@@ -69,33 +113,6 @@
             @click="setSubmittedDate(yesterdayStr)"
           >
             昨天
-          </button>
-        </div>
-      </div>
-
-      <!-- 排序：三个页签共用，默认「姓名+手机号」，可切换为产品名称 -->
-      <div class="sort-inner">
-        <span class="sort-label">排序</span>
-        <div
-          class="filter-chips"
-          role="group"
-          aria-label="列表排序"
-        >
-          <button
-            type="button"
-            :class="{ active: sortBy === 'customer' }"
-            :aria-pressed="sortBy === 'customer'"
-            @click="setSortBy('customer')"
-          >
-            姓名+手机号
-          </button>
-          <button
-            type="button"
-            :class="{ active: sortBy === 'product' }"
-            :aria-pressed="sortBy === 'product'"
-            @click="setSortBy('product')"
-          >
-            产品名称
           </button>
         </div>
       </div>
@@ -169,6 +186,12 @@
           v-else
           class="group-list"
         >
+          <p
+            v-if="unsubmittedTruncated"
+            class="limit-hint"
+          >
+            待交单数据较多，仅展示前 {{ unsubmittedOrders.length }} 条，请先交单后再刷新
+          </p>
           <section
             v-for="group in unsubmittedGroups"
             :key="group.key"
@@ -177,18 +200,14 @@
             <button
               type="button"
               class="group-header"
-              @click="toggleGroupExpand(group.key)"
+              @click="toggleGroupExpand('unsubmitted', group.key)"
             >
               <div class="group-title">
-                <span class="group-product">{{ group.productName || '-' }}</span>
-                <van-tag
-                  v-if="group.optionLabel"
-                  type="primary"
-                  plain
-                  size="medium"
-                >
-                  {{ group.optionLabel }}
-                </van-tag>
+                <span class="group-product">{{ group.title }}</span>
+                <span
+                  v-if="group.phone"
+                  class="group-phone"
+                >{{ maskPhone(group.phone) }}</span>
               </div>
               <div class="group-meta">
                 <span class="group-count">× {{ group.orders.length }} 单</span>
@@ -197,14 +216,14 @@
                   class="group-excluded"
                 >排除 {{ group.orders.length - groupSelectedCount(group) }}</span>
                 <van-icon
-                  :name="isGroupExpanded(group.key) ? 'arrow-up' : 'arrow-down'"
+                  :name="isGroupExpanded('unsubmitted', group.key) ? 'arrow-up' : 'arrow-down'"
                   class="group-arrow"
                 />
               </div>
             </button>
 
             <div
-              v-if="isGroupExpanded(group.key)"
+              v-if="isGroupExpanded('unsubmitted', group.key)"
               class="group-detail"
             >
               <div
@@ -271,56 +290,83 @@
         </van-empty>
 
         <van-empty
-          v-else-if="pendingReceiptState.list.length === 0"
+          v-else-if="pendingReceiptGroups.length === 0"
           description="暂无待收单的订单"
         />
 
-        <template v-else>
-          <article
-            v-for="order in pendingReceiptState.list"
-            :key="order.id"
-            class="order-card"
+        <div
+          v-else
+          class="group-list"
+        >
+          <p
+            v-if="pendingReceiptTruncated"
+            class="limit-hint"
           >
-            <div class="card-main">
-              <h4 class="card-title">
-                {{ order.productName || '-' }}
-                <van-tag
-                  v-if="order.optionLabel"
-                  type="primary"
-                  plain
-                  size="medium"
-                >
-                  {{ order.optionLabel }}
-                </van-tag>
-              </h4>
-              <span class="card-time">交单时间：{{ formatTime(order.submittedAt) || '交单时间未知' }}</span>
-              <span class="card-customer">
-                {{ order.userName || '-' }}
-                <span v-if="order.userPhone">{{ maskPhone(order.userPhone) }}</span>
-              </span>
-            </div>
-            <div class="card-side">
-              <span class="card-price">{{ formatMoney(Number(order.productPrice) || 0) }}</span>
-              <van-button
-                size="small"
-                type="warning"
-                plain
-                @click="unsubmitOrder(order)"
-              >
-                撤回
-              </van-button>
-            </div>
-          </article>
+            待收单数据较多，仅展示前 {{ pendingReceiptState.list.length }} 条，请用交单日期缩小范围
+          </p>
+          <section
+            v-for="group in pendingReceiptGroups"
+            :key="group.key"
+            class="group-card"
+          >
+            <button
+              type="button"
+              class="group-header"
+              @click="toggleGroupExpand('pendingReceipt', group.key)"
+            >
+              <div class="group-title">
+                <span class="group-product">{{ group.title }}</span>
+                <span
+                  v-if="group.phone"
+                  class="group-phone"
+                >{{ maskPhone(group.phone) }}</span>
+              </div>
+              <div class="group-meta">
+                <span class="group-count">× {{ group.orders.length }} 单</span>
+                <van-icon
+                  :name="isGroupExpanded('pendingReceipt', group.key) ? 'arrow-up' : 'arrow-down'"
+                  class="group-arrow"
+                />
+              </div>
+            </button>
 
-          <van-pagination
-            v-if="pendingReceiptState.total > 10"
-            :model-value="pendingReceiptState.page"
-            :total-items="pendingReceiptState.total"
-            :items-per-page="10"
-            mode="simple"
-            @change="changeListPage('pendingReceipt', $event)"
-          />
-        </template>
+            <div
+              v-if="isGroupExpanded('pendingReceipt', group.key)"
+              class="group-detail"
+            >
+              <div
+                v-for="order in group.orders"
+                :key="order.id"
+                class="detail-row receipt-row"
+              >
+                <div class="detail-info">
+                  <span class="detail-customer">
+                    {{ order.userName || '-' }}
+                    <span
+                      v-if="order.userPhone"
+                      class="detail-phone"
+                    >{{ maskPhone(order.userPhone) }}</span>
+                  </span>
+                  <span class="detail-time">
+                    {{ order.productName || '-' }}<template v-if="order.optionLabel"> · {{ order.optionLabel }}</template>
+                  </span>
+                  <span class="detail-time">交单：{{ formatTime(order.submittedAt) || '交单时间未知' }}</span>
+                </div>
+                <div class="receipt-side">
+                  <span class="card-price">{{ formatMoney(Number(order.productPrice) || 0) }}</span>
+                  <van-button
+                    size="small"
+                    type="warning"
+                    plain
+                    @click="unsubmitOrder(order)"
+                  >
+                    撤回
+                  </van-button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
 
       <!-- ============ 已收单：只读对账 ============ -->
@@ -353,7 +399,7 @@
 
         <van-empty
           v-else-if="receivedState.list.length === 0"
-          description="暂无已收单的订单"
+          :description="receivedKeyword ? '未找到匹配的已收单记录' : '暂无已收单的订单'"
         />
 
         <template v-else>
@@ -528,8 +574,9 @@ const {
   isGroupExpanded,
   groupSelectedCount,
   submitAll,
-  sortBy,
-  setSortBy,
+  groupBy,
+  setGroupBy,
+  unsubmittedTruncated,
   compoundOrdersToRemark,
   remarkDialogVisible,
   compoundRemarks,
@@ -537,7 +584,11 @@ const {
   saveCompoundRemarks,
   goToGroupSubmission,
   pendingReceiptState,
+  pendingReceiptGroups,
+  pendingReceiptTruncated,
   receivedState,
+  receivedKeyword,
+  setReceivedKeyword,
   submittedDate,
   setSubmittedDate,
   exporting,
@@ -707,18 +758,32 @@ const onSelectTab = (id: string) => {
   }
 }
 
-// 排序行：三个页签都显示，与日期筛选行同一水平留白
-.sort-inner {
+// 分组维度切换行：仅待交单 / 待收单显示，与日期筛选行同一水平留白
+.groupby-inner {
   display: flex;
   align-items: center;
   gap: 10px;
   margin: 12px 0;
   padding: 0 14px;
 
-  .sort-label {
+  .groupby-label {
     flex: 0 0 auto;
     font-size: 11.5px;
     color: var(--muted);
+  }
+}
+
+// 已收单搜索行：占满整行，避免和日期胶囊挤在一起
+.search-inner {
+  margin: 8px 0 0;
+
+  :deep(.van-search) {
+    padding: 0 8px;
+    background: transparent;
+  }
+
+  :deep(.van-search__content) {
+    background: var(--mast-chip-bg);
   }
 }
 
@@ -826,6 +891,12 @@ const onSelectTab = (id: string) => {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+
+    .group-phone {
+      flex: 0 0 auto;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
   }
 
   .group-meta {
@@ -923,7 +994,36 @@ const onSelectTab = (id: string) => {
   }
 }
 
-// ============ 待收单 / 已收单卡片 ============
+// 全量拉取触达上限时的提示条：明确告知只展示前 N 条
+.limit-hint {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #f3d9b5;
+  border-radius: 8px;
+  background: #fdf6ec;
+  color: #a66a1f;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+// 待收单明细行：右侧金额 + 撤回
+.receipt-row {
+  .receipt-side {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+
+    .card-price {
+      font-size: 14px;
+      font-weight: 650;
+      color: var(--brand-deep);
+    }
+  }
+}
+
+// ============ 已收单卡片 ============
 .order-card {
   display: flex;
   align-items: flex-start;

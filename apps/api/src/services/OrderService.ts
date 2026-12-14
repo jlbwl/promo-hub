@@ -175,8 +175,8 @@ export interface OrderListParams {
   /** 交单日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai）；单日查看时起止同值 */
   submittedStartDate?: string
   submittedEndDate?: string
-  /** 列表排序字段（白名单）：默认 createdAt 倒序；customer/product 为交单中心客户与产品排序 */
-  orderBy?: 'createdAt' | 'submittedAt' | 'customer' | 'product'
+  /** 列表排序字段（白名单）：默认 createdAt 倒序，交单日期场景用 submittedAt 倒序 */
+  orderBy?: 'createdAt' | 'submittedAt'
 }
 
 export interface OrderCreateData {

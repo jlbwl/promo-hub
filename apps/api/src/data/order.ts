@@ -707,8 +707,8 @@ export async function getOrdersPaginated(params: {
   /** 交单日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai）；无交单时间的历史单不会被日期条件命中 */
   submittedStartDate?: string
   submittedEndDate?: string
-  /** 列表排序字段（白名单）：createdAt=做单时间倒序（默认），submittedAt=交单时间倒序，customer/product=交单中心排序 */
-  orderBy?: 'createdAt' | 'submittedAt' | 'customer' | 'product'
+  /** 列表排序字段（白名单）：createdAt=做单时间倒序（默认），submittedAt=交单时间倒序 */
+  orderBy?: 'createdAt' | 'submittedAt'
   page?: number
   pageSize?: number
 }): Promise<{ list: OrderRow[]; total: number }> {
@@ -751,12 +751,13 @@ export async function getOrdersPaginated(params: {
     values.push(params.managedBy)
   }
   if (params.keyword) {
-    // 产品名称列同时展示通用名称（productName）与具体产品名（optionLabel），关键词需同时覆盖两者
+    // 产品名称列同时展示通用名称（productName）与具体产品名（optionLabel）；
+    // 关键词同时覆盖客户姓名、手机号与订单编号，已收单搜索可直接按单号定位
     whereConditions.push(
-      "(productName LIKE ? ESCAPE '!' OR optionLabel LIKE ? ESCAPE '!' OR userName LIKE ? ESCAPE '!' OR userPhone LIKE ? ESCAPE '!')"
+      "(productName LIKE ? ESCAPE '!' OR optionLabel LIKE ? ESCAPE '!' OR userName LIKE ? ESCAPE '!' OR userPhone LIKE ? ESCAPE '!' OR id LIKE ? ESCAPE '!')"
     )
     const like = likeContains(params.keyword)
-    values.push(like, like, like, like)
+    values.push(like, like, like, like, like)
   }
   if (params.reviewedStartDate) {
     whereConditions.push('reviewedAt >= ?')
@@ -820,16 +821,9 @@ export async function getOrdersPaginated(params: {
 
     let orders: OrderRow[] = []
     if (total > 0) {
-      // 排序字段白名单：只允许固定子句，禁止外部拼接。
-      // customer 以 id 兜底、product 以 id 兜底，保证同名同手机/同产品同选项时顺序稳定、翻页不重不漏。
+      // 排序字段白名单：只允许按做单时间（默认）或交单时间倒序，禁止外部拼接
       const orderByClause =
-        params.orderBy === 'submittedAt'
-          ? 'submittedAt DESC, id DESC'
-          : params.orderBy === 'customer'
-            ? 'userName ASC, userPhone ASC, id ASC'
-            : params.orderBy === 'product'
-              ? 'productName ASC, optionLabel ASC, id ASC'
-              : 'createdAt DESC'
+        params.orderBy === 'submittedAt' ? 'submittedAt DESC, id DESC' : 'createdAt DESC'
       orders = (await query(
         `${ORDER_SELECT} WHERE ${whereClause} ORDER BY ${orderByClause} LIMIT ? OFFSET ?`,
         [...values, pageSize, offset]
