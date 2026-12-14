@@ -52,7 +52,6 @@ vi.mock('../../data/index.js', () => ({
   }),
   insertCommissionSnapshotTx: vi.fn().mockResolvedValue(undefined),
   findPendingOrderByDedupeKey: vi.fn().mockResolvedValue(null),
-  findOrderByCompoundDedupeKey: vi.fn().mockResolvedValue(null),
   findRecentOrderForCompoundWindow: vi.fn().mockResolvedValue(null),
   findDuplicateOrder: vi.fn().mockResolvedValue(null),
   incrementOrderMergedCount: vi.fn(),

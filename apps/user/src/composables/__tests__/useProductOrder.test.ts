@@ -197,18 +197,18 @@ describe('做单幂等键生命周期', () => {
     expect(keys[0]).toBe(first)
   })
 
-  it('场景5：失败后修改姓名/手机号重试，仍复用同一键（不会落第二单）', () => {
+  it('场景5：失败后修改客户信息重试，换新键，避免回放上一客户结果', () => {
     const first = resolveOrderIdempotencyKey(signature())
-    // 首次提交超时/失败后，用户重开弹窗修改了客户信息再提交
+    // 首次提交超时/失败后，用户重开弹窗改成另一位客户再提交
     const retrySignature = buildOrderIdempotencySignature({
       ...payload,
       userName: '李四',
       userPhone: '13900139000',
     })
-    expect(resolveOrderIdempotencyKey(retrySignature)).toBe(first)
+    expect(resolveOrderIdempotencyKey(retrySignature)).not.toBe(first)
   })
 
-  it('签名要素变化（选项/归属人）使用不同键；客户信息不参与签名', () => {
+  it('签名要素变化（选项/归属人/客户）使用不同键', () => {
     const a = resolveOrderIdempotencyKey(buildOrderIdempotencySignature(payload))
     const withOption = resolveOrderIdempotencyKey(
       buildOrderIdempotencySignature({ ...payload, optionLabel: 'A套餐' })
@@ -221,7 +221,16 @@ describe('做单幂等键生命周期', () => {
     )
     expect(withOption).not.toBe(a)
     expect(withSharer).not.toBe(a)
-    expect(withCustomer).toBe(a)
+    expect(withCustomer).not.toBe(a)
+  })
+
+  it('客户姓名首尾空白、手机号空格/连字符不影响签名', () => {
+    const dirty = buildOrderIdempotencySignature({
+      ...payload,
+      userName: ' 张三 ',
+      userPhone: '138-0013-8000',
+    })
+    expect(dirty).toBe(signature())
   })
 })
 

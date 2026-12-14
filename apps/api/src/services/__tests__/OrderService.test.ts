@@ -24,7 +24,6 @@ vi.mock('../../data/index.js', () => ({
   applyOrderSettlement: vi.fn(),
   updateOrderIfStatus: vi.fn(),
   findPendingOrderByDedupeKey: vi.fn().mockResolvedValue(null),
-  findOrderByCompoundDedupeKey: vi.fn().mockResolvedValue(null),
   findRecentOrderForCompoundWindow: vi.fn().mockResolvedValue(null),
   findDuplicateOrder: vi.fn().mockResolvedValue(null),
   incrementOrderMergedCount: vi.fn(),
@@ -62,7 +61,6 @@ import {
   rejectOrderSettlementTx,
   updateOrderIfStatus,
   findPendingOrderByDedupeKey,
-  findOrderByCompoundDedupeKey,
   findRecentOrderForCompoundWindow,
   findDuplicateOrder,
   incrementOrderMergedCount,
@@ -308,7 +306,7 @@ describe('OrderService', () => {
     })
   })
 
-  describe('复合码订单不做四要素合并', () => {
+  describe('复合码订单 180 秒同客户合并', () => {
     const compoundProduct = {
       id: 'p1',
       status: 'published',
@@ -331,25 +329,36 @@ describe('OrderService', () => {
       vi.mocked(readProduct).mockResolvedValue(compoundProduct as never)
       vi.mocked(readUser).mockResolvedValue({ teamName: '测试团队' } as never)
       vi.mocked(findRecentOrderForCompoundWindow).mockResolvedValue(null)
-      vi.mocked(findOrderByCompoundDedupeKey).mockResolvedValue(null)
       vi.mocked(findPendingOrderByDedupeKey).mockResolvedValue(null)
       vi.mocked(insertOrder).mockResolvedValue(undefined)
+      vi.mocked(incrementOrderMergedCount).mockResolvedValue(undefined)
     })
 
-    it('180 秒窗口命中时返回已有订单，不新建、不扣库存', async () => {
+    it('180 秒内同客户命中时合并到已有订单，不新建待审核单、不扣库存', async () => {
       vi.mocked(findRecentOrderForCompoundWindow).mockResolvedValue({
         id: 'o_exist',
         status: 'pending',
         productId: 'p1',
         userId: 'u1',
         isCompoundCode: true,
+        mergedCount: 0,
       } as never)
 
       const result = await orderService.createOrder({ ...base })
 
       expect(result.order.id).toBe('o_exist')
-      expect(result.dedupedByWindow).toBe(true)
-      expect(insertOrder).not.toHaveBeenCalled()
+      expect(result.mergedByWindow).toBe(true)
+      expect(insertOrder).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(insertOrder).mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          status: 'merged',
+          mergedIntoId: 'o_exist',
+          isCompoundCode: true,
+          dedupeKey: null,
+          stockDeducted: 0,
+        })
+      )
+      expect(incrementOrderMergedCount).toHaveBeenCalledWith('o_exist', expect.anything())
       expect(query).not.toHaveBeenCalled()
       expect(findPendingOrderByDedupeKey).not.toHaveBeenCalled()
       expect(findRecentOrderForCompoundWindow).toHaveBeenCalledWith(
@@ -357,9 +366,32 @@ describe('OrderService', () => {
           userId: 'u1',
           productId: 'p1',
           optionLabel: '中行三方一拖三数据单',
+          userName: '柯紫钰',
+          userPhone: '13507027621',
           withinSeconds: 180,
         })
       )
+    })
+
+    it('窗口未命中（换了客户姓名/手机号）时独立成单', async () => {
+      const result = await orderService.createOrder({
+        ...base,
+        userName: '李四',
+        userPhone: '13900000000',
+      })
+
+      expect(result.mergedByWindow).toBeUndefined()
+      expect(vi.mocked(insertOrder).mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          status: 'pending',
+          isCompoundCode: true,
+          userName: '李四',
+          userPhone: '13900000000',
+        })
+      )
+      // 复合码不写四要素去重键，避免同客户超过 180 秒的真实下一单被唯一索引误合并
+      expect(vi.mocked(insertOrder).mock.calls[0][0].dedupeKey).toBeNull()
+      expect(incrementOrderMergedCount).not.toHaveBeenCalled()
     })
 
     it('未命中窗口时新建独立订单，dedupeKey 为空且带复合码标记', async () => {

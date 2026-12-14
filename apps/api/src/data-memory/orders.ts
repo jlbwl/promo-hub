@@ -62,51 +62,50 @@ export async function findPendingOrderByDedupeKey(dedupeKey: string): Promise<Or
   return orders.find((o) => !o.deleted && o.status === 'pending' && o.dedupeKey === dedupeKey) || null
 }
 
-/** 按复合码落库幂等键查询已存在的订单（内存模式同样保证同键至多一条） */
-export async function findOrderByCompoundDedupeKey(
-  compoundDedupeKey: string
-): Promise<OrderRow | null> {
-  if (!compoundDedupeKey) return null
-  const orders = await readFileData<OrderRow>('orders')
-  return orders.find((o) => !o.deleted && o.compoundDedupeKey === compoundDedupeKey) || null
-}
-
-/** 复合码 180 秒窗口：同账号 + 同产品 + 同选项在窗口内是否已有订单 */
+/** 复合码 180 秒窗口：同账号 + 同产品 + 同选项 + 同客户（姓名 + 手机号） */
 export async function findRecentOrderForCompoundWindow(params: {
   userId: string
   productId: string
   optionLabel: string
+  userName: string
+  userPhone: string
   withinSeconds: number
 }): Promise<OrderRow | null> {
   const orders = await readFileData<OrderRow>('orders')
   const threshold = Date.now() - params.withinSeconds * 1000
   const matches = orders
     .filter((o) => !o.deleted
-      && o.status !== 'merged'
+      && o.status === 'pending'
       && o.userId === params.userId
       && o.productId === params.productId
       && (o.optionLabel || '') === params.optionLabel
+      && (o.userName || '') === params.userName
+      && (o.userPhone || '') === params.userPhone
       && new Date(o.createdAt).getTime() >= threshold)
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
   return matches[0] || null
 }
 
-/** 统计复合码窗口内其它订单数量（结算侧重复单告警） */
+/** 统计复合码窗口内同客户的其它待审核订单数量（结算侧重复单告警） */
 export async function countOrdersInCompoundWindow(params: {
   userId: string
   productId: string
   optionLabel: string
+  userName: string
+  userPhone: string
   withinSeconds: number
   excludeOrderId: string
 }): Promise<number> {
   const orders = await readFileData<OrderRow>('orders')
   const threshold = Date.now() - params.withinSeconds * 1000
   return orders.filter((o) => !o.deleted
-    && o.status !== 'merged'
+    && o.status === 'pending'
     && o.id !== params.excludeOrderId
     && o.userId === params.userId
     && o.productId === params.productId
     && (o.optionLabel || '') === params.optionLabel
+    && (o.userName || '') === params.userName
+    && (o.userPhone || '') === params.userPhone
     && new Date(o.createdAt).getTime() >= threshold).length
 }
 

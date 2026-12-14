@@ -175,9 +175,9 @@ const ORDER_IDEMPOTENCY_STORAGE_PREFIX = 'order_idem:'
 
 /**
  * 做单意图签名：同签名视为同一次提交尝试。
- * 刻意不包含客户姓名/手机号：提交失败后用户修改填写内容再重试时，
- * 仍复用同一个幂等键，避免「上次其实已落单、本次换签名又落一单」。
- * 独立购买靠成功后的 rotateOrderIdempotencyKey 区分，不依赖客户信息。
+ * 包含客户姓名/手机号：超时后改成另一位客户重试时必须换键，
+ * 否则服务端会回放上一位客户的幂等结果，导致新客户实际未落单。
+ * 同名同手机号的重复提交由服务端 180 秒同客户合并兜底，不会凭空多单。
  */
 export const buildOrderIdempotencySignature = (payload: OrderPayload): string =>
   [
@@ -185,6 +185,8 @@ export const buildOrderIdempotencySignature = (payload: OrderPayload): string =>
     payload.optionLabel || '',
     payload.userId || '',
     payload.sharerId || '',
+    (payload.userName || '').trim(),
+    (payload.userPhone || '').replace(/[\s-]/g, ''),
   ].join('|')
 
 const idempotencyStorageKey = (signature: string): string =>

@@ -156,7 +156,7 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
       isGuestShareOrder,
     } = await resolveOrderAttribution(currentUser, sharerId)
 
-    const { order, remainingStock, dedupedByWindow } = await orderService.createOrder({
+    const { order, remainingStock, mergedByWindow } = await orderService.createOrder({
       productId,
       userId: realUserId,
       optionLabel,
@@ -185,9 +185,10 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
               },
             }
           : {}),
-        ...(dedupedByWindow ? { dedupedByWindow: true } : {}),
+        // 复合码 180 秒内同客户重复提交：已合并到原订单，仍按成功返回，前端照常跳转任务链接
+        ...(mergedByWindow ? { mergedByWindow: true } : {}),
       },
-      dedupedByWindow ? '180 秒内请勿重复提交，已保留首次提交的做单记录' : '做单成功'
+      '做单成功'
     )
   } catch (error) {
     // 业务错误需要保留 HTTP 语义与 details（如价格变动时指明具体产品）

@@ -25,7 +25,6 @@ import {
   findDuplicateOrder,
   updateOrderIfStatus,
   findPendingOrderByDedupeKey,
-  findOrderByCompoundDedupeKey,
   findRecentOrderForCompoundWindow,
   incrementOrderMergedCount,
   applyOrderMerge,
@@ -42,7 +41,7 @@ import {
   type OrderUserOption,
 } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
-import { buildOrderDedupeKey, buildCompoundOrderDedupeKey } from '../utils/orderDedupe.js'
+import { buildOrderDedupeKey } from '../utils/orderDedupe.js'
 import { maskPhone } from '../utils/phone.js'
 import { buildCommissionSnapshot } from '../utils/commissionSnapshot.js'
 import { isUnlimitedStock, UNLIMITED_STOCK } from '../utils/stock.js'
@@ -251,7 +250,7 @@ export interface OrderService {
 
   getMergedOrders(masterId: string, viewer: OrderViewer): Promise<MergedOrderDetailResult>
 
-  createOrder(orderData: OrderCreateData): Promise<{ order: OrderRow; remainingStock: number; dedupedByWindow?: boolean }>
+  createOrder(orderData: OrderCreateData): Promise<{ order: OrderRow; remainingStock: number; mergedByWindow?: boolean }>
 
   adminDeleteOrder(orderId: string): Promise<OrderRow>
 
@@ -599,7 +598,8 @@ export class OrderServiceImpl implements OrderService {
     )
 
     // 待审核重复单自动合并键：产品标题 + 产品选项 + 用户姓名 + 用户手机号
-    // 复合码订单恒为 NULL，不参与合并，也不占用唯一索引
+    // 复合码订单恒为 NULL：四要素键没有时间维度，若写入会让同客户超过 180 秒的
+    // 真实下一单撞唯一索引被误合并；复合码的重复判定改由 180 秒同客户窗口完成
     const normalDedupeKey = buildOrderDedupeKey({
       productName: product.title,
       optionLabel: cleanOptionLabel,
@@ -607,15 +607,6 @@ export class OrderServiceImpl implements OrderService {
       userPhone: cleanPhone,
     })
     const dedupeKey = isCompoundCode ? null : normalDedupeKey
-    // 复合码订单不参与四要素合并，改用独立落库幂等键 + 唯一索引兜底并发重复点击
-    const compoundDedupeKey = isCompoundCode
-      ? buildCompoundOrderDedupeKey({
-        userId: finalUserId,
-        productId,
-        optionLabel: cleanOptionLabel,
-        idempotencyKey: orderData.idempotencyKey,
-      })
-      : null
 
     const buildOrderBase = (): Omit<OrderRow, 'status'> => ({
       // O13：随机段改用 crypto.randomUUID，保留时间前缀便于人工识别
@@ -633,7 +624,6 @@ export class OrderServiceImpl implements OrderService {
       teamName,
       sharerId: sharerId || '',
       isCompoundCode,
-      compoundDedupeKey,
       createdAt: new Date().toISOString(),
     })
 
@@ -714,17 +704,6 @@ export class OrderServiceImpl implements OrderService {
               return mergeInto(racedMaster)
             }
           }
-          // 复合码订单并发撞 compoundDedupeKey 唯一索引：返回已产生的订单，不重复扣库存
-          if (compoundDedupeKey) {
-            const existing = await findOrderByCompoundDedupeKey(compoundDedupeKey)
-            if (existing) {
-              return {
-                order: existing,
-                remainingStock: isUnlimitedStock(product.stock) ? UNLIMITED_STOCK : Number(product.stock),
-                dedupedByWindow: true,
-              }
-            }
-          }
         }
         throw error
       }
@@ -735,30 +714,31 @@ export class OrderServiceImpl implements OrderService {
       return { order, remainingStock }
     }
 
-    // 复合码：同账号 + 同产品 + 同选项 180 秒内视为重复点击，直接返回已有订单
+    // 复合码：同账号 + 同产品 + 同选项 + 同客户（姓名 + 手机号）在 180 秒内
+    // 视为重复提交，合并到已有订单（不扣库存、不生成快照）；
+    // 姓名或手机号不同即视为不同客户，正常独立成单
     if (isCompoundCode) {
       return withOrderDedupeLock(
-        `compound:${compoundDedupeKey || `${finalUserId}:${productId}:${cleanOptionLabel}`}`,
+        `compound:${finalUserId}:${productId}:${cleanOptionLabel}`,
         async () => {
-          const stockNow = () =>
-            isUnlimitedStock(product.stock) ? UNLIMITED_STOCK : Number(product.stock)
-
-          // 先查落库幂等键：跨进程 / 重启后仍能识别重复点击
-          if (compoundDedupeKey) {
-            const existing = await findOrderByCompoundDedupeKey(compoundDedupeKey)
-            if (existing) {
-              return { order: existing, remainingStock: stockNow(), dedupedByWindow: true }
-            }
-          }
-
           const recent = await findRecentOrderForCompoundWindow({
             userId: finalUserId,
             productId,
             optionLabel: cleanOptionLabel,
+            userName: cleanName,
+            userPhone: cleanPhone,
             withinSeconds: COMPOUND_CODE_WINDOW_SECONDS,
           })
           if (recent) {
-            return { order: recent, remainingStock: stockNow(), dedupedByWindow: true }
+            const merged = await mergeInto(recent)
+            logger.info('[订单] 复合码命中 180 秒同客户窗口，已合并到已有订单', {
+              masterOrderId: recent.id,
+              userId: finalUserId,
+              productId,
+              optionLabel: cleanOptionLabel,
+              userPhone: maskPhone(cleanPhone),
+            })
+            return { ...merged, mergedByWindow: true }
           }
           return createStandaloneOrder()
         }

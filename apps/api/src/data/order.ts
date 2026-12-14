@@ -258,63 +258,64 @@ export async function findPendingOrderByDedupeKey(dedupeKey: string): Promise<Or
 }
 
 /**
- * 按复合码落库幂等键查询已存在的订单（唯一索引保证同键至多一条）。
- * 命中说明本次是重复点击，直接返回已有订单，不重复扣库存。
- */
-export async function findOrderByCompoundDedupeKey(
-  compoundDedupeKey: string
-): Promise<OrderRow | null> {
-  if (!compoundDedupeKey) return null
-  const row = await queryOne<OrderRow>(
-    `${ORDER_SELECT} WHERE compoundDedupeKey = ? AND deleted = 0 LIMIT 1`,
-    [compoundDedupeKey]
-  )
-  return row ? normalizeOrderRow(row) : null
-}
-
-/**
- * 复合码 180 秒窗口：同账号 + 同产品 + 同选项在窗口内是否已有订单。
- * 用于防止「提交成功后」的重复点击，与客户端幂等键互补。
+ * 复合码 180 秒窗口：同账号 + 同产品 + 同选项 + 同客户（姓名 + 手机号）
+ * 在窗口内是否已有待审核订单。用于识别同客户的重复提交；
+ * 姓名或手机号不同视为不同客户，不命中。
  */
 export async function findRecentOrderForCompoundWindow(params: {
   userId: string
   productId: string
   optionLabel: string
+  userName: string
+  userPhone: string
   withinSeconds: number
 }): Promise<OrderRow | null> {
   const row = await queryOne<OrderDbRow>(
     `${ORDER_SELECT}
      WHERE deleted = 0
-       AND status <> 'merged'
+       AND status = 'pending'
        AND userId = ? AND productId = ? AND optionLabel = ?
+       AND userName = ? AND userPhone = ?
        AND createdAt >= DATE_SUB(NOW(), INTERVAL ? SECOND)
      ORDER BY createdAt DESC
      LIMIT 1`,
-    [params.userId, params.productId, params.optionLabel, params.withinSeconds]
+    [
+      params.userId,
+      params.productId,
+      params.optionLabel,
+      params.userName,
+      params.userPhone,
+      params.withinSeconds,
+    ]
   )
   return row ? normalizeOrderRow(row) : null
 }
 
 /**
- * 统计复合码窗口内其它订单数量（用于结算侧重复单告警）。
+ * 统计复合码窗口内同客户的其它待审核订单数量（用于结算侧重复单告警）。
  * 不阻断业务，仅作为并发重复点击的事后告警信号。
  */
 export async function countOrdersInCompoundWindow(params: {
   userId: string
   productId: string
   optionLabel: string
+  userName: string
+  userPhone: string
   withinSeconds: number
   excludeOrderId: string
 }): Promise<number> {
   const row = await queryOne<{ count: number | string }>(
     `SELECT COUNT(1) AS count FROM orders
-     WHERE deleted = 0 AND status <> 'merged'
+     WHERE deleted = 0 AND status = 'pending'
        AND userId = ? AND productId = ? AND optionLabel = ?
+       AND userName = ? AND userPhone = ?
        AND id <> ? AND createdAt >= DATE_SUB(NOW(), INTERVAL ? SECOND)`,
     [
       params.userId,
       params.productId,
       params.optionLabel,
+      params.userName,
+      params.userPhone,
       params.excludeOrderId,
       params.withinSeconds,
     ]

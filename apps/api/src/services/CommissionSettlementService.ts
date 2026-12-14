@@ -194,8 +194,9 @@ export class CommissionSettlementService {
   }
 
   /**
-   * 复合码订单重复单告警：同账号 + 同产品 + 同选项在 180 秒窗口内还有其它订单时记警告。
-   * 只告警不阻断，避免把正常的多任务场景误杀；用于事后核对与资金风险发现。
+   * 复合码订单重复单告警：同账号 + 同产品 + 同选项 + 同客户（姓名 + 手机号）
+   * 在 180 秒窗口内还有其它待审核订单时记警告。
+   * 只告警不阻断；不同客户在窗口内连下多单属正常场景，不告警。
    */
   private async warnIfDuplicateCompoundOrder(orderId: string): Promise<void> {
     try {
@@ -205,6 +206,8 @@ export class CommissionSettlementService {
         userId: order.userId,
         productId: order.productId,
         optionLabel: order.optionLabel || '',
+        userName: order.userName || '',
+        userPhone: order.userPhone || '',
         withinSeconds: COMPOUND_DEDUPE_WINDOW_SECONDS,
         excludeOrderId: order.id,
       })

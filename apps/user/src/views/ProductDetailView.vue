@@ -748,7 +748,6 @@ const submitInfoForm = () => {
 
 // 执行做单
 interface OrderSubmitData {
-  dedupedByWindow?: boolean
   priceUnverified?: boolean
   priceNotice?: { code?: number; message?: string; currentPrice?: number }
 }
@@ -863,13 +862,8 @@ const submitGoOrder = async (
       router.replace({ query: restQuery })
     }
 
-    // 复合码 180 秒窗口命中：未新建订单，提示后留在当前页
-    if (res.data?.dedupedByWindow) {
-      showToast('180 秒内请勿重复提交，已保留首次提交的做单记录')
-      return
-    }
-
-    // 新单已落库：通知底部「交单」角标刷新（与交单页共用同一份汇总状态）
+    // 复合码 180 秒内同客户重复提交：服务端已合并到原订单，仍按成功处理并照常跳转
+    // 订单已落库（新单或合并单）：通知底部「交单」角标刷新（与交单页共用同一份汇总状态）
     window.dispatchEvent(new Event('submission-changed'))
 
     // 访客价格被脱敏、未携带展示价：订单已按服务端标价成交。

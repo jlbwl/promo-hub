@@ -419,21 +419,32 @@ describe('data/order.ts', () => {
       expect(master).toEqual({ id: 'o_compound', productPrice: 9, isCompoundCode: true, submitted: false })
     })
 
-    it('复合码 180 秒窗口按账号 + 产品 + 选项查询', async () => {
+    it('复合码 180 秒窗口按账号 + 产品 + 选项 + 客户查询', async () => {
       mockQueryOne.mockResolvedValue(null)
 
       const result = await findRecentOrderForCompoundWindow({
         userId: 'u1',
         productId: 'p1',
         optionLabel: '中行三方一拖三数据单',
+        userName: '张三',
+        userPhone: '13800000000',
         withinSeconds: 180,
       })
 
       expect(result).toBeNull()
       const sql = String(mockQueryOne.mock.calls[0][0])
       expect(sql).toContain('INTERVAL ? SECOND')
-      expect(sql).toContain(`status <> 'merged'`)
-      expect(mockQueryOne.mock.calls[0][1]).toEqual(['u1', 'p1', '中行三方一拖三数据单', 180])
+      expect(sql).toContain(`status = 'pending'`)
+      expect(sql).toContain('userName = ?')
+      expect(sql).toContain('userPhone = ?')
+      expect(mockQueryOne.mock.calls[0][1]).toEqual([
+        'u1',
+        'p1',
+        '中行三方一拖三数据单',
+        '张三',
+        '13800000000',
+        180,
+      ])
     })
 
     it('主记录合并计数 +1', async () => {

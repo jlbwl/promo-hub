@@ -23,7 +23,6 @@ vi.mock('../../data/index.js', () => ({
   applyOrderSettlement: vi.fn(),
   updateOrderIfStatus: vi.fn(),
   findPendingOrderByDedupeKey: vi.fn(),
-  findOrderByCompoundDedupeKey: vi.fn(),
   findRecentOrderForCompoundWindow: vi.fn(),
   findDuplicateOrder: vi.fn(),
   incrementOrderMergedCount: vi.fn(),
