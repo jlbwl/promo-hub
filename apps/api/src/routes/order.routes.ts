@@ -13,6 +13,7 @@ import {
   purgeUserOrder,
   submitFundAccount,
   submitMyOrders,
+  saveMyOrderRemark,
   unsubmitMyOrders,
   getMySubmissionSummary,
   reviewOrder,
@@ -44,6 +45,8 @@ router.delete('/user/orders/:id/purge', requireAuth, purgeUserOrder)
 router.post('/user/orders/fund-account', requireAuth, submitFundAccount)
 // 用户交单（指定式 orderIds / 排除式 excludeIds）
 router.post('/user/orders/submit', requireAuth, submitMyOrders)
+// 用户保存订单备注（交单中心复合码逐单备注，只写备注不交单）
+router.put('/user/orders/:orderId/remark', requireAuth, saveMyOrderRemark)
 // 用户撤回交单（已收单的单服务端跳过）
 router.post('/user/orders/unsubmit', requireAuth, unsubmitMyOrders)
 // 交单中心汇总计数（底部菜单角标/页签计数）

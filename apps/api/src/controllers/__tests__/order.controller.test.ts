@@ -27,6 +27,7 @@ vi.mock('../../services/index.js', () => ({
     submitFundAccount: vi.fn(),
     cleanupStaleUnsubmittedOrders: vi.fn(),
     submitOrders: vi.fn(),
+    updateUserOrderRemark: vi.fn(),
     reviewOrder: vi.fn(),
     settleOrder: vi.fn(),
     updateOrderTeamName: vi.fn(),
@@ -61,6 +62,7 @@ import {
   purgeUserOrder,
   submitFundAccount,
   submitMyOrders,
+  saveMyOrderRemark,
   reviewOrder,
   settleOrder,
 } from '../order.controller.js'
@@ -792,6 +794,66 @@ describe('order.controller', () => {
 
       expect(res.status).toHaveBeenCalledWith(400)
       expect(orderService.submitOrders).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('saveMyOrderRemark 用户保存备注', () => {
+    it('去除首尾空白后按本人订单写入', async () => {
+      const res = makeRes()
+      vi.mocked(orderService.updateUserOrderRemark).mockResolvedValue(true)
+
+      await saveMyOrderRemark(
+        makeReq({
+          params: { orderId: 'o_1' },
+          body: { remark: '  子任务A ' },
+          user: { id: 'u_1', role: 'user' },
+        }),
+        res
+      )
+
+      expect(orderService.updateUserOrderRemark).toHaveBeenCalledWith('u_1', 'o_1', '子任务A')
+      expect(jsonPayload(res).code).toBe(0)
+    })
+
+    it('订单不可改（非本人/已交单）返回 404', async () => {
+      const res = makeRes()
+      vi.mocked(orderService.updateUserOrderRemark).mockResolvedValue(false)
+
+      await saveMyOrderRemark(
+        makeReq({
+          params: { orderId: 'o_1' },
+          body: { remark: '子任务A' },
+          user: { id: 'u_1', role: 'user' },
+        }),
+        res
+      )
+
+      expect(res.status).toHaveBeenCalledWith(404)
+      expect(jsonPayload(res).code).not.toBe(0)
+    })
+
+    it.each([
+      ['备注非字符串', { remark: 1 }],
+      ['备注超长', { remark: 'x'.repeat(501) }],
+    ])('参数非法（%s）返回 400 且不调用 service', async (_name, body) => {
+      const res = makeRes()
+
+      await saveMyOrderRemark(
+        makeReq({ params: { orderId: 'o_1' }, body, user: { id: 'u_1', role: 'user' } }),
+        res
+      )
+
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(orderService.updateUserOrderRemark).not.toHaveBeenCalled()
+    })
+
+    it('未登录返回 401', async () => {
+      const res = makeRes()
+
+      await saveMyOrderRemark(makeReq({ params: { orderId: 'o_1' }, body: { remark: 'x' } }), res)
+
+      expect(res.status).toHaveBeenCalledWith(401)
+      expect(orderService.updateUserOrderRemark).not.toHaveBeenCalled()
     })
   })
 

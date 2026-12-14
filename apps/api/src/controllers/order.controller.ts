@@ -659,6 +659,43 @@ export const submitMyOrders = async (req: Request, res: Response): Promise<void>
 }
 
 /**
+ * PUT /user/orders/:orderId/remark 用户保存订单备注
+ * 复合码子任务名逐单不同，交单前先在交单中心逐条落库；仅本人待审核且未交单的订单可改。
+ * 与交单接口解耦：这里只写备注，不会触发交单。
+ */
+export const saveMyOrderRemark = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = resolveOrderUserId(req)
+    if (!userId) {
+      return sendError(res, '未登录或会话已过期', 401)
+    }
+
+    const orderId = String(req.params.orderId || '').trim()
+    if (!orderId) {
+      return sendError(res, '订单ID不能为空', 400)
+    }
+
+    const rawRemark = req.body?.remark
+    if (typeof rawRemark !== 'string') {
+      return sendError(res, 'remark 必须是字符串', 400)
+    }
+    const remark = rawRemark.trim()
+    if (remark.length > SUBMISSION_REMARK_MAX_LENGTH) {
+      return sendError(res, `备注不能超过 ${SUBMISSION_REMARK_MAX_LENGTH} 字`, 400)
+    }
+
+    const updated = await orderService.updateUserOrderRemark(userId, orderId, remark)
+    if (!updated) {
+      return sendError(res, '订单不存在或已交单，无法保存备注', 404)
+    }
+
+    sendSuccess(res, { orderId, remark }, '备注已保存')
+  } catch (error) {
+    sendServerError(res, error, '保存备注失败')
+  }
+}
+
+/**
  * POST /user/orders/unsubmit 撤回交单
  * 已收单的单服务端跳过并在 skippedReceived 中计数（已联动预付流水，不可撤回）。
  */

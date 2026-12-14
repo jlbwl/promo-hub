@@ -36,6 +36,7 @@ vi.mock('../../data/index.js', () => ({
   markOrdersUnsubmitted: vi.fn(),
   softDeleteStaleUnsubmittedOrders: vi.fn(),
   readSubmissionSummary: vi.fn(),
+  saveUserOrderRemark: vi.fn(),
 }))
 
 vi.mock('../../db.js', () => ({
@@ -48,6 +49,7 @@ import {
   markOrdersUnsubmitted,
   softDeleteStaleUnsubmittedOrders,
   readSubmissionSummary,
+  saveUserOrderRemark,
 } from '../../data/index.js'
 
 describe('OrderService 用户端交单', () => {
@@ -179,6 +181,15 @@ describe('OrderService 用户端交单', () => {
       const summary = await orderService.getSubmissionSummary('u_1')
 
       expect(summary).toEqual({ unsubmitted: 5, pendingReceipt: 2, received: 8 })
+    })
+  })
+
+  describe('updateUserOrderRemark 保存备注', () => {
+    it('透传本人订单备注到数据层', async () => {
+      vi.mocked(saveUserOrderRemark).mockResolvedValue(true)
+
+      await expect(orderService.updateUserOrderRemark('u_1', 'o_1', '子任务A')).resolves.toBe(true)
+      expect(saveUserOrderRemark).toHaveBeenCalledWith('u_1', 'o_1', '子任务A')
     })
   })
 })

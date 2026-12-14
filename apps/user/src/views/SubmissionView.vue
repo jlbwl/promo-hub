@@ -393,7 +393,7 @@
       @confirm="onDateConfirm"
     />
 
-    <!-- 复合码备注弹窗：复合码子任务名逐单不同，必须逐条填写备注才能交单 -->
+    <!-- 复合码备注弹窗：只负责保存备注/排除，交单仍回交单中心点「一键交单」 -->
     <van-popup
       v-model:show="remarkDialogVisible"
       position="bottom"
@@ -406,7 +406,7 @@
         <h3>填写复合码备注</h3>
         <p>
           共 {{ compoundOrdersToRemark.length }} 单复合码产品，请逐条填写子任务名称；
-          如无法填写，请前往交单群完成复合码产品交单。
+          保存后未填写的将自动排除，可回到交单中心再次点击「一键交单」。
         </p>
       </div>
 
@@ -444,16 +444,17 @@
         <van-button
           block
           plain
-          @click="cancelCompoundRemark"
+          @click="goToGroupSubmission"
         >
           去交单群交单
         </van-button>
         <van-button
           block
           type="primary"
-          @click="confirmCompoundRemarks"
+          :loading="savingRemarks"
+          @click="saveCompoundRemarks"
         >
-          保存备注并交单
+          保存备注
         </van-button>
       </footer>
     </van-popup>
@@ -506,8 +507,9 @@ const {
   compoundOrdersToRemark,
   remarkDialogVisible,
   compoundRemarks,
-  cancelCompoundRemark,
-  confirmCompoundRemarks,
+  savingRemarks,
+  saveCompoundRemarks,
+  goToGroupSubmission,
   discardOrder,
   pendingReceiptState,
   receivedState,

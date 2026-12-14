@@ -38,6 +38,7 @@ import {
   markOrdersUnsubmitted,
   softDeleteStaleUnsubmittedOrders,
   readSubmissionSummary,
+  saveUserOrderRemark,
   type OrderUserOption,
 } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
@@ -276,6 +277,9 @@ export interface OrderService {
     userId: string,
     input: { orderIds?: string[]; excludeIds?: string[]; remarks?: Record<string, string> }
   ): Promise<OrderSubmissionResult>
+
+  /** 用户保存订单备注（交单中心复合码逐单备注）：仅本人待审核且未交单的订单可改 */
+  updateUserOrderRemark(userId: string, orderId: string, remark: string): Promise<boolean>
 
   /** 撤回交单：已收单的单跳过并计数（skippedReceived），幂等 */
   unsubmitOrders(userId: string, orderIds: string[]): Promise<{ updated: number; skippedReceived: number }>
@@ -860,6 +864,11 @@ export class OrderServiceImpl implements OrderService {
       }
     }
     return { submittedCount: rows.length, groups: [...groupMap.values()] }
+  }
+
+  /** 用户保存订单备注（交单中心复合码逐单备注）：交单前先落库，交单时再随单校验 */
+  async updateUserOrderRemark(userId: string, orderId: string, remark: string): Promise<boolean> {
+    return saveUserOrderRemark(userId, orderId, remark)
   }
 
   /** 撤回交单：已收单的单跳过并计数；未交单的单幂等忽略 */

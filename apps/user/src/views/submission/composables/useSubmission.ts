@@ -1,7 +1,7 @@
 import { logger } from '@promo/shared/utils/logger'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
-import { get, post, del } from '@promo/shared/utils/request'
+import { get, post, put, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { Order } from '@promo/shared/types'
 import { useSubmissionSummary } from '../../../composables/useSubmissionSummary'
@@ -124,14 +124,23 @@ export function useSubmission() {
   const groupSelectedCount = (group: SubmissionGroup): number =>
     group.orders.filter((order) => !isExcluded(order.id)).length
 
-  /** 本次待交单中的复合码订单：子任务名逐单不同，必须逐条填写备注后才能交单 */
+  /** 复合码订单是否已保存备注（备注在「保存备注」时已落库到订单上） */
+  const hasSavedRemark = (order: Order): boolean => Boolean((order.remark || '').trim())
+
+  /** 本次待交单中的复合码订单（未排除）：子任务名逐单不同，交单前需逐条保存备注 */
   const compoundOrdersToRemark = computed<Order[]>(() =>
     unsubmittedOrders.value.filter((order) => order.isCompoundCode === true && !isExcluded(order.id))
   )
 
-  // ============ 复合码备注弹窗（逐单填写） ============
+  /** 仍未保存备注的复合码订单：存在时一键交单先回到备注面板，不直接提交 */
+  const compoundOrdersMissingRemark = computed<Order[]>(() =>
+    compoundOrdersToRemark.value.filter((order) => !hasSavedRemark(order))
+  )
+
+  // ============ 复合码备注弹窗（逐单填写，只保存备注 / 排除，不交单） ============
   const remarkDialogVisible = ref(false)
-  /** 复合码逐单备注：key=订单ID，仅弹窗内临时保存，提交成功后清空 */
+  const savingRemarks = ref(false)
+  /** 复合码备注草稿：key=订单ID；保存成功后清空，交单时以订单上的 remark 为准 */
   const compoundRemarks = reactive<Record<string, string>>({})
 
   const openRemarkDialog = (): void => {
@@ -140,42 +149,104 @@ export function useSubmission() {
     Object.keys(compoundRemarks).forEach((id) => {
       if (!aliveIds.has(id)) delete compoundRemarks[id]
     })
-    // 撤回后重交等场景：订单上已有备注时预填，避免用户重复录入
+    // 已保存过的备注预填，避免用户重复录入
     compoundOrdersToRemark.value.forEach((order) => {
       if (compoundRemarks[order.id] === undefined) compoundRemarks[order.id] = order.remark || ''
     })
     remarkDialogVisible.value = true
   }
 
-  /** 关闭备注弹窗但不交单：提示去交单群完成复合码产品交单 */
-  const cancelCompoundRemark = (): void => {
-    remarkDialogVisible.value = false
-    showToast('复合码产品请前往交单群完成交单')
-  }
-
-  /** 校验复合码备注：全部填写后进入原有二次确认并提交 */
-  const confirmCompoundRemarks = async (): Promise<void> => {
+  /**
+   * 保存备注：已填写的逐单落库，未填写的复合码订单自动排除，然后关闭面板返回交单中心。
+   * 这里只保存备注与排除状态，不发起交单；交单统一由「一键交单」触发。
+   */
+  const saveCompoundRemarks = async (): Promise<void> => {
+    if (savingRemarks.value) return
     const orders = compoundOrdersToRemark.value
-    if (orders.some((order) => !(compoundRemarks[order.id] || '').trim())) {
-      showToast('请为每个复合码产品填写备注，或前往交单群完成复合码产品交单')
+    if (orders.length === 0) {
+      remarkDialogVisible.value = false
       return
     }
-    const remarks: Record<string, string> = {}
-    orders.forEach((order) => {
-      remarks[order.id] = (compoundRemarks[order.id] || '').trim()
-    })
+
+    const filled = orders
+      .map((order) => ({ order, remark: (compoundRemarks[order.id] || '').trim() }))
+      .filter((item) => item.remark)
+    const missingIds = orders
+      .filter((order) => !(compoundRemarks[order.id] || '').trim())
+      .map((order) => order.id)
+
+    if (filled.length > 0) {
+      savingRemarks.value = true
+      try {
+        const results = await Promise.all(
+          filled.map(({ order, remark }) =>
+            put<{ orderId: string; remark: string }>(`/user/orders/${order.id}/remark`, { remark })
+          )
+        )
+        const failed = results.find((res) => res.code !== 0)
+        if (failed) {
+          showToast(failed.message || '保存备注失败，请重试')
+          return
+        }
+      } catch (error) {
+        logger.error('保存订单备注失败:', error)
+        showToast(getErrorMessage(error, '保存备注失败，请重试'))
+        return
+      } finally {
+        savingRemarks.value = false
+      }
+    }
+
+    // 未填备注的复合码订单自动排除：下次一键交单不会带上，避免绕过备注校验
+    if (missingIds.length > 0) {
+      excludedIds.value = [...new Set([...excludedIds.value, ...missingIds])]
+    }
     remarkDialogVisible.value = false
-    await doSubmit(remarks)
+    Object.keys(compoundRemarks).forEach((id) => delete compoundRemarks[id])
+
+    if (filled.length > 0 && missingIds.length > 0) {
+      showToast(`已保存 ${filled.length} 单备注，${missingIds.length} 单未填备注已排除`)
+    } else if (filled.length > 0) {
+      showToast(`已保存 ${filled.length} 单备注，可再次点击一键交单`)
+    } else {
+      showToast(`${missingIds.length} 单未填备注已排除，可前往交单群完成交单`)
+    }
+
+    // 重新拉取待交单，让订单带上已保存的 remark，供下次一键交单直接提交
+    await loadUnsubmitted()
   }
 
-  /** 一键交单（排除式）：复合码订单先补逐单备注，再走原有二次确认 */
+  /** 去交单群交单：清单内全部复合码订单自动排除，关闭面板返回交单中心，不发起交单 */
+  const goToGroupSubmission = (): void => {
+    const ids = compoundOrdersToRemark.value.map((order) => order.id)
+    if (ids.length > 0) {
+      excludedIds.value = [...new Set([...excludedIds.value, ...ids])]
+    }
+    remarkDialogVisible.value = false
+    Object.keys(compoundRemarks).forEach((id) => delete compoundRemarks[id])
+    showToast(
+      ids.length > 0
+        ? `已排除 ${ids.length} 单复合码订单，请前往交单群完成交单`
+        : '请前往交单群完成复合码产品交单'
+    )
+  }
+
+  /**
+   * 一键交单（排除式，统一交单入口）：
+   * 复合码订单必须都已保存备注，否则先回到备注面板；已保存备注的随本次交单一并提交。
+   */
   const submitAll = async (): Promise<void> => {
     if (submitting.value || selectedCount.value <= 0) return
-    if (compoundOrdersToRemark.value.length > 0) {
+    if (compoundOrdersMissingRemark.value.length > 0) {
       openRemarkDialog()
       return
     }
-    await doSubmit({})
+    const remarks: Record<string, string> = {}
+    compoundOrdersToRemark.value.forEach((order) => {
+      const remark = (order.remark || '').trim()
+      if (remark) remarks[order.id] = remark
+    })
+    await doSubmit(remarks)
   }
 
   /** 二次确认 + 提交；remarks 只在包含复合码订单时非空 */
@@ -423,8 +494,9 @@ export function useSubmission() {
     compoundOrdersToRemark,
     remarkDialogVisible,
     compoundRemarks,
-    cancelCompoundRemark,
-    confirmCompoundRemarks,
+    savingRemarks,
+    saveCompoundRemarks,
+    goToGroupSubmission,
     discardOrder,
     // 待收单 / 已收单
     pendingReceiptState,

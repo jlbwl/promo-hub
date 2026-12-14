@@ -657,6 +657,32 @@ export async function updateOrderRemark(orderId: string, remark: string): Promis
   return (Number(result?.affectedRows) || 0) > 0
 }
 
+/**
+ * 更新用户自己的订单备注（用户端交单中心「保存备注」）。
+ * 只放开本人、未删除、待审核且未交单的订单：已交单/已收单的数据不允许被回溯改写，
+ * 交单时再由 markOrdersSubmitted 把备注随交单一起落库。
+ */
+export async function saveUserOrderRemark(
+  userId: string,
+  orderId: string,
+  remark: string
+): Promise<boolean> {
+  const existing = await query(
+    `SELECT id FROM orders
+     WHERE id = ? AND userId = ? AND deleted = 0 AND status = 'pending' AND submitted = 0
+     LIMIT 1`,
+    [orderId, userId]
+  )
+  if (!Array.isArray(existing) || existing.length === 0) return false
+
+  await query(
+    `UPDATE orders SET remark = ?
+     WHERE id = ? AND userId = ? AND deleted = 0 AND status = 'pending' AND submitted = 0`,
+    [remark, orderId, userId]
+  )
+  return true
+}
+
 export async function getOrdersPaginated(params: {
   userId?: string
   managerId?: string
