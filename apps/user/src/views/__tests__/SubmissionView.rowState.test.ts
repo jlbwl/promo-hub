@@ -224,6 +224,20 @@ describe('SubmissionView 左滑菜单与券商备注提醒', () => {
     expect(actions.text()).toContain('删除')
   })
 
+  it('已交单页签左滑仅保留提交资金号，不展示不可用的备注与删除', async () => {
+    const wrapper = await mountView()
+
+    await wrapper.find('.select-pending').trigger('click')
+    await flushPromises()
+    await wrapper.find('.group-header').trigger('click')
+    await flushPromises()
+
+    const actions = wrapper.find('.right-slot')
+    expect(actions.text()).toContain('提交资金号')
+    expect(actions.text()).not.toContain('券商备注')
+    expect(actions.text()).not.toContain('删除')
+  })
+
   it('复合码未填备注时一键交单提示左滑填写，取消后保持已选中并标红', async () => {
     const wrapper = await mountView({ ...pendingOrder, isCompoundCode: true })
     mockConfirm.mockRejectedValue(new Error('cancel') as never)

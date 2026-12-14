@@ -440,6 +440,7 @@
                   <template #right>
                     <OrderSwipeActions
                       :order="order"
+                      :actions="swipeActionsFor()"
                       :phase="actionPhase(order)"
                       :submitting-fund="submittingFundIds.includes(order.id)"
                       :saving-remark="savingRemarkIds.includes(order.id)"
@@ -623,7 +624,7 @@ import CategoryList from '../components/CategoryList.vue'
 import UsageGuideButton from '../components/UsageGuideButton.vue'
 import { SUBMISSION_USAGE_GUIDE } from '../components/usageGuides'
 import { useSubmission } from './submission/composables/useSubmission'
-import OrderSwipeActions, { type SwipeActionPhase } from './submission/components/OrderSwipeActions.vue'
+import OrderSwipeActions, { type SwipeActionKey, type SwipeActionPhase } from './submission/components/OrderSwipeActions.vue'
 import OrderMetaTags from './submission/components/OrderMetaTags.vue'
 import { useSwipeActionWidth, useSwipeRow } from '../composables/useSwipeRow'
 import { canDeleteOrder, canSubmitFundAccount } from './commission/orderActions'
@@ -797,15 +798,28 @@ const {
   clear: clearActionWidths,
 } = useSwipeActionWidth()
 
-const baseSwipeWidth = (phase: SwipeActionPhase): number => {
+/**
+ * 各页签可用的左滑入口：
+ * 已交单（待收单）服务端只允许改资金号（status='pending' 才可写，撤回前仍属待审核），
+ * 券商备注与删除在该状态下不提供服务，菜单里不再展示。
+ */
+const swipeActionsFor = (): SwipeActionKey[] =>
+  activeTab.value === 'pendingReceipt' ? ['fund'] : ['remark', 'fund', 'delete']
+
+const baseSwipeWidth = (order: Order): number => {
+  const phase = actionPhase(order)
   if (phase === 'confirm') return 200
   if (phase === 'fund' || phase === 'remark') return 240
-  // 三个入口：券商备注(4字) + 提交资金号(5字=长文案) + 删除
-  return actionWidthLong + actionWidth * 2
+  // 入口宽度：长文案按钮「提交资金号」+ 常规按钮
+  return actionWidthLong + actionWidth * (swipeActionsFor().length - 1)
 }
 
+/** 宽度缓存签名：状态或入口集合变化都要重新测量 */
+const swipeSignature = (order: Order): string =>
+  `${actionPhase(order)}:${swipeActionsFor().join(',')}`
+
 const getSwipeWidth = (order: Order): number =>
-  getCachedActionWidth(order.id, actionPhase(order), baseSwipeWidth(actionPhase(order)))
+  getCachedActionWidth(order.id, swipeSignature(order), baseSwipeWidth(order))
 
 const findOrder = (id: string): Order | undefined =>
   unsubmittedOrders.value.find(item => item.id === id) ||
@@ -818,7 +832,7 @@ const currentRows = (): Array<{ id: string; signature: string }> => {
     : activeTab.value === 'pendingReceipt'
       ? pendingReceiptState.list
       : receivedState.list
-  return list.map(order => ({ id: order.id, signature: actionPhase(order) }))
+  return list.map(order => ({ id: order.id, signature: swipeSignature(order) }))
 }
 
 const measureCurrentRows = (): void => {
@@ -851,7 +865,7 @@ const handleSwipeClose = (id: string): void => {
   dropId(remarkInputIds, id)
   const order = findOrder(id)
   if (order) {
-    void nextTick(() => measureActionWidth(id, actionPhase(order)))
+    void nextTick(() => measureActionWidth(id, swipeSignature(order)))
   }
 }
 
@@ -861,7 +875,7 @@ const switchActionPhase = async (id: string, apply: () => void): Promise<void> =
   apply()
   await nextTick()
   const order = findOrder(id)
-  if (order) measureActionWidth(id, actionPhase(order))
+  if (order) measureActionWidth(id, swipeSignature(order))
   await nextTick()
   cellRefs[id]?.open?.('right')
   dropId(switchingIds, id)
@@ -922,7 +936,7 @@ const onSubmitFund = async (order: Order, value: string): Promise<void> => {
     if (!ok) return
     dropId(fundInputIds, order.id)
     await nextTick()
-    measureActionWidth(order.id, actionPhase(order))
+    measureActionWidth(order.id, swipeSignature(order))
     if (isRowOpen(order.id)) {
       await nextTick()
       cellRefs[order.id]?.open?.('right')
@@ -941,7 +955,7 @@ const onSaveRemark = async (order: Order, value: string): Promise<void> => {
     if (!ok) return
     dropId(remarkInputIds, order.id)
     await nextTick()
-    measureActionWidth(order.id, actionPhase(order))
+    measureActionWidth(order.id, swipeSignature(order))
     if (isRowOpen(order.id)) {
       await nextTick()
       cellRefs[order.id]?.open?.('right')

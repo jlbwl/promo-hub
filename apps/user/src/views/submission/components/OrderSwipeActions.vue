@@ -69,24 +69,27 @@
       />
     </div>
 
-    <!-- 正常状态：三个固定操作入口，非法时由页面给出提示 -->
+    <!-- 正常状态：按页面下发的操作集合渲染，非法时由页面给出提示 -->
     <div
       v-else
       class="normal-actions"
     >
       <van-button
+        v-if="visibleActions.includes('remark')"
         type="primary"
         square
         text="券商备注"
         @click="emit('open-remark')"
       />
       <van-button
+        v-if="visibleActions.includes('fund')"
         type="primary"
         square
         text="提交资金号"
         @click="emit('open-fund')"
       />
       <van-button
+        v-if="visibleActions.includes('delete')"
         type="danger"
         square
         text="删除"
@@ -97,15 +100,19 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { Order } from '@promo/shared/types'
 
-/** 操作区当前状态：normal=三个入口；confirm/fund/remark=对应二次操作 */
+/** 操作区当前状态：normal=入口集合；confirm/fund/remark=对应二次操作 */
 export type SwipeActionPhase = 'normal' | 'confirm' | 'fund' | 'remark'
+/** 正常状态下可用的入口：按页签数据状态裁剪，避免展示点了必然报错的操作 */
+export type SwipeActionKey = 'remark' | 'fund' | 'delete'
 
 const props = defineProps<{
   order: Order
   phase: SwipeActionPhase
+  /** 未传时展示全部入口（待交单/已收单） */
+  actions?: SwipeActionKey[]
   submittingFund?: boolean
   savingRemark?: boolean
   actionsAttrs: Record<string, unknown>
@@ -120,6 +127,9 @@ const emit = defineEmits<{
   'submit-fund': [value: string]
   'save-remark': [value: string]
 }>()
+
+const ALL_ACTIONS: SwipeActionKey[] = ['remark', 'fund', 'delete']
+const visibleActions = computed<SwipeActionKey[]>(() => props.actions ?? ALL_ACTIONS)
 
 const fundDraft = ref('')
 const remarkDraft = ref('')
