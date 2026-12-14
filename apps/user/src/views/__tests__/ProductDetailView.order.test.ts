@@ -401,7 +401,7 @@ describe('做单信息弹窗', () => {
     expect(wrapper.find('.info-form-error').text()).toContain('网络异常，请稍后重试')
   })
 
-  it('失败后修改姓名/手机号重试，仍使用同一幂等键（不会产生第二单）', async () => {
+  it('失败后修改姓名/手机号重试，换用新幂等键（避免回放上一客户结果）', async () => {
     mockPost.mockRejectedValueOnce(new Error('网络异常，请稍后重试'))
     mockPost.mockRejectedValueOnce(new Error('网络异常，请稍后重试'))
     const wrapper = mountView()
@@ -414,6 +414,24 @@ describe('做单信息弹窗', () => {
     // 用户修改了客户信息后重试
     await wrapper.find('input[name="name"]').setValue('李四')
     await wrapper.find('input[name="phone"]').setValue('13900139000')
+    await submitForm(wrapper)
+
+    expect(mockPost).toHaveBeenCalledTimes(2)
+    const firstKey = mockPost.mock.calls[0][2]?.headers?.['Idempotency-Key']
+    const secondKey = mockPost.mock.calls[1][2]?.headers?.['Idempotency-Key']
+    expect(firstKey).toBeTruthy()
+    expect(secondKey).not.toBe(firstKey)
+  })
+
+  it('失败后原样重试，复用同一幂等键（不会产生第二单）', async () => {
+    mockPost.mockRejectedValueOnce(new Error('网络异常，请稍后重试'))
+    mockPost.mockRejectedValueOnce(new Error('网络异常，请稍后重试'))
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    await wrapper.find('input[name="name"]').setValue('张三')
+    await wrapper.find('input[name="phone"]').setValue('13800138000')
+    await submitForm(wrapper)
     await submitForm(wrapper)
 
     expect(mockPost).toHaveBeenCalledTimes(2)
