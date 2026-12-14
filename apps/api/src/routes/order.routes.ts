@@ -17,6 +17,7 @@ import {
   unsubmitMyOrders,
   revokeMyOrders,
   getMySubmissionSummary,
+  getMySubmissionCalendar,
   reviewOrder,
   settleOrder,
   updateOrderTeamName,
@@ -54,6 +55,8 @@ router.post('/user/orders/unsubmit', requireAuth, unsubmitMyOrders)
 router.post('/user/orders/revoke', requireAuth, revokeMyOrders)
 // 交单中心汇总计数（底部菜单角标/页签计数）
 router.get('/user/orders/submission-summary', requireAuth, getMySubmissionSummary)
+// 交单中心日历按天单量（日期选择器角标，按月窗口按需拉取）
+router.get('/user/orders/submission-calendar', requireAuth, getMySubmissionCalendar)
 // 经理/管理员审核订单
 router.put('/orders/:id/review', requireManager, reviewOrder)
 // 经理/管理员结算订单

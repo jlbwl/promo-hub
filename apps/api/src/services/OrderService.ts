@@ -37,6 +37,7 @@ import {
   markOrdersUnsubmitted,
   softDeleteStaleUnsubmittedOrders,
   readSubmissionSummary,
+  readSubmissionCalendarCounts,
   saveUserOrderRemark,
   readOrdersForRevoke,
   revokeSubmittedOrdersTx,
@@ -179,6 +180,9 @@ export interface OrderListParams {
   /** 交单日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai）；单日查看时起止同值 */
   submittedStartDate?: string
   submittedEndDate?: string
+  /** 收单日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai）：已收单页签按收单时间筛选 */
+  receivedStartDate?: string
+  receivedEndDate?: string
   /** 列表排序字段（白名单）：默认 createdAt 倒序，交单日期场景用 submittedAt 倒序 */
   orderBy?: 'createdAt' | 'submittedAt'
 }
@@ -336,6 +340,17 @@ export interface OrderService {
   /** 交单中心汇总计数：未交单 / 待收单 / 已收单 */
   getSubmissionSummary(userId: string): Promise<{ unsubmitted: number; pendingReceipt: number; received: number }>
 
+  /**
+   * 交单中心日历按天单量：只统计本人、指定页签口径与自然日闭区间，
+   * 只返回有单的日期，供日期选择器展示角标。
+   */
+  getSubmissionCalendarCounts(params: {
+    userId: string
+    tab: 'pendingReceipt' | 'received'
+    start: string
+    end: string
+  }): Promise<Array<{ date: string; count: number }>>
+
   reviewOrder(orderId: string, params: OrderReviewParams): Promise<OrderRow>
 
   settleOrder(orderId: string, params: OrderSettleParams): Promise<OrderRow>
@@ -449,7 +464,7 @@ function assertTransitionAllowed(
 @injectable()
 export class OrderServiceImpl implements OrderService {
   async getOrders(params: OrderListParams) {
-    const { page = 1, pageSize = 20, userId, managerId, status, userPhone, teamName, keyword, managedBy, onlyDuplicate, submitted, received, reviewedStartDate, reviewedEndDate, createdStartDate, createdEndDate, submittedStartDate, submittedEndDate, orderBy } = params
+    const { page = 1, pageSize = 20, userId, managerId, status, userPhone, teamName, keyword, managedBy, onlyDuplicate, submitted, received, reviewedStartDate, reviewedEndDate, createdStartDate, createdEndDate, submittedStartDate, submittedEndDate, receivedStartDate, receivedEndDate, orderBy } = params
     const result = await getOrdersPaginated({
       page, pageSize, userId, managerId, status, userPhone, teamName, keyword, managedBy,
       // 仅在开启筛选时传参，保持既有调用方断言对象不变
@@ -459,6 +474,8 @@ export class OrderServiceImpl implements OrderService {
       ...(createdEndDate ? { createdEndDate } : {}),
       ...(submittedStartDate ? { submittedStartDate } : {}),
       ...(submittedEndDate ? { submittedEndDate } : {}),
+      ...(receivedStartDate ? { receivedStartDate } : {}),
+      ...(receivedEndDate ? { receivedEndDate } : {}),
       ...(orderBy ? { orderBy } : {}),
       ...(onlyDuplicate ? { onlyDuplicate: true } : {}),
       ...(submitted !== undefined ? { submitted } : {}),
@@ -1003,6 +1020,16 @@ export class OrderServiceImpl implements OrderService {
     userId: string
   ): Promise<{ unsubmitted: number; pendingReceipt: number; received: number }> {
     return readSubmissionSummary(userId)
+  }
+
+  /** 交单中心日历按天单量：本人范围 + 页签口径 + 自然日闭区间，只返回有单的日期 */
+  async getSubmissionCalendarCounts(params: {
+    userId: string
+    tab: 'pendingReceipt' | 'received'
+    start: string
+    end: string
+  }): Promise<Array<{ date: string; count: number }>> {
+    return readSubmissionCalendarCounts(params)
   }
 
   /** 回收站列表：逐行下发能否永久删除与阻断清单，文案由客户端组装 */

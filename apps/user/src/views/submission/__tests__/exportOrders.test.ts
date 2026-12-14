@@ -47,11 +47,21 @@ describe('buildSubmissionListParams', () => {
     })
   })
 
-  it('已收单只带 received=1，全部日期时不带交单日期参数', () => {
+  it('已收单只带 received=1，全部日期时不带日期参数', () => {
     expect(buildSubmissionListParams('received', '', 2, 100)).toEqual({
       page: 2,
       pageSize: 100,
       received: 1,
+    })
+  })
+
+  it('已收单单日筛选按收单日期下发，与日历角标归日口径一致', () => {
+    expect(buildSubmissionListParams('received', '2026-12-05', 1, 10)).toEqual({
+      page: 1,
+      pageSize: 10,
+      received: 1,
+      receivedStartDate: '2026-12-05',
+      receivedEndDate: '2026-12-05',
     })
   })
 

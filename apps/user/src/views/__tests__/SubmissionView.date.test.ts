@@ -121,10 +121,10 @@ describe('SubmissionView 日期筛选', () => {
     await flushPromises()
 
     expect(wrapper.find('.calendar-stub').exists()).toBe(true)
-    expect(wrapper.find('.calendar-title').text()).toBe('选择交单日期')
+    expect(wrapper.find('.calendar-title').text()).toBe('选择收单日期')
   })
 
-  it('选择日期后按交单日期重新拉取列表并关闭日历', async () => {
+  it('选择日期后按收单日期重新拉取列表并关闭日历', async () => {
     const wrapper = await mountSubmission()
 
     await wrapper.find('.date-trigger').trigger('click')
@@ -145,8 +145,8 @@ describe('SubmissionView 日期筛选', () => {
         page: 1,
         pageSize: 10,
         received: 1,
-        submittedStartDate: '2026-12-05',
-        submittedEndDate: '2026-12-05',
+        receivedStartDate: '2026-12-05',
+        receivedEndDate: '2026-12-05',
       }),
     )
   })
@@ -182,5 +182,7 @@ describe('SubmissionView 日期筛选', () => {
     expect(params).toEqual(expect.objectContaining({ page: 1, received: 1 }))
     expect(params).not.toHaveProperty('submittedStartDate')
     expect(params).not.toHaveProperty('submittedEndDate')
+    expect(params).not.toHaveProperty('receivedStartDate')
+    expect(params).not.toHaveProperty('receivedEndDate')
   })
 })

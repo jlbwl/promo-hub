@@ -42,8 +42,14 @@ export function buildSubmissionListParams(
     params.received = 1
   }
   if (submittedDate) {
-    params.submittedStartDate = submittedDate
-    params.submittedEndDate = submittedDate
+    // 待收单按交单时间归日；已收单按收单时间归日，与日历角标同一口径
+    if (tab === 'pendingReceipt') {
+      params.submittedStartDate = submittedDate
+      params.submittedEndDate = submittedDate
+    } else {
+      params.receivedStartDate = submittedDate
+      params.receivedEndDate = submittedDate
+    }
   }
   // 模糊搜索仅对已收单开放，服务端按姓名/手机号/产品/订单号匹配
   const trimmed = keyword.trim()

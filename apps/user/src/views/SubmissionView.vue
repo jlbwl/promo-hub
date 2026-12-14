@@ -81,7 +81,7 @@
         <button
           type="button"
           class="date-trigger"
-          aria-label="选择交单日期"
+          :aria-label="`选择${dateFilterLabel}`"
           @click="showDatePopup = true"
         >
           <van-icon name="calendar-o" />
@@ -254,7 +254,10 @@
                     class="swipe-a11y-toggle"
                     @click.stop="toggleRow(order.id)"
                   />
-                  <div class="detail-row">
+                  <div
+                    class="detail-row"
+                    :class="{ 'detail-row--inline-actions': isDesktopPointer }"
+                  >
                     <button
                       type="button"
                       class="exclude-toggle"
@@ -286,6 +289,28 @@
                       class="detail-state"
                       :class="{ excluded: isExcluded(order.id) }"
                     >{{ isExcluded(order.id) ? '已排除' : '已选中' }}</span>
+                    <!-- 桌面端宽屏：左滑不可用，把同一组操作直接放到明细行内（组头不放） -->
+                    <div
+                      v-if="isDesktopPointer"
+                      class="row-actions-desktop"
+                      @click.stop
+                      @touchstart.stop
+                    >
+                      <OrderSwipeActions
+                        variant="inline"
+                        :order="order"
+                        :actions="swipeActionsFor(order)"
+                        :phase="actionPhase(order)"
+                        :submitting-fund="submittingFundIds.includes(order.id)"
+                        :saving-remark="savingRemarkIds.includes(order.id)"
+                        @open-remark="openRemarkInput(order)"
+                        @open-fund="openFundInput(order)"
+                        @open-delete="openDeleteConfirm(order)"
+                        @confirm-delete="confirmDelete(order)"
+                        @submit-fund="value => onSubmitFund(order, value)"
+                        @save-remark="value => onSaveRemark(order, value)"
+                      />
+                    </div>
                   </div>
                   <template #right>
                     <OrderSwipeActions
@@ -411,7 +436,10 @@
                     class="swipe-a11y-toggle"
                     @click.stop="toggleRow(order.id)"
                   />
-                  <div class="detail-row receipt-row">
+                  <div
+                    class="detail-row receipt-row"
+                    :class="{ 'detail-row--inline-actions': isDesktopPointer }"
+                  >
                     <div class="detail-info">
                       <span class="detail-customer">
                         {{ order.userName || '-' }}
@@ -436,6 +464,28 @@
                       >
                         撤回
                       </van-button>
+                    </div>
+                    <!-- 桌面端宽屏：左滑不可用，把同一组操作直接放到明细行内（组头不放） -->
+                    <div
+                      v-if="isDesktopPointer"
+                      class="row-actions-desktop"
+                      @click.stop
+                      @touchstart.stop
+                    >
+                      <OrderSwipeActions
+                        variant="inline"
+                        :order="order"
+                        :actions="swipeActionsFor(order)"
+                        :phase="actionPhase(order)"
+                        :submitting-fund="submittingFundIds.includes(order.id)"
+                        :saving-remark="savingRemarkIds.includes(order.id)"
+                        @open-remark="openRemarkInput(order)"
+                        @open-fund="openFundInput(order)"
+                        @open-delete="openDeleteConfirm(order)"
+                        @confirm-delete="confirmDelete(order)"
+                        @submit-fund="value => onSubmitFund(order, value)"
+                        @save-remark="value => onSaveRemark(order, value)"
+                      />
                     </div>
                   </div>
                   <template #right>
@@ -505,7 +555,7 @@
           >
             <van-swipe-cell
               :ref="el => onCellRef(order.id, el)"
-              v-bind="swipeRowAttrs(`${order.productName || '已收单记录'} 左滑操作`)"
+              v-bind="swipeRowAttrs(`${order.productName || '已收单记录'} 左滑操作`, !hasRowActions(order))"
               :right-width="getSwipeWidth(order)"
               :threshold="swipeThreshold"
               class="press-flow receipt-swipe__cell"
@@ -518,12 +568,17 @@
               @touchend="handleSwipeTouchEnd"
               @touchcancel="handleSwipeTouchEnd"
             >
+              <!-- 已收单只读：没有任何可用操作时不渲染隐藏展开控件，避免读屏播报空菜单 -->
               <button
+                v-if="hasRowActions(order)"
                 v-bind="swipeToggleAttrs(order.id)"
                 class="swipe-a11y-toggle"
                 @click.stop="toggleRow(order.id)"
               />
-              <article class="order-card">
+              <article
+                class="order-card"
+                :class="{ 'order-card--inline-actions': isDesktopPointer }"
+              >
                 <div class="card-main">
                   <h4 class="card-title">
                     {{ order.productName || '-' }}
@@ -554,9 +609,32 @@
                     {{ statusLabel(order.status) }}
                   </van-tag>
                 </div>
+                <!-- 桌面端宽屏：左滑不可用，把同一组操作直接放到卡片内（无可用操作时不渲染） -->
+                <div
+                  v-if="isDesktopPointer && hasRowActions(order)"
+                  class="row-actions-desktop"
+                  @click.stop
+                  @touchstart.stop
+                >
+                  <OrderSwipeActions
+                    variant="inline"
+                    :order="order"
+                    :actions="swipeActionsFor(order)"
+                    :phase="actionPhase(order)"
+                    :submitting-fund="submittingFundIds.includes(order.id)"
+                    :saving-remark="savingRemarkIds.includes(order.id)"
+                    @open-remark="openRemarkInput(order)"
+                    @open-fund="openFundInput(order)"
+                    @open-delete="openDeleteConfirm(order)"
+                    @confirm-delete="confirmDelete(order)"
+                    @submit-fund="value => onSubmitFund(order, value)"
+                    @save-remark="value => onSaveRemark(order, value)"
+                  />
+                </div>
               </article>
               <template #right>
                 <OrderSwipeActions
+                  v-if="hasRowActions(order)"
                   :order="order"
                   :actions="swipeActionsFor(order)"
                   :phase="actionPhase(order)"
@@ -594,8 +672,10 @@
       :default-date="calendarDefaultDate"
       :min-date="calendarMinDate"
       :max-date="calendarMaxDate"
-      title="选择交单日期"
+      :formatter="calendarDayFormatter"
+      :title="`选择${dateFilterLabel}`"
       teleport="body"
+      @month-show="onCalendarMonthShow"
       @confirm="onDateConfirm"
     />
 
@@ -650,9 +730,11 @@ import OrderMetaTags from './submission/components/OrderMetaTags.vue'
 import { useSwipeActionWidth, useSwipeRow } from '../composables/useSwipeRow'
 import { canDeleteOrder, canSubmitFundAccount } from './commission/orderActions'
 import { formatMoney } from '@promo/shared/utils/helpers'
+import { get } from '@promo/shared/utils/request'
+import { logger } from '@promo/shared/utils/logger'
 import { formatTime, maskPhone, statusType, statusLabel } from './commission/utils'
 import type { Order } from '@promo/shared/types'
-import type { SwipeCellInstance } from 'vant'
+import type { CalendarDayItem, SwipeCellInstance } from 'vant'
 
 const {
   activeTab,
@@ -724,6 +806,72 @@ const onDateConfirm = (date: Date | Date[]): void => {
   showDatePopup.value = false
 }
 
+// ============ 日历按天单量：按月窗口按需拉取（服务端聚合，前端不拉明细） ============
+/** 当前页签日期筛选的名称：待收单=交单日期，已收单=收单日期（与角标归日口径一致） */
+const dateFilterLabel = computed(() => (activeTab.value === 'received' ? '收单日期' : '交单日期'))
+
+/** 已取回的日期单量：YYYY-MM-DD → 单量；0 单日期不会写入 */
+const calendarCounts = ref<Record<string, number>>({})
+/** 本次打开日历已请求过的「页签 + 月份」：同月只拉一次，失败后允许重试 */
+const calendarRequestedKeys = new Set<string>()
+
+/** 某个月的自然日闭区间（月初 ~ 月末） */
+const calendarMonthRange = (date: Date): { start: string; end: string } => ({
+  start: formatLocalDate(new Date(date.getFullYear(), date.getMonth(), 1)),
+  end: formatLocalDate(new Date(date.getFullYear(), date.getMonth() + 1, 0)),
+})
+
+/**
+ * 拉取某个月的按天单量。
+ * 服务端按月窗口聚合（跨度上限 92 天）并只返回有单的日期，
+ * 日历滚动到哪个月才拉哪个月，绝不会为了角标把明细逐日拉下来。
+ */
+const loadCalendarMonth = async (date: Date): Promise<void> => {
+  const tab = activeTab.value
+  if (tab === 'unsubmitted') return
+  const { start, end } = calendarMonthRange(date)
+  const key = `${tab}:${start}`
+  if (calendarRequestedKeys.has(key)) return
+  calendarRequestedKeys.add(key)
+  try {
+    const res = await get<{ days: Array<{ date: string; count: number }> }>(
+      '/user/orders/submission-calendar',
+      { tab, start, end }
+    )
+    const days = res.data?.days || []
+    if (days.length === 0) return
+    calendarCounts.value = {
+      ...calendarCounts.value,
+      ...Object.fromEntries(days.filter(day => day.count > 0).map(day => [day.date, day.count])),
+    }
+  } catch (error) {
+    // 统计失败不影响日期筛选本身：移除标记，下次滚到该月再试
+    calendarRequestedKeys.delete(key)
+    logger.warn('[交单中心] 日历单量获取失败:', error)
+  }
+}
+
+// 打开日历即重置并拉取默认月份（已选日期所在月或今天），保证角标是当前页签的最新数据
+watch(showDatePopup, (open) => {
+  if (!open) return
+  calendarCounts.value = {}
+  calendarRequestedKeys.clear()
+  void loadCalendarMonth(calendarDefaultDate.value)
+})
+
+/** 日历滚动到新的月份：按需补拉该月 */
+const onCalendarMonthShow = (payload: { date: Date }): void => {
+  void loadCalendarMonth(payload.date)
+}
+
+/** 日期下方角标：有单才写数字，0 单日期保持原样（不显示 0） */
+const calendarDayFormatter = (day: CalendarDayItem): CalendarDayItem => {
+  if (!day.date || day.type === 'disabled') return day
+  const count = calendarCounts.value[formatLocalDate(day.date)]
+  if (!count) return day
+  return { ...day, bottomInfo: String(count), className: 'calendar-day--has-orders' }
+}
+
 // 底部交单操作栏：仅待交单页签且有分组时出现，页面只为它预留底部高度
 const showSubmitBar = computed(() =>
   activeTab.value === 'unsubmitted' && unsubmittedGroups.value.length > 0
@@ -760,6 +908,16 @@ const tabCategories = computed(() => [
 // CategoryList 抛出的是字符串 id，这里收敛到页签联合类型
 const onSelectTab = (id: string) => {
   selectTab(id as 'unsubmitted' | 'pendingReceipt' | 'received')
+}
+
+// ============ 桌面端宽屏：鼠标没有滑动手势，行内直接给同一组操作按钮 ============
+// 同时要求宽屏 + 精细指针（鼠标/触控板）：触屏平板即便宽屏也保留左滑
+const DESKTOP_POINTER_QUERY = '(min-width: 768px) and (hover: hover) and (pointer: fine)'
+const isDesktopPointer = ref(false)
+let desktopPointerQuery: MediaQueryList | null = null
+
+const syncDesktopPointer = (event?: MediaQueryListEvent): void => {
+  isDesktopPointer.value = event ? event.matches : desktopPointerQuery?.matches === true
 }
 
 // ============ 左滑操作（与佣金页同一套 useSwipeRow 手势） ============
@@ -834,19 +992,27 @@ const {
  * 各页签可用的左滑入口：
  * - 已交单（待收单）服务端只允许改资金号（status='pending' 才可写，撤回前仍属待审核），
  *   券商备注与删除在该状态下不提供服务，菜单里不再展示；
+ * - 已收单为只读对账记录，备注/资金号/删除都会被状态校验拦截，两端都不再展示；
  * - 券商备注只针对复合码订单（作为子任务备注），非复合码订单不展示该入口。
  */
 const swipeActionsFor = (order: Order): SwipeActionKey[] => {
   if (activeTab.value === 'pendingReceipt') return ['fund']
+  if (activeTab.value === 'received') return []
   return order.isCompoundCode === true ? ['remark', 'fund', 'delete'] : ['fund', 'delete']
 }
+
+/** 该行是否有可用操作：没有时左滑菜单、行内按钮与隐藏展开控件都不渲染 */
+const hasRowActions = (order: Order): boolean => swipeActionsFor(order).length > 0
 
 const baseSwipeWidth = (order: Order): number => {
   const phase = actionPhase(order)
   if (phase === 'confirm') return 200
   if (phase === 'fund' || phase === 'remark') return 240
+  const actionCount = swipeActionsFor(order).length
+  // 没有可用操作（已收单只读）：菜单宽度 0，左滑不会露出空菜单
+  if (actionCount === 0) return 0
   // 入口宽度：长文案按钮「提交资金号」+ 常规按钮
-  return actionWidthLong + actionWidth * (swipeActionsFor(order).length - 1)
+  return actionWidthLong + actionWidth * (actionCount - 1)
 }
 
 /** 宽度缓存签名：状态或入口集合变化都要重新测量 */
@@ -874,7 +1040,13 @@ const measureCurrentRows = (): void => {
   void nextTick(() => measureActionWidths(currentRows()))
 }
 
-onMounted(measureCurrentRows)
+onMounted(() => {
+  measureCurrentRows()
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+  desktopPointerQuery = window.matchMedia(DESKTOP_POINTER_QUERY)
+  syncDesktopPointer()
+  desktopPointerQuery.addEventListener?.('change', syncDesktopPointer)
+})
 
 // 数据替换 / 切页签 / 分组展开后按钮集合都变了，统一重新测量
 watch(
@@ -888,6 +1060,8 @@ const onToggleGroupExpand = (tab: 'unsubmitted' | 'pendingReceipt', key: string)
 }
 
 onBeforeUnmount(() => {
+  desktopPointerQuery?.removeEventListener?.('change', syncDesktopPointer)
+  desktopPointerQuery = null
   clearActionWidths()
 })
 
@@ -912,7 +1086,8 @@ const switchActionPhase = async (id: string, apply: () => void): Promise<void> =
   const order = findOrder(id)
   if (order) measureActionWidth(id, swipeSignature(order))
   await nextTick()
-  cellRefs[id]?.open?.('right')
+  // 桌面端按钮就在行内，不再平移左滑菜单，避免同一操作出现两份输入框
+  if (!isDesktopPointer.value) cellRefs[id]?.open?.('right')
   dropId(switchingIds, id)
 }
 
@@ -1469,6 +1644,19 @@ watch(activeTab, () => {
   }
 }
 
+// ============ 桌面端宽屏：操作按钮换到明细行内独占一行 ============
+// 类名只在宽屏 + 精细指针时绑定，移动端 DOM 与样式均不变化
+.detail-row--inline-actions,
+.order-card--inline-actions {
+  flex-wrap: wrap;
+}
+
+.row-actions-desktop {
+  display: flex;
+  flex: 0 0 100%;
+  justify-content: flex-end;
+}
+
 // 全量拉取触达上限时的提示条：明确告知只展示前 N 条
 .limit-hint {
   margin: 0;
@@ -1577,4 +1765,25 @@ watch(activeTab, () => {
   }
 }
 
+</style>
+
+<style lang="scss">
+// 日历按天单量角标：van-calendar 会 teleport 到 body，Vant 内部节点不带本组件的
+// scoped 标记，这里必须用非 scoped 样式；只有带 calendar-day--has-orders 的日期格生效
+.van-calendar__day.calendar-day--has-orders {
+  color: var(--brand-deep);
+  font-weight: 600;
+
+  // Vant 把角标绝对定位在日期格底部，只改字号/颜色，不影响行高与点击区域
+  .van-calendar__bottom-info {
+    color: var(--brand-deep);
+    font-size: 10px;
+    font-weight: 600;
+  }
+
+  // 选中日底色是品牌色，角标跟随白字，避免棕底棕字看不清
+  .van-calendar__selected-day .van-calendar__bottom-info {
+    color: #fff8ed;
+  }
+}
 </style>

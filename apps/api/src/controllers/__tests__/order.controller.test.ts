@@ -28,6 +28,7 @@ vi.mock('../../services/index.js', () => ({
     cleanupStaleUnsubmittedOrders: vi.fn(),
     submitOrders: vi.fn(),
     updateUserOrderRemark: vi.fn(),
+    getSubmissionCalendarCounts: vi.fn(),
     reviewOrder: vi.fn(),
     settleOrder: vi.fn(),
     updateOrderTeamName: vi.fn(),
@@ -63,6 +64,7 @@ import {
   submitFundAccount,
   submitMyOrders,
   saveMyOrderRemark,
+  getMySubmissionCalendar,
   reviewOrder,
   settleOrder,
 } from '../order.controller.js'
@@ -1019,6 +1021,69 @@ describe('order.controller', () => {
 
       expect(res.status).not.toHaveBeenCalledWith(404)
       expect(jsonPayload(res)).toMatchObject({ code: 0, data: empty })
+    })
+  })
+
+  describe('getMySubmissionCalendar 日历按天单量', () => {
+    it('按会话身份查询本人数据，返回页签口径的日期单量', async () => {
+      vi.mocked(orderService.getSubmissionCalendarCounts).mockResolvedValue([
+        { date: '2026-12-05', count: 3 },
+      ])
+      const res = makeRes()
+
+      await getMySubmissionCalendar(
+        makeReq({
+          query: { tab: 'pendingReceipt', start: '2026-12-01', end: '2026-12-31' },
+          user: { id: 'u_1', role: 'user' },
+        }),
+        res
+      )
+
+      // 归属只认会话身份，请求里的 userId 不参与
+      expect(orderService.getSubmissionCalendarCounts).toHaveBeenCalledWith({
+        userId: 'u_1',
+        tab: 'pendingReceipt',
+        start: '2026-12-01',
+        end: '2026-12-31',
+      })
+      expect(jsonPayload(res)).toMatchObject({
+        code: 0,
+        data: {
+          tab: 'pendingReceipt',
+          start: '2026-12-01',
+          end: '2026-12-31',
+          days: [{ date: '2026-12-05', count: 3 }],
+        },
+      })
+    })
+
+    it.each([
+      ['页签非法', { tab: 'unsubmitted', start: '2026-12-01', end: '2026-12-31' }],
+      ['日期非法', { tab: 'received', start: '2026-12-32', end: '2026-12-31' }],
+      ['起止颠倒', { tab: 'received', start: '2026-12-31', end: '2026-12-01' }],
+      ['跨度超限', { tab: 'received', start: '2026-01-01', end: '2026-12-31' }],
+    ])('参数非法（%s）返回 400 且不查统计', async (_name, query) => {
+      const res = makeRes()
+
+      await getMySubmissionCalendar(
+        makeReq({ query, user: { id: 'u_1', role: 'user' } }),
+        res
+      )
+
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(orderService.getSubmissionCalendarCounts).not.toHaveBeenCalled()
+    })
+
+    it('未登录返回 401', async () => {
+      const res = makeRes()
+
+      await getMySubmissionCalendar(
+        makeReq({ query: { tab: 'received', start: '2026-12-01', end: '2026-12-31' } }),
+        res
+      )
+
+      expect(res.status).toHaveBeenCalledWith(401)
+      expect(orderService.getSubmissionCalendarCounts).not.toHaveBeenCalled()
     })
   })
 })

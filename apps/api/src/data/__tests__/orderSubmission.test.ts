@@ -15,6 +15,7 @@ import {
   readOrdersForRevoke,
   softDeleteStaleUnsubmittedOrders,
   readSubmissionSummary,
+  readSubmissionCalendarCounts,
   getOrdersPaginated,
   saveUserOrderRemark,
 } from '../order.js'
@@ -354,6 +355,87 @@ describe('data/order.ts 用户端交单', () => {
       expect(countSql).toContain('id LIKE ?')
       expect(countSql).toContain('userName LIKE ?')
       expect(countSql).toContain('userPhone LIKE ?')
+    })
+
+    it('已收单日期筛选按收单时间归日，两个边界合并进同一个 EXISTS', async () => {
+      mockQueryOne.mockResolvedValueOnce({ total: 0 })
+
+      await getOrdersPaginated({
+        received: true,
+        receivedStartDate: '2026-12-05',
+        receivedEndDate: '2026-12-05',
+        pageSize: 10,
+      })
+
+      const countSql = String(mockQueryOne.mock.calls[0][0])
+      expect(countSql).toContain('daily_order_receipts r')
+      expect(countSql).toContain('r.markedAt >= ?')
+      expect(countSql).toContain('r.markedAt < DATE_ADD(?, INTERVAL 1 DAY)')
+      expect(mockQueryOne.mock.calls[0][1]).toEqual([
+        '2026-12-05 00:00:00',
+        '2026-12-05 00:00:00',
+      ])
+      // total=0 时不再查列表
+      expect(mockQuery).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('readSubmissionCalendarCounts 日历按天聚合', () => {
+    it('待收单：按 submittedAt 归日，限定本人且排除已收单', async () => {
+      mockQuery.mockResolvedValueOnce([
+        { date: '2026-12-05', count: '2' },
+        { date: '2026-12-06', count: 0 },
+      ])
+
+      const days = await readSubmissionCalendarCounts({
+        userId: 'u_1',
+        tab: 'pendingReceipt',
+        start: '2026-12-01',
+        end: '2026-12-31',
+      })
+
+      // 0 单日期不返回，计数转为数字
+      expect(days).toEqual([{ date: '2026-12-05', count: 2 }])
+      const sql = String(mockQuery.mock.calls[0][0])
+      expect(sql).toContain("DATE_FORMAT(o.submittedAt, '%Y-%m-%d')")
+      expect(sql).toContain('o.submitted = 1')
+      expect(sql).toContain('NOT EXISTS')
+      expect(sql).toContain('o.userId = ?')
+      expect(mockQuery.mock.calls[0][1]).toEqual([
+        'u_1',
+        '2026-12-01 00:00:00',
+        '2026-12-31 00:00:00',
+      ])
+    })
+
+    it('已收单：按收单记录 markedAt 归日，JOIN 订单限定本人', async () => {
+      mockQuery.mockResolvedValueOnce([{ date: '2026-12-05', count: '4' }])
+
+      const days = await readSubmissionCalendarCounts({
+        userId: 'u_1',
+        tab: 'received',
+        start: '2026-12-01',
+        end: '2026-12-31',
+      })
+
+      expect(days).toEqual([{ date: '2026-12-05', count: 4 }])
+      const sql = String(mockQuery.mock.calls[0][0])
+      expect(sql).toContain("DATE_FORMAT(r.markedAt, '%Y-%m-%d')")
+      expect(sql).toContain('JOIN orders o ON o.id = r.orderId')
+      expect(sql).toContain('o.userId = ?')
+      expect(sql).toContain('r.markedAt < DATE_ADD(?, INTERVAL 1 DAY)')
+    })
+
+    it('空结果返回空数组', async () => {
+      mockQuery.mockResolvedValueOnce([])
+      await expect(
+        readSubmissionCalendarCounts({
+          userId: 'u_1',
+          tab: 'received',
+          start: '2026-12-01',
+          end: '2026-12-31',
+        })
+      ).resolves.toEqual([])
     })
   })
 })

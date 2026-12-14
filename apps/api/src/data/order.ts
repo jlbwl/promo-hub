@@ -710,6 +710,9 @@ export async function getOrdersPaginated(params: {
   /** 交单日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai）；无交单时间的历史单不会被日期条件命中 */
   submittedStartDate?: string
   submittedEndDate?: string
+  /** 收单日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai）：按 daily_order_receipts.markedAt 归日 */
+  receivedStartDate?: string
+  receivedEndDate?: string
   /** 列表排序字段（白名单）：createdAt=做单时间倒序（默认），submittedAt=交单时间倒序 */
   orderBy?: 'createdAt' | 'submittedAt'
   page?: number
@@ -790,6 +793,22 @@ export async function getOrdersPaginated(params: {
   if (params.submittedEndDate) {
     whereConditions.push('submittedAt < DATE_ADD(?, INTERVAL 1 DAY)')
     values.push(`${params.submittedEndDate} 00:00:00`)
+  }
+  if (params.receivedStartDate || params.receivedEndDate) {
+    // 收单日期：已完成收单的订单才有时收单时间，条件合并进同一个 EXISTS，
+    // 保证起止边界作用于同一条收单记录（收单标记为订单粒度，一行一单）
+    const receiptConditions = ['r.orderId = orders.id']
+    if (params.receivedStartDate) {
+      receiptConditions.push('r.markedAt >= ?')
+      values.push(`${params.receivedStartDate} 00:00:00`)
+    }
+    if (params.receivedEndDate) {
+      receiptConditions.push('r.markedAt < DATE_ADD(?, INTERVAL 1 DAY)')
+      values.push(`${params.receivedEndDate} 00:00:00`)
+    }
+    whereConditions.push(
+      `EXISTS (SELECT 1 FROM daily_order_receipts r WHERE ${receiptConditions.join(' AND ')})`
+    )
   }
   if (params.onlyDuplicate) {
     // 只看重单：筛选被自动合并过的待审核主记录（mergedCount > 0），
@@ -1097,4 +1116,58 @@ export async function readSubmissionSummary(
     pendingReceipt: Number(row?.pendingReceipt) || 0,
     received: Number(row?.received) || 0,
   }
+}
+
+/** 交单中心日历的按天单量：只返回有单的日期 */
+export interface SubmissionCalendarDayCount {
+  date: string
+  count: number
+}
+
+/**
+ * 交单中心日历按天聚合（用户端日期选择器角标）。
+ *
+ * - 只统计当前用户自己的订单，条件与列表页签口径一致：
+ *   待收单 = 已交单未收单（按 submittedAt 归日），已收单 = 有收单记录（按 markedAt 归日）；
+ * - DATETIME 存北京时间墙钟，直接 DATE_FORMAT 归日，不做 UTC 换算，与列表日期筛选同一口径；
+ * - 时间范围由调用方按自然日闭区间传入（服务端限制跨度），避免一次扫全历史；
+ * - 只返回有单的日期，0 单日期不产生行，前端据此决定是否展示角标。
+ */
+export async function readSubmissionCalendarCounts(params: {
+  userId: string
+  tab: 'pendingReceipt' | 'received'
+  start: string
+  end: string
+}): Promise<SubmissionCalendarDayCount[]> {
+  const { userId, tab, start, end } = params
+  const startAt = `${start} 00:00:00`
+  const endAt = `${end} 00:00:00`
+
+  const rows = tab === 'pendingReceipt'
+    ? ((await query(
+        `SELECT DATE_FORMAT(o.submittedAt, '%Y-%m-%d') AS date, COUNT(1) AS count
+         FROM orders o
+         WHERE o.deleted = 0 AND o.status <> 'merged' AND o.userId = ?
+           AND o.submitted = 1
+           AND o.submittedAt >= ? AND o.submittedAt < DATE_ADD(?, INTERVAL 1 DAY)
+           AND NOT EXISTS (SELECT 1 FROM daily_order_receipts r WHERE r.orderId = o.id)
+         GROUP BY date
+         ORDER BY date ASC`,
+        [userId, startAt, endAt]
+      )) as Array<{ date?: string | null; count?: number | string | null }>)
+    : ((await query(
+        `SELECT DATE_FORMAT(r.markedAt, '%Y-%m-%d') AS date, COUNT(1) AS count
+         FROM daily_order_receipts r
+         JOIN orders o ON o.id = r.orderId
+         WHERE o.deleted = 0 AND o.status <> 'merged' AND o.userId = ?
+           AND r.markedAt >= ? AND r.markedAt < DATE_ADD(?, INTERVAL 1 DAY)
+         GROUP BY date
+         ORDER BY date ASC`,
+        [userId, startAt, endAt]
+      )) as Array<{ date?: string | null; count?: number | string | null }>)
+
+  return rows
+    .filter((row): row is { date: string; count?: number | string | null } => !!row?.date)
+    .map((row) => ({ date: String(row.date), count: Number(row.count) || 0 }))
+    .filter((row) => row.count > 0)
 }

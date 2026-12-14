@@ -228,6 +228,9 @@ export async function getOrdersPaginated(params: {
   /** 交单日期范围（YYYY-MM-DD，自然日闭区间）；无交单时间的历史单不命中 */
   submittedStartDate?: string
   submittedEndDate?: string
+  /** 收单日期范围（YYYY-MM-DD，自然日闭区间）；内存模式无收单标记表，无收单时间的订单不命中 */
+  receivedStartDate?: string
+  receivedEndDate?: string
   /** 列表排序字段（白名单）：createdAt=做单时间倒序（默认），submittedAt=交单时间倒序 */
   orderBy?: 'createdAt' | 'submittedAt'
   page?: number
@@ -298,6 +301,18 @@ export async function getOrdersPaginated(params: {
       if (!submittedDate) return false
       if (params.submittedStartDate && submittedDate < params.submittedStartDate) return false
       if (params.submittedEndDate && submittedDate > params.submittedEndDate) return false
+      return true
+    })
+  }
+
+  if (params.receivedStartDate || params.receivedEndDate) {
+    // 与 SQL 分支一致：按收单时间的日期部分比较；内存模式没有收单标记表，
+    // 无 receivedAt 的订单不会被任何收单日期条件命中
+    orders = orders.filter((o) => {
+      const receivedDate = ((o as { receivedAt?: string }).receivedAt || '').slice(0, 10)
+      if (!receivedDate) return false
+      if (params.receivedStartDate && receivedDate < params.receivedStartDate) return false
+      if (params.receivedEndDate && receivedDate > params.receivedEndDate) return false
       return true
     })
   }

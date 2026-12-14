@@ -1,9 +1,11 @@
 <template>
-  <!-- 交单中心行内左滑操作区：按钮宽度由内容决定，right-width 按测量值下发 -->
+  <!-- 交单中心行操作区：默认用于左滑菜单（按钮宽度由内容决定，right-width 按测量值下发）；
+       桌面端宽屏以 variant="inline" 渲染成普通行内按钮，手势与接口完全复用 -->
   <div
-    v-bind="actionsAttrs"
-    :ref="actionsRef"
+    v-bind="rootAttrs"
+    :ref="rootRef"
     class="swipe-actions"
+    :class="{ 'swipe-actions--inline': isInline }"
   >
     <!-- 确认删除状态：只显示删除确认按钮 -->
     <div
@@ -115,8 +117,15 @@ const props = defineProps<{
   actions?: SwipeActionKey[]
   submittingFund?: boolean
   savingRemark?: boolean
-  actionsAttrs: Record<string, unknown>
-  actionsRef: (el: unknown) => void
+  /**
+   * swipe=左滑菜单内（默认，移动端）；inline=桌面端宽屏的普通行内按钮。
+   * 两者共用同一套操作集合、二次确认与接口调用，只差样式与容器属性。
+   */
+  variant?: 'swipe' | 'inline'
+  /** 仅左滑菜单需要：id / 点击拦截属性，行内按钮不参与 aria-controls 关联 */
+  actionsAttrs?: Record<string, unknown>
+  /** 仅左滑菜单需要：宽度测量用的函数式 ref */
+  actionsRef?: (el: unknown) => void
 }>()
 
 const emit = defineEmits<{
@@ -130,6 +139,13 @@ const emit = defineEmits<{
 
 const ALL_ACTIONS: SwipeActionKey[] = ['remark', 'fund', 'delete']
 const visibleActions = computed<SwipeActionKey[]>(() => props.actions ?? ALL_ACTIONS)
+
+const isInline = computed(() => props.variant === 'inline')
+// 行内按钮不挂左滑菜单的 id / 点击拦截属性，避免同页出现重复 id
+const rootAttrs = computed(() => (isInline.value ? {} : props.actionsAttrs ?? {}))
+const rootRef = (el: unknown) => {
+  if (!isInline.value) props.actionsRef?.(el)
+}
 
 const fundDraft = ref('')
 const remarkDraft = ref('')
@@ -247,5 +263,48 @@ const saveRemark = () => {
 
 .inline-input::placeholder {
   color: var(--faint);
+}
+
+// ============ 桌面端宽屏：同一组操作渲染成普通行内按钮 ============
+// 只改尺寸与容器形态，按钮文案、颜色语义、二次确认状态完全沿用左滑菜单
+.swipe-actions--inline {
+  align-items: center;
+  height: auto;
+
+  .normal-actions {
+    align-items: center;
+    gap: 6px;
+    height: auto;
+
+    :deep(.van-button) {
+      min-width: 0;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 6px;
+    }
+  }
+
+  .inline-action {
+    flex: 0 0 auto;
+    width: auto;
+    height: auto;
+    padding: 0;
+    background-color: transparent;
+
+    :deep(.van-button) {
+      height: 28px;
+      background-color: var(--brand);
+      color: var(--surface);
+    }
+  }
+
+  .inline-input {
+    flex: 0 0 150px;
+    width: 150px;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    background-color: #fff;
+  }
 }
 </style>

@@ -13,6 +13,18 @@ import type { OrderRow } from '../data-memory.js'
 // 订单列表可筛选的状态白名单：支持逗号分隔传入多个
 const ORDER_FILTER_STATUSES = ['pending', 'approved', 'rejected', 'pending_payment', 'settled']
 
+/** 交单中心日历：单次统计最大跨度（天），按月查看；超出要求前端缩小范围，避免整段历史扫描 */
+const SUBMISSION_CALENDAR_MAX_DAYS = 92
+
+/** 解析 YYYY-MM-DD 查询参数：非法或不存在（如 02-30）返回 undefined */
+function parseYmdQuery(value: unknown): string | undefined {
+  const text = String(value ?? '')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return undefined
+  const parsed = new Date(`${text}T00:00:00Z`)
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text) return undefined
+  return text
+}
+
 /**
  * 解析订单归属的用户ID（用于用户端订单操作）：
  * - user/manager/admin：归属当前登录人（req.user.id）
@@ -230,6 +242,8 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       createdEndDate,
       submittedStartDate,
       submittedEndDate,
+      receivedStartDate,
+      receivedEndDate,
       orderBy,
     } = req.query
     // 「只看重单」：服务端筛选，兼容 true/1 两种传值
@@ -243,21 +257,16 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
     const submittedFilter = parseBoolQuery(req.query.submitted)
     const receivedFilter = parseBoolQuery(req.query.received)
     // 日期参数：仅接受真实存在的 YYYY-MM-DD，非法值直接忽略，避免构造无意义查询
-    const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
-    const parseDateQuery = (value: unknown): string | undefined => {
-      const text = String(value ?? '')
-      if (!DATE_PATTERN.test(text)) return undefined
-      const parsed = new Date(`${text}T00:00:00Z`)
-      if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text) return undefined
-      return text
-    }
-    const reviewedStart = parseDateQuery(reviewedStartDate)
-    const reviewedEnd = parseDateQuery(reviewedEndDate)
-    const createdStart = parseDateQuery(createdStartDate)
-    const createdEnd = parseDateQuery(createdEndDate)
+    const reviewedStart = parseYmdQuery(reviewedStartDate)
+    const reviewedEnd = parseYmdQuery(reviewedEndDate)
+    const createdStart = parseYmdQuery(createdStartDate)
+    const createdEnd = parseYmdQuery(createdEndDate)
     // 交单日期：单日查看时起止传同一个值
-    const submittedStart = parseDateQuery(submittedStartDate)
-    const submittedEnd = parseDateQuery(submittedEndDate)
+    const submittedStart = parseYmdQuery(submittedStartDate)
+    const submittedEnd = parseYmdQuery(submittedEndDate)
+    // 收单日期（已收单页签）：按收单时间归日，单日查看时起止同值
+    const receivedStart = parseYmdQuery(receivedStartDate)
+    const receivedEnd = parseYmdQuery(receivedEndDate)
     // 排序白名单：默认做单时间倒序；交单中心按交单日期筛选时可显式改为交单时间倒序
     const ORDER_BY_WHITELIST = ['createdAt', 'submittedAt'] as const
     const normalizedOrderBy = ORDER_BY_WHITELIST.find((item) => item === orderBy)
@@ -332,6 +341,8 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         createdEndDate: createdEnd,
         submittedStartDate: submittedStart,
         submittedEndDate: submittedEnd,
+        receivedStartDate: receivedStart,
+        receivedEndDate: receivedEnd,
         orderBy: normalizedOrderBy,
         page: clampedPage,
         pageSize: clampedPageSize,
@@ -370,6 +381,8 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         createdEndDate: createdEnd,
         submittedStartDate: submittedStart,
         submittedEndDate: submittedEnd,
+        receivedStartDate: receivedStart,
+        receivedEndDate: receivedEnd,
         orderBy: normalizedOrderBy,
         page: clampedPage,
         pageSize: clampedPageSize,
@@ -797,6 +810,52 @@ export const getMySubmissionSummary = async (req: Request, res: Response): Promi
     sendSuccess(res, summary, '获取成功')
   } catch (error) {
     sendServerError(res, error, '获取交单汇总失败')
+  }
+}
+
+/**
+ * GET /user/orders/submission-calendar 交单中心日历按天单量
+ *
+ * 参数：tab=pendingReceipt|received，start/end=YYYY-MM-DD（自然日闭区间，含首尾）。
+ * 口径：待收单按交单时间 submittedAt 归日；已收单按收单时间 receivedAt（receipts.markedAt）归日；
+ * 两者都只统计当前登录用户自己的订单（会话身份，忽略外部 userId）。
+ * 范围：单次跨度不超过 92 天，前端按月窗口按需拉取，避免一次扫描全部历史。
+ * 返回：只包含有单的日期，0 单日期不返回，前端据此决定是否画角标。
+ */
+export const getMySubmissionCalendar = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = resolveOrderUserId(req)
+    if (!userId) {
+      return sendError(res, '未登录或会话已过期', 401)
+    }
+
+    const tab = req.query.tab === 'pendingReceipt' || req.query.tab === 'received'
+      ? req.query.tab
+      : null
+    if (!tab) {
+      return sendError(res, 'tab 必须是 pendingReceipt 或 received', 400)
+    }
+
+    const start = parseYmdQuery(req.query.start)
+    const end = parseYmdQuery(req.query.end)
+    if (!start || !end) {
+      return sendError(res, 'start / end 必须是 YYYY-MM-DD', 400)
+    }
+    if (start > end) {
+      return sendError(res, 'start 不能晚于 end', 400)
+    }
+
+    const spanDays = Math.round(
+      (Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000
+    ) + 1
+    if (spanDays > SUBMISSION_CALENDAR_MAX_DAYS) {
+      return sendError(res, `统计跨度不能超过 ${SUBMISSION_CALENDAR_MAX_DAYS} 天，请按月查看`, 400)
+    }
+
+    const days = await orderService.getSubmissionCalendarCounts({ userId, tab, start, end })
+    sendSuccess(res, { tab, start, end, days }, '获取成功')
+  } catch (error) {
+    sendServerError(res, error, '获取日历统计失败')
   }
 }
 
