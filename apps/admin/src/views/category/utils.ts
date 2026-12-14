@@ -115,6 +115,21 @@ export const DISPATCH_SHEET_HEADERS = ['产品分类', '产品名称', '推广�
 // 不要使用 Microsoft YaHei / Calibri 等仅 Windows（或需装 Office）才有的字体，否则 Numbers 打开会提示替换字体
 export const DISPATCH_FONT_NAME = 'Arial'
 
+// 网格线弱化：ExcelJS 只写 style 时边框走默认纯黑，整表打印过于抢眼，统一改为浅灰
+export const DISPATCH_GRID_COLOR = 'D9D9D9'
+
+// 斑马纹：只给「正在上架」的数据行隔行填色，取下表头金色的极浅同色系，
+// 与下架灰行（F7F7F7，整块灰底灰字）区分，避免两种底色混淆
+export const DISPATCH_ZEBRA_FILL = 'FFF9E6'
+
+/** 表体细网格线（浅灰）：每次返回新对象，避免同一引用被多个单元格样式复用 */
+const gridBorder = (): Partial<ExcelJS.Borders> => ({
+  top: { style: 'thin', color: { argb: `FF${DISPATCH_GRID_COLOR}` } },
+  left: { style: 'thin', color: { argb: `FF${DISPATCH_GRID_COLOR}` } },
+  bottom: { style: 'thin', color: { argb: `FF${DISPATCH_GRID_COLOR}` } },
+  right: { style: 'thin', color: { argb: `FF${DISPATCH_GRID_COLOR}` } },
+})
+
 /**
  * ExcelJS 写出时会把 0 号字体（默认样式）固定为 Calibri 且带 scheme=minor（引用主题 Calibri），
  * macOS 不自带 Calibri，Numbers 仍会因此弹出字体替换提示。
@@ -396,12 +411,7 @@ export const createDispatchWorkbook = async (
         vertical: 'middle',
         wrapText: true
       }
-      cell.border = {
-        top: { style: 'thin' },
-        left: { style: 'thin' },
-        bottom: { style: 'thin' },
-        right: { style: 'thin' }
-      }
+      cell.border = gridBorder()
     })
   }
 
@@ -413,11 +423,17 @@ export const createDispatchWorkbook = async (
   // 记录真正的数据行，列宽只按这些行统计（声明/标题等合并行的文本不应参与）
   const dataRows: ExcelJS.Row[] = []
 
+  // 斑马纹只作用于「正在上架」的行：跨分类全局隔行计数（分类是合并列，不参与填色，
+  // 否则合并块只能跟随首行底色，出现按分类跳变的色带）
+  let onlineRowIndex = 0
+
   Object.keys(groupedProducts).forEach((categoryName) => {
     const groupProducts = groupedProducts[categoryName]
     const firstRowNumber = worksheet.rowCount + 1
 
     groupProducts.forEach((product, index) => {
+      const striped = onlineRowIndex % 2 === 1
+      onlineRowIndex += 1
       const dataRow = worksheet.addRow([
         index === 0 ? categoryName : null,
         product.title,
@@ -439,11 +455,14 @@ export const createDispatchWorkbook = async (
           // 固定行高下内容不换行，列宽由下方自适应逻辑保证能完整容纳
           wrapText: false
         }
-        cell.border = {
-          top: { style: 'thin' },
-          left: { style: 'thin' },
-          bottom: { style: 'thin' },
-          right: { style: 'thin' }
+        cell.border = gridBorder()
+        // 分类列为纵向合并的维度列，保持白底；斑马纹铺在 B-E 数据列上
+        if (striped && colNumber > 1) {
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: `FF${DISPATCH_ZEBRA_FILL}` }
+          }
         }
         if (colNumber === 3) {
           cell.numFmt = '¥#,##0.00'
@@ -496,12 +515,7 @@ export const createDispatchWorkbook = async (
             horizontal: colNumber === 3 || colNumber === 4 || colNumber === 1 ? 'center' : 'left',
             wrapText: false
           }
-          cell.border = {
-            top: { style: 'thin' },
-            left: { style: 'thin' },
-            bottom: { style: 'thin' },
-            right: { style: 'thin' }
-          }
+          cell.border = gridBorder()
           if (colNumber === 3) {
             cell.numFmt = '¥#,##0.00'
           }
@@ -558,12 +572,7 @@ export const appendQrCodeToWorkbook = (workbook: ExcelJS.Workbook, qrCodeDataUrl
       horizontal: 'center',
       vertical: 'middle'
     }
-    cell.border = {
-      top: { style: 'thin' },
-      left: { style: 'thin' },
-      bottom: { style: 'thin' },
-      right: { style: 'thin' }
-    }
+    cell.border = gridBorder()
   })
 
   try {
@@ -797,6 +806,8 @@ export const createDispatchImageDataUrl = async (
   ctx.font = BODY_FONT
   let previousCategory = ''
   let offlineBlockStarted = false
+  // 斑马纹与表格导出口径一致：只给「正在上架」的行跨分类全局隔行计数，下架块不参与
+  let onlineRowIndex = 0
   const layout = rows.map((row) => {
     if (row.offline && !offlineBlockStarted) {
       offlineBlockStarted = true
@@ -804,6 +815,8 @@ export const createDispatchImageDataUrl = async (
     }
     const showCategory = row.categoryName !== previousCategory
     previousCategory = row.categoryName
+    const striped = row.offline ? false : onlineRowIndex % 2 === 1
+    if (!row.offline) onlineRowIndex += 1
 
     const texts = [
       row.categoryName,
@@ -821,6 +834,7 @@ export const createDispatchImageDataUrl = async (
       cellLines,
       showCategory,
       offline: row.offline,
+      striped,
       height: Math.max(44, lineCount * LINE_HEIGHT + CELL_PADDING_Y * 2),
     }
   })
@@ -894,6 +908,10 @@ export const createDispatchImageDataUrl = async (
     if (row.offline) {
       ctx.fillStyle = '#F7F7F7'
       ctx.fillRect(tableLeft, top, TABLE_WIDTH, row.height)
+    } else if (row.striped) {
+      // 与表格导出一致：斑马纹只铺数据列（B-E），分类合并列保持白底
+      ctx.fillStyle = `#${DISPATCH_ZEBRA_FILL}`
+      ctx.fillRect(tableLeft + COL_WIDTHS[0], top, TABLE_WIDTH - COL_WIDTHS[0], row.height)
     }
     let cellLeft = tableLeft
     row.cellLines.forEach((lines, index) => {
@@ -947,8 +965,8 @@ export const createDispatchImageDataUrl = async (
     ctx.fillText('扫码开户', WIDTH / 2, qrTop + qrHeight + QR_CAPTION_HEIGHT / 2)
   }
 
-  // 表格线：先画外框与所有行/列分隔线
-  ctx.strokeStyle = '#999999'
+  // 表格线：先画外框与所有行/列分隔线（浅灰，与表格导出的弱化网格线一致）
+  ctx.strokeStyle = `#${DISPATCH_GRID_COLOR}`
   ctx.lineWidth = 1
   ctx.beginPath()
   let lineX = tableLeft

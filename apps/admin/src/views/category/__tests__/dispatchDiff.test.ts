@@ -35,6 +35,10 @@ const makeProduct = (id: string, overrides: Partial<Product> = {}): Product => (
 const baselineOf = (products: Product[]): DispatchSnapshotItem[] =>
   buildSnapshotItems(buildDispatchRows(products, categories))
 
+/** 取单元格的 pattern 填充底色（Fill 是联合类型，这里只关心纯色填充的 fgColor） */
+const fillArgb = (cell: { fill?: unknown }): string | undefined =>
+  (cell.fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb
+
 describe('派单表更新状态 - 列定义', () => {
   it('表格与图片共用同一份 5 列定义，「更新状态」插在推广费与产品描述之间', () => {
     expect(DISPATCH_SHEET_HEADERS).toEqual(['产品分类', '产品名称', '推广费', '更新状态', '产品描述'])
@@ -233,6 +237,38 @@ describe('createDispatchWorkbook - 5 列版式', () => {
       pattern: 'solid',
       fgColor: { argb: 'FFF7F7F7' },
     })
+  })
+
+  it('上架行隔行填斑马纹、下架灰行不参与，网格线弱化为浅灰', async () => {
+    const baseline = baselineOf([makeProduct('p1'), makeProduct('p3', { category: 'c2' })])
+    // 排序后：不限三（p1、p2）→ 三方（p4）→ 下架块（p3）
+    const current = [makeProduct('p1'), makeProduct('p2'), makeProduct('p4', { category: 'c2' })]
+    const rows = buildDispatchRows(current, categories)
+    const workbook = await createDispatchWorkbook(current, categories, computeDispatchDiff(rows, baseline), '2026-11-21')
+    const worksheet = workbook.getWorksheet('派单表')!
+
+    // 第 4/5/6 行是上架数据行：第 2 条填斑马纹，首尾两条保持白底
+    expect(fillArgb(worksheet.getRow(4).getCell(2))).toBeUndefined()
+    expect(worksheet.getRow(5).getCell(2).fill).toMatchObject({
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFFFF9E6' },
+    })
+    expect(fillArgb(worksheet.getRow(6).getCell(5))).toBeUndefined()
+
+    // 分类列是纵向合并的维度列，即使该行有条纹也保持白底
+    expect(fillArgb(worksheet.getRow(5).getCell(1))).toBeUndefined()
+
+    // 第 7 行下架行：保持原有灰底灰字，不被斑马纹覆盖
+    const offlineRow = worksheet.getRow(7)
+    expect(offlineRow.getCell(4).value).toBe(UPDATE_STATUS.OFFLINE)
+    expect(offlineRow.getCell(2).fill).toMatchObject({ fgColor: { argb: 'FFF7F7F7' } })
+
+    // 网格线：thin 但改为浅灰，表头与表体一致
+    const lightGrid = { style: 'thin', color: { argb: 'FFD9D9D9' } }
+    expect(worksheet.getRow(3).getCell(1).border?.top).toMatchObject(lightGrid)
+    expect(worksheet.getRow(5).getCell(2).border?.bottom).toMatchObject(lightGrid)
+    expect(worksheet.getRow(3).getCell(1).border?.top).not.toMatchObject({ color: { argb: 'FF000000' } })
   })
 
   it('全部单元格使用跨平台字体，默认 0 号字体也不再是 Calibri（避免 Numbers 提示替换字体）', async () => {
