@@ -280,6 +280,7 @@
                         {{ order.productName || '未命名产品' }}<template v-if="order.optionLabel"> · {{ order.optionLabel }}</template>
                       </span>
                       <span class="detail-time">{{ formatTime(order.createdAt) }}</span>
+                      <OrderMetaTags :order="order" />
                     </div>
                     <span
                       class="detail-state"
@@ -422,6 +423,7 @@
                         {{ order.productName || '-' }}<template v-if="order.optionLabel"> · {{ order.optionLabel }}</template>
                       </span>
                       <span class="detail-time">交单：{{ formatTime(order.submittedAt) || '交单时间未知' }}</span>
+                      <OrderMetaTags :order="order" />
                     </div>
                     <div class="receipt-side">
                       <span class="card-price">{{ formatMoney(Number(order.productPrice) || 0) }}</span>
@@ -538,6 +540,7 @@
                     {{ order.userName || '-' }}
                     <span v-if="order.userPhone">{{ maskPhone(order.userPhone) }}</span>
                   </span>
+                  <OrderMetaTags :order="order" />
                 </div>
                 <div class="card-side">
                   <span class="card-price">{{ formatMoney(Number(order.productPrice) || 0) }}</span>
@@ -621,6 +624,7 @@ import UsageGuideButton from '../components/UsageGuideButton.vue'
 import { SUBMISSION_USAGE_GUIDE } from '../components/usageGuides'
 import { useSubmission } from './submission/composables/useSubmission'
 import OrderSwipeActions, { type SwipeActionPhase } from './submission/components/OrderSwipeActions.vue'
+import OrderMetaTags from './submission/components/OrderMetaTags.vue'
 import { useSwipeActionWidth, useSwipeRow } from '../composables/useSwipeRow'
 import { canDeleteOrder, canSubmitFundAccount } from './commission/orderActions'
 import { formatMoney } from '@promo/shared/utils/helpers'

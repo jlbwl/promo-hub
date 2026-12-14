@@ -2,6 +2,7 @@
  * 交单中心待交单列表行回归测试：
  * - 行右侧显示跟随勾选状态说明文字（已选中 / 已排除），不再有废弃入口；
  * - 每行左滑菜单固定为「券商备注 / 提交资金号 / 删除」；
+ * - 已填写的券商备注 / 资金号在三个页签的行上以角标展示，长内容截断；
  * - 复合码未填券商备注时，一键交单提示并可选择去微信群交单（自动排除）。
  */
 /* eslint-disable vue/one-component-per-file */
@@ -9,7 +10,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import SubmissionView from '../SubmissionView.vue'
-import { get } from '@promo/shared/utils/request'
+import { get, put } from '@promo/shared/utils/request'
 import { showConfirmDialog } from 'vant'
 import { resetSubmissionSummary } from '../../composables/useSubmissionSummary'
 
@@ -28,6 +29,7 @@ vi.mock('vant', () => ({
 }))
 
 const mockGet = vi.mocked(get)
+const mockPut = vi.mocked(put)
 const mockConfirm = vi.mocked(showConfirmDialog)
 
 const CategoryListStub = defineComponent({
@@ -36,6 +38,7 @@ const CategoryListStub = defineComponent({
   template: `
     <div>
       <button class="select-unsubmitted" @click="$emit('select', 'unsubmitted')">待交单</button>
+      <button class="select-pending" @click="$emit('select', 'pendingReceipt')">待收单</button>
       <button class="select-received" @click="$emit('select', 'received')">已收单</button>
     </div>
   `,
@@ -70,6 +73,13 @@ const VanButtonStub = defineComponent({
   props: { text: { type: String, default: '' } },
   setup(props, { slots }) {
     return () => h('button', { class: 'btn-stub' }, slots.default?.() ?? props.text)
+  },
+})
+
+// 渲染插槽内容，便于断言角标文本与 title
+const VanTagStub = defineComponent({
+  setup(_, { slots }) {
+    return () => h('span', { class: 'tag-stub' }, slots.default?.())
   },
 })
 
@@ -112,7 +122,7 @@ const mountView = async (order: Record<string, unknown> = pendingOrder) => {
         'van-icon': true,
         'van-button': VanButtonStub,
         'van-field': true,
-        'van-tag': true,
+        'van-tag': VanTagStub,
         'van-empty': true,
         'van-loading': true,
         'van-pagination': true,
@@ -240,5 +250,63 @@ describe('SubmissionView 左滑菜单与券商备注提醒', () => {
 
     expect(wrapper.find('.detail-row .detail-state').text()).toBe('已排除')
     expect(wrapper.find('.detail-swipe .needs-remark').exists()).toBe(false)
+  })
+})
+
+describe('SubmissionView 券商备注 / 资金号角标', () => {
+  it('未填写时不渲染角标', async () => {
+    const wrapper = await mountView()
+
+    expect(wrapper.find('.meta-tags').exists()).toBe(false)
+  })
+
+  it('待交单行展示已填写的券商备注与资金号，长内容截断并保留完整值', async () => {
+    const wrapper = await mountView({ ...pendingOrder, remark: '子任务A', fundAccount: 'F123456' })
+
+    const tags = wrapper.find('.detail-row .meta-tags')
+    expect(tags.exists()).toBe(true)
+    expect(tags.text()).toContain('券商备注：子任务A')
+    expect(tags.text()).toContain('资金号：F123456')
+
+    const tagNodes = tags.findAll('.meta-tag')
+    expect(tagNodes).toHaveLength(2)
+    expect(tagNodes[0].attributes('title')).toBe('券商备注：子任务A')
+    expect(tagNodes[0].find('.meta-tag__text').text()).toBe('券商备注：子任务A')
+  })
+
+  it('待收单、已收单页签同样展示角标', async () => {
+    const wrapper = await mountView({ ...pendingOrder, remark: '子任务A', fundAccount: 'F123456' })
+
+    await wrapper.find('.select-pending').trigger('click')
+    await flushPromises()
+    await wrapper.find('.group-header').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.receipt-row .meta-tags').text()).toContain('券商备注：子任务A')
+
+    await wrapper.find('.select-received').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.order-card .meta-tags').text()).toContain('资金号：F123456')
+  })
+
+  it('左滑保存券商备注后角标立即出现，无需刷新列表', async () => {
+    const wrapper = await mountView()
+    mockPut.mockResolvedValue({
+      code: 0,
+      message: 'ok',
+      data: { orderId: 'o_1', remark: '子任务A' },
+    } as never)
+
+    // 操作区第一个按钮即「券商备注」
+    await wrapper.findAll('.right-slot .btn-stub')[0].trigger('click')
+    await flushPromises()
+
+    await wrapper.find('.right-slot .inline-input').setValue('子任务A')
+    await wrapper.find('.right-slot .inline-action .btn-stub').trigger('click')
+    await flushPromises()
+
+    expect(mockPut).toHaveBeenCalledWith('/user/orders/o_1/remark', { remark: '子任务A' })
+    expect(wrapper.find('.detail-row .meta-tags').text()).toContain('券商备注：子任务A')
+    // 只更新本地订单，不重新拉取列表
+    expect(mockGet.mock.calls.filter(([url]) => url === '/orders')).toHaveLength(1)
   })
 })
