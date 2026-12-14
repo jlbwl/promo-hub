@@ -40,13 +40,23 @@
         >
           无图
         </div>
-        <!-- 已下架印章：收藏仍保留在列表里，只标记不可做单 -->
+        <!-- 已下架水印：收藏仍保留在列表里，只标记不可做单 -->
         <span
           v-if="props.offline"
           class="item-stamp"
           role="img"
           aria-label="已下架"
-        >已下架</span>
+        >
+          <span
+            class="item-stamp__ring"
+            aria-hidden="true"
+          />
+          <span class="item-stamp__text">下线了</span>
+          <span
+            class="item-stamp__wind"
+            aria-hidden="true"
+          />
+        </span>
       </div>
       <div class="item-detail">
         <h4 class="item-name">
@@ -82,7 +92,7 @@ interface CartItemProps {
   selectable?: boolean
   /** 是否已勾选 */
   selected?: boolean
-  /** 产品已下架：封面盖「已下架」印章，整行弱化 */
+  /** 产品已下架：封面盖「下线了」水印，整行弱化 */
   offline?: boolean
 }
 
@@ -226,24 +236,64 @@ const handleItemClick = () => {
   }
 }
 
+// 已下架水印（参参考图）：细圆环衬底 + 深灰实底白字章条（逆时针 8°）+ 右侧风线，
+// 整体半透明压在去色封面上，一眼看到但不抢价格/名称
 .item-stamp {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.92;
+  pointer-events: none;
+  user-select: none;
+}
+
+// 外圈细圆环：比章条高一截，上下露出弧线，才有「盖章」的轮廓感
+.item-stamp__ring {
   position: absolute;
   top: 50%;
   left: 50%;
-  transform: translate(-50%, -50%) rotate(-12deg);
-  padding: 1px 5px;
-  border: 2px solid currentColor;
-  border-radius: 4px;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  border: 1px solid rgba(64, 64, 64, 0.55);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.22);
+}
+
+// 章条本体：深灰实底、白色超粗字，轻微逆时针倾斜
+.item-stamp__text {
+  position: relative;
+  padding: 0 6px;
+  border-radius: 2px;
+  background: rgba(46, 46, 46, 0.86);
+  color: #fff;
   font-size: 11px;
-  font-weight: 700;
-  line-height: 1.35;
-  letter-spacing: 0.16em;
-  // 印章朱红取自主题 --danger，饱和但半透明，明显不刺眼
-  color: rgba(156, 56, 45, 0.88);
-  background: rgba(255, 255, 255, 0.66);
-  box-shadow: inset 0 0 0 1px rgba(156, 56, 45, 0.28);
-  pointer-events: none;
-  user-select: none;
+  font-weight: 800;
+  line-height: 16px;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  transform: rotate(-8deg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+
+// 右侧三道风线：与章条同角度，向右淡出
+.item-stamp__wind {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 15px;
+  height: 12px;
+  margin: -6px 0 0 20px;
+  transform: rotate(-8deg);
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(64, 64, 64, 0.5) 0 1.5px,
+    transparent 1.5px 4.5px
+  );
+  -webkit-mask-image: linear-gradient(to right, #000, transparent);
+  mask-image: linear-gradient(to right, #000, transparent);
 }
 
 .item-detail {

@@ -119,7 +119,9 @@ describe('收藏列表中的已下架产品', () => {
 
     const rows = wrapper.findAll('.cart-item')
     expect(rows[0].find('.item-stamp').exists()).toBe(false)
-    expect(rows[1].find('.item-stamp').text()).toBe('已下架')
+    expect(rows[1].find('.item-stamp').text()).toBe('下线了')
+    // 视觉换成水印，语义仍是「已下架」，读屏不乱
+    expect(rows[1].find('.item-stamp').attributes('aria-label')).toBe('已下架')
     expect(rows[1].classes()).toContain('is-offline')
     // 产品名与选项仍可读，只是弱化
     expect(rows[1].find('.item-name').text()).toBe('产品c2')
@@ -165,6 +167,6 @@ describe('收藏列表中的已下架产品', () => {
     const wrapper = mountCart()
     await flushPromises()
 
-    expect(wrapper.find('.item-stamp').text()).toBe('已下架')
+    expect(wrapper.find('.item-stamp').text()).toBe('下线了')
   })
 })
