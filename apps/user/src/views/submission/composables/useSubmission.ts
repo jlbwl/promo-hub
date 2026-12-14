@@ -1,7 +1,7 @@
 import { logger } from '@promo/shared/utils/logger'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
-import { get, post, put, del } from '@promo/shared/utils/request'
+import { get, post, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { Order } from '@promo/shared/types'
 import { useSubmissionSummary } from '../../../composables/useSubmissionSummary'
@@ -290,36 +290,6 @@ export function useSubmission() {
     }
   }
 
-  /** 手动废弃：单票软删进回收站（可恢复），与佣金页左滑删除同口径 */
-  const discardOrder = async (order: Order): Promise<void> => {
-    try {
-      await showConfirmDialog({
-        title: '废弃该单',
-        message: `「${order.productName || '该订单'}」将移入回收站（可恢复）。确定废弃吗？`,
-        confirmButtonText: '废弃',
-        cancelButtonText: '再想想',
-      })
-    } catch {
-      return
-    }
-
-    try {
-      const res = await del(`/user/orders/${order.id}`)
-      if (res.code === 0) {
-        showToast('已废弃，移入回收站')
-        unsubmittedOrders.value = unsubmittedOrders.value.filter((item) => item.id !== order.id)
-        excludedIds.value = excludedIds.value.filter((id) => id !== order.id)
-        window.dispatchEvent(new Event('submission-changed'))
-        await loadSummary()
-      } else {
-        showToast(res.message || '废弃失败')
-      }
-    } catch (error) {
-      logger.error('废弃订单失败:', error)
-      showToast(getErrorMessage(error, '废弃失败'))
-    }
-  }
-
   // ============ 待收单 / 已收单（分页列表） ============
   interface ListState {
     list: Order[]
@@ -497,7 +467,6 @@ export function useSubmission() {
     savingRemarks,
     saveCompoundRemarks,
     goToGroupSubmission,
-    discardOrder,
     // 待收单 / 已收单
     pendingReceiptState,
     receivedState,

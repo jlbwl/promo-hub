@@ -205,13 +205,10 @@
                   </span>
                   <span class="detail-time">{{ formatTime(order.createdAt) }}</span>
                 </div>
-                <button
-                  type="button"
-                  class="discard-btn"
-                  @click="discardOrder(order)"
-                >
-                  废弃
-                </button>
+                <span
+                  class="detail-state"
+                  :class="{ excluded: isExcluded(order.id) }"
+                >{{ isExcluded(order.id) ? '已排除' : '已选中' }}</span>
               </div>
             </div>
           </section>
@@ -510,7 +507,6 @@ const {
   savingRemarks,
   saveCompoundRemarks,
   goToGroupSubmission,
-  discardOrder,
   pendingReceiptState,
   receivedState,
   submittedDate,
@@ -869,19 +865,16 @@ const onSelectTab = (id: string) => {
     }
   }
 
-  .discard-btn {
+  .detail-state {
     flex: 0 0 auto;
-    padding: 4px 10px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: transparent;
-    color: var(--muted);
+    // 固定占位，保证「已选中 / 已排除」切换时右侧不抖动
+    min-width: 48px;
+    text-align: right;
     font-size: 12px;
-    cursor: pointer;
+    color: var(--brand-deep);
 
-    &:active {
-      color: #ee0a24;
-      border-color: #ee0a24;
+    &.excluded {
+      color: var(--muted);
     }
   }
 }
