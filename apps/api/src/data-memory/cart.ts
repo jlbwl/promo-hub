@@ -1,11 +1,20 @@
-import type { CartItem } from '@promo/shared'
+import type { CartItem, Product } from '@promo/shared'
 import { readFileData, writeFileData } from './_shared.js'
 
 // ============ Cart ============
 
+/**
+ * 收藏列表（含产品当前状态）：与 DB 版 LEFT JOIN 口径一致，
+ * 关联不到产品时状态为空串，同样视为不可售。
+ */
 export async function readCartItems(userId: string): Promise<CartItem[]> {
   const cart = await readFileData<CartItem>('cart')
-  return cart.filter((item) => item.userId === userId).sort((a, b) => new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime())
+  const products = await readFileData<Product>('products')
+  const statusByProductId = new Map(products.map((p) => [p.id, p.status || '']))
+  return cart
+    .filter((item) => item.userId === userId)
+    .sort((a, b) => new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime())
+    .map((item) => ({ ...item, productStatus: statusByProductId.get(item.productId) ?? '' }))
 }
 
 export async function readCartByManagerId(managerId: string): Promise<CartItem[]> {

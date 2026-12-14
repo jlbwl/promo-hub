@@ -438,8 +438,10 @@ const loadProducts = async (replace = false): Promise<boolean> => {
       finished.value = true
     }
 
-    // 如果是第一页且有用户ID，检查购物车状态
-    if (newProducts.length > 0 && page.value === 2 && getUserId()) {
+    // 收藏状态必须对「每一页」同步：产品列表按页追加，只在第一页同步会让
+    // 第 2 页起（第 11 条及以后）的产品停留在服务端真实收藏态之外——图标显示空心，
+    // 点击时后端却判定「已在购物车中」，既取消不掉也收藏不了。
+    if (newProducts.length > 0 && getUserId()) {
       await checkCartStatus()
     }
     return true

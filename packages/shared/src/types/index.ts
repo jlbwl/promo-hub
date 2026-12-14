@@ -462,6 +462,12 @@ export interface CartItem {
   optionLabel?: string
   redirectUrl?: string
   addedAt: string
+  /**
+   * 收藏时对应产品的当前状态（列表接口按 productId 关联产品表回填）。
+   * 下架产品仍保留在收藏列表，前端据此标记「已下架」并禁止做单；
+   * 空串表示产品已不存在，同样视为不可售。
+   */
+  productStatus?: string
 }
 
 // ============ 佣金相关 ============

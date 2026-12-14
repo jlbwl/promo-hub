@@ -10,7 +10,12 @@ type CartRow = Omit<CartItem, 'productPrice'> & {
 
 /** 读取以分为准，历史行分列为 NULL 时回退元 */
 function mapCartRow(row: CartRow): CartItem {
-  return { ...row, productPrice: readYuan(row.productPriceCents, row.productPrice) }
+  return {
+    ...row,
+    // 关联不到产品行（产品已删除）时 LEFT JOIN 为 NULL，统一成空串：空串同样代表不可售
+    productStatus: row.productStatus ?? '',
+    productPrice: readYuan(row.productPriceCents, row.productPrice),
+  }
 }
 
 export async function readCartItem(id: string): Promise<CartItem | null> {
@@ -18,9 +23,17 @@ export async function readCartItem(id: string): Promise<CartItem | null> {
   return row ? mapCartRow(row) : null
 }
 
+/**
+ * 收藏列表（含产品当前状态）。
+ * 左连产品表只取 status，不按状态过滤：产品下架后收藏必须保留在列表里，
+ * 由前端标记「已下架」并禁止做单，避免用户以为收藏丢了。
+ */
 export async function readCartItems(userId: string): Promise<CartItem[]> {
   const rows = (await query(
-    'SELECT * FROM cart WHERE userId = ? ORDER BY addedAt DESC',
+    `SELECT cart.*, products.status AS productStatus
+       FROM cart LEFT JOIN products ON products.id = cart.productId
+      WHERE cart.userId = ?
+      ORDER BY cart.addedAt DESC`,
     [userId]
   )) as CartRow[]
   return rows.map(mapCartRow)

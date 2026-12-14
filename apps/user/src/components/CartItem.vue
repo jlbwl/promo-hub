@@ -1,7 +1,11 @@
 <template>
   <div
     class="cart-item"
-    :class="{ 'is-selected': props.selectable && props.selected, 'is-managing': props.selectable }"
+    :class="{
+      'is-selected': props.selectable && props.selected,
+      'is-managing': props.selectable,
+      'is-offline': props.offline,
+    }"
   >
     <div
       v-if="props.selectable"
@@ -17,23 +21,32 @@
       class="item-info"
       @click="handleItemClick"
     >
-      <div
-        v-if="props.item.coverImage"
-        class="item-cover"
-      >
-        <van-image
-          :src="props.item.coverImage"
-          width="100%"
-          height="100%"
-          fit="contain"
-          lazy-load
-        />
-      </div>
-      <div
-        v-else
-        class="no-image"
-      >
-        无图
+      <div class="item-thumb">
+        <div
+          v-if="props.item.coverImage"
+          class="item-cover"
+        >
+          <van-image
+            :src="props.item.coverImage"
+            width="100%"
+            height="100%"
+            fit="contain"
+            lazy-load
+          />
+        </div>
+        <div
+          v-else
+          class="no-image"
+        >
+          无图
+        </div>
+        <!-- 已下架印章：收藏仍保留在列表里，只标记不可做单 -->
+        <span
+          v-if="props.offline"
+          class="item-stamp"
+          role="img"
+          aria-label="已下架"
+        >已下架</span>
       </div>
       <div class="item-detail">
         <h4 class="item-name">
@@ -69,6 +82,8 @@ interface CartItemProps {
   selectable?: boolean
   /** 是否已勾选 */
   selected?: boolean
+  /** 产品已下架：封面盖「已下架」印章，整行弱化 */
+  offline?: boolean
 }
 
 /**
@@ -147,10 +162,16 @@ const handleItemClick = () => {
   }
 
   // 封面原图统一 800x400（2:1），容器同比例；非 2:1 的图用 contain 完整显示
-  .item-cover {
+  .item-thumb {
+    position: relative;
     flex: none;
     width: 96px;
     aspect-ratio: 2 / 1;
+  }
+
+  .item-cover {
+    width: 100%;
+    height: 100%;
     overflow: hidden;
     border-radius: 8px;
     background: var(--surface-2);
@@ -172,9 +193,8 @@ const handleItemClick = () => {
   }
 
   .no-image {
-    flex: none;
-    width: 96px;
-    aspect-ratio: 2 / 1;
+    width: 100%;
+    height: 100%;
     border-radius: 8px;
     background: var(--surface-2);
     display: flex;
@@ -183,6 +203,47 @@ const handleItemClick = () => {
     color: var(--faint);
     font-size: 12px;
   }
+}
+
+// 已下架：封面去色压暗，印章居中斜盖；文字弱化但不隐藏，
+// 收藏条目本身必须留在列表里，让用户知道它还在、只是不能做单
+.cart-item.is-offline {
+  .item-cover {
+    filter: grayscale(1);
+    opacity: 0.5;
+  }
+
+  .no-image {
+    opacity: 0.7;
+  }
+
+  .item-name {
+    color: var(--muted);
+  }
+
+  .item-price {
+    color: var(--faint);
+  }
+}
+
+.item-stamp {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(-12deg);
+  padding: 1px 5px;
+  border: 2px solid currentColor;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.16em;
+  // 印章朱红取自主题 --danger，饱和但半透明，明显不刺眼
+  color: rgba(156, 56, 45, 0.88);
+  background: rgba(255, 255, 255, 0.66);
+  box-shadow: inset 0 0 0 1px rgba(156, 56, 45, 0.28);
+  pointer-events: none;
+  user-select: none;
 }
 
 .item-detail {

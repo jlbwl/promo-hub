@@ -64,6 +64,7 @@
             />
             <CartItem
               :item="item"
+              :offline="isOffline(item)"
               :selectable="manageMode"
               :selected="isSelected(item.id)"
               @click="handleItemClick"
@@ -307,9 +308,27 @@ const onRefresh = async () => {
 }
 
 /**
- * 点击收藏项：跳转详情页并自动打开做单表单
+ * 已下架收藏的点击提示：直白说明产品被产品经理下架，
+ * 不再把用户带到详情页/做单表单去撞「缺少必要参数」这类技术化报错。
+ */
+const OFFLINE_FAVORITE_MESSAGE = '该产品已被产品经理下架'
+
+/**
+ * 收藏项是否已下架（不可做单）。
+ * 接口按 productId 回填产品当前状态；非 published（含产品已删除的空串）都视为下架。
+ * 字段缺失（旧响应）时不误标，避免把正常产品盖成「已下架」。
+ */
+const isOffline = (item: CartItemEntity): boolean =>
+  item.productStatus !== undefined && item.productStatus !== 'published'
+
+/**
+ * 点击收藏项：已下架的只提示不下单，其余跳转详情页并自动打开做单表单
  */
 const handleItemClick = (item: CartItemEntity) => {
+  if (isOffline(item)) {
+    showToast(OFFLINE_FAVORITE_MESSAGE)
+    return
+  }
   router.push({
     path: `/product/${item.productId}`,
     query: {

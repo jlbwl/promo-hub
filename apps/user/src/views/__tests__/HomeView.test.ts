@@ -4,9 +4,9 @@
 /* eslint-disable vue/one-component-per-file */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { defineComponent } from 'vue'
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import HomeView from '../HomeView.vue'
-import { get, put } from '@promo/shared/utils/request'
+import { get, post, del, put } from '@promo/shared/utils/request'
 import { resetPriceVisibility } from '../../composables/usePriceVisibility'
 
 enableAutoUnmount(afterEach)
@@ -15,6 +15,7 @@ vi.mock('@promo/shared/utils/request', () => ({
   get: vi.fn(),
   post: vi.fn(),
   put: vi.fn(),
+  del: vi.fn(),
 }))
 
 vi.mock('vue-router', () => ({
@@ -72,6 +73,8 @@ const mountHome = () =>
 
 const mockGet = vi.mocked(get)
 const mockPut = vi.mocked(put)
+const mockPost = vi.mocked(post)
+const mockDel = vi.mocked(del)
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -344,5 +347,167 @@ describe('产品列表加载失败', () => {
     expect(page2Attempts).toBe(2)
     expect(wrapper.find('.list-error--more').exists()).toBe(false)
     expect(wrapper.find('.finished-flag').text()).toBe('true')
+  })
+})
+
+/**
+ * 收藏状态与分页
+ *
+ * 大厅按每页 10 条分页，14 个上架产品会跨 2 页；收藏状态必须对每一页都对上服务端，
+ * 否则第 11 条起会「图标是空心但服务端已收藏」，点击只会拿到「该产品已在购物车中」。
+ */
+describe('收藏状态', () => {
+  const PAGE_SIZE = 10
+  const TOTAL = 14
+  /** 第 1 页 p1..p10，第 2 页 p11..p14 */
+  const pageList = (pageNo: number) => {
+    const from = (pageNo - 1) * PAGE_SIZE + 1
+    const to = Math.min(pageNo * PAGE_SIZE, TOTAL)
+    return Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => ({
+      id: `p${from + i}`,
+      title: `产品${from + i}`,
+      price: 10,
+    }))
+  }
+
+  /** 服务端购物车：productId → 购物车条目 id，与后端「同一产品只收藏一次」一致 */
+  let serverCart: Map<string, string>
+  let cartSeq = 0
+
+  const seedFavorites = (...productIds: string[]) => {
+    productIds.forEach((productId) => {
+      cartSeq += 1
+      serverCart.set(productId, `cart_${cartSeq}`)
+    })
+  }
+
+  const card = (wrapper: VueWrapper, productId: string) => {
+    const found = wrapper
+      .findAllComponents({ name: 'ProductCard' })
+      .find((c) => (c.props('product') as { id: string }).id === productId)
+    if (!found) throw new Error(`未找到产品卡片 ${productId}`)
+    return found
+  }
+
+  /** 点击收藏按钮（ProductCard 已 elm 成 stub，直接按组件契约触发 toggle-favorite） */
+  const clickFavorite = async (wrapper: VueWrapper, productId: string) => {
+    const target = card(wrapper, productId)
+    target.vm.$emit('toggle-favorite', target.props('product'))
+    await flushPromises()
+  }
+
+  const loadSecondPage = async (wrapper: VueWrapper) => {
+    wrapper.findComponent({ name: 'VanList' }).vm.$emit('load')
+    await flushPromises()
+  }
+
+  beforeEach(() => {
+    localStorage.setItem('user_token', 't')
+    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
+    serverCart = new Map()
+    cartSeq = 0
+
+    mockGet.mockImplementation((url: string, params?: { page?: number }) => {
+      if (url === '/categories') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: [] } })
+      }
+      if (url === '/users/me/price-visibility') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { priceHidden: false, canToggle: true } })
+      }
+      if (url === '/products') {
+        const pageNo = params?.page || 1
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: pageList(pageNo), total: TOTAL } })
+      }
+      if (url === '/cart') {
+        return Promise.resolve({
+          code: 0,
+          message: 'ok',
+          data: [...serverCart.entries()].map(([productId, id]) => ({
+            id,
+            userId: 'u1',
+            productId,
+            productName: productId,
+            productPrice: 10,
+            coverImage: '',
+            addedAt: '2026-01-01 00:00:00',
+          })),
+        })
+      }
+      return Promise.reject(new Error(`unexpected url ${url}`))
+    })
+
+    // 与真实后端一致：已收藏的产品再收藏返回「该产品已在购物车中」
+    mockPost.mockImplementation((url: string, body?: unknown) => {
+      if (url !== '/cart') return Promise.reject(new Error(`unexpected url ${url}`))
+      const productId = String((body as { productId?: string } | undefined)?.productId || '')
+      if (serverCart.has(productId)) {
+        return Promise.reject(new Error('该产品已在购物车中'))
+      }
+      cartSeq += 1
+      const id = `cart_${cartSeq}`
+      serverCart.set(productId, id)
+      return Promise.resolve({ code: 0, message: '添加成功', data: { id } })
+    })
+
+    mockDel.mockImplementation((url: string) => {
+      const id = url.replace('/cart/', '')
+      for (const [productId, cartId] of serverCart.entries()) {
+        if (cartId === id) serverCart.delete(productId)
+      }
+      return Promise.resolve({ code: 0, message: '移除成功', data: null })
+    })
+  })
+
+  it('第 2 页（第 11 条起）加载后即与服务端收藏状态对齐', async () => {
+    // 用户此前已收藏过第 11～14 个产品（换设备/二次进入大厅的常见场景）
+    seedFavorites('p11', 'p12', 'p13', 'p14')
+
+    const wrapper = mountHome()
+    await flushPromises()
+    await loadSecondPage(wrapper)
+
+    for (const productId of ['p11', 'p12', 'p13', 'p14']) {
+      expect(card(wrapper, productId).props('product')).toMatchObject({ inCart: true })
+    }
+  })
+
+  it('第 11 条及以后的每个产品都能独立收藏 / 取消收藏', async () => {
+    const wrapper = mountHome()
+    await flushPromises()
+    await loadSecondPage(wrapper)
+
+    const { showToast } = await import('vant')
+
+    for (const productId of ['p11', 'p12', 'p13', 'p14']) {
+      await clickFavorite(wrapper, productId)
+      expect(card(wrapper, productId).props('product')).toMatchObject({ inCart: true })
+      expect(serverCart.has(productId)).toBe(true)
+
+      await clickFavorite(wrapper, productId)
+      expect(card(wrapper, productId).props('product')).toMatchObject({ inCart: false })
+      expect(serverCart.has(productId)).toBe(false)
+    }
+
+    // 全程不应出现「已在购物车中」这类失败提示
+    const toastMessages = vi.mocked(showToast).mock.calls.map(([arg]) => String(arg))
+    expect(toastMessages).not.toContain('该产品已在购物车中')
+    expect(toastMessages.filter((m) => m === '已收藏')).toHaveLength(4)
+    expect(toastMessages.filter((m) => m === '已取消收藏')).toHaveLength(4)
+  })
+
+  it('已收藏的第 11 条点击取消收藏时使用它自己的购物车条目 id', async () => {
+    seedFavorites('p11', 'p12')
+    const wrapper = mountHome()
+    await flushPromises()
+    await loadSecondPage(wrapper)
+
+    const p11ItemId = serverCart.get('p11')
+    await clickFavorite(wrapper, 'p11')
+
+    expect(mockDel).toHaveBeenCalledWith(`/cart/${p11ItemId}`)
+    expect(card(wrapper, 'p11').props('product')).toMatchObject({ inCart: false })
+    // 其它收藏不受影响
+    expect(card(wrapper, 'p12').props('product')).toMatchObject({ inCart: true })
+    expect(serverCart.has('p12')).toBe(true)
   })
 })
