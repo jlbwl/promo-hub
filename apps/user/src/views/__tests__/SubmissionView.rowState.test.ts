@@ -158,4 +158,25 @@ describe('SubmissionView 待交单列表行状态', () => {
     await flushPromises()
     expect(wrapper.find('.detail-row .detail-state').text()).toBe('已排除')
   })
+
+  it('按姓名+手机号分组时，组内每行显示产品名称与选项', async () => {
+    const wrapper = await mountView()
+
+    const row = wrapper.find('.detail-row')
+    expect(row.find('.detail-product').text()).toBe('测试产品 · 选项A')
+    expect(row.text()).toContain('张三')
+    expect(row.text()).toContain('已选中')
+  })
+
+  it('切换到产品分组后，行内不再重复展示产品名称', async () => {
+    const wrapper = await mountView()
+
+    await wrapper.findAll('.groupby-inner .filter-chips button')[1].trigger('click')
+    await flushPromises()
+    await wrapper.find('.group-header').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.group-header .group-product').text()).toBe('测试产品')
+    expect(wrapper.find('.detail-row .detail-product').exists()).toBe(false)
+  })
 })

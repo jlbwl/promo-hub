@@ -648,5 +648,27 @@ describe('data/order.ts', () => {
       await getOrdersPaginated({ pageSize: 10 })
       expect(lastSql()).toContain('ORDER BY createdAt DESC')
     })
+
+    it('待交单列表显式返回产品名称与选项，客户分组行可展示产品', async () => {
+      mockQueryOne.mockResolvedValue({ total: 1 })
+      mockQuery.mockResolvedValue([
+        {
+          id: 'o_1',
+          productName: '产品A',
+          optionLabel: '选项A',
+          userName: '张三',
+          userPhone: '13800000000',
+          status: 'pending',
+          createdAt: '2026-12-14 10:00:00',
+        },
+      ])
+
+      const result = await getOrdersPaginated({ submitted: false, pageSize: 10 })
+
+      expect(lastSql()).toContain('productName')
+      expect(lastSql()).toContain('optionLabel')
+      expect(result.list[0].productName).toBe('产品A')
+      expect(result.list[0].optionLabel).toBe('选项A')
+    })
   })
 })

@@ -249,6 +249,12 @@
                       class="detail-phone"
                     >{{ maskPhone(order.userPhone) }}</span>
                   </span>
+                  <span
+                    v-if="groupBy === 'customer'"
+                    class="detail-product"
+                  >
+                    {{ order.productName || '未命名产品' }}<template v-if="order.optionLabel"> · {{ order.optionLabel }}</template>
+                  </span>
                   <span class="detail-time">{{ formatTime(order.createdAt) }}</span>
                 </div>
                 <span
@@ -977,6 +983,15 @@ const onSelectTab = (id: string) => {
     .detail-time {
       font-size: 11.5px;
       color: var(--muted);
+    }
+
+    // 按姓名+手机号分组时，行内补充产品名称，避免看不出对应哪个产品
+    .detail-product {
+      overflow: hidden;
+      font-size: 12.5px;
+      color: var(--mast-ink);
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
   }
 
