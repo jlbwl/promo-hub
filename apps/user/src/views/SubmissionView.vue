@@ -48,7 +48,7 @@
           />
         </button>
 
-        <div class="date-quick">
+        <div class="filter-chips">
           <button
             type="button"
             :class="{ active: !submittedDate }"
@@ -69,6 +69,33 @@
             @click="setSubmittedDate(yesterdayStr)"
           >
             昨天
+          </button>
+        </div>
+      </div>
+
+      <!-- 排序：三个页签共用，默认「姓名+手机号」，可切换为产品名称 -->
+      <div class="sort-inner">
+        <span class="sort-label">排序</span>
+        <div
+          class="filter-chips"
+          role="group"
+          aria-label="列表排序"
+        >
+          <button
+            type="button"
+            :class="{ active: sortBy === 'customer' }"
+            :aria-pressed="sortBy === 'customer'"
+            @click="setSortBy('customer')"
+          >
+            姓名+手机号
+          </button>
+          <button
+            type="button"
+            :class="{ active: sortBy === 'product' }"
+            :aria-pressed="sortBy === 'product'"
+            @click="setSortBy('product')"
+          >
+            产品名称
           </button>
         </div>
       </div>
@@ -501,6 +528,8 @@ const {
   isGroupExpanded,
   groupSelectedCount,
   submitAll,
+  sortBy,
+  setSortBy,
   compoundOrdersToRemark,
   remarkDialogVisible,
   compoundRemarks,
@@ -678,7 +707,22 @@ const onSelectTab = (id: string) => {
   }
 }
 
-.date-quick {
+// 排序行：三个页签都显示，与日期筛选行同一水平留白
+.sort-inner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 0 14px;
+
+  .sort-label {
+    flex: 0 0 auto;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+}
+
+.filter-chips {
   display: flex;
   align-items: center;
   gap: 6px;

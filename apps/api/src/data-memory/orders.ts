@@ -228,8 +228,8 @@ export async function getOrdersPaginated(params: {
   /** 交单日期范围（YYYY-MM-DD，自然日闭区间）；无交单时间的历史单不命中 */
   submittedStartDate?: string
   submittedEndDate?: string
-  /** 列表排序字段（白名单）：createdAt=做单时间倒序（默认），submittedAt=交单时间倒序 */
-  orderBy?: 'createdAt' | 'submittedAt'
+  /** 列表排序字段（白名单）：createdAt=做单时间倒序（默认）；customer/product 为交单中心客户与产品排序 */
+  orderBy?: 'createdAt' | 'submittedAt' | 'customer' | 'product'
   page?: number
   pageSize?: number
 }): Promise<{ list: OrderRow[]; total: number }> {
@@ -321,6 +321,22 @@ export async function getOrdersPaginated(params: {
     orders.sort((a, b) => {
       const diff = (b.submittedAt || '').localeCompare(a.submittedAt || '')
       return diff !== 0 ? diff : b.id.localeCompare(a.id)
+    })
+  } else if (params.orderBy === 'customer') {
+    // 姓名 → 手机号 → id：同一姓名按手机号次排序，id 兜底保证顺序稳定
+    orders.sort((a, b) => {
+      const diff =
+        (a.userName || '').localeCompare(b.userName || '', 'zh-Hans-CN') ||
+        (a.userPhone || '').localeCompare(b.userPhone || '')
+      return diff !== 0 ? diff : a.id.localeCompare(b.id)
+    })
+  } else if (params.orderBy === 'product') {
+    // 产品名称 → 选项 → id，与 SQL 分支的固定排序保持一致
+    orders.sort((a, b) => {
+      const diff =
+        (a.productName || '').localeCompare(b.productName || '', 'zh-Hans-CN') ||
+        (a.optionLabel || '').localeCompare(b.optionLabel || '', 'zh-Hans-CN')
+      return diff !== 0 ? diff : a.id.localeCompare(b.id)
     })
   } else {
     orders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())

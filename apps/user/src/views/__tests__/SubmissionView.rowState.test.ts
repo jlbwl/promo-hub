@@ -133,4 +133,20 @@ describe('SubmissionView 待交单列表行状态', () => {
     await flushPromises()
     expect(wrapper.find('.detail-row .detail-state').text()).toBe('已选中')
   })
+
+  it('排序默认「姓名+手机号」，可切换为「产品名称」', async () => {
+    const wrapper = await mountView()
+
+    const sortButtons = () => wrapper.findAll('.sort-inner .filter-chips button')
+    expect(sortButtons()).toHaveLength(2)
+    expect(sortButtons()[0].text()).toBe('姓名+手机号')
+    expect(sortButtons()[0].classes()).toContain('active')
+    expect(sortButtons()[1].classes()).not.toContain('active')
+
+    await sortButtons()[1].trigger('click')
+    await flushPromises()
+
+    expect(sortButtons()[1].classes()).toContain('active')
+    expect(sortButtons()[0].classes()).not.toContain('active')
+  })
 })

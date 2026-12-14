@@ -24,6 +24,9 @@ export interface SubmissionGroup {
   orders: Order[]
 }
 
+/** 交单中心排序：customer=姓名+手机号（默认），product=产品名称 */
+export type SubmissionSortBy = 'customer' | 'product'
+
 export const groupKeyOf = (order: Order): string =>
   `${order.productName || ''}${order.optionLabel || ''}`
 
@@ -49,6 +52,8 @@ export function useSubmission() {
   const excludedIds = ref<string[]>([])
   const expandedGroups = ref<string[]>([])
   const submitting = ref(false)
+  /** 三个页签共用同一份排序：默认姓名+手机号，可切回产品名称 */
+  const sortBy = ref<SubmissionSortBy>('customer')
 
   const loadUnsubmitted = async (): Promise<boolean> => {
     unsubmittedLoading.value = true
@@ -60,6 +65,7 @@ export function useSubmission() {
           pageSize: UNSUBMITTED_PAGE_SIZE,
           status: 'pending',
           submitted: 0,
+          orderBy: sortBy.value,
         })
         const list = res.data?.list || []
         all.push(...list)
@@ -310,8 +316,9 @@ export function useSubmission() {
     const state = tab === 'pendingReceipt' ? pendingReceiptState : receivedState
     state.loading = true
     try {
-      // 列表与导出共用同一套筛选参数，避免两处口径漂移
+      // 列表与导出共用同一套筛选参数，避免两处口径漂移；排序按页面当前选项下发
       const params = buildSubmissionListParams(tab, submittedDate.value, targetPage, LIST_PAGE_SIZE)
+      params.orderBy = sortBy.value
       const res = await get<{ list: Order[]; total: number }>('/orders', params)
       state.list = res.data?.list || []
       state.total = res.data?.total || 0
@@ -338,6 +345,20 @@ export function useSubmission() {
     const state = tab === 'pendingReceipt' ? pendingReceiptState : receivedState
     if (target === state.page || target < 1 || target > listPageCount(state)) return
     void loadList(tab, target)
+  }
+
+  /**
+   * 切换排序：三个页签共用。待交单按服务端顺序重新分组（组顺序 = 该组首个客户/产品），
+   * 排除与展开状态保留；待收单/已收单回到第 1 页按新排序重新拉取。
+   */
+  const setSortBy = (value: SubmissionSortBy): void => {
+    if (value === sortBy.value) return
+    sortBy.value = value
+    if (activeTab.value === 'unsubmitted') {
+      void loadUnsubmitted()
+    } else {
+      void loadList(activeTab.value, 1)
+    }
   }
 
   /** 切换交单日期：空串表示全部日期；日期变化后回到第 1 页重新拉取 */
@@ -460,6 +481,8 @@ export function useSubmission() {
     isGroupExpanded,
     groupSelectedCount,
     submitAll,
+    sortBy,
+    setSortBy,
     // 复合码逐单备注
     compoundOrdersToRemark,
     remarkDialogVisible,

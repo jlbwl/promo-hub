@@ -264,4 +264,23 @@ describe('data/order.ts 用户端交单', () => {
       }
     })
   })
+
+  describe('getOrdersPaginated 排序', () => {
+    it.each([
+      ['customer', 'ORDER BY userName ASC, userPhone ASC, id ASC'],
+      ['product', 'ORDER BY productName ASC, optionLabel ASC, id ASC'],
+      ['submittedAt', 'ORDER BY submittedAt DESC, id DESC'],
+      ['createdAt', 'ORDER BY createdAt DESC'],
+    ] as const)('orderBy=%s 使用固定排序子句', async (orderBy, expected) => {
+      mockQueryOne.mockResolvedValueOnce({ total: 1 })
+      mockQuery.mockResolvedValueOnce([
+        { id: 'o_1', productName: 'A', optionLabel: '', userName: '张三', userPhone: '138' },
+      ])
+
+      await getOrdersPaginated({ orderBy, pageSize: 10 })
+
+      const listSql = String(mockQuery.mock.calls[0][0])
+      expect(listSql).toContain(expected)
+    })
+  })
 })

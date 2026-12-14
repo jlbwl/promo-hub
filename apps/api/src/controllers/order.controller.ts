@@ -258,8 +258,8 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
     // 交单日期：单日查看时起止传同一个值
     const submittedStart = parseDateQuery(submittedStartDate)
     const submittedEnd = parseDateQuery(submittedEndDate)
-    // 排序白名单：默认做单时间倒序；交单中心按交单日期筛选时可显式改为交单时间倒序
-    const ORDER_BY_WHITELIST = ['createdAt', 'submittedAt'] as const
+    // 排序白名单：默认做单时间倒序；交单中心可显式按交单时间 / 客户（姓名+手机号）/ 产品名称排序
+    const ORDER_BY_WHITELIST = ['createdAt', 'submittedAt', 'customer', 'product'] as const
     const normalizedOrderBy = ORDER_BY_WHITELIST.find((item) => item === orderBy)
 
     const pageNum = parseInt(page as string, 10)
