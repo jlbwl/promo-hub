@@ -33,8 +33,6 @@
         :page-size="pageSize"
         @page-change="handlePageChange"
         @retry="retryLoad"
-        @deleted="handleDeleted"
-        @fund-submitted="handleFundSubmitted"
         @show-merged="openMergedOrders"
       />
     </van-pull-refresh>
@@ -118,30 +116,6 @@ const mergedOrder = ref<Order | null>(null)
 const openMergedOrders = (record: Order) => {
   mergedOrder.value = record
   showMergedOrders.value = true
-}
-
-// 删除成功后：从列表中移除记录并更新统计
-const handleDeleted = (record: Order) => {
-  const index = records.value.findIndex(r => r.id === record.id)
-  if (index > -1) {
-    records.value.splice(index, 1)
-  }
-  // 分页总数同步减少；本页被删空时回退上一页
-  if (total.value > 0) total.value--
-  if (records.value.length === 0 && page.value > 1) {
-    changePage(page.value - 1)
-  }
-  // 更新统计
-  overview.total--
-  const statusKey = record.status === 'pending_payment' ? 'pendingPayment' : record.status
-  if (overview[statusKey as keyof typeof overview]) {
-    (overview[statusKey as keyof typeof overview] as number)--
-  }
-}
-
-// 提交资金号成功后：更新订单记录中的资金号
-const handleFundSubmitted = (record: Order, fundAccount: string) => {
-  record.fundAccount = fundAccount
 }
 </script>
 

@@ -1,14 +1,16 @@
 /**
- * 交单中心待交单列表行右侧回归测试：
- * 原「废弃」按钮改为跟随左侧勾选状态的说明文字，选中显示「已选中」、排除显示「已排除」，
- * 且不再出现废弃入口（废弃能力保留在佣金页 → 待审核 → 左滑删除）。
+ * 交单中心待交单列表行回归测试：
+ * - 行右侧显示跟随勾选状态说明文字（已选中 / 已排除），不再有废弃入口；
+ * - 每行左滑菜单固定为「券商备注 / 提交资金号 / 删除」；
+ * - 复合码未填券商备注时，一键交单提示并可选择去微信群交单（自动排除）。
  */
 /* eslint-disable vue/one-component-per-file */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { defineComponent } from 'vue'
+import { defineComponent, h } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import SubmissionView from '../SubmissionView.vue'
 import { get } from '@promo/shared/utils/request'
+import { showConfirmDialog } from 'vant'
 import { resetSubmissionSummary } from '../../composables/useSubmissionSummary'
 
 enableAutoUnmount(afterEach)
@@ -20,7 +22,13 @@ vi.mock('@promo/shared/utils/request', () => ({
   del: vi.fn(),
 }))
 
+vi.mock('vant', () => ({
+  showToast: vi.fn(),
+  showConfirmDialog: vi.fn(),
+}))
+
 const mockGet = vi.mocked(get)
+const mockConfirm = vi.mocked(showConfirmDialog)
 
 const CategoryListStub = defineComponent({
   name: 'CategoryList',
@@ -51,6 +59,20 @@ const VanCalendarStub = defineComponent({
   template: '<div v-if="show" class="calendar-stub"><slot /></div>',
 })
 
+// 同时渲染默认插槽与操作区插槽，便于断言左滑菜单项
+const VanSwipeCellStub = defineComponent({
+  setup(_, { slots }) {
+    return () => h('div', [slots.default?.(), h('div', { class: 'right-slot' }, slots.right?.())])
+  },
+})
+
+const VanButtonStub = defineComponent({
+  props: { text: { type: String, default: '' } },
+  setup(props, { slots }) {
+    return () => h('button', { class: 'btn-stub' }, slots.default?.() ?? props.text)
+  },
+})
+
 const pendingOrder = {
   id: 'o_1',
   productId: 'p_1',
@@ -66,7 +88,7 @@ const pendingOrder = {
   remark: '',
 }
 
-const mountView = async () => {
+const mountView = async (order: Record<string, unknown> = pendingOrder) => {
   mockGet.mockImplementation((url: string) => {
     if (url === '/user/orders/submission-summary') {
       return Promise.resolve({
@@ -75,7 +97,7 @@ const mountView = async () => {
         data: { unsubmitted: 1, pendingReceipt: 0, received: 0 },
       })
     }
-    return Promise.resolve({ code: 0, message: 'ok', data: { list: [pendingOrder], total: 1 } })
+    return Promise.resolve({ code: 0, message: 'ok', data: { list: [order], total: 1 } })
   })
 
   const wrapper = mount(SubmissionView, {
@@ -84,10 +106,11 @@ const mountView = async () => {
         UsageGuideButton: true,
         CategoryList: CategoryListStub,
         'van-pull-refresh': PassthroughStub,
+        'van-swipe-cell': VanSwipeCellStub,
         'van-popup': VanPopupStub,
         'van-calendar': VanCalendarStub,
         'van-icon': true,
-        'van-button': true,
+        'van-button': VanButtonStub,
         'van-field': true,
         'van-tag': true,
         'van-empty': true,
@@ -178,5 +201,44 @@ describe('SubmissionView 待交单列表行状态', () => {
 
     expect(wrapper.find('.group-header .group-product').text()).toBe('测试产品')
     expect(wrapper.find('.detail-row .detail-product').exists()).toBe(false)
+  })
+})
+
+describe('SubmissionView 左滑菜单与券商备注提醒', () => {
+  it('待交单行左滑菜单固定为券商备注/提交资金号/删除', async () => {
+    const wrapper = await mountView()
+
+    const actions = wrapper.find('.detail-swipe .right-slot')
+    expect(actions.text()).toContain('券商备注')
+    expect(actions.text()).toContain('提交资金号')
+    expect(actions.text()).toContain('删除')
+  })
+
+  it('复合码未填备注时一键交单提示左滑填写，取消后保持已选中并标红', async () => {
+    const wrapper = await mountView({ ...pendingOrder, isCompoundCode: true })
+    mockConfirm.mockRejectedValue(new Error('cancel') as never)
+
+    await wrapper.find('.submit-bar .btn-stub').trigger('click')
+    await flushPromises()
+
+    expect(mockConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: '1 单未填券商备注，请左滑填写',
+        confirmButtonText: '去微信交单群交单',
+      })
+    )
+    expect(wrapper.find('.detail-swipe .needs-remark').exists()).toBe(true)
+    expect(wrapper.find('.detail-row .detail-state').text()).toBe('已选中')
+  })
+
+  it('选择去微信交单群交单后，未填备注的单切换为已排除且红框消失', async () => {
+    const wrapper = await mountView({ ...pendingOrder, isCompoundCode: true })
+    mockConfirm.mockResolvedValue(undefined as never)
+
+    await wrapper.find('.submit-bar .btn-stub').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.detail-row .detail-state').text()).toBe('已排除')
+    expect(wrapper.find('.detail-swipe .needs-remark').exists()).toBe(false)
   })
 })

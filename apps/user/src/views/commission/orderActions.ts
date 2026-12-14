@@ -23,12 +23,6 @@ export const canDeleteOrder = (status: OrderStatus): boolean => status === 'pend
 export const canPurgeOrder = (order: Pick<Order, 'canPurge'>): boolean => order.canPurge === true
 
 /**
- * 订单卡片操作提示：仅待审核状态可操作
- */
-export const orderActionHint = (status: OrderStatus): string =>
-  canSubmitFundAccount(status) || canDeleteOrder(status) ? '' : '仅待审核订单支持操作'
-
-/**
  * 永久删除按钮禁用原因：服务端下发结构化阻断清单，文案在展示层组装
  */
 export const purgeDisabledReason = (order: Pick<Order, 'canPurge' | 'purgeBlockers'>): string => {

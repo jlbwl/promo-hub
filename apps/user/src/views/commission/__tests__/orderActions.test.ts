@@ -6,7 +6,6 @@ import {
   canDeleteOrder,
   canPurgeOrder,
   canSubmitFundAccount,
-  orderActionHint,
   purgeDisabledReason,
 } from '../orderActions'
 import type { Order } from '@promo/shared/types'
@@ -63,13 +62,5 @@ describe('canPurgeOrder', () => {
     expect(purgeDisabledReason({ canPurge: false, purgeBlockers: [] })).toBe(
       '订单状态已变化，不可永久删除'
     )
-  })
-})
-
-describe('orderActionHint', () => {
-  it('仅待审核状态返回空提示', () => {
-    expect(orderActionHint('pending')).toBe('')
-    expect(orderActionHint('approved')).not.toBe('')
-    expect(orderActionHint('settled')).not.toBe('')
   })
 })

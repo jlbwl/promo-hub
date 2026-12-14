@@ -660,8 +660,9 @@ export const submitMyOrders = async (req: Request, res: Response): Promise<void>
 }
 
 /**
- * PUT /user/orders/:orderId/remark 用户保存订单备注
- * 复合码子任务名逐单不同，交单前先在交单中心逐条落库；仅本人待审核且未交单的订单可改。
+ * PUT /user/orders/:orderId/remark 用户保存订单备注（交单中心左滑「券商备注」）
+ * 与管理端每日收单「填写备注」共用 orders.remark，允许互相覆盖和清空。
+ * 仅本人待审核且未收单的订单可改：已收单后锁定，避免回溯改写对账数据。
  * 与交单接口解耦：这里只写备注，不会触发交单。
  */
 export const saveMyOrderRemark = async (req: Request, res: Response): Promise<void> => {
@@ -687,7 +688,7 @@ export const saveMyOrderRemark = async (req: Request, res: Response): Promise<vo
 
     const updated = await orderService.updateUserOrderRemark(userId, orderId, remark)
     if (!updated) {
-      return sendError(res, '订单不存在或已交单，无法保存备注', 404)
+      return sendError(res, '订单不存在或已收单，无法保存备注', 404)
     }
 
     sendSuccess(res, { orderId, remark }, '备注已保存')

@@ -1,5 +1,6 @@
 /**
- * RecordList 操作按钮可见性测试：非待审核状态不得出现必然失败的按钮
+ * RecordList 展示回归测试：佣金页移除左滑操作后，
+ * 卡片只保留数据展示，不再出现资金号/删除等操作入口。
  */
 /* eslint-disable vue/one-component-per-file */
 import { describe, it, expect, vi } from 'vitest'
@@ -11,12 +12,6 @@ import type { Order } from '@promo/shared/types'
 vi.mock('vant', () => ({
   showToast: vi.fn(),
 }))
-
-const VanSwipeCellStub = defineComponent({
-  setup(_, { slots }) {
-    return () => h('div', [slots.default?.(), h('div', { class: 'right-slot' }, slots.right?.())])
-  },
-})
 
 const VanButtonStub = defineComponent({
   props: { text: { type: String, default: '' }, disabled: { type: Boolean, default: false } },
@@ -53,7 +48,6 @@ const mountList = (status: Order['status'], overrides: Partial<Order> = {}) =>
     },
     global: {
       stubs: {
-        'van-swipe-cell': VanSwipeCellStub,
         'van-button': VanButtonStub,
         'van-tag': VanTagStub,
         'van-empty': true,
@@ -63,22 +57,19 @@ const mountList = (status: Order['status'], overrides: Partial<Order> = {}) =>
     },
   })
 
-describe('RecordList 操作按钮', () => {
-  it('待审核订单显示资金号与删除按钮', () => {
+describe('RecordList 操作入口', () => {
+  it('待审核订单不再渲染左滑操作按钮', () => {
     const wrapper = mountList('pending')
-    expect(wrapper.text()).toContain('提交资金号')
-    expect(wrapper.text()).toContain('删除')
+    expect(wrapper.text()).not.toContain('提交资金号')
+    expect(wrapper.text()).not.toContain('删除')
+    expect(wrapper.find('.swipe-actions').exists()).toBe(false)
   })
 
-  it.each<Order['status']>(['approved', 'pending_payment', 'settled', 'rejected'])(
-    '%s 状态不显示必然失败的操作按钮',
-    (status) => {
-      const wrapper = mountList(status)
-      expect(wrapper.text()).not.toContain('提交资金号')
-      expect(wrapper.text()).not.toContain('删除')
-      expect(wrapper.text()).toContain('仅待审核订单支持操作')
-    }
-  )
+  it('非待审核状态只展示记录本身，不出现操作提示文案', () => {
+    const wrapper = mountList('approved')
+    expect(wrapper.text()).not.toContain('仅待审核订单支持操作')
+    expect(wrapper.find('.record-card').exists()).toBe(true)
+  })
 })
 
 describe('RecordList 预付信息', () => {

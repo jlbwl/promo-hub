@@ -659,9 +659,10 @@ export async function updateOrderRemark(orderId: string, remark: string): Promis
 }
 
 /**
- * 更新用户自己的订单备注（用户端交单中心「保存备注」）。
- * 只放开本人、未删除、待审核且未交单的订单：已交单/已收单的数据不允许被回溯改写，
- * 交单时再由 markOrdersSubmitted 把备注随交单一起落库。
+ * 更新用户自己的订单备注（用户端交单中心左滑「券商备注」）。
+ * 只放开本人、未删除、待审核且未收单的订单：已收单的数据不允许被回溯改写；
+ * 已交单但未收单仍可修改，便于交单后更正子任务名/券商信息。
+ * 该列与管理端每日收单「填写备注」共用，允许两端互相覆盖和清空。
  */
 export async function saveUserOrderRemark(
   userId: string,
@@ -669,16 +670,18 @@ export async function saveUserOrderRemark(
   remark: string
 ): Promise<boolean> {
   const existing = await query(
-    `SELECT id FROM orders
-     WHERE id = ? AND userId = ? AND deleted = 0 AND status = 'pending' AND submitted = 0
+    `SELECT o.id FROM orders o
+     WHERE o.id = ? AND o.userId = ? AND o.deleted = 0 AND o.status = 'pending'
+       AND NOT EXISTS (SELECT 1 FROM daily_order_receipts r WHERE r.orderId = o.id)
      LIMIT 1`,
     [orderId, userId]
   )
   if (!Array.isArray(existing) || existing.length === 0) return false
 
   await query(
-    `UPDATE orders SET remark = ?
-     WHERE id = ? AND userId = ? AND deleted = 0 AND status = 'pending' AND submitted = 0`,
+    `UPDATE orders o SET o.remark = ?
+     WHERE o.id = ? AND o.userId = ? AND o.deleted = 0 AND o.status = 'pending'
+       AND NOT EXISTS (SELECT 1 FROM daily_order_receipts r WHERE r.orderId = o.id)`,
     [remark, orderId, userId]
   )
   return true

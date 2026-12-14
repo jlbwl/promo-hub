@@ -44,19 +44,21 @@ describe('data/order.ts 用户端交单', () => {
   })
 
   describe('saveUserOrderRemark 用户保存备注', () => {
-    it('本人待交单订单存在时只更新备注列', async () => {
+    it('本人待审核且未收单的订单存在时只更新备注列', async () => {
       mockQuery.mockResolvedValueOnce([{ id: 'o_1' }])
       mockQuery.mockResolvedValueOnce({ affectedRows: 1 })
 
       const ok = await saveUserOrderRemark('u_1', 'o_1', '子任务A')
 
       expect(ok).toBe(true)
-      expect(String(mockQuery.mock.calls[0][0])).toContain('submitted = 0')
-      expect(String(mockQuery.mock.calls[1][0])).toContain('SET remark = ?')
+      // 已交单仍可改，已收单（daily_order_receipts）才锁定
+      expect(String(mockQuery.mock.calls[0][0])).toContain('daily_order_receipts')
+      expect(String(mockQuery.mock.calls[0][0])).not.toContain('submitted = 0')
+      expect(String(mockQuery.mock.calls[1][0])).toContain('SET o.remark = ?')
       expect(mockQuery.mock.calls[1][1]).toEqual(['子任务A', 'o_1', 'u_1'])
     })
 
-    it('订单不属于本人或已交单时不写备注', async () => {
+    it('订单不属于本人或已收单时不写备注', async () => {
       mockQuery.mockResolvedValueOnce([])
 
       const ok = await saveUserOrderRemark('u_1', 'o_x', '子任务A')

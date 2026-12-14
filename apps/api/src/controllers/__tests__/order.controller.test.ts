@@ -815,7 +815,7 @@ describe('order.controller', () => {
       expect(jsonPayload(res).code).toBe(0)
     })
 
-    it('订单不可改（非本人/已交单）返回 404', async () => {
+    it('订单不可改（非本人/已收单）返回 404', async () => {
       const res = makeRes()
       vi.mocked(orderService.updateUserOrderRemark).mockResolvedValue(false)
 

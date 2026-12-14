@@ -153,6 +153,8 @@
       <div
         v-if="activeTab === 'unsubmitted'"
         class="tab-panel"
+        :style="swipeVars"
+        @touchstart.capture="handleEdgeTouchCapture"
       >
         <van-loading
           v-if="unsubmittedLoading && unsubmittedOrders.length === 0"
@@ -200,7 +202,7 @@
             <button
               type="button"
               class="group-header"
-              @click="toggleGroupExpand('unsubmitted', group.key)"
+              @click="onToggleGroupExpand('unsubmitted', group.key)"
             >
               <div class="group-title">
                 <span class="group-product">{{ group.title }}</span>
@@ -229,38 +231,78 @@
               <div
                 v-for="order in group.orders"
                 :key="order.id"
-                class="detail-row"
+                class="detail-swipe"
               >
-                <button
-                  type="button"
-                  class="exclude-toggle"
-                  :class="{ excluded: isExcluded(order.id) }"
-                  :aria-pressed="!isExcluded(order.id)"
-                  :aria-label="`${order.userName || '该单'} ${isExcluded(order.id) ? '已排除，点击恢复交单' : '已选中交单，点击排除'}`"
-                  @click="toggleExclude(order.id)"
+                <van-swipe-cell
+                  :ref="el => onCellRef(order.id, el)"
+                  v-bind="swipeRowAttrs(`${order.userName || '待交单订单'} 左滑操作`)"
+                  :right-width="getSwipeWidth(order)"
+                  :threshold="swipeThreshold"
+                  class="press-flow detail-swipe__cell"
+                  :class="{ 'is-swipe-active': isSwipeActive(order.id), 'is-swipe-dragging': isRowDragging(order.id), 'needs-remark': needsRemark(order) }"
+                  @keydown="handleRowKeydown(order.id, $event)"
+                  @open="handleSwipeOpen(order.id)"
+                  @close="handleSwipeClose(order.id)"
+                  @touchstart.passive="handleSwipeTouchStart(order.id, $event)"
+                  @touchmove.passive="handleSwipeTouchMove($event)"
+                  @touchend="handleSwipeTouchEnd"
+                  @touchcancel="handleSwipeTouchEnd"
                 >
-                  <van-icon :name="isExcluded(order.id) ? 'close' : 'checked'" />
-                </button>
-                <div class="detail-info">
-                  <span class="detail-customer">
-                    {{ order.userName || '-' }}
+                  <!-- 视觉隐藏的展开控件：承载 aria-expanded / aria-controls，不进 Tab 序列 -->
+                  <button
+                    v-bind="swipeToggleAttrs(order.id)"
+                    class="swipe-a11y-toggle"
+                    @click.stop="toggleRow(order.id)"
+                  />
+                  <div class="detail-row">
+                    <button
+                      type="button"
+                      class="exclude-toggle"
+                      :class="{ excluded: isExcluded(order.id) }"
+                      :aria-pressed="!isExcluded(order.id)"
+                      :aria-label="`${order.userName || '该单'} ${isExcluded(order.id) ? '已排除，点击恢复交单' : '已选中交单，点击排除'}`"
+                      @click="toggleExclude(order.id)"
+                    >
+                      <van-icon :name="isExcluded(order.id) ? 'close' : 'checked'" />
+                    </button>
+                    <div class="detail-info">
+                      <span class="detail-customer">
+                        {{ order.userName || '-' }}
+                        <span
+                          v-if="order.userPhone"
+                          class="detail-phone"
+                        >{{ maskPhone(order.userPhone) }}</span>
+                      </span>
+                      <span
+                        v-if="groupBy === 'customer'"
+                        class="detail-product"
+                      >
+                        {{ order.productName || '未命名产品' }}<template v-if="order.optionLabel"> · {{ order.optionLabel }}</template>
+                      </span>
+                      <span class="detail-time">{{ formatTime(order.createdAt) }}</span>
+                    </div>
                     <span
-                      v-if="order.userPhone"
-                      class="detail-phone"
-                    >{{ maskPhone(order.userPhone) }}</span>
-                  </span>
-                  <span
-                    v-if="groupBy === 'customer'"
-                    class="detail-product"
-                  >
-                    {{ order.productName || '未命名产品' }}<template v-if="order.optionLabel"> · {{ order.optionLabel }}</template>
-                  </span>
-                  <span class="detail-time">{{ formatTime(order.createdAt) }}</span>
-                </div>
-                <span
-                  class="detail-state"
-                  :class="{ excluded: isExcluded(order.id) }"
-                >{{ isExcluded(order.id) ? '已排除' : '已选中' }}</span>
+                      class="detail-state"
+                      :class="{ excluded: isExcluded(order.id) }"
+                    >{{ isExcluded(order.id) ? '已排除' : '已选中' }}</span>
+                  </div>
+                  <template #right>
+                    <OrderSwipeActions
+                      :order="order"
+                      :phase="actionPhase(order)"
+                      :submitting-fund="submittingFundIds.includes(order.id)"
+                      :saving-remark="savingRemarkIds.includes(order.id)"
+                      :actions-attrs="swipeActionsAttrs(order.id)"
+                      :actions-ref="getActionsRef(order.id)"
+                      @open-remark="openRemarkInput(order)"
+                      @open-fund="openFundInput(order)"
+                      @open-delete="openDeleteConfirm(order)"
+                      @confirm-delete="confirmDelete(order)"
+                      @submit-fund="value => onSubmitFund(order, value)"
+                      @save-remark="value => onSaveRemark(order, value)"
+                    />
+                  </template>
+                </van-swipe-cell>
               </div>
             </div>
           </section>
@@ -271,6 +313,8 @@
       <div
         v-else-if="activeTab === 'pendingReceipt'"
         class="tab-panel"
+        :style="swipeVars"
+        @touchstart.capture="handleEdgeTouchCapture"
       >
         <van-loading
           v-if="pendingReceiptState.loading && pendingReceiptState.list.length === 0"
@@ -318,7 +362,7 @@
             <button
               type="button"
               class="group-header"
-              @click="toggleGroupExpand('pendingReceipt', group.key)"
+              @click="onToggleGroupExpand('pendingReceipt', group.key)"
             >
               <div class="group-title">
                 <span class="group-product">{{ group.title }}</span>
@@ -343,32 +387,71 @@
               <div
                 v-for="order in group.orders"
                 :key="order.id"
-                class="detail-row receipt-row"
+                class="detail-swipe"
               >
-                <div class="detail-info">
-                  <span class="detail-customer">
-                    {{ order.userName || '-' }}
-                    <span
-                      v-if="order.userPhone"
-                      class="detail-phone"
-                    >{{ maskPhone(order.userPhone) }}</span>
-                  </span>
-                  <span class="detail-time">
-                    {{ order.productName || '-' }}<template v-if="order.optionLabel"> · {{ order.optionLabel }}</template>
-                  </span>
-                  <span class="detail-time">交单：{{ formatTime(order.submittedAt) || '交单时间未知' }}</span>
-                </div>
-                <div class="receipt-side">
-                  <span class="card-price">{{ formatMoney(Number(order.productPrice) || 0) }}</span>
-                  <van-button
-                    size="small"
-                    type="warning"
-                    plain
-                    @click="unsubmitOrder(order)"
-                  >
-                    撤回
-                  </van-button>
-                </div>
+                <van-swipe-cell
+                  :ref="el => onCellRef(order.id, el)"
+                  v-bind="swipeRowAttrs(`${order.userName || '待收单订单'} 左滑操作`)"
+                  :right-width="getSwipeWidth(order)"
+                  :threshold="swipeThreshold"
+                  class="press-flow detail-swipe__cell"
+                  :class="{ 'is-swipe-active': isSwipeActive(order.id), 'is-swipe-dragging': isRowDragging(order.id) }"
+                  @keydown="handleRowKeydown(order.id, $event)"
+                  @open="handleSwipeOpen(order.id)"
+                  @close="handleSwipeClose(order.id)"
+                  @touchstart.passive="handleSwipeTouchStart(order.id, $event)"
+                  @touchmove.passive="handleSwipeTouchMove($event)"
+                  @touchend="handleSwipeTouchEnd"
+                  @touchcancel="handleSwipeTouchEnd"
+                >
+                  <button
+                    v-bind="swipeToggleAttrs(order.id)"
+                    class="swipe-a11y-toggle"
+                    @click.stop="toggleRow(order.id)"
+                  />
+                  <div class="detail-row receipt-row">
+                    <div class="detail-info">
+                      <span class="detail-customer">
+                        {{ order.userName || '-' }}
+                        <span
+                          v-if="order.userPhone"
+                          class="detail-phone"
+                        >{{ maskPhone(order.userPhone) }}</span>
+                      </span>
+                      <span class="detail-time">
+                        {{ order.productName || '-' }}<template v-if="order.optionLabel"> · {{ order.optionLabel }}</template>
+                      </span>
+                      <span class="detail-time">交单：{{ formatTime(order.submittedAt) || '交单时间未知' }}</span>
+                    </div>
+                    <div class="receipt-side">
+                      <span class="card-price">{{ formatMoney(Number(order.productPrice) || 0) }}</span>
+                      <van-button
+                        size="small"
+                        type="warning"
+                        plain
+                        @click="unsubmitOrder(order)"
+                      >
+                        撤回
+                      </van-button>
+                    </div>
+                  </div>
+                  <template #right>
+                    <OrderSwipeActions
+                      :order="order"
+                      :phase="actionPhase(order)"
+                      :submitting-fund="submittingFundIds.includes(order.id)"
+                      :saving-remark="savingRemarkIds.includes(order.id)"
+                      :actions-attrs="swipeActionsAttrs(order.id)"
+                      :actions-ref="getActionsRef(order.id)"
+                      @open-remark="openRemarkInput(order)"
+                      @open-fund="openFundInput(order)"
+                      @open-delete="openDeleteConfirm(order)"
+                      @confirm-delete="confirmDelete(order)"
+                      @submit-fund="value => onSubmitFund(order, value)"
+                      @save-remark="value => onSaveRemark(order, value)"
+                    />
+                  </template>
+                </van-swipe-cell>
               </div>
             </div>
           </section>
@@ -379,6 +462,8 @@
       <div
         v-else
         class="tab-panel"
+        :style="swipeVars"
+        @touchstart.capture="handleEdgeTouchCapture"
       >
         <van-loading
           v-if="receivedState.loading && receivedState.list.length === 0"
@@ -409,41 +494,80 @@
         />
 
         <template v-else>
-          <article
+          <div
             v-for="order in receivedState.list"
             :key="order.id"
-            class="order-card"
+            class="receipt-swipe"
           >
-            <div class="card-main">
-              <h4 class="card-title">
-                {{ order.productName || '-' }}
-                <van-tag
-                  v-if="order.optionLabel"
-                  type="primary"
-                  plain
-                  size="medium"
-                >
-                  {{ order.optionLabel }}
-                </van-tag>
-              </h4>
-              <span class="card-time">收单时间：{{ formatTime(order.receivedAt || '') }}</span>
-              <span class="card-time">交单时间：{{ formatTime(order.submittedAt) || '交单时间未知' }}</span>
-              <span class="card-customer">
-                {{ order.userName || '-' }}
-                <span v-if="order.userPhone">{{ maskPhone(order.userPhone) }}</span>
-              </span>
-            </div>
-            <div class="card-side">
-              <span class="card-price">{{ formatMoney(Number(order.productPrice) || 0) }}</span>
-              <van-tag
-                :type="statusType(order.status)"
-                size="medium"
-                round
-              >
-                {{ statusLabel(order.status) }}
-              </van-tag>
-            </div>
-          </article>
+            <van-swipe-cell
+              :ref="el => onCellRef(order.id, el)"
+              v-bind="swipeRowAttrs(`${order.productName || '已收单记录'} 左滑操作`)"
+              :right-width="getSwipeWidth(order)"
+              :threshold="swipeThreshold"
+              class="press-flow receipt-swipe__cell"
+              :class="{ 'is-swipe-active': isSwipeActive(order.id), 'is-swipe-dragging': isRowDragging(order.id) }"
+              @keydown="handleRowKeydown(order.id, $event)"
+              @open="handleSwipeOpen(order.id)"
+              @close="handleSwipeClose(order.id)"
+              @touchstart.passive="handleSwipeTouchStart(order.id, $event)"
+              @touchmove.passive="handleSwipeTouchMove($event)"
+              @touchend="handleSwipeTouchEnd"
+              @touchcancel="handleSwipeTouchEnd"
+            >
+              <button
+                v-bind="swipeToggleAttrs(order.id)"
+                class="swipe-a11y-toggle"
+                @click.stop="toggleRow(order.id)"
+              />
+              <article class="order-card">
+                <div class="card-main">
+                  <h4 class="card-title">
+                    {{ order.productName || '-' }}
+                    <van-tag
+                      v-if="order.optionLabel"
+                      type="primary"
+                      plain
+                      size="medium"
+                    >
+                      {{ order.optionLabel }}
+                    </van-tag>
+                  </h4>
+                  <span class="card-time">收单时间：{{ formatTime(order.receivedAt || '') }}</span>
+                  <span class="card-time">交单时间：{{ formatTime(order.submittedAt) || '交单时间未知' }}</span>
+                  <span class="card-customer">
+                    {{ order.userName || '-' }}
+                    <span v-if="order.userPhone">{{ maskPhone(order.userPhone) }}</span>
+                  </span>
+                </div>
+                <div class="card-side">
+                  <span class="card-price">{{ formatMoney(Number(order.productPrice) || 0) }}</span>
+                  <van-tag
+                    :type="statusType(order.status)"
+                    size="medium"
+                    round
+                  >
+                    {{ statusLabel(order.status) }}
+                  </van-tag>
+                </div>
+              </article>
+              <template #right>
+                <OrderSwipeActions
+                  :order="order"
+                  :phase="actionPhase(order)"
+                  :submitting-fund="submittingFundIds.includes(order.id)"
+                  :saving-remark="savingRemarkIds.includes(order.id)"
+                  :actions-attrs="swipeActionsAttrs(order.id)"
+                  :actions-ref="getActionsRef(order.id)"
+                  @open-remark="openRemarkInput(order)"
+                  @open-fund="openFundInput(order)"
+                  @open-delete="openDeleteConfirm(order)"
+                  @confirm-delete="confirmDelete(order)"
+                  @submit-fund="value => onSubmitFund(order, value)"
+                  @save-remark="value => onSaveRemark(order, value)"
+                />
+              </template>
+            </van-swipe-cell>
+          </div>
 
           <van-pagination
             v-if="receivedState.total > 10"
@@ -469,72 +593,6 @@
       @confirm="onDateConfirm"
     />
 
-    <!-- 复合码备注弹窗：只负责保存备注/排除，交单仍回交单中心点「一键交单」 -->
-    <van-popup
-      v-model:show="remarkDialogVisible"
-      position="bottom"
-      round
-      teleport="body"
-      :close-on-click-overlay="false"
-      class="remark-popup"
-    >
-      <div class="remark-popup-head">
-        <h3>填写复合码备注</h3>
-        <p>
-          共 {{ compoundOrdersToRemark.length }} 单复合码产品，请逐条填写子任务名称；
-          保存后未填写的将自动排除，可回到交单中心再次点击「一键交单」。
-        </p>
-      </div>
-
-      <div class="remark-popup-list">
-        <div
-          v-for="order in compoundOrdersToRemark"
-          :key="order.id"
-          class="remark-item"
-        >
-          <div class="remark-item-head">
-            <span class="remark-item-name">{{ order.userName || '-' }}</span>
-            <span
-              v-if="order.userPhone"
-              class="remark-item-phone"
-            >{{ maskPhone(order.userPhone) }}</span>
-            <span class="remark-item-time">{{ formatTime(order.createdAt) }}</span>
-          </div>
-          <div class="remark-item-product">
-            {{ order.productName || '-' }}
-            <span v-if="order.optionLabel">· {{ order.optionLabel }}</span>
-          </div>
-          <van-field
-            v-model="compoundRemarks[order.id]"
-            class="remark-item-input"
-            type="textarea"
-            rows="2"
-            autosize
-            maxlength="500"
-            placeholder="填写复合码子任务名称/备注"
-          />
-        </div>
-      </div>
-
-      <footer class="remark-popup-foot">
-        <van-button
-          block
-          plain
-          @click="goToGroupSubmission"
-        >
-          去交单群交单
-        </van-button>
-        <van-button
-          block
-          type="primary"
-          :loading="savingRemarks"
-          @click="saveCompoundRemarks"
-        >
-          保存备注
-        </van-button>
-      </footer>
-    </van-popup>
-
     <!-- 待交单底部操作栏：已选计数 + 一键交单（安全区适配） -->
     <footer
       v-if="showSubmitBar"
@@ -547,7 +605,7 @@
         block
         :loading="submitting"
         :disabled="selectedCount <= 0"
-        @click="submitAll"
+        @click="onSubmitAll"
       >
         一键交单
       </van-button>
@@ -556,13 +614,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { showConfirmDialog, showToast } from 'vant'
 import CategoryList from '../components/CategoryList.vue'
 import UsageGuideButton from '../components/UsageGuideButton.vue'
 import { SUBMISSION_USAGE_GUIDE } from '../components/usageGuides'
 import { useSubmission } from './submission/composables/useSubmission'
+import OrderSwipeActions, { type SwipeActionPhase } from './submission/components/OrderSwipeActions.vue'
+import { useSwipeActionWidth, useSwipeRow } from '../composables/useSwipeRow'
+import { canDeleteOrder, canSubmitFundAccount } from './commission/orderActions'
 import { formatMoney } from '@promo/shared/utils/helpers'
 import { formatTime, maskPhone, statusType, statusLabel } from './commission/utils'
+import type { Order } from '@promo/shared/types'
+import type { SwipeCellInstance } from 'vant'
 
 const {
   activeTab,
@@ -583,12 +647,11 @@ const {
   groupBy,
   setGroupBy,
   unsubmittedTruncated,
-  compoundOrdersToRemark,
-  remarkDialogVisible,
-  compoundRemarks,
-  savingRemarks,
-  saveCompoundRemarks,
-  goToGroupSubmission,
+  compoundOrdersMissingRemark,
+  excludeOrders,
+  saveOrderRemark,
+  submitFundAccountForOrder,
+  deleteOrderAndSync,
   pendingReceiptState,
   pendingReceiptGroups,
   pendingReceiptTruncated,
@@ -661,6 +724,282 @@ const tabCategories = computed(() => [
 const onSelectTab = (id: string) => {
   selectTab(id as 'unsubmitted' | 'pendingReceipt' | 'received')
 }
+
+// ============ 左滑操作（与佣金页同一套 useSwipeRow 手势） ============
+const {
+  registerCell,
+  unregisterCell,
+  isActive: isSwipeActive,
+  isRowDragging,
+  isRowOpen,
+  handleOpen: handleSwipeOpen,
+  handleClose: handleRowClose,
+  handleTouchStart: handleSwipeTouchStart,
+  handleTouchMove: handleSwipeTouchMove,
+  handleTouchEnd: handleSwipeTouchEnd,
+  handleRowKeydown,
+  handleEdgeTouchCapture,
+  swipeRowAttrs,
+  swipeToggleAttrs,
+  swipeActionsAttrs,
+  toggleRow,
+  reset: resetSwipeRows,
+  actionWidth,
+  actionWidthLong,
+  styleVars: swipeVars,
+  threshold: swipeThreshold,
+} = useSwipeRow()
+
+const cellRefs: Record<string, SwipeCellInstance> = {}
+
+const onCellRef = (id: string, cell: unknown): void => {
+  const instance = cell as SwipeCellInstance | null
+  if (instance && typeof instance.open === 'function') {
+    cellRefs[id] = instance
+    registerCell(id, instance)
+    return
+  }
+  delete cellRefs[id]
+  unregisterCell(id)
+}
+
+/** 行操作区当前状态：决定按钮集合与兜底宽度 */
+const confirmingIds = ref<string[]>([])
+const fundInputIds = ref<string[]>([])
+const remarkInputIds = ref<string[]>([])
+const submittingFundIds = ref<string[]>([])
+const savingRemarkIds = ref<string[]>([])
+/** 正在切换操作区按钮集合的行：close 事件不清除刚设置的状态 */
+const switchingIds = ref<string[]>([])
+
+const dropId = (list: { value: string[] }, id: string): void => {
+  const index = list.value.indexOf(id)
+  if (index > -1) list.value.splice(index, 1)
+}
+
+const actionPhase = (order: Order): SwipeActionPhase => {
+  if (confirmingIds.value.includes(order.id)) return 'confirm'
+  if (fundInputIds.value.includes(order.id)) return 'fund'
+  if (remarkInputIds.value.includes(order.id)) return 'remark'
+  return 'normal'
+}
+
+// 操作区宽度：只在按钮集合变化后测量一次并缓存，滑动中不读写布局
+const {
+  refFor: getActionsRef,
+  get: getCachedActionWidth,
+  measure: measureActionWidth,
+  measureAll: measureActionWidths,
+  clear: clearActionWidths,
+} = useSwipeActionWidth()
+
+const baseSwipeWidth = (phase: SwipeActionPhase): number => {
+  if (phase === 'confirm') return 200
+  if (phase === 'fund' || phase === 'remark') return 240
+  // 三个入口：券商备注(4字) + 提交资金号(5字=长文案) + 删除
+  return actionWidthLong + actionWidth * 2
+}
+
+const getSwipeWidth = (order: Order): number =>
+  getCachedActionWidth(order.id, actionPhase(order), baseSwipeWidth(actionPhase(order)))
+
+const findOrder = (id: string): Order | undefined =>
+  unsubmittedOrders.value.find(item => item.id === id) ||
+  pendingReceiptState.list.find(item => item.id === id) ||
+  receivedState.list.find(item => item.id === id)
+
+const currentRows = (): Array<{ id: string; signature: string }> => {
+  const list = activeTab.value === 'unsubmitted'
+    ? unsubmittedOrders.value
+    : activeTab.value === 'pendingReceipt'
+      ? pendingReceiptState.list
+      : receivedState.list
+  return list.map(order => ({ id: order.id, signature: actionPhase(order) }))
+}
+
+const measureCurrentRows = (): void => {
+  void nextTick(() => measureActionWidths(currentRows()))
+}
+
+onMounted(measureCurrentRows)
+
+// 数据替换 / 切页签 / 分组展开后按钮集合都变了，统一重新测量
+watch(
+  () => [activeTab.value, unsubmittedOrders.value, pendingReceiptState.list, receivedState.list],
+  measureCurrentRows
+)
+
+const onToggleGroupExpand = (tab: 'unsubmitted' | 'pendingReceipt', key: string): void => {
+  toggleGroupExpand(tab, key)
+  measureCurrentRows()
+}
+
+onBeforeUnmount(() => {
+  clearActionWidths()
+})
+
+// 侧拉菜单关闭：复位该行的二次操作状态，并回到普通按钮集合的宽度
+const handleSwipeClose = (id: string): void => {
+  handleRowClose(id)
+  if (switchingIds.value.includes(id)) return
+  dropId(confirmingIds, id)
+  dropId(fundInputIds, id)
+  dropId(remarkInputIds, id)
+  const order = findOrder(id)
+  if (order) {
+    void nextTick(() => measureActionWidth(id, actionPhase(order)))
+  }
+}
+
+/** 切换操作区状态：先渲染新按钮集合并测量，再让仍展开的行平移到正确位置 */
+const switchActionPhase = async (id: string, apply: () => void): Promise<void> => {
+  switchingIds.value.push(id)
+  apply()
+  await nextTick()
+  const order = findOrder(id)
+  if (order) measureActionWidth(id, actionPhase(order))
+  await nextTick()
+  cellRefs[id]?.open?.('right')
+  dropId(switchingIds, id)
+}
+
+/** 券商备注：已收单后禁止修改，其余非待审核状态按服务端约束提示 */
+const openRemarkInput = (order: Order): void => {
+  if (order.received) {
+    showToast('已收单，不可修改券商备注')
+    return
+  }
+  if (!canSubmitFundAccount(order.status)) {
+    showToast('仅待审核订单可修改券商备注')
+    return
+  }
+  void switchActionPhase(order.id, () => {
+    if (!remarkInputIds.value.includes(order.id)) remarkInputIds.value.push(order.id)
+  })
+}
+
+/** 提交资金号：仅待审核状态可改 */
+const openFundInput = (order: Order): void => {
+  if (!canSubmitFundAccount(order.status)) {
+    showToast('仅待审核订单可修改资金号')
+    return
+  }
+  void switchActionPhase(order.id, () => {
+    if (!fundInputIds.value.includes(order.id)) fundInputIds.value.push(order.id)
+  })
+}
+
+/** 删除：待审核状态两步确认，其余状态直接提示 */
+const openDeleteConfirm = (order: Order): void => {
+  if (!canDeleteOrder(order.status)) {
+    showToast('仅支持删除待审核状态的订单')
+    return
+  }
+  void switchActionPhase(order.id, () => {
+    if (!confirmingIds.value.includes(order.id)) confirmingIds.value.push(order.id)
+  })
+}
+
+const confirmDelete = async (order: Order): Promise<void> => {
+  const ok = await deleteOrderAndSync(order)
+  if (ok) dropId(confirmingIds, order.id)
+}
+
+const onSubmitFund = async (order: Order, value: string): Promise<void> => {
+  if (submittingFundIds.value.includes(order.id)) return
+  const fundAccount = value.trim()
+  if (!fundAccount) {
+    showToast('请输入资金号')
+    return
+  }
+  submittingFundIds.value.push(order.id)
+  try {
+    const ok = await submitFundAccountForOrder(order, fundAccount)
+    if (!ok) return
+    dropId(fundInputIds, order.id)
+    await nextTick()
+    measureActionWidth(order.id, actionPhase(order))
+    if (isRowOpen(order.id)) {
+      await nextTick()
+      cellRefs[order.id]?.open?.('right')
+    }
+  } finally {
+    dropId(submittingFundIds, order.id)
+  }
+}
+
+const onSaveRemark = async (order: Order, value: string): Promise<void> => {
+  if (savingRemarkIds.value.includes(order.id)) return
+  const remark = value.trim()
+  savingRemarkIds.value.push(order.id)
+  try {
+    const ok = await saveOrderRemark(order, remark)
+    if (!ok) return
+    dropId(remarkInputIds, order.id)
+    await nextTick()
+    measureActionWidth(order.id, actionPhase(order))
+    if (isRowOpen(order.id)) {
+      await nextTick()
+      cellRefs[order.id]?.open?.('right')
+    }
+  } finally {
+    dropId(savingRemarkIds, order.id)
+  }
+}
+
+// ============ 一键交单：复合码未填券商备注时先提示左滑填写 ============
+/** 是否已提示过未填券商备注：为 true 时给对应行加红框，填好后自动消失 */
+const remarkWarning = ref(false)
+
+/** 本次待交单中未填券商备注、且仍处于「已选中」的复合码订单 */
+const needsRemark = (order: Order): boolean =>
+  remarkWarning.value &&
+  order.isCompoundCode === true &&
+  !(order.remark || '').trim() &&
+  !isExcluded(order.id)
+
+watch(
+  () => compoundOrdersMissingRemark.value.length,
+  (count) => {
+    if (count === 0) remarkWarning.value = false
+  }
+)
+
+const onSubmitAll = async (): Promise<void> => {
+  const missing = compoundOrdersMissingRemark.value
+  if (missing.length > 0) {
+    remarkWarning.value = true
+    try {
+      await showConfirmDialog({
+        title: '券商备注未填写',
+        message: `${missing.length} 单未填券商备注，请左滑填写`,
+        confirmButtonText: '去微信交单群交单',
+        cancelButtonText: '知道了',
+      })
+    } catch {
+      return
+    }
+    // 选择线下交单：这些单从「已选中」切到「已排除」，红框随之消失
+    excludeOrders(missing.map(order => order.id))
+    showToast(`已排除 ${missing.length} 单，请前往微信群完成交单`)
+    return
+  }
+  remarkWarning.value = false
+  await submitAll()
+}
+
+// 切页签时复位左滑与提示状态，避免残留上一页签的展开行/红框
+watch(activeTab, () => {
+  resetSwipeRows()
+  confirmingIds.value = []
+  fundInputIds.value = []
+  remarkInputIds.value = []
+  submittingFundIds.value = []
+  savingRemarkIds.value = []
+  remarkWarning.value = false
+  clearActionWidths()
+  measureCurrentRows()
+})
 </script>
 
 <style scoped lang="scss">
@@ -932,15 +1271,81 @@ const onSelectTab = (id: string) => {
   border-top: 1px solid var(--line);
 }
 
+// ============ 左滑行：裁剪 / 动画口径与佣金页、回收站保持一致 ============
+.detail-swipe,
+.receipt-swipe {
+  background-color: #fff;
+}
+
+.detail-swipe + .detail-swipe .detail-row {
+  border-top: 1px dashed var(--line);
+}
+
+.detail-swipe__cell {
+  overflow: hidden;
+  contain: paint;
+  // 分组卡片已统一裁切圆角，行内不再二次收圆角
+  border-radius: 0;
+  clip-path: inset(0);
+  background-color: #fff;
+
+  &:focus-visible {
+    outline: 2px solid #07c160;
+    outline-offset: -2px;
+  }
+}
+
+.receipt-swipe {
+  overflow: hidden;
+  margin-bottom: 10px;
+  border-radius: var(--swipe-radius);
+  box-shadow: 0 4px 16px -14px rgba(80, 60, 35, 0.35);
+}
+
+.receipt-swipe__cell {
+  overflow: hidden;
+  contain: paint;
+  border-radius: var(--swipe-radius);
+  clip-path: inset(0 round var(--swipe-radius));
+  background-color: #fff;
+
+  &:focus-visible {
+    outline: 2px solid #07c160;
+    outline-offset: -2px;
+  }
+}
+
+// Vant 把收起动画时长写死在内联样式上，覆写为三端共用的 SWIPE 时长与曲线；
+// 拖拽期豁免覆写，Vant 内联的 0s 才能保证逐帧跟手
+:deep(.van-swipe-cell:not(.is-swipe-dragging) .van-swipe-cell__wrapper) {
+  transition-duration: var(--swipe-duration) !important;
+  transition-timing-function: var(--swipe-easing) !important;
+}
+
+// 关闭态菜单不参与绘制；展开或横向拖拽时放行
+:deep(.van-swipe-cell__right) {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  visibility: hidden;
+  transition: visibility 0s linear var(--swipe-duration);
+}
+
+:deep(.van-swipe-cell.is-swipe-active .van-swipe-cell__right) {
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+// 未填券商备注的复合码订单：红色边框标识，左滑填好后自动消失
+.detail-swipe__cell.needs-remark .detail-row {
+  box-shadow: inset 0 0 0 2px var(--danger);
+}
+
 .detail-row {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 10px 14px;
-
-  & + .detail-row {
-    border-top: 1px dashed var(--line);
-  }
 
   .exclude-toggle {
     display: flex;
@@ -1045,10 +1450,10 @@ const onSelectTab = (id: string) => {
   justify-content: space-between;
   gap: 10px;
   padding: 14px;
-  margin-bottom: 10px;
   background: #fff;
-  border-radius: 12px;
-  box-shadow: 0 4px 16px -14px rgba(80, 60, 35, 0.35);
+  // 圆角与投影由外层 .receipt-swipe 统一承载：卡片自带圆角会在左滑展开时
+  // 露出右侧圆角边缘，与操作按钮之间形成断层漏底
+  border-radius: 0;
 
   .card-main {
     min-width: 0;
@@ -1107,89 +1512,4 @@ const onSelectTab = (id: string) => {
   }
 }
 
-// ============ 复合码备注弹窗 ============
-.remark-popup {
-  max-height: 80vh;
-  display: flex;
-  flex-direction: column;
-  padding-bottom: env(safe-area-inset-bottom);
-}
-
-.remark-popup-head {
-  flex: 0 0 auto;
-  padding: 16px 16px 10px;
-
-  h3 {
-    margin: 0 0 6px;
-    font-size: 16px;
-    font-weight: 650;
-    color: var(--mast-ink);
-  }
-
-  p {
-    margin: 0;
-    font-size: 12px;
-    line-height: 1.6;
-    color: var(--muted);
-  }
-}
-
-.remark-popup-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 14px 6px;
-}
-
-.remark-item {
-  padding: 12px;
-  margin-bottom: 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--paper);
-
-  .remark-item-head {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-
-    .remark-item-name {
-      font-size: 14px;
-      font-weight: 600;
-      color: var(--mast-ink);
-    }
-
-    .remark-item-phone {
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    .remark-item-time {
-      margin-left: auto;
-      font-size: 11.5px;
-      color: var(--muted);
-    }
-  }
-
-  .remark-item-product {
-    margin-top: 2px;
-    font-size: 12.5px;
-    color: var(--muted);
-  }
-
-  .remark-item-input {
-    margin-top: 8px;
-    border-radius: 8px;
-    background: #fff;
-  }
-}
-
-.remark-popup-foot {
-  flex: 0 0 auto;
-  display: flex;
-  gap: 10px;
-  padding: 10px 16px 16px;
-  border-top: 1px solid var(--line);
-  background: #fff;
-}
 </style>

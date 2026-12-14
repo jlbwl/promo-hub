@@ -1,13 +1,14 @@
 /**
- * 复合码交单交互：备注面板只保存备注 / 排除，交单统一由「一键交单」触发。
- * - 保存备注：已填写的落库，未填写的自动排除，不发起交单
- * - 去交单群交单：清单内全部复合码订单排除，不发起交单
- * - 一键交单：复合码都已带备注才直接进入原有二次确认并提交
+ * 交单中心左滑操作与复合码券商备注：
+ * - 复合码未填券商备注时不直接交单（提示由页面负责），填写后可正常提交；
+ * - 券商备注走 orders.remark（与管理端每日收单备注共用），失败不污染本地数据；
+ * - 去微信交单群：把未填备注的单批量排除，线下交单；
+ * - 提交资金号 / 删除复用现有接口，成功后同步本地列表。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import { get, post, put } from '@promo/shared/utils/request'
+import { del, get, post, put } from '@promo/shared/utils/request'
 import { showConfirmDialog, showToast } from 'vant'
 import { useSubmission } from '../useSubmission'
 import { resetSubmissionSummary } from '../../../../composables/useSubmissionSummary'
@@ -27,6 +28,7 @@ vi.mock('vant', () => ({
 const mockGet = vi.mocked(get)
 const mockPost = vi.mocked(post)
 const mockPut = vi.mocked(put)
+const mockDel = vi.mocked(del)
 const mockConfirm = vi.mocked(showConfirmDialog)
 const mockToast = vi.mocked(showToast)
 
@@ -55,7 +57,7 @@ const mountSubmission = async (): Promise<ReturnType<typeof useSubmission>> => {
         api = useSubmission()
         return () => h('div')
       },
-    }),
+    })
   )
   await flushPromises()
   return api
@@ -85,105 +87,74 @@ beforeEach(() => {
   mockPut.mockResolvedValue({
     code: 0,
     message: '备注已保存',
-    data: { orderId: '', remark: '' },
+    data: { orderId: 'o_1', remark: '子任务A' },
   })
+  mockDel.mockResolvedValue({ code: 0, message: 'ok', data: null })
   mockConfirm.mockResolvedValue(undefined as never)
 })
 
-describe('useSubmission 复合码备注与交单解耦', () => {
-  it('复合码订单未保存备注时，一键交单先打开备注面板，不直接提交', async () => {
-    orders = [makeOrder({ id: 'o_1', isCompoundCode: true })]
+describe('useSubmission 券商备注与交单前置校验', () => {
+  it('复合码未填备注时一键交单不提交，交由页面提示左滑填写', async () => {
+    orders = [makeOrder({ isCompoundCode: true })]
     const api = await mountSubmission()
 
     await api.submitAll()
     await flushPromises()
 
-    expect(api.remarkDialogVisible.value).toBe(true)
+    expect(api.compoundOrdersMissingRemark.value).toHaveLength(1)
     expect(mockConfirm).not.toHaveBeenCalled()
     expect(mockPost).not.toHaveBeenCalled()
   })
 
-  it('保存备注：已填写的落库、未填写的自动排除，且不发起交单', async () => {
-    orders = [
-      makeOrder({ id: 'o_1', isCompoundCode: true }),
-      makeOrder({ id: 'o_2', isCompoundCode: true, optionLabel: '任务B' }),
-    ]
+  it('左滑保存券商备注：写 orders.remark 并同步本地订单', async () => {
+    orders = [makeOrder({ isCompoundCode: true })]
     const api = await mountSubmission()
+    const order = api.unsubmittedOrders.value[0]
 
-    await api.submitAll()
-    api.compoundRemarks.o_1 = ' 子任务A '
-    api.compoundRemarks.o_2 = '   '
-    await api.saveCompoundRemarks()
-    await flushPromises()
+    const ok = await api.saveOrderRemark(order, '子任务A')
 
-    expect(mockPut).toHaveBeenCalledTimes(1)
+    expect(ok).toBe(true)
     expect(mockPut).toHaveBeenCalledWith('/user/orders/o_1/remark', { remark: '子任务A' })
-    expect(api.excludedIds.value).toEqual(['o_2'])
-    expect(api.remarkDialogVisible.value).toBe(false)
-    expect(mockConfirm).not.toHaveBeenCalled()
-    expect(mockPost).not.toHaveBeenCalled()
-    expect(mockToast).toHaveBeenCalledWith('已保存 1 单备注，1 单未填备注已排除')
+    expect(order.remark).toBe('子任务A')
+    expect(api.compoundOrdersMissingRemark.value).toHaveLength(0)
+    expect(mockToast).toHaveBeenCalledWith('券商备注已保存')
   })
 
-  it('保存备注时全部未填写：不调保存接口，全部复合码订单排除', async () => {
+  it('保存券商备注失败时不改本地数据并提示', async () => {
+    orders = [makeOrder({ isCompoundCode: true })]
+    const api = await mountSubmission()
+    const order = api.unsubmittedOrders.value[0]
+    mockPut.mockResolvedValueOnce({ code: 1, message: '已收单，不可修改', data: null })
+
+    const ok = await api.saveOrderRemark(order, '子任务A')
+
+    expect(ok).toBe(false)
+    expect(order.remark).toBe('')
+    expect(mockToast).toHaveBeenCalledWith('已收单，不可修改')
+  })
+
+  it('选择去微信交单群：未填备注的单批量排除，不发起交单', async () => {
     orders = [
       makeOrder({ id: 'o_1', isCompoundCode: true }),
       makeOrder({ id: 'o_2', isCompoundCode: true, optionLabel: '任务B' }),
     ]
     const api = await mountSubmission()
 
-    await api.submitAll()
-    await api.saveCompoundRemarks()
-    await flushPromises()
-
-    expect(mockPut).not.toHaveBeenCalled()
-    expect(api.excludedIds.value).toEqual(['o_1', 'o_2'])
-    expect(api.remarkDialogVisible.value).toBe(false)
-    expect(mockPost).not.toHaveBeenCalled()
-    expect(mockToast).toHaveBeenCalledWith('2 单未填备注已排除，可前往交单群完成交单')
-  })
-
-  it('保存备注失败时保持面板打开且不排除订单', async () => {
-    orders = [makeOrder({ id: 'o_1', isCompoundCode: true })]
-    const api = await mountSubmission()
-
-    await api.submitAll()
-    api.compoundRemarks.o_1 = '子任务A'
-    mockPut.mockResolvedValueOnce({ code: 1, message: '保存失败', data: null })
-    await api.saveCompoundRemarks()
-    await flushPromises()
-
-    expect(api.remarkDialogVisible.value).toBe(true)
-    expect(api.excludedIds.value).toEqual([])
-    expect(mockToast).toHaveBeenCalledWith('保存失败')
-    expect(mockPost).not.toHaveBeenCalled()
-  })
-
-  it('去交单群交单：清单内全部复合码订单排除，不发起交单', async () => {
-    orders = [
-      makeOrder({ id: 'o_1', isCompoundCode: true }),
-      makeOrder({ id: 'o_2', isCompoundCode: true, optionLabel: '任务B' }),
-    ]
-    const api = await mountSubmission()
-
-    await api.submitAll()
-    api.goToGroupSubmission()
+    api.excludeOrders(api.compoundOrdersMissingRemark.value.map((order) => order.id))
 
     expect(api.excludedIds.value).toEqual(['o_1', 'o_2'])
-    expect(api.remarkDialogVisible.value).toBe(false)
-    expect(mockPut).not.toHaveBeenCalled()
+    expect(api.selectedCount.value).toBe(0)
+    expect(api.compoundOrdersMissingRemark.value).toHaveLength(0)
     expect(mockPost).not.toHaveBeenCalled()
-    expect(mockToast).toHaveBeenCalledWith('已排除 2 单复合码订单，请前往交单群完成交单')
   })
 
-  it('复合码订单已带备注时，一键交单直接二次确认并携带备注提交', async () => {
-    orders = [makeOrder({ id: 'o_1', isCompoundCode: true, remark: ' 子任务A ' })]
+  it('复合码订单已填备注时，一键交单二次确认并携带备注提交', async () => {
+    orders = [makeOrder({ isCompoundCode: true, remark: ' 子任务A ' })]
     const api = await mountSubmission()
 
     await api.submitAll()
     await flushPromises()
 
-    expect(api.remarkDialogVisible.value).toBe(false)
     expect(mockConfirm).toHaveBeenCalled()
     expect(mockPost).toHaveBeenCalledWith('/user/orders/submit', {
       excludeIds: [],
@@ -191,7 +162,7 @@ describe('useSubmission 复合码备注与交单解耦', () => {
     })
   })
 
-  it('已被排除的复合码订单不会进入本次提交', async () => {
+  it('已被排除的复合码订单不会进入前置校验与提交', async () => {
     orders = [
       makeOrder({ id: 'o_1', isCompoundCode: true }),
       makeOrder({ id: 'o_2', productName: '普通产品' }),
@@ -202,19 +173,61 @@ describe('useSubmission 复合码备注与交单解耦', () => {
     await api.submitAll()
     await flushPromises()
 
-    expect(api.remarkDialogVisible.value).toBe(false)
     expect(mockPost).toHaveBeenCalledWith('/user/orders/submit', { excludeIds: ['o_1'] })
   })
 
   it('纯非复合码订单保持原有流程：直接二次确认并提交（不带 remarks）', async () => {
-    orders = [makeOrder({ id: 'o_1', isCompoundCode: false })]
+    orders = [makeOrder({ isCompoundCode: false })]
     const api = await mountSubmission()
 
     await api.submitAll()
     await flushPromises()
 
-    expect(api.remarkDialogVisible.value).toBe(false)
     expect(mockConfirm).toHaveBeenCalled()
     expect(mockPost).toHaveBeenCalledWith('/user/orders/submit', { excludeIds: [] })
+  })
+})
+
+describe('useSubmission 左滑资金号与删除', () => {
+  it('提交资金号成功后同步订单字段', async () => {
+    orders = [makeOrder({ id: 'o_1' })]
+    const api = await mountSubmission()
+    const order = api.unsubmittedOrders.value[0]
+
+    const ok = await api.submitFundAccountForOrder(order, 'FA123')
+
+    expect(ok).toBe(true)
+    expect(mockPost).toHaveBeenCalledWith('/user/orders/fund-account', {
+      userId: expect.any(String),
+      orderId: 'o_1',
+      fundAccount: 'FA123',
+    })
+    expect(order.fundAccount).toBe('FA123')
+  })
+
+  it('删除成功后从待交单列表移除并清掉排除状态', async () => {
+    orders = [makeOrder({ id: 'o_1' }), makeOrder({ id: 'o_2' })]
+    const api = await mountSubmission()
+    api.toggleExclude('o_1')
+
+    const ok = await api.deleteOrderAndSync(api.unsubmittedOrders.value[0])
+
+    expect(ok).toBe(true)
+    expect(mockDel).toHaveBeenCalledWith('/user/orders/o_1', { userId: expect.any(String) })
+    expect(api.unsubmittedOrders.value.map((order) => order.id)).toEqual(['o_2'])
+    expect(api.excludedIds.value).toEqual([])
+    expect(mockToast).toHaveBeenCalledWith('已移至回收站')
+  })
+
+  it('删除失败时保留列表并提示服务端原因', async () => {
+    orders = [makeOrder({ id: 'o_1' })]
+    const api = await mountSubmission()
+    mockDel.mockResolvedValueOnce({ code: 1, message: '已有审核记录，不可删除', data: null })
+
+    const ok = await api.deleteOrderAndSync(api.unsubmittedOrders.value[0])
+
+    expect(ok).toBe(false)
+    expect(api.unsubmittedOrders.value).toHaveLength(1)
+    expect(mockToast).toHaveBeenCalledWith('已有审核记录，不可删除')
   })
 })
