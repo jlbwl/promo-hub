@@ -1,7 +1,7 @@
 /**
  * 交单中心待交单列表行回归测试：
  * - 行右侧显示跟随勾选状态说明文字（已选中 / 已排除），不再有废弃入口；
- * - 每行左滑菜单固定为「券商备注 / 提交资金号 / 删除」；
+ * - 左滑菜单：复合码订单「券商备注 / 提交资金号 / 删除」，非复合码订单只有「提交资金号 / 删除」；
  * - 已填写的券商备注 / 资金号在三个页签的行上以角标展示，长内容截断；
  * - 复合码未填券商备注时，一键交单提示「去填写」保留红框、「排除」则切换为已排除。
  */
@@ -215,11 +215,20 @@ describe('SubmissionView 待交单列表行状态', () => {
 })
 
 describe('SubmissionView 左滑菜单与券商备注提醒', () => {
-  it('待交单行左滑菜单固定为券商备注/提交资金号/删除', async () => {
-    const wrapper = await mountView()
+  it('复合码订单左滑菜单为券商备注/提交资金号/删除', async () => {
+    const wrapper = await mountView({ ...pendingOrder, isCompoundCode: true })
 
     const actions = wrapper.find('.detail-swipe .right-slot')
     expect(actions.text()).toContain('券商备注')
+    expect(actions.text()).toContain('提交资金号')
+    expect(actions.text()).toContain('删除')
+  })
+
+  it('非复合码订单不展示券商备注，只保留提交资金号/删除', async () => {
+    const wrapper = await mountView()
+
+    const actions = wrapper.find('.detail-swipe .right-slot')
+    expect(actions.text()).not.toContain('券商备注')
     expect(actions.text()).toContain('提交资金号')
     expect(actions.text()).toContain('删除')
   })
@@ -304,7 +313,7 @@ describe('SubmissionView 券商备注 / 资金号角标', () => {
   })
 
   it('左滑保存券商备注后角标立即出现，无需刷新列表', async () => {
-    const wrapper = await mountView()
+    const wrapper = await mountView({ ...pendingOrder, isCompoundCode: true })
     mockPut.mockResolvedValue({
       code: 0,
       message: 'ok',

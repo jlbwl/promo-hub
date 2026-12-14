@@ -290,6 +290,7 @@
                   <template #right>
                     <OrderSwipeActions
                       :order="order"
+                      :actions="swipeActionsFor(order)"
                       :phase="actionPhase(order)"
                       :submitting-fund="submittingFundIds.includes(order.id)"
                       :saving-remark="savingRemarkIds.includes(order.id)"
@@ -440,7 +441,7 @@
                   <template #right>
                     <OrderSwipeActions
                       :order="order"
-                      :actions="swipeActionsFor()"
+                      :actions="swipeActionsFor(order)"
                       :phase="actionPhase(order)"
                       :submitting-fund="submittingFundIds.includes(order.id)"
                       :saving-remark="savingRemarkIds.includes(order.id)"
@@ -557,6 +558,7 @@
               <template #right>
                 <OrderSwipeActions
                   :order="order"
+                  :actions="swipeActionsFor(order)"
                   :phase="actionPhase(order)"
                   :submitting-fund="submittingFundIds.includes(order.id)"
                   :saving-remark="savingRemarkIds.includes(order.id)"
@@ -830,23 +832,26 @@ const {
 
 /**
  * 各页签可用的左滑入口：
- * 已交单（待收单）服务端只允许改资金号（status='pending' 才可写，撤回前仍属待审核），
- * 券商备注与删除在该状态下不提供服务，菜单里不再展示。
+ * - 已交单（待收单）服务端只允许改资金号（status='pending' 才可写，撤回前仍属待审核），
+ *   券商备注与删除在该状态下不提供服务，菜单里不再展示；
+ * - 券商备注只针对复合码订单（作为子任务备注），非复合码订单不展示该入口。
  */
-const swipeActionsFor = (): SwipeActionKey[] =>
-  activeTab.value === 'pendingReceipt' ? ['fund'] : ['remark', 'fund', 'delete']
+const swipeActionsFor = (order: Order): SwipeActionKey[] => {
+  if (activeTab.value === 'pendingReceipt') return ['fund']
+  return order.isCompoundCode === true ? ['remark', 'fund', 'delete'] : ['fund', 'delete']
+}
 
 const baseSwipeWidth = (order: Order): number => {
   const phase = actionPhase(order)
   if (phase === 'confirm') return 200
   if (phase === 'fund' || phase === 'remark') return 240
   // 入口宽度：长文案按钮「提交资金号」+ 常规按钮
-  return actionWidthLong + actionWidth * (swipeActionsFor().length - 1)
+  return actionWidthLong + actionWidth * (swipeActionsFor(order).length - 1)
 }
 
 /** 宽度缓存签名：状态或入口集合变化都要重新测量 */
 const swipeSignature = (order: Order): string =>
-  `${actionPhase(order)}:${swipeActionsFor().join(',')}`
+  `${actionPhase(order)}:${swipeActionsFor(order).join(',')}`
 
 const getSwipeWidth = (order: Order): number =>
   getCachedActionWidth(order.id, swipeSignature(order), baseSwipeWidth(order))
