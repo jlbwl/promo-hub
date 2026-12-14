@@ -4,7 +4,7 @@ import { AppError, ErrorCode, HttpStatus, getErrorMessage } from '@promo/shared'
 import { sendSuccess, sendError, sendPagination, sendServerError } from '../utils/response.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
 import { commissionSettlementService, orderService } from '../services/index.js'
-import type { OrderViewer } from '../services/OrderService.js'
+import type { OrderViewer, RevokeSubmissionResult } from '../services/OrderService.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
 import { readUser, readOrderReceiptsByOrderIds } from '../data/index.js'
@@ -556,6 +556,8 @@ export const deleteUserOrder = async (req: Request, res: Response): Promise<void
 
 /** 单次交单/撤回的订单 ID 上限：排除式主路径在服务端展开，客户端只需传少量例外 */
 const SUBMISSION_IDS_MAX = 500
+/** 一键撤销单次上限：待收单整页最多 20 页 × 100 条，留足余量 */
+const REVOKE_IDS_MAX = 2000
 /** 交单备注最大长度（与 orders.remark 列宽一致） */
 const SUBMISSION_REMARK_MAX_LENGTH = 500
 
@@ -563,10 +565,14 @@ const SUBMISSION_REMARK_MAX_LENGTH = 500
  * 解析订单 ID 数组：全部为非空字符串且数量不超上限才接受，否则返回 null。
  * allowEmpty=false 时（指定式/撤回）空数组也视为非法。
  */
-function parseSubmissionIds(value: unknown, allowEmpty: boolean): string[] | null {
+function parseSubmissionIds(
+  value: unknown,
+  allowEmpty: boolean,
+  max = SUBMISSION_IDS_MAX
+): string[] | null {
   if (!Array.isArray(value)) return null
   if (!allowEmpty && value.length === 0) return null
-  if (value.length > SUBMISSION_IDS_MAX) return null
+  if (value.length > max) return null
   const ids: string[] = []
   for (const item of value) {
     if (typeof item !== 'string' || !item.trim()) return null
@@ -724,6 +730,49 @@ export const unsubmitMyOrders = async (req: Request, res: Response): Promise<voi
     )
   } catch (error) {
     sendServerError(res, error, '撤回交单失败')
+  }
+}
+
+/** 跳过原因文案：带条数，例如「已收单，不可撤销 2 单、已进入结算流程 1 单」 */
+const describeSkippedReasons = (reasons: RevokeSubmissionResult['skippedReasons']): string =>
+  reasons
+    .filter((item) => item.count > 0)
+    .map((item) => `${item.reason} ${item.count} 单`)
+    .join('、')
+
+/** 一键撤销结果文案：成功数 + 跳过数（带原因），无成功单时说明全部跳过原因 */
+function buildRevokeMessage(result: RevokeSubmissionResult): string {
+  const detail = describeSkippedReasons(result.skippedReasons)
+  if (result.revoked > 0) {
+    return detail
+      ? `已撤销 ${result.revoked} 单，跳过 ${result.skipped} 单（${detail}）`
+      : `已撤销 ${result.revoked} 单`
+  }
+  return detail ? `没有可撤销的订单（${detail}）` : '没有可撤销的订单'
+}
+
+/**
+ * POST /user/orders/revoke 一键撤销交单（待收单页签整页回退待交单）
+ * 只撤销已交单且未收单的订单；未交单 / 已收单 / 已进入佣金、结算、审核流程的订单
+ * 逐单跳过并在 skippedReasons 中说明原因，涉及资金的数据不动。
+ * 整批在数据层一次事务内落库，重复点击幂等（成功数为 0，全部按未交单跳过）。
+ */
+export const revokeMyOrders = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = resolveOrderUserId(req)
+    if (!userId) {
+      return sendError(res, '未登录或会话已过期', 401)
+    }
+
+    const parsed = parseSubmissionIds(req.body?.orderIds, false, REVOKE_IDS_MAX)
+    if (!parsed) {
+      return sendError(res, `orderIds 必须是 1-${REVOKE_IDS_MAX} 个有效订单ID`, 400)
+    }
+
+    const result = await orderService.revokeAllSubmittedOrders(userId, parsed)
+    sendSuccess(res, result, buildRevokeMessage(result))
+  } catch (error) {
+    sendServerError(res, error, '撤销交单失败')
   }
 }
 

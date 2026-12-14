@@ -17,6 +17,20 @@ export interface SubmitResult {
   groups: Array<{ productName: string; optionLabel: string; count: number }>
 }
 
+/** 一键撤销的跳过归类：同一原因合并计数（服务端口径） */
+export interface RevokeSkippedReason {
+  reason: string
+  count: number
+  orderIds: string[]
+}
+
+/** 一键撤销结果：成功数 + 跳过数 + 按原因分组的跳过明细 */
+export interface RevokeResult {
+  revoked: number
+  skipped: number
+  skippedReasons: RevokeSkippedReason[]
+}
+
 /** 分组维度：customer=姓名+手机号（默认），product=产品名称 */
 export type SubmissionGroupBy = 'customer' | 'product'
 
@@ -460,6 +474,70 @@ export function useSubmission() {
     }
   }
 
+  // ============ 待收单：一键撤销（整页回退待交单） ============
+  /** 撤销进行中：按钮 loading + 防连点（重复点击不会重复发请求） */
+  const revoking = ref(false)
+
+  /** 撤销结果文案：成功数 + 跳过原因，与接口 data 同源，避免前后端两套说法 */
+  const describeRevokeResult = (data: RevokeResult | null | undefined): string => {
+    const detail = (data?.skippedReasons || [])
+      .filter((item) => item.count > 0)
+      .map((item) => `${item.reason} ${item.count} 单`)
+      .join('、')
+    const revoked = data?.revoked || 0
+    if (revoked > 0) {
+      return detail
+        ? `已撤销 ${revoked} 单，跳过 ${data?.skipped || 0} 单（${detail}）`
+        : `已撤销 ${revoked} 单`
+    }
+    return detail ? `没有可撤销的订单（${detail}）` : '没有可撤销的订单'
+  }
+
+  /**
+   * 一键撤销：把待收单页签当前整页（含交单日期筛选）的订单回退到待交单。
+   * 已收单、已进入佣金/结算/审核流程的订单由服务端拦截并在结果里说明，资金数据不动。
+   */
+  const revokeAllPendingReceipt = async (): Promise<void> => {
+    if (revoking.value) return
+    const targets = pendingReceiptState.list
+    if (targets.length === 0) {
+      showToast('暂无可撤销的订单')
+      return
+    }
+
+    try {
+      await showConfirmDialog({
+        title: '一键撤销交单',
+        message: `将撤销本页 ${targets.length} 单交单，撤销后回到「待交单」。已收单或已进入佣金/结算流程的订单会自动跳过。`,
+        confirmButtonText: '确认撤销',
+        cancelButtonText: '再想想',
+        confirmButtonColor: '#9c382d',
+      })
+    } catch {
+      return
+    }
+
+    revoking.value = true
+    try {
+      const res = await post<RevokeResult>('/user/orders/revoke', {
+        orderIds: targets.map((order) => order.id),
+      })
+      if (res.code === 0) {
+        showToast(describeRevokeResult(res.data))
+        window.dispatchEvent(new Event('submission-changed'))
+        // 待收单减、待交单增：两个列表与角标计数一起刷新，避免页签数字互相打架
+        await Promise.all([loadPendingReceipt(), loadUnsubmitted(), loadSummary()])
+      } else {
+        showToast(res.message || '撤销失败')
+      }
+    } catch (error) {
+      logger.error('一键撤销交单失败:', error)
+      showToast(getErrorMessage(error, '撤销失败，请重试'))
+    } finally {
+      revoking.value = false
+    }
+  }
+
   // ============ 左滑操作（券商备注 / 提交资金号 / 删除） ============
   /** 把字段改动同步到所有持有该订单的列表，避免切页签后看到旧值 */
   const patchOrder = (order: Order, patch: Partial<Order>): void => {
@@ -633,6 +711,9 @@ export function useSubmission() {
     listPageCount,
     changeListPage,
     unsubmitOrder,
+    // 待收单：一键撤销
+    revoking,
+    revokeAllPendingReceipt,
     // 通用
     selectTab,
     refreshData,

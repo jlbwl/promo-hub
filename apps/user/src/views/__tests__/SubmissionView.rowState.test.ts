@@ -3,7 +3,7 @@
  * - 行右侧显示跟随勾选状态说明文字（已选中 / 已排除），不再有废弃入口；
  * - 每行左滑菜单固定为「券商备注 / 提交资金号 / 删除」；
  * - 已填写的券商备注 / 资金号在三个页签的行上以角标展示，长内容截断；
- * - 复合码未填券商备注时，一键交单提示并可选择去微信群交单（自动排除）。
+ * - 复合码未填券商备注时，一键交单提示「去填写」保留红框、「排除」则切换为已排除。
  */
 /* eslint-disable vue/one-component-per-file */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -238,26 +238,27 @@ describe('SubmissionView 左滑菜单与券商备注提醒', () => {
     expect(actions.text()).not.toContain('删除')
   })
 
-  it('复合码未填备注时一键交单提示左滑填写，取消后保持已选中并标红', async () => {
+  it('复合码未填备注时一键交单提示，选择「去填写」后保持已选中并标红', async () => {
     const wrapper = await mountView({ ...pendingOrder, isCompoundCode: true })
-    mockConfirm.mockRejectedValue(new Error('cancel') as never)
+    mockConfirm.mockResolvedValue(undefined as never)
 
     await wrapper.find('.submit-bar .btn-stub').trigger('click')
     await flushPromises()
 
     expect(mockConfirm).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: '1 单未填券商备注，请左滑填写',
-        confirmButtonText: '去微信交单群交单',
+        message: '1 单未填写券商备注，请左滑填写或者先排除上述订单后续交单群单独交',
+        confirmButtonText: '去填写',
+        cancelButtonText: '排除',
       })
     )
     expect(wrapper.find('.detail-swipe .needs-remark').exists()).toBe(true)
     expect(wrapper.find('.detail-row .detail-state').text()).toBe('已选中')
   })
 
-  it('选择去微信交单群交单后，未填备注的单切换为已排除且红框消失', async () => {
+  it('选择「排除」后，未填备注的单切换为已排除且红框消失', async () => {
     const wrapper = await mountView({ ...pendingOrder, isCompoundCode: true })
-    mockConfirm.mockResolvedValue(undefined as never)
+    mockConfirm.mockRejectedValue(new Error('cancel') as never)
 
     await wrapper.find('.submit-bar .btn-stub').trigger('click')
     await flushPromises()

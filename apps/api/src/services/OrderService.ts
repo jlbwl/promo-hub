@@ -38,7 +38,11 @@ import {
   softDeleteStaleUnsubmittedOrders,
   readSubmissionSummary,
   saveUserOrderRemark,
+  readOrdersForRevoke,
+  revokeSubmittedOrdersTx,
+  readOrderReceiptsByOrderIds,
   type OrderUserOption,
+  type RevokeCandidateRow,
 } from '../data/index.js'
 import type { OrderRow } from '../data-memory.js'
 import { buildOrderDedupeKey } from '../utils/orderDedupe.js'
@@ -213,6 +217,46 @@ export interface OrderSubmissionResult {
   groups: OrderSubmissionGroup[]
 }
 
+/** 一键撤销的跳过归类：同一原因合并计数，前端直接展示，可追溯到具体订单 */
+export interface RevokeSkippedReason {
+  reason: string
+  count: number
+  orderIds: string[]
+}
+
+/** 一键撤销结果：成功数 + 跳过数 + 按原因分组的跳过明细 */
+export interface RevokeSubmissionResult {
+  revoked: number
+  skipped: number
+  skippedReasons: RevokeSkippedReason[]
+}
+
+/**
+ * 资金/审核类阻断标签 → 面向用户的跳过原因。
+ * 标签来自删单守卫（DeletionGuardService），同类合并，不把表名直接抛给用户。
+ */
+const FLOW_SKIP_REASON: Record<string, string> = {
+  佣金记录: '已进入佣金流程',
+  佣金结算: '已进入佣金流程',
+  佣金结算操作: '已进入佣金流程',
+  佣金结算凭证: '已进入佣金流程',
+  结算明细: '已进入结算流程',
+  团队尾款明细: '已进入结算流程',
+  退款记录: '已进入退款流程',
+  预付退款任务: '已进入退款流程',
+  已进入结算流程: '已进入结算流程',
+  已审核驳回: '已审核驳回',
+  已作为重复单并入主记录: '已并入主记录',
+  已有审核记录: '已有审核记录',
+  收单记录: '已收单，不可撤销',
+}
+
+/** 多个阻断合并成一句跳过原因（去重保序），未知标签收敛到统一口径 */
+function describeFlowBlockers(blockers: DeletionBlocker[]): string {
+  const reasons = blockers.map((blocker) => FLOW_SKIP_REASON[blocker.label] || '已进入佣金/结算/审核流程')
+  return [...new Set(reasons)].join('、')
+}
+
 /** 审核/结算操作者范围：经理只能操作本团队订单，管理员不受限 */
 export interface OrderOperator {
   id: string
@@ -282,6 +326,12 @@ export interface OrderService {
 
   /** 撤回交单：已收单的单跳过并计数（skippedReceived），幂等 */
   unsubmitOrders(userId: string, orderIds: string[]): Promise<{ updated: number; skippedReceived: number }>
+
+  /**
+   * 一键撤销（待收单整页回退待交单）：只撤销已交单且未收单的订单，
+   * 未交单 / 已收单 / 已进入佣金、结算、审核流程的订单逐单跳过并返回原因。
+   */
+  revokeAllSubmittedOrders(userId: string, orderIds: string[]): Promise<RevokeSubmissionResult>
 
   /** 交单中心汇总计数：未交单 / 待收单 / 已收单 */
   getSubmissionSummary(userId: string): Promise<{ unsubmitted: number; pendingReceipt: number; received: number }>
@@ -860,6 +910,92 @@ export class OrderServiceImpl implements OrderService {
       throwBadRequest('请选择要撤回的订单')
     }
     return markOrdersUnsubmitted(userId, orderIds)
+  }
+
+  /**
+   * 一键撤销（待收单整页回退待交单）：整批一次事务落库，逐单归类跳过原因。
+   *
+   * 只撤销「本人 + 已交单 + 未收单 + 未进入佣金/结算/审核流程」的订单；
+   * 命中收单记录或资金流程的订单只拦截不撤销，涉及资金的数据一律不动。
+   * 幂等：重复点击时订单已是未交单，全部按「未交单」跳过，成功数为 0。
+   */
+  async revokeAllSubmittedOrders(
+    userId: string,
+    orderIds: string[]
+  ): Promise<RevokeSubmissionResult> {
+    const ids = [...new Set(orderIds)]
+    if (ids.length === 0) {
+      throwBadRequest('请选择要撤销的订单')
+    }
+
+    const skippedMap = new Map<string, string[]>()
+    const skip = (reason: string, id: string): void => {
+      const list = skippedMap.get(reason) || []
+      list.push(id)
+      skippedMap.set(reason, list)
+    }
+
+    const candidates = await readOrdersForRevoke(userId, ids)
+    const candidateMap = new Map(candidates.map(order => [order.id, order]))
+
+    const submittedIds: string[] = []
+    for (const id of ids) {
+      const order = candidateMap.get(id)
+      if (!order) {
+        skip('订单不存在或已删除', id)
+        continue
+      }
+      if (!order.submitted) {
+        skip('未交单', id)
+        continue
+      }
+      submittedIds.push(id)
+    }
+
+    // 已收单：平台已确认并联动预付流水，撤销会造成账实不符，单独跳过
+    const receipts = await readOrderReceiptsByOrderIds(submittedIds)
+    const openIds = submittedIds.filter((id) => {
+      if (!receipts.has(id)) return true
+      skip(FLOW_SKIP_REASON['收单记录'], id)
+      return false
+    })
+
+    // 已进入佣金/结算/审核流程：复用删单守卫同一口径，逐单拦截并说明原因
+    const openRows = openIds
+      .map(id => candidateMap.get(id))
+      .filter((row): row is RevokeCandidateRow => Boolean(row))
+    const blockers = await getOrderDeletionBlockers(openRows)
+    const revocableIds: string[] = []
+    for (const id of openIds) {
+      const hits = blockers.get(id) ?? []
+      if (hits.length === 0) {
+        revocableIds.push(id)
+        continue
+      }
+      skip(describeFlowBlockers(hits), id)
+    }
+
+    const revoked = await revokeSubmittedOrdersTx(userId, revocableIds)
+
+    // 事务内复核落选的单（判定后被收单/审核/结算/删除）：如实归入「状态已变化」，不虚构成功数
+    if (revoked < revocableIds.length) {
+      const residual = new Map(
+        (await readOrdersForRevoke(userId, revocableIds)).map(order => [order.id, order])
+      )
+      for (const id of revocableIds) {
+        const order = residual.get(id)
+        if (!order || order.submitted) skip('状态已变化，未撤销', id)
+      }
+    }
+
+    const skippedReasons: RevokeSkippedReason[] = [...skippedMap.entries()].map(
+      ([reason, reasonIds]) => ({ reason, count: reasonIds.length, orderIds: reasonIds })
+    )
+    return {
+      revoked,
+      skipped: skippedReasons.reduce((sum, item) => sum + item.count, 0),
+      skippedReasons,
+    }
   }
 
   /** 交单中心汇总计数（底部菜单角标 / 页签计数） */

@@ -11,6 +11,8 @@ import { query, queryOne, withTransaction } from '../../db.js'
 import {
   markOrdersSubmitted,
   markOrdersUnsubmitted,
+  revokeSubmittedOrdersTx,
+  readOrdersForRevoke,
   softDeleteStaleUnsubmittedOrders,
   readSubmissionSummary,
   getOrdersPaginated,
@@ -190,6 +192,67 @@ describe('data/order.ts 用户端交单', () => {
 
       expect(result).toEqual({ updated: 0, skippedReceived: 0 })
       expect(mockQuery).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('revokeSubmittedOrdersTx 一键撤销', () => {
+    /** UPDATE 场景：mysql2 返回 [ResultSetHeader]，按真实结构构造连接 */
+    const setupUpdateConn = (affectedRows: number) => {
+      const conn = {
+        query: vi.fn().mockResolvedValue([{ affectedRows }]),
+      } as unknown as Conn & { query: ReturnType<typeof vi.fn> }
+      mockWithTransaction.mockImplementation(async (fn) => fn(conn))
+      return conn
+    }
+
+    it('单条 UPDATE 整批撤销，事务内复核已交单/未收单/无资金痕迹', async () => {
+      const conn = setupUpdateConn(3)
+
+      const revoked = await revokeSubmittedOrdersTx('u_1', ['o_1', 'o_2', 'o_3'])
+
+      const sql = sqlsOf(conn)[0]
+      expect(sqlsOf(conn)).toHaveLength(1)
+      expect(sql).toContain('SET o.submitted = 0, o.submittedAt = NULL')
+      expect(sql).toContain('o.userId = ?')
+      expect(sql).toContain('o.submitted = 1')
+      expect(sql).toContain("o.status = 'pending'")
+      expect(sql).toContain('NOT EXISTS (SELECT 1 FROM daily_order_receipts')
+      expect(sql).toContain('NOT EXISTS (SELECT 1 FROM commissions')
+      expect(sql).toContain('NOT EXISTS (SELECT 1 FROM settlement_items')
+      expect(sql).toContain('NOT EXISTS (SELECT 1 FROM commission_settlements')
+      expect(revoked).toBe(3)
+    })
+
+    it('重复 ID 去重后只拼一份占位符', async () => {
+      const conn = setupUpdateConn(1)
+
+      await revokeSubmittedOrdersTx('u_1', ['o_1', 'o_1'])
+
+      expect(conn.query.mock.calls[0][1]).toEqual(['u_1', 'o_1'])
+    })
+
+    it('空 ID 列表不开事务，直接返回 0', async () => {
+      const revoked = await revokeSubmittedOrdersTx('u_1', [])
+
+      expect(revoked).toBe(0)
+      expect(mockWithTransaction).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('readOrdersForRevoke 撤销候选读取', () => {
+    it('限定本人未删除订单，并把 submitted 归一为布尔', async () => {
+      mockQuery.mockResolvedValueOnce([
+        { id: 'o_1', status: 'pending', submitted: 1 },
+        { id: 'o_2', status: 'pending', submitted: 0 },
+      ])
+
+      const rows = await readOrdersForRevoke('u_1', ['o_1', 'o_2'])
+
+      const sql = String(mockQuery.mock.calls[0][0])
+      expect(sql).toContain('userId = ?')
+      expect(sql).toContain('deleted = 0')
+      expect(sql).toContain('payoutBatchId')
+      expect(rows.map((row) => row.submitted)).toEqual([true, false])
     })
   })
 

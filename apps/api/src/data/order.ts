@@ -971,6 +971,74 @@ export async function markOrdersUnsubmitted(
   return { updated: Number(result?.affectedRows) || 0, skippedReceived: receivedRows.length }
 }
 
+// ============ 交单中心「一键撤销」：待收单整页回退到待交单 ============
+
+/** 撤销判定所需的最小订单视图：只读判定列，不含金额/客户等展示字段 */
+export interface RevokeCandidateRow {
+  id: string
+  status: OrderRow['status']
+  submitted: boolean
+  reviewedAt?: string | null
+  rejectReason?: string | null
+  settledAt?: string | null
+  addedToPaymentAt?: string | null
+  payoutBatchId?: string | null
+}
+
+/**
+ * 一键撤销的候选订单：本人 + 未删除，一次 IN 查询取回。
+ * 已收单 / 佣金结算 / 审核痕迹的拦截判定在服务层完成，
+ * 真正落库前还会在事务内按同一口径再复核一次（见 revokeSubmittedOrdersTx）。
+ */
+export async function readOrdersForRevoke(
+  userId: string,
+  orderIds: string[]
+): Promise<RevokeCandidateRow[]> {
+  const ids = [...new Set(orderIds.filter(Boolean))]
+  if (ids.length === 0) return []
+  const rows = (await query(
+    `SELECT id, status, submitted, reviewedAt, rejectReason, settledAt, addedToPaymentAt, payoutBatchId
+     FROM orders WHERE userId = ? AND deleted = 0 AND id IN (${ids.map(() => '?').join(', ')})`,
+    [userId, ...ids]
+  )) as Array<Omit<RevokeCandidateRow, 'submitted'> & { submitted?: unknown }>
+  return rows.map(row => ({
+    ...row,
+    submitted: row.submitted === 1 || row.submitted === true,
+  }))
+}
+
+/**
+ * 一键撤销（事务）：整批「已交单且未收单、未进入佣金/结算/审核流程」的订单回到未交单。
+ *
+ * UPDATE 自带全量复核条件：服务层判定与落库之间新写入的收单/佣金/结算记录会让该单自然落选，
+ * 杜绝「已收单却被撤销」；单条 UPDATE 保证整批原子生效，任一行不满足只会少改不会错改。
+ * 幂等：重复点击时 submitted 已为 0，命中 0 行，无任何副作用。
+ * @returns 实际撤销条数（affectedRows）
+ */
+export async function revokeSubmittedOrdersTx(
+  userId: string,
+  orderIds: string[]
+): Promise<number> {
+  const ids = [...new Set(orderIds.filter(Boolean))]
+  if (ids.length === 0) return 0
+
+  return withTransaction(async (conn) => {
+    const [result] = await conn.query(
+      `UPDATE orders o SET o.submitted = 0, o.submittedAt = NULL
+       WHERE o.userId = ? AND o.id IN (${ids.map(() => '?').join(', ')})
+         AND o.deleted = 0 AND o.submitted = 1 AND o.status = 'pending'
+         AND o.reviewedAt IS NULL AND o.rejectReason IS NULL
+         AND o.settledAt IS NULL AND o.addedToPaymentAt IS NULL AND o.payoutBatchId IS NULL
+         AND NOT EXISTS (SELECT 1 FROM daily_order_receipts r WHERE r.orderId = o.id)
+         AND NOT EXISTS (SELECT 1 FROM commissions c WHERE c.orderId = o.id)
+         AND NOT EXISTS (SELECT 1 FROM settlement_items si WHERE si.orderId = o.id)
+         AND NOT EXISTS (SELECT 1 FROM commission_settlements cs WHERE cs.orderId = o.id)`,
+      [userId, ...ids]
+    )
+    return Number((result as { affectedRows?: number }).affectedRows) || 0
+  })
+}
+
 /**
  * 交单保质期惰性清理：超期（默认 3 天）未交单的待审核订单自动软删进回收站。
  *

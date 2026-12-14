@@ -177,11 +177,24 @@ const countOrderReferences = async (
 }
 
 /**
+ * 订单进度判定所需的最小字段集：删单守卫与交单撤销共用同一口径，
+ * 调用方可以只查这几列（不必取整行）就完成判定。
+ */
+export type OrderProgressFacts = Pick<OrderRow, 'id' | 'status'> & {
+  // 数据库原始行为 NULL，内存行为 undefined，判定只看「有值即视为已发生」
+  reviewedAt?: string | null
+  rejectReason?: string | null
+  settledAt?: string | null
+  addedToPaymentAt?: string | null
+  payoutBatchId?: string | null
+}
+
+/**
  * 订单自身的进度痕迹：审核合格、审核驳回、进入发放与结算。
  * 状态被回退时 reviewedAt/rejectReason 仍留在订单行上，据此兜住「曾经过审核」的订单。
  * 状态类阻断没有条数概念，count 记 0。
  */
-export function getOrderProgressBlockers(order: OrderRow): DeletionBlocker[] {
+export function getOrderProgressBlockers(order: OrderProgressFacts): DeletionBlocker[] {
   if (FINANCIAL_ORDER_STATUSES.has(order.status) || order.settledAt || order.addedToPaymentAt || order.payoutBatchId) {
     return [{ label: '已进入结算流程', count: 0 }]
   }
@@ -193,7 +206,7 @@ export function getOrderProgressBlockers(order: OrderRow): DeletionBlocker[] {
 
 /** 订单不可删除原因清单：进度痕迹 + 结算/佣金域引用，空数组即可删除 */
 export async function getOrderDeletionBlockers(
-  orders: readonly OrderRow[],
+  orders: readonly OrderProgressFacts[],
 ): Promise<Map<string, DeletionBlocker[]>> {
   const blockers = new Map<string, DeletionBlocker[]>(
     orders.map(order => [order.id, getOrderProgressBlockers(order)]),

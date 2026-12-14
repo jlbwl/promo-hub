@@ -1,7 +1,7 @@
 <template>
   <div
     class="submission-page"
-    :class="{ 'has-submit-bar': showSubmitBar }"
+    :class="{ 'has-submit-bar': showSubmitBar || activeTab === 'pendingReceipt' }"
   >
     <!-- 顶部主视觉：与收藏 / 我的等页面同款浅色背景标题栏 -->
     <header class="submission-mast">
@@ -614,6 +614,25 @@
         一键交单
       </van-button>
     </footer>
+
+    <!-- 待收单底部操作栏：整页一键撤销回待交单（二次确认由弹窗显示撤销数量） -->
+    <footer
+      v-if="activeTab === 'pendingReceipt'"
+      class="submit-bar revoke-bar"
+    >
+      <span class="submit-count">待收单 {{ pendingReceiptState.list.length }} 单</span>
+      <van-button
+        type="danger"
+        round
+        block
+        icon="revoke"
+        :loading="revoking"
+        :disabled="revokeDisabled"
+        @click="onRevokeAll"
+      >
+        一键撤销交单
+      </van-button>
+    </footer>
   </div>
 </template>
 
@@ -669,6 +688,8 @@ const {
   exportFilteredOrders,
   changeListPage,
   unsubmitOrder,
+  revoking,
+  revokeAllPendingReceipt,
   selectTab,
   refreshData,
   retryCurrent,
@@ -705,6 +726,15 @@ const onDateConfirm = (date: Date | Date[]): void => {
 const showSubmitBar = computed(() =>
   activeTab.value === 'unsubmitted' && unsubmittedGroups.value.length > 0
 )
+
+// 待收单底部撤销栏常驻：无数据时按钮置灰，明确告知「当前没有可撤销的单」
+const revokeDisabled = computed(() =>
+  revoking.value || pendingReceiptState.loading || pendingReceiptState.list.length === 0
+)
+
+const onRevokeAll = (): void => {
+  void revokeAllPendingReceipt()
+}
 
 // ============ 数据汇总栏 ============
 // 仅待收单 / 已收单显示：待交单没有交单时间、不参与日期筛选，整栏隐藏，
@@ -986,21 +1016,23 @@ watch(
 const onSubmitAll = async (): Promise<void> => {
   const missing = compoundOrdersMissingRemark.value
   if (missing.length > 0) {
+    // 先标红再弹窗：弹窗背后的数据行能看到哪几单需要处理
     remarkWarning.value = true
     try {
       await showConfirmDialog({
         title: '券商备注未填写',
-        message: `${missing.length} 单未填券商备注，请左滑填写`,
-        confirmButtonText: '去微信交单群交单',
-        cancelButtonText: '知道了',
+        message: `${missing.length} 单未填写券商备注，请左滑填写或者先排除上述订单后续交单群单独交`,
+        confirmButtonText: '去填写',
+        cancelButtonText: '排除',
       })
+      // 「去填写」：关闭弹窗即可，订单保持「已选中」和红框，引导左滑填写
+      return
     } catch {
+      // 「排除」：从「已选中」切到「已排除」，红框与提示状态随之消失，后续可去交单群单独交
+      excludeOrders(missing.map(order => order.id))
+      showToast(`已排除 ${missing.length} 单，请前往交单群单独交`)
       return
     }
-    // 选择线下交单：这些单从「已选中」切到「已排除」，红框随之消失
-    excludeOrders(missing.map(order => order.id))
-    showToast(`已排除 ${missing.length} 单，请前往微信群完成交单`)
-    return
   }
   remarkWarning.value = false
   await submitAll()
@@ -1527,6 +1559,16 @@ watch(activeTab, () => {
     font-size: 13px;
     color: var(--muted);
     white-space: nowrap;
+  }
+
+  // 待收单撤销栏：危险色描边与计数，与「一键交单」区分主次，避免误触
+  &.revoke-bar {
+    border-top-color: var(--danger);
+
+    .submit-count {
+      color: var(--danger);
+      font-weight: 600;
+    }
   }
 }
 

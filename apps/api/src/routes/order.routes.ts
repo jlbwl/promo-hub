@@ -15,6 +15,7 @@ import {
   submitMyOrders,
   saveMyOrderRemark,
   unsubmitMyOrders,
+  revokeMyOrders,
   getMySubmissionSummary,
   reviewOrder,
   settleOrder,
@@ -49,6 +50,8 @@ router.post('/user/orders/submit', requireAuth, submitMyOrders)
 router.put('/user/orders/:orderId/remark', requireAuth, saveMyOrderRemark)
 // 用户撤回交单（已收单的单服务端跳过）
 router.post('/user/orders/unsubmit', requireAuth, unsubmitMyOrders)
+// 一键撤销交单（待收单整页回退待交单，已收单/资金流程中的单跳过并说明原因）
+router.post('/user/orders/revoke', requireAuth, revokeMyOrders)
 // 交单中心汇总计数（底部菜单角标/页签计数）
 router.get('/user/orders/submission-summary', requireAuth, getMySubmissionSummary)
 // 经理/管理员审核订单
