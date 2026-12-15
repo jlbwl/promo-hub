@@ -1078,7 +1078,10 @@ onMounted(() => {
 }
 
 @media (max-width: 768px) {
-  .desktop-only {
+  // .product-groups 在 .product-dialog-content 内声明了 display: flex（特异性 0,3,0），
+  // 单靠 .desktop-only（0,2,0）无法隐藏；此处补同级选择器，避免窄屏表格与卡片同时渲染
+  .desktop-only,
+  .product-dialog-content .product-groups {
     display: none;
   }
 
