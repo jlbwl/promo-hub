@@ -1765,6 +1765,54 @@ watch(activeTab, () => {
   }
 }
 
+// ============ 桌面 / 宽屏：与佣金页同一口径（1180 版心 + 24px 留白） ============
+@include desktop {
+  .submission-mast {
+    padding: 18px 24px 14px;
+  }
+
+  // 版心 1180（border-box）再留 24，标题与下方各条内容左边缘对齐同一列
+  .mast-inner {
+    max-width: 1132px;
+    margin-right: auto;
+    margin-left: auto;
+  }
+
+  .status-bar,
+  .date-inner,
+  .search-inner,
+  .groupby-inner,
+  .filter-summary,
+  .tab-panel {
+    max-width: 1180px;
+    margin-right: auto;
+    margin-left: auto;
+    padding-right: 24px;
+    padding-left: 24px;
+  }
+
+  // 底部 Tabbar 在桌面已隐藏，操作条贴底并随版心居中
+  .submit-bar {
+    right: auto;
+    bottom: 0;
+    left: 50%;
+    width: min(1180px, calc(100vw - 48px));
+    padding: 10px 24px;
+    transform: translateX(-50%);
+    border: 1px solid var(--line);
+    border-bottom: none;
+    border-radius: var(--r-md) var(--r-md) 0 0;
+  }
+}
+
+// >=1024px：左侧栏占位后，固定操作栏改为相对内容列居中
+@include desktop-sidebar {
+  .submit-bar {
+    left: calc(var(--shell-sidebar-w, 0px) + (100vw - var(--shell-sidebar-w, 0px)) / 2);
+    width: min(1180px, calc(100vw - var(--shell-sidebar-w, 0px) - 48px));
+  }
+}
+
 </style>
 
 <style lang="scss">

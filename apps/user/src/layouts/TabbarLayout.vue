@@ -1,5 +1,13 @@
 <template>
   <div class="tabbar-layout">
+    <!-- 桌面端左侧常驻菜单（>=1024px 显示；与底部 Tab 共用 userNav.ts 的入口/角标/高亮） -->
+    <AppSidebar
+      :groups="navGroups"
+      :active-name="activeNav"
+      :badges="{ favorite: favoriteCount, submission: submissionSummary.unsubmitted }"
+      @select="onNavClick"
+    />
+
     <!-- 桌面端顶部导航（>=769px 显示，替代底部 Tabbar；与底部 Tab 使用同一套路由/图标/文案） -->
     <header
       v-show="!isProductDetail"
@@ -11,7 +19,7 @@
           :key="item.name"
           type="button"
           class="desktop-nav__item"
-          :class="{ 'desktop-nav__item--active': desktopActive === item.name }"
+          :class="{ 'desktop-nav__item--active': activeNav === item.name }"
           @click="onNavClick(item)"
         >
           <van-icon :name="item.icon" />
@@ -102,6 +110,8 @@ import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
 import type { CartItem } from '@promo/shared/types'
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 import { useSubmissionSummary } from '../composables/useSubmissionSummary'
+import AppSidebar from './AppSidebar.vue'
+import { buildNavGroups, buildNavItems, resolveActiveNav, type NavItem } from './userNav'
 
 // 从环境变量读取 ICP 备案号（未配置时使用三端统一兜底值）
 const icpNumber = import.meta.env.VITE_ICP_NUMBER || DEFAULT_ICP_NUMBER
@@ -185,38 +195,18 @@ const onBeforeTabChange = (name: string | number) => {
   return true
 }
 
-// 桌面顶部导航项：与底部 Tab 的路由、图标、文案、可见条件保持一致
-const navItems = computed(() => {
-  const items = [{ name: 'home', label: '产品大厅', icon: 'home-o', path: '/home' }]
-  if (isLoggedIn.value) {
-    items.push({ name: 'cart', label: '收藏', icon: 'star-o', path: '/cart' })
-    items.push({ name: 'submission', label: '交单', icon: 'todo-list-o', path: '/submission' })
-    items.push({ name: 'commissions', label: '佣金', icon: 'gold-coin', path: '/commissions' })
-  }
-  items.push(
-    { name: 'profile', label: '我的', icon: 'user-o', path: '/profile' }
-  )
-  return items
-})
+// 桌面顶部导航项与侧边菜单共用同一份清单（底部 Tab 的 to/icon/name 也与此一致）
+const navItems = computed(() => buildNavItems(isLoggedIn.value))
+const navGroups = computed(() => buildNavGroups(isLoggedIn.value))
 
-// 桌面顶部导航选中态：按路由推导（与 van-tabbar 的 route 模式一致）
-const desktopActive = computed(() => {
-  const path = route.path
-  if (path.startsWith('/home') || path.startsWith('/product')) return 'home'
-  if (path.startsWith('/cart')) return 'cart'
-  if (path.startsWith('/submission')) return 'submission'
-  if (path.startsWith('/commissions')) return 'commissions'
-  if (path.startsWith('/profile')) {
-    return 'profile'
-  }
-  return ''
-})
+// 三种形态共用的高亮规则：按路由推导（与 van-tabbar 的 route 模式同一口径）
+const activeNav = computed(() => resolveActiveNav(route.path))
 
-// 桌面顶部导航点击：沿用底部 Tab 的访客拦截逻辑与跳转行为
-const onNavClick = (item: { name: string; path: string }) => {
+// 导航点击：沿用底部 Tab 的访客拦截逻辑与跳转行为
+const onNavClick = (item: NavItem) => {
   if (!onBeforeTabChange(item.name)) return
   if (route.path === item.path) return
-  activeTab.value = item.name
+  if (item.name !== 'payment') activeTab.value = item.name
   router.push(item.path)
 }
 
@@ -224,15 +214,9 @@ const onNavClick = (item: { name: string; path: string }) => {
 watch(
   () => route.path,
   (newPath) => {
-    if (newPath.startsWith('/home') || newPath.startsWith('/product')) {
-      activeTab.value = 'home'
-    } else if (newPath.startsWith('/submission')) {
-      activeTab.value = 'submission'
-    } else if (newPath.startsWith('/commissions')) {
-      activeTab.value = 'commissions'
-    } else if (newPath.startsWith('/profile')) {
-      activeTab.value = 'profile'
-    }
+    const name = resolveActiveNav(newPath)
+    // 收款信息是「我的」的二级页：底部 Tab 不参与高亮，保持在上一个 Tab 上
+    if (name && name !== 'payment') activeTab.value = name
     // 路由切换时刷新待交单：从产品详情做单后返回列表页，角标与页面需拿到同一份最新计数
     refreshUnsubmittedCount()
   },
@@ -350,6 +334,29 @@ watch(
 
   .desktop-nav__badge {
     margin-left: 2px;
+  }
+}
+
+// >=1024px：左侧常驻菜单接管导航，顶部导航让位。
+// 只改这一档，769–1023px 仍是顶部导航，<769px 仍是底部 Tabbar。
+@include desktop-sidebar {
+  .tabbar-layout {
+    // 供 position: fixed 的底部操作栏换算「相对内容列居中」（后代元素继承此变量）
+    --shell-sidebar-w: #{$shell-sidebar-width};
+    display: grid;
+    grid-template-columns: var(--shell-sidebar-w) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  // 顶部导航被侧栏替代，不再占高
+  .desktop-nav {
+    display: none;
+  }
+
+  // 网格子项默认 min-width/min-height 为 auto，需显式收敛，否则长列表会撑破内容列
+  .tabbar-content {
+    min-width: 0;
+    min-height: 0;
   }
 }
 </style>

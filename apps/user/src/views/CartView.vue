@@ -616,4 +616,12 @@ onMounted(() => {
     border-radius: var(--r-md) var(--r-md) 0 0;
   }
 }
+
+// >=1024px：左侧栏占位后，固定底栏不能再按视口居中，改为相对内容列居中
+@include desktop-sidebar {
+  .batch-bar {
+    left: calc(var(--shell-sidebar-w, 0px) + (100vw - var(--shell-sidebar-w, 0px)) / 2);
+    width: min(880px, calc(100vw - var(--shell-sidebar-w, 0px) - 48px));
+  }
+}
 </style>

@@ -21,3 +21,15 @@ $white: #ffffff;
     @content;
   }
 }
+
+// 左侧常驻侧栏：仅这一档生效。
+// 769–1023px 仍沿用顶部导航（desktop），避免 232px 侧栏把 1180 版心压成窄条。
+// 侧栏宽度同时以 CSS 变量 --shell-sidebar-w 下发（见 TabbarLayout），
+// 供 position: fixed 的底部操作栏换算「相对内容列居中」。
+$shell-sidebar-width: 232px;
+
+@mixin desktop-sidebar {
+  @media (min-width: 1024px) {
+    @content;
+  }
+}

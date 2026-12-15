@@ -863,4 +863,12 @@ onBeforeUnmount(() => {
     border-radius: var(--r-md) var(--r-md) 0 0;
   }
 }
+
+// >=1024px：左侧栏占位后，固定操作栏改为相对内容列居中
+@include desktop-sidebar {
+  .footer {
+    left: calc(var(--shell-sidebar-w, 0px) + (100vw - var(--shell-sidebar-w, 0px)) / 2);
+    width: min(640px, calc(100vw - var(--shell-sidebar-w, 0px) - 48px));
+  }
+}
 </style>

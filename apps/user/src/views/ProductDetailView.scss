@@ -584,3 +584,16 @@
     box-shadow: 0 -10px 24px -22px rgba(80, 60, 35, 0.5);
   }
 }
+
+// >=1024px：左侧栏占位后，固定操作栏改为相对内容列居中
+@include desktop-sidebar {
+  // 固定导航栏同样按内容列收边，否则会横跨侧栏、遮住侧栏顶部品牌区
+  :deep(.van-nav-bar--fixed) {
+    left: var(--shell-sidebar-w, 0px);
+  }
+
+  :deep(.van-action-bar) {
+    left: calc(var(--shell-sidebar-w, 0px) + (100vw - var(--shell-sidebar-w, 0px)) / 2);
+    width: min(1180px, calc(100vw - var(--shell-sidebar-w, 0px) - 48px));
+  }
+}
