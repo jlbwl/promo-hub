@@ -27,13 +27,40 @@
         :style="swipeVars"
         @touchstart.capture="handleEdgeTouchCapture"
       >
+        <!-- 批量操作栏：手机端与桌面端共用，勾选后一次性永久删除 -->
+        <div class="recycle-toolbar">
+          <button
+            type="button"
+            class="recycle-check recycle-check--all"
+            :class="{ checked: allSelected }"
+            :disabled="selectableOrders.length === 0 || batchPurging"
+            :aria-label="allSelected ? '取消全选' : '全选可删除订单'"
+            :aria-pressed="allSelected"
+            @click="toggleAll"
+          >
+            <van-icon :name="allSelected ? 'checked' : 'circle'" />
+          </button>
+          <span class="batch-hint">已选 {{ selectedIds.length }} 单</span>
+          <van-button
+            size="mini"
+            type="danger"
+            round
+            :loading="batchPurging"
+            :disabled="selectedIds.length === 0 || batchPurging"
+            @click="emitBatchPurge"
+          >
+            永久删除{{ selectedIds.length > 0 ? `（${selectedIds.length}）` : '' }}
+          </van-button>
+        </div>
+
         <van-swipe-cell
           v-for="(order, idx) in orders"
           :key="order.id"
           :ref="el => onCellRef(order.id, el as SwipeCellInstance | null, idx)"
-          v-bind="swipeRowAttrs(`${order.productName || '回收站记录'} 左滑操作`)"
+          v-bind="swipeRowAttrs(`${order.productName || '回收站记录'} 左滑操作`, isDesktopPointer)"
           :right-width="getRecycleSwipeWidth(order)"
           :threshold="swipeThreshold"
+          :disabled="isDesktopPointer"
           class="press-flow"
           :class="{ 'is-swipe-active': isSwipeActive(order.id), 'is-swipe-dragging': isRowDragging(order.id) }"
           @keydown="handleRowKeydown(order.id, $event)"
@@ -44,13 +71,31 @@
           @touchend="handleSwipeTouchEnd"
           @touchcancel="handleSwipeTouchEnd"
         >
-          <!-- 视觉隐藏的展开控件：承载 aria-expanded / aria-controls，不进 Tab 序列 -->
+          <!-- 视觉隐藏的展开控件：承载 aria-expanded / aria-controls，不进 Tab 序列；
+               桌面端左滑不可用，行内已直接给出操作按钮，不再渲染 -->
           <button
+            v-if="!isDesktopPointer"
             v-bind="swipeToggleAttrs(order.id)"
             class="swipe-a11y-toggle"
             @click.stop="toggleRow(order.id)"
           />
-          <div class="deleted-item">
+          <div
+            class="deleted-item"
+            :class="{ 'has-inline-actions': isDesktopPointer }"
+          >
+            <button
+              type="button"
+              class="recycle-check"
+              :class="{ checked: isSelected(order.id) }"
+              :disabled="!canPurgeOrder(order) || batchPurging"
+              :aria-label="canPurgeOrder(order)
+                ? `${order.productName || '该订单'}${isSelected(order.id) ? '已选中，点击取消' : '可选中批量删除'}`
+                : `${order.productName || '该订单'}不可永久删除`"
+              :aria-pressed="isSelected(order.id)"
+              @click.stop="toggleSelect(order)"
+            >
+              <van-icon :name="isSelected(order.id) ? 'checked' : 'circle'" />
+            </button>
             <div class="deleted-info">
               <div class="deleted-title-row">
                 <span class="deleted-title">{{ order.productName }}</span>
@@ -94,8 +139,34 @@
                 {{ purgeDisabledReason(order) }}
               </p>
             </div>
+            <!-- 桌面端宽屏：鼠标没有滑动手势，把同一组操作直接放到行内 -->
+            <div
+              v-if="isDesktopPointer"
+              class="row-actions-desktop"
+              @click.stop
+              @touchstart.stop
+            >
+              <van-button
+                size="small"
+                type="primary"
+                plain
+                text="恢复"
+                @click="emit('restore', order)"
+              />
+              <van-button
+                size="small"
+                type="warning"
+                plain
+                :disabled="!canPurgeOrder(order)"
+                :text="canPurgeOrder(order) ? '永久删除' : '不可删除'"
+                @click="canPurgeOrder(order) && emit('purge', order)"
+              />
+            </div>
           </div>
-          <template #right>
+          <template
+            v-if="!isDesktopPointer"
+            #right
+          >
             <div
               v-bind="swipeActionsAttrs(order.id)"
               :ref="getActionsRef(order.id)"
@@ -129,7 +200,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatTime, maskPhone } from '../utils'
 import { formatMoney } from '@promo/shared/utils/helpers'
 import { canPurgeOrder, purgeDisabledReason } from '../orderActions'
@@ -137,16 +208,60 @@ import { useSwipeActionWidth, useSwipeRow } from '../../../composables/useSwipeR
 import type { Order } from '@promo/shared/types'
 import type { SwipeCellInstance } from 'vant'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   show: boolean
   orders: Order[]
-}>()
+  batchPurging?: boolean
+}>(), {
+  batchPurging: false,
+})
 
 const emit = defineEmits<{
   'update:show': [value: boolean]
   restore: [order: Order]
   purge: [order: Order]
+  'batch-purge': [orders: Order[]]
 }>()
+
+// ============ 桌面端宽屏：鼠标没有滑动手势，行内直接给同一组操作按钮 ============
+// 判定口径与交单中心一致：宽屏 + 精细指针（鼠标/触控板），触屏平板仍保留左滑
+const DESKTOP_POINTER_QUERY = '(min-width: 768px) and (hover: hover) and (pointer: fine)'
+const isDesktopPointer = ref(false)
+let desktopPointerQuery: MediaQueryList | null = null
+
+const syncDesktopPointer = (event?: MediaQueryListEvent): void => {
+  isDesktopPointer.value = event ? event.matches : desktopPointerQuery?.matches === true
+}
+
+// ============ 批量选择：仅服务端判定可永久删除的行允许勾选 ============
+const selectedIds = ref<string[]>([])
+const selectableOrders = computed(() => props.orders.filter(order => canPurgeOrder(order)))
+const selectedOrders = computed(() => props.orders.filter(order => selectedIds.value.includes(order.id)))
+const allSelected = computed(
+  () => selectableOrders.value.length > 0 && selectedIds.value.length === selectableOrders.value.length
+)
+
+const isSelected = (id: string): boolean => selectedIds.value.includes(id)
+
+const toggleSelect = (order: Order): void => {
+  if (props.batchPurging || !canPurgeOrder(order)) return
+  const index = selectedIds.value.indexOf(order.id)
+  if (index > -1) {
+    selectedIds.value.splice(index, 1)
+  } else {
+    selectedIds.value.push(order.id)
+  }
+}
+
+const toggleAll = (): void => {
+  if (props.batchPurging || selectableOrders.value.length === 0) return
+  selectedIds.value = allSelected.value ? [] : selectableOrders.value.map(order => order.id)
+}
+
+const emitBatchPurge = (): void => {
+  if (props.batchPurging || selectedOrders.value.length === 0) return
+  emit('batch-purge', selectedOrders.value)
+}
 
 // 记录每个 swipe-cell 实例，供「取消」按钮收起滑出的操作栏
 const swipeRefs: (SwipeCellInstance | null)[] = []
@@ -199,18 +314,35 @@ const measureRecycleRows = () => {
 
 // 弹层内容按需挂载：展开后再测量；已展开时列表变化也补测一次
 watch(() => props.show, (visible) => {
-  if (visible) nextTick(measureRecycleRows)
+  if (visible) {
+    nextTick(measureRecycleRows)
+  } else {
+    // 关闭弹窗即清空选择，避免下次打开残留上一轮的批量勾选
+    selectedIds.value = []
+  }
 })
 
-watch(() => props.orders, () => {
-  nextTick(measureRecycleRows)
-})
+// 列表增删或可删判定变化：补测一次宽度，并剔除已不存在 / 已不可删的选择
+watch(
+  () => props.orders.map(order => `${order.id}:${canPurgeOrder(order) ? 1 : 0}`).join('|'),
+  () => {
+    nextTick(measureRecycleRows)
+    const validIds = new Set(props.orders.filter(order => canPurgeOrder(order)).map(order => order.id))
+    selectedIds.value = selectedIds.value.filter(id => validIds.has(id))
+  }
+)
 
 onMounted(() => {
   nextTick(measureRecycleRows)
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+  desktopPointerQuery = window.matchMedia(DESKTOP_POINTER_QUERY)
+  syncDesktopPointer()
+  desktopPointerQuery.addEventListener?.('change', syncDesktopPointer)
 })
 
 onBeforeUnmount(() => {
+  desktopPointerQuery?.removeEventListener?.('change', syncDesktopPointer)
+  desktopPointerQuery = null
   clearActionWidths()
 })
 
@@ -247,6 +379,60 @@ const closeSwipe = (idx: number) => {
 
 .deleted-list {
   padding: 0 10px;
+}
+
+// ============ 批量操作栏：吸顶，勾选后可一次性永久删除 ============
+.recycle-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px 8px;
+  margin-bottom: 2px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line-soft);
+
+  .batch-hint {
+    flex: 1;
+    min-width: 0;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+
+  :deep(.van-button) {
+    flex: 0 0 auto;
+  }
+}
+
+// 勾选框：仅服务端判定可永久删除的行可点，避免选中后请求被拒
+.recycle-check {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+
+  &.checked {
+    border-color: var(--danger);
+    background: var(--danger);
+    color: var(--surface);
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
 }
 
 // 弹窗内容滚动容器：约束 2，关闭惯性滚动（独立 UIScrollView 会破坏合成裁剪）。
@@ -298,12 +484,19 @@ const closeSwipe = (idx: number) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   padding: 12px 14px;
   background-color: var(--surface-2);
   // 圆角由外层 van-swipe-cell 统一裁切：卡片自带圆角会在左滑展开时
   // 露出右侧圆角边缘，与操作按钮之间形成断层漏底
   border: 1px solid var(--line);
   transition: all 0.2s ease;
+
+  // 桌面端：行内操作按钮独占一行，与信息区错开
+  &.has-inline-actions {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
 
   &:active {
     background-color: #ece5d9;
@@ -317,6 +510,15 @@ const closeSwipe = (idx: number) => {
       color: var(--brand-deep);
     }
   }
+}
+
+// 桌面端行内操作：与左滑菜单同一组动作，直接右对齐展示
+.row-actions-desktop {
+  display: flex;
+  flex: 0 0 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .deleted-info {

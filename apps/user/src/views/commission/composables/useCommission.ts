@@ -51,6 +51,8 @@ export function useCommission() {
   // 回收站相关
   const showRecycleBin = ref(false)
   const deletedOrders = ref<Order[]>([])
+  // 批量永久删除进行中：弹窗据此禁用重复提交并展示 loading
+  const batchPurging = ref(false)
 
   // O9：统计结果短时缓存，避免 keep-alive 激活/刷新时与订单列表重复请求
   const STATS_CACHE_TTL_MS = 10_000
@@ -240,6 +242,63 @@ export function useCommission() {
     }
   }
 
+  /**
+   * 批量永久删除：逐单复用单条 purge 接口，服务端的归属校验 / 阻断判定 / 审计留痕全部沿用，
+   * 不在前端另开口径，避免越权或绕过状态校验。前端只过滤服务端已判定可删的行。
+   */
+  const handleBatchPurge = async (orders: Order[]) => {
+    const targets = (orders || []).filter(order => order && order.canPurge === true)
+    if (targets.length === 0) {
+      showToast('所选订单均不可永久删除')
+      return
+    }
+
+    const skipped = (orders || []).length - targets.length
+    try {
+      await showConfirmDialog({
+        title: '批量永久删除',
+        message: skipped > 0
+          ? `选中的 ${targets.length} 单将从数据库中彻底移除（另有 ${skipped} 单不可删除，已跳过），且不可恢复。确定继续吗？`
+          : `选中的 ${targets.length} 单将从数据库中彻底移除，且不可恢复。确定继续吗？`,
+        confirmButtonText: '永久删除',
+        cancelButtonText: '再想想'
+      })
+    } catch {
+      return // 用户取消
+    }
+
+    batchPurging.value = true
+    let succeeded = 0
+    const failed: Order[] = []
+    try {
+      // 串行执行：回收站单量有限，避免一次性并发打满接口，也便于逐单收集失败原因
+      for (const order of targets) {
+        try {
+          const res = await del(`/user/orders/${order.id}/purge`)
+          if (res.code === 0) {
+            succeeded += 1
+          } else {
+            failed.push(order)
+          }
+        } catch (error) {
+          logger.error('批量永久删除订单失败:', error)
+          failed.push(order)
+        }
+      }
+
+      // 以服务端回收站为准刷新：成功删除的消失，失败的（含状态已被并发改变的）仍在列表中
+      await loadDeletedOrders()
+
+      if (failed.length === 0) {
+        showToast(`已永久删除 ${succeeded} 单`)
+      } else {
+        showToast(`已删除 ${succeeded} 单，${failed.length} 单删除失败，请刷新后重试`)
+      }
+    } finally {
+      batchPurging.value = false
+    }
+  }
+
   // Tab 切换：回到第一页重新查询
   const onTabChange = () => {
     page.value = 1
@@ -296,6 +355,8 @@ export function useCommission() {
     pageCount,
     showRecycleBin,
     handlePurge,
+    handleBatchPurge,
+    batchPurging,
     deletedOrders,
     loadRecords,
     changePage,

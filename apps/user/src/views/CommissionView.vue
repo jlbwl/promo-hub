@@ -47,8 +47,10 @@
     <RecycleBinSheet
       v-model:show="showRecycleBin"
       :orders="deletedOrders"
+      :batch-purging="batchPurging"
       @restore="handleRestore"
       @purge="handlePurge"
+      @batch-purge="handleBatchPurge"
     />
   </div>
 </template>
@@ -75,6 +77,7 @@ const {
   total,
   showRecycleBin,
   deletedOrders,
+  batchPurging,
   changePage,
   retryLoad,
   refreshData,
@@ -82,6 +85,7 @@ const {
   openRecycleBin,
   handleRestore,
   handlePurge,
+  handleBatchPurge,
 } = useCommission()
 
 // 列表容器引用：翻页后回到列表顶部，避免停留在上一页底部
