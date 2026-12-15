@@ -1142,6 +1142,7 @@ export class SettlementService {
       '订单数',
       '合格单数',
       '合格单尾款(元)',
+      '未付预付并入尾款(元)',
       '已付尾款扣减(元)',
       '驳回单数',
       '驳回单已付预付(元)',
@@ -1164,6 +1165,7 @@ export class SettlementService {
         team.orderCount,
         team.qualifiedCount,
         centsToYuan(team.qualifiedTailCents),
+        centsToYuan(team.prepayRolledIntoTailCents),
         centsToYuan(team.paidTailDeductionCents),
         team.rejectedCount,
         centsToYuan(team.rejectedPaidPrepayCents),
@@ -1186,6 +1188,7 @@ export class SettlementService {
       preview.totals.orderCount,
       preview.totals.qualifiedCount,
       centsToYuan(preview.totals.qualifiedTailCents),
+      centsToYuan(preview.totals.prepayRolledIntoTailCents),
       centsToYuan(preview.totals.paidTailDeductionCents),
       preview.totals.rejectedCount,
       centsToYuan(preview.totals.rejectedPaidPrepayCents),
@@ -1992,6 +1995,10 @@ export class SettlementService {
         const optionLabel = String(order?.optionLabel || '').trim()
         const productText = buildProductOptionText(productName, optionLabel)
         const remarks = parseLabels(item.exceptionLabels)
+        // 留痕：预付未打款、全额并入尾款结算的订单，避免与「漏算预付」混淆
+        if (Number(item.prepayRolledIntoTailCents) > 0) {
+          remarks.push(`未付预付并入尾款 ${yuanFromCents(item.prepayRolledIntoTailCents)}`)
+        }
         if (!order) remarks.push('订单数据缺失')
         else if (Number(order.deleted) === 1) remarks.push('订单已删除')
         const orderPrice = Number(order?.productPrice) || 0

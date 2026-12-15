@@ -686,11 +686,17 @@ export interface TeamTailPreviewOrder {
   orderStatus: string
   completedAt: string | null
   kind: TeamTailPreviewKind
-  /** 快照尾款（应付基准） */
+  /** 快照尾款（原始应付基准，不含并入的预付） */
   snapshotTailCents: number
+  /** 快照预付金额（下单时固化） */
+  snapshotPrepayCents: number
+  /** 预付阶段最新状态：none / pending / paid / canceled / reversed / offset */
+  prepayStatus: string
+  /** 未打款预付并入尾款的金额；> 0 即「0 预付订单」标记 */
+  prepayRolledIntoTailCents: number
   /** 合格单已付尾款（从应付中扣除） */
   paidTailDeductionCents: number
-  /** 合格单本次应结尾款 */
+  /** 合格单本次应结尾款（含并入的未打款预付） */
   qualifiedTailCents: number
   /** 驳回单已付预付 */
   paidPrepayCents: number
@@ -718,6 +724,8 @@ export interface TeamTailPreviewTeam {
   orderCount: number
   qualifiedCount: number
   qualifiedTailCents: number
+  /** 合格单中未打款预付并入尾款的合计（留痕「0 预付」） */
+  prepayRolledIntoTailCents: number
   paidTailDeductionCents: number
   rejectedCount: number
   rejectedPaidPrepayCents: number
@@ -752,6 +760,8 @@ export interface TeamTailPreviewTotals {
   orderCount: number
   qualifiedCount: number
   qualifiedTailCents: number
+  /** 合格单中未打款预付并入尾款的合计（留痕「0 预付」） */
+  prepayRolledIntoTailCents: number
   paidTailDeductionCents: number
   rejectedCount: number
   rejectedPaidPrepayCents: number
@@ -815,6 +825,8 @@ export interface TeamTailSettlementRecord {
   pendingCount: number
   exceptionCount: number
   qualifiedTailCents: number
+  /** 合格单中未打款预付并入尾款的合计（留痕「0 预付」） */
+  prepayRolledIntoTailCents: number
   paidTailDeductionCents: number
   rejectedPaidPrepayCents: number
   rejectedPaidTailCents: number
@@ -866,6 +878,12 @@ export interface TeamTailSettlementItemRecord {
   kind: TeamTailPreviewKind
   completedAtSnapshot: string | null
   snapshotTailCents: number
+  /** 快照预付金额（下单时固化） */
+  snapshotPrepayCents: number
+  /** 未打款预付并入尾款的金额；> 0 即「0 预付订单」标记 */
+  prepayRolledIntoTailCents: number
+  /** 生成快照时的预付阶段状态：none / pending / paid / canceled / reversed / offset */
+  prepayStatus: string
   paidTailDeductionCents: number
   qualifiedTailCents: number
   paidPrepayCents: number

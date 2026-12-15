@@ -3,7 +3,7 @@ import { query, queryOne, withTransaction } from '../db.js'
 import logger from '../utils/logger.js'
 import { beijingWallClockToIso, formatMySQLDateTime } from './utils.js'
 import { beijingCompactStamp } from '../utils/timezone.js'
-import { applyMarkPaidTx, deriveStageState } from './commissionSettlement.js'
+import { applyMarkPaidTx, deriveStageState, insertOperationTx } from './commissionSettlement.js'
 import type { SettlementBatchRow, TxConn } from './settlement.js'
 import { toYuan } from '../utils/moneyDualWrite.js'
 import {
@@ -30,7 +30,7 @@ import {
  * - 确认/打款全部在事务内锁单头与明细，重复打款直接返回已 paid。
  */
 
-export const TEAM_TAIL_CALC_VERSION = 'v1'
+export const TEAM_TAIL_CALC_VERSION = 'v2'
 export const TEAM_TAIL_SETTLEMENT_STATUS = {
   DRAFT: 'draft',
   CONFIRMED: 'confirmed',
@@ -76,6 +76,8 @@ export interface TeamTailSettlementRecord {
   pendingCount: number
   exceptionCount: number
   qualifiedTailCents: number
+  /** 合格单中未打款预付并入尾款的合计（留痕「0 预付」） */
+  prepayRolledIntoTailCents: number
   paidTailDeductionCents: number
   rejectedPaidPrepayCents: number
   rejectedPaidTailCents: number
@@ -127,6 +129,12 @@ export interface TeamTailSettlementItemRecord {
   kind: string
   completedAtSnapshot: string | null
   snapshotTailCents: number
+  /** 快照预付金额（下单时固化） */
+  snapshotPrepayCents: number
+  /** 未打款预付并入尾款的金额；> 0 即「0 预付订单」标记 */
+  prepayRolledIntoTailCents: number
+  /** 生成快照时的预付阶段状态 */
+  prepayStatus: string
   paidTailDeductionCents: number
   qualifiedTailCents: number
   paidPrepayCents: number
@@ -362,6 +370,7 @@ const NUMBER_HEADER_KEYS = [
   'pendingCount',
   'exceptionCount',
   'qualifiedTailCents',
+  'prepayRolledIntoTailCents',
   'paidTailDeductionCents',
   'rejectedPaidPrepayCents',
   'rejectedPaidTailCents',
@@ -379,6 +388,8 @@ const NUMBER_HEADER_KEYS = [
 
 const NUMBER_ITEM_KEYS = [
   'snapshotTailCents',
+  'snapshotPrepayCents',
+  'prepayRolledIntoTailCents',
   'paidTailDeductionCents',
   'qualifiedTailCents',
   'paidPrepayCents',
@@ -424,6 +435,7 @@ const ITEM_COLUMNS = [
   'kind',
   'completedAtSnapshot',
   ...NUMBER_ITEM_KEYS,
+  'prepayStatus',
   'exceptionLabels',
   'createdAt',
 ] as const
@@ -487,6 +499,7 @@ function mapItemRow(row: Record<string, unknown>): TeamTailSettlementItemRecord 
     orderStatusSnapshot: String(row.orderStatusSnapshot || ''),
     kind: String(row.kind || ''),
     completedAtSnapshot: row.completedAtSnapshot ? toDateTime(row.completedAtSnapshot) : null,
+    prepayStatus: String(row.prepayStatus || ''),
     exceptionLabels: String(row.exceptionLabels || ''),
     commissionSettlementId: String(row.commissionSettlementId || ''),
     prepayRefundTaskId: String(row.prepayRefundTaskId || ''),
@@ -586,6 +599,9 @@ export function buildTeamTailSettlementDrafts(
         kind: order.kind,
         completedAtSnapshot: formatMySQLDateTime(order.completedAt),
         snapshotTailCents: order.snapshotTailCents,
+        snapshotPrepayCents: order.snapshotPrepayCents,
+        prepayRolledIntoTailCents: order.prepayRolledIntoTailCents,
+        prepayStatus: order.prepayStatus,
         paidTailDeductionCents: order.paidTailDeductionCents,
         qualifiedTailCents: order.qualifiedTailCents,
         paidPrepayCents: order.paidPrepayCents,
@@ -618,6 +634,7 @@ export function buildTeamTailSettlementDrafts(
         pendingCount: team.pendingCount,
         exceptionCount: team.exceptionCount,
         qualifiedTailCents: team.qualifiedTailCents,
+        prepayRolledIntoTailCents: team.prepayRolledIntoTailCents,
         paidTailDeductionCents: team.paidTailDeductionCents,
         rejectedPaidPrepayCents: team.rejectedPaidPrepayCents,
         rejectedPaidTailCents: team.rejectedPaidTailCents,
@@ -1137,6 +1154,7 @@ export async function readTeamTailBackfillPreview(
       for (const label of order.exceptionLabels) labels.add(label)
       if (order.orderStatus === 'refunded') labels.add('订单已退款')
       if (order.paidTailDeductionCents > 0) labels.add('订单尾款已打款')
+      if (order.prepayRolledIntoTailCents > 0) labels.add('未付预付已并入尾款')
     }
     return {
       teamKey: team.teamKey,
@@ -1452,6 +1470,7 @@ export async function recalculateTeamTailSettlementDraft(params: {
       pendingCount: params.team.pendingCount,
       exceptionCount: params.team.exceptionCount,
       qualifiedTailCents: params.team.qualifiedTailCents,
+      prepayRolledIntoTailCents: params.team.prepayRolledIntoTailCents,
       paidTailDeductionCents: params.team.paidTailDeductionCents,
       rejectedPaidPrepayCents: params.team.rejectedPaidPrepayCents,
       rejectedPaidTailCents: params.team.rejectedPaidTailCents,
@@ -1466,6 +1485,7 @@ export async function recalculateTeamTailSettlementDraft(params: {
       carryInCents: params.team.carryInCents,
       carryInSourceSummary: formatCarryInSummary(params.team.carryInSources),
       adjustmentCents: 0,
+      calcVersion: TEAM_TAIL_CALC_VERSION,
       recalcCount: current.recalcCount + 1,
       lastRecalculatedBy: params.operator.name,
       lastRecalculatedAt: formatMySQLDateTime(new Date()) || '',
@@ -1484,12 +1504,13 @@ export async function recalculateTeamTailSettlementDraft(params: {
     await conn.query(
       `UPDATE team_tail_settlements SET
          orderCount = ?, qualifiedCount = ?, rejectedCount = ?, pendingCount = ?,
-         exceptionCount = ?, qualifiedTailCents = ?, paidTailDeductionCents = ?,
+         exceptionCount = ?, qualifiedTailCents = ?, prepayRolledIntoTailCents = ?,
+         paidTailDeductionCents = ?,
          rejectedPaidPrepayCents = ?, rejectedPaidTailCents = ?, refundedCents = ?,
          reversalCents = ?, offsetRecoveredCents = ?, rejectedDeductionCents = ?,
          pendingTailCents = ?, netAmountCents = ?, netAmount = ?, settlementDirection = ?,
          carryoverCents = ?, carryInCents = ?, carryInSourceSummary = ?,
-         adjustmentCents = 0, recalcCount = ?, lastRecalculatedBy = ?,
+         adjustmentCents = 0, calcVersion = ?, recalcCount = ?, lastRecalculatedBy = ?,
          lastRecalculatedAt = NOW(), updatedAt = NOW()
        WHERE id = ? AND status = ?`,
       [
@@ -1499,6 +1520,7 @@ export async function recalculateTeamTailSettlementDraft(params: {
         header.pendingCount,
         header.exceptionCount,
         header.qualifiedTailCents,
+        header.prepayRolledIntoTailCents,
         header.paidTailDeductionCents,
         header.rejectedPaidPrepayCents,
         header.rejectedPaidTailCents,
@@ -1513,6 +1535,7 @@ export async function recalculateTeamTailSettlementDraft(params: {
         header.carryoverCents,
         header.carryInCents,
         header.carryInSourceSummary,
+        TEAM_TAIL_CALC_VERSION,
         header.recalcCount,
         header.lastRecalculatedBy,
         header.id,
@@ -1535,6 +1558,9 @@ export async function recalculateTeamTailSettlementDraft(params: {
         kind: order.kind,
         completedAtSnapshot: formatMySQLDateTime(order.completedAt),
         snapshotTailCents: order.snapshotTailCents,
+        snapshotPrepayCents: order.snapshotPrepayCents,
+        prepayRolledIntoTailCents: order.prepayRolledIntoTailCents,
+        prepayStatus: order.prepayStatus,
         paidTailDeductionCents: order.paidTailDeductionCents,
         qualifiedTailCents: order.qualifiedTailCents,
         paidPrepayCents: order.paidPrepayCents,
@@ -1785,6 +1811,119 @@ async function readTailActionsTx(conn: TxConn, settlementId: string): Promise<st
   return (rows as Array<{ action?: string }>).map((row) => String(row.action || ''))
 }
 
+async function readPrepaySettlementTx(
+  conn: TxConn,
+  orderId: string
+): Promise<TailSettlementTxRow | null> {
+  const [rows] = await conn.query(
+    `SELECT id, orderId, amountCents
+       FROM commission_settlements
+      WHERE orderId = ? AND settleStage = 'prepay' AND reversalOfId = ''
+      ORDER BY createdAt ASC, id ASC
+      LIMIT 1
+      FOR UPDATE`,
+    [orderId]
+  )
+  return (rows as TailSettlementTxRow[])[0] || null
+}
+
+/**
+ * 结清「未单独打款、已并入尾款」的预付流水。
+ *
+ * - 预付流水不存在：按并入金额补建（幂等键 prepay:{orderId}）；
+ * - 已作废：写 restore 动作恢复后打款；
+ * - 已打款/已冲正/已抵扣：说明快照生成后资金状态已变化，中止本次打款并要求重算，
+ *   避免「预付 + 尾款」重复支付。
+ */
+async function settleRolledPrepayTx(
+  conn: TxConn,
+  input: {
+    item: TeamTailSettlementItemRecord
+    order: OrderPayeeTxRow
+    amountCents: number
+    completedAt: string
+    header: TeamTailSettlementRecord
+    operator: TeamTailSettlementOperator
+  }
+): Promise<{ ok: true; settlementId: string } | { ok: false; reason: PayFailureReason }> {
+  const remark = `预付未单独打款，随团队尾款结算单 ${input.header.settlementNo} 一并支付`
+  const operatorFields = {
+    adminId: input.operator.id,
+    adminName: input.operator.name,
+    operatorRole: input.operator.role || 'admin',
+    ip: input.operator.ip || '',
+    userAgent: input.operator.userAgent || '',
+  }
+
+  let prepay = await readPrepaySettlementTx(conn, input.item.orderId)
+  let actions: string[] = []
+  if (!prepay) {
+    const snapshotId = await readSnapshotIdTx(conn, input.item.orderId)
+    if (!snapshotId) return { ok: false, reason: 'SNAPSHOT_ITEM_INVALID' }
+    const id = `cs_${randomUUID().replace(/-/g, '')}`
+    try {
+      await conn.query(
+        `INSERT INTO commission_settlements
+          (id, orderId, commissionId, snapshotId, settleStage, amountCents, amount, direction,
+           reversalOfId, offsetOrderId, payeeNameSnapshot, payeePhoneSnapshot,
+           payeeAccountSnapshot, productNameSnapshot, idempotencyKey, createdBy, createdAt)
+         VALUES (?, ?, '', ?, 'prepay', ?, ?, 1, '', '', ?, ?, ?, ?, ?, ?, NOW())`,
+        [
+          id,
+          input.item.orderId,
+          snapshotId,
+          input.amountCents,
+          toYuan(input.amountCents),
+          input.order.userName || '',
+          input.order.userPhone || '',
+          input.order.fundAccount || '',
+          input.order.productName || input.item.productNameSnapshot,
+          `prepay:${input.item.orderId}`,
+          input.operator.id,
+        ]
+      )
+    } catch (error) {
+      if (!isDuplicateKey(error)) throw error
+      prepay = await readPrepaySettlementTx(conn, input.item.orderId)
+      if (!prepay) return { ok: false, reason: 'SNAPSHOT_ITEM_INVALID' }
+    }
+    if (!prepay) prepay = { id, orderId: input.item.orderId, amountCents: input.amountCents }
+  } else {
+    actions = await readTailActionsTx(conn, prepay.id)
+    const state = deriveStageState(actions)
+    // 已打款说明快照生成后预付已被其他入口打掉；已冲正/抵扣说明资金已被收回或抵债。
+    // 这些情况都不能再按「0 预付」支付，否则会重复出款，交由人工重算。
+    if (state === 'paid' || state === 'reversed' || state === 'offset') {
+      return { ok: false, reason: 'SNAPSHOT_ITEM_INVALID' }
+    }
+    if (state === 'canceled') {
+      await insertOperationTx(conn, {
+        settlementId: prepay.id,
+        orderId: input.item.orderId,
+        action: 'restore',
+        amountCents: Number(prepay.amountCents) || 0,
+        operator: operatorFields,
+        remark,
+      })
+      actions = [...actions, 'restore']
+    }
+  }
+
+  if ((Number(prepay.amountCents) || 0) !== input.amountCents) {
+    return { ok: false, reason: 'SNAPSHOT_ITEM_INVALID' }
+  }
+
+  const paid = await applyMarkPaidTx(
+    conn,
+    prepay,
+    actions,
+    input.completedAt,
+    toPaidInput(prepay.id, input.operator, remark)
+  )
+  if (!paid.ok) return { ok: false, reason: mapTailPaidFailure(paid.reason) }
+  return { ok: true, settlementId: prepay.id }
+}
+
 async function readSnapshotIdTx(conn: TxConn, orderId: string): Promise<string> {
   const [rows] = await conn.query(
     'SELECT id FROM commission_snapshots WHERE orderId = ? LIMIT 1',
@@ -1800,7 +1939,8 @@ async function insertTailSettlementTx(
   item: TeamTailSettlementItemRecord,
   order: OrderPayeeTxRow,
   snapshotId: string,
-  operator: TeamTailSettlementOperator
+  operator: TeamTailSettlementOperator,
+  amountCents: number
 ): Promise<TailSettlementTxRow> {
   const id = `cs_${randomUUID().replace(/-/g, '')}`
   try {
@@ -1814,8 +1954,8 @@ async function insertTailSettlementTx(
         id,
         item.orderId,
         snapshotId,
-        item.qualifiedTailCents,
-        toYuan(item.qualifiedTailCents),
+        amountCents,
+        toYuan(amountCents),
         order.userName || '',
         order.userPhone || '',
         order.fundAccount || '',
@@ -1831,7 +1971,7 @@ async function insertTailSettlementTx(
     }
     throw error
   }
-  return { id, orderId: item.orderId, amountCents: item.qualifiedTailCents }
+  return { id, orderId: item.orderId, amountCents }
 }
 
 function toPaidInput(
@@ -2052,11 +2192,37 @@ export async function payTeamTailSettlement(params: {
           throw new TeamTailTxAbort('ORDER_NOT_PAYABLE', { orderId: item.orderId })
         }
         const completedAt = item.completedAtSnapshot || toDateTime(order.completedAt)
+        // 未打款预付已并入尾款：本次尾款流水金额只覆盖快照尾款部分，预付部分单独结清
+        const foldedPrepayCents = Math.max(Number(item.prepayRolledIntoTailCents) || 0, 0)
+        const expectedTailCents = Math.max(item.qualifiedTailCents - foldedPrepayCents, 0)
         const tail = await readTailSettlementTx(conn, item.orderId)
 
         if (!tail) {
           if (item.paidTailDeductionCents > 0) {
             throw new TeamTailTxAbort('SNAPSHOT_ITEM_INVALID', { orderId: item.orderId })
+          }
+          if (foldedPrepayCents > 0) {
+            const prepay = await settleRolledPrepayTx(conn, {
+              item,
+              order,
+              amountCents: foldedPrepayCents,
+              completedAt,
+              header,
+              operator: params.operator,
+            })
+            if (!prepay.ok) {
+              throw new TeamTailTxAbort(prepay.reason, { orderId: item.orderId })
+            }
+            // 100% 预付的快照没有尾款流水，预付结清即本单结清
+            if (expectedTailCents <= 0) {
+              await conn.query(
+                'UPDATE team_tail_settlement_items SET commissionSettlementId = ? WHERE id = ?',
+                [prepay.settlementId, item.id]
+              )
+              paidOrderCount += 1
+              paidTailCents += item.qualifiedTailCents
+              continue
+            }
           }
           const snapshotId = await readSnapshotIdTx(conn, item.orderId)
           if (!snapshotId) {
@@ -2067,7 +2233,8 @@ export async function payTeamTailSettlement(params: {
             item,
             order,
             snapshotId,
-            params.operator
+            params.operator,
+            expectedTailCents
           )
           const paid = await applyMarkPaidTx(
             conn,
@@ -2101,8 +2268,21 @@ export async function payTeamTailSettlement(params: {
         if (state !== 'pending') {
           throw new TeamTailTxAbort('TAIL_STATE_INVALID', { orderId: item.orderId })
         }
-        if ((Number(tail.amountCents) || 0) !== item.qualifiedTailCents) {
+        if ((Number(tail.amountCents) || 0) !== expectedTailCents) {
           throw new TeamTailTxAbort('SNAPSHOT_ITEM_INVALID', { orderId: item.orderId })
+        }
+        if (foldedPrepayCents > 0) {
+          const prepay = await settleRolledPrepayTx(conn, {
+            item,
+            order,
+            amountCents: foldedPrepayCents,
+            completedAt,
+            header,
+            operator: params.operator,
+          })
+          if (!prepay.ok) {
+            throw new TeamTailTxAbort(prepay.reason, { orderId: item.orderId })
+          }
         }
 
         const paid = await applyMarkPaidTx(
@@ -2123,7 +2303,7 @@ export async function payTeamTailSettlement(params: {
           [tail.id, item.id]
         )
         paidOrderCount += 1
-        paidTailCents += Number(tail.amountCents) || 0
+        paidTailCents += item.qualifiedTailCents
       }
 
       await conn.query(

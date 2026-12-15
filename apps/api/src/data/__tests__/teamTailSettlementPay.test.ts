@@ -21,6 +21,7 @@ interface FakeState {
   header: Row
   items: Row[]
   tails: Row[]
+  prepays: Row[]
   operations: Row[]
   orders: Row[]
   snapshots: string[]
@@ -49,6 +50,7 @@ function baseHeader(overrides: Row = {}): Row {
     orderCount: 1,
     qualifiedCount: 1,
     qualifiedTailCents: 800,
+    prepayRolledIntoTailCents: 0,
     paidTailDeductionCents: 0,
     rejectedCount: 0,
     rejectedPaidPrepayCents: 0,
@@ -99,6 +101,9 @@ function baseItem(overrides: Row = {}): Row {
     completedAtSnapshot: '2026-11-22 12:00:00',
     kind: 'qualified',
     snapshotTailCents: 800,
+    snapshotPrepayCents: 0,
+    prepayRolledIntoTailCents: 0,
+    prepayStatus: 'none',
     paidTailDeductionCents: 0,
     qualifiedTailCents: 800,
     paidPrepayCents: 0,
@@ -138,6 +143,7 @@ function makeState(overrides: Partial<FakeState> = {}): FakeState {
     header: baseHeader(),
     items: [baseItem()],
     tails: [],
+    prepays: [],
     operations: [],
     orders: [baseOrder()],
     snapshots: ['o1'],
@@ -217,8 +223,9 @@ function makeState(overrides: Partial<FakeState> = {}): FakeState {
       return [state.vouchers.includes(String(params[0])) ? [{ id: params[0] }] : []]
     }
     if (text.startsWith('SELECT id, orderId, amountCents FROM commission_settlements')) {
-      const tail = state.tails.find((row) => row.orderId === params[0])
-      return [tail ? [tail] : []]
+      const list = text.includes("'prepay'") ? state.prepays : state.tails
+      const row = list.find((item) => item.orderId === params[0])
+      return [row ? [row] : []]
     }
     if (text.startsWith('SELECT action FROM commission_settlement_operations')) {
       return [
@@ -231,13 +238,16 @@ function makeState(overrides: Partial<FakeState> = {}): FakeState {
       return [state.snapshots.includes(String(params[0])) ? [{ id: `snap_${params[0]}` }] : []]
     }
     if (text.startsWith('INSERT INTO commission_settlements')) {
-      state.tails.push({
+      const isPrepay = text.includes("'prepay'")
+      const row = {
         id: params[0],
         orderId: params[1],
         amountCents: params[3],
-        settleStage: 'tail',
+        settleStage: isPrepay ? 'prepay' : 'tail',
         createdAt: '2026-11-23 11:00:00',
-      })
+      }
+      if (isPrepay) state.prepays.push(row)
+      else state.tails.push(row)
       return [{ affectedRows: 1 }]
     }
     if (text.startsWith('INSERT INTO commission_settlement_operations')) {
@@ -259,9 +269,14 @@ function makeState(overrides: Partial<FakeState> = {}): FakeState {
     }
     if (text.startsWith('SELECT id, settleStage FROM commission_settlements')) {
       return [
-        state.tails
-          .filter((row) => row.orderId === params[0])
-          .map((row) => ({ id: row.id, settleStage: 'tail' })),
+        [
+          ...state.tails
+            .filter((row) => row.orderId === params[0])
+            .map((row) => ({ id: row.id, settleStage: 'tail' })),
+          ...state.prepays
+            .filter((row) => row.orderId === params[0])
+            .map((row) => ({ id: row.id, settleStage: 'prepay' })),
+        ],
       ]
     }
     if (text.startsWith('SELECT settlementId, action FROM commission_settlement_operations')) {
@@ -835,6 +850,51 @@ describe('团队尾款打款', () => {
     // 扣减已在确认时结案，打款阶段不再动退款任务
     expect(state.refundTasks[0].status).toBe('pending')
     expect(state.deductionLogs).toHaveLength(0)
+  })
+
+  it('预付未打款并入尾款：打款时一并结清预付流水，金额守恒', async () => {
+    const state = makeState({
+      header: baseHeader({
+        status: 'confirmed',
+        qualifiedTailCents: 600,
+        netAmountCents: 600,
+        prepayRolledIntoTailCents: 360,
+      }),
+      items: [
+        baseItem({
+          snapshotTailCents: 240,
+          snapshotPrepayCents: 360,
+          prepayRolledIntoTailCents: 360,
+          prepayStatus: 'pending',
+          qualifiedTailCents: 600,
+          netCents: 600,
+        }),
+      ],
+      tails: [{ id: 'cs_tail', orderId: 'o1', amountCents: 240, settleStage: 'tail' }],
+      prepays: [{ id: 'cs_prepay', orderId: 'o1', amountCents: 360, settleStage: 'prepay' }],
+    })
+    install(state)
+
+    const result = await payTeamTailSettlement({
+      id: 'tts1',
+      amountCents: 600,
+      ...VOUCHER,
+      remark: '随尾款结清预付',
+      operator: ADMIN,
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.paidOrderCount).toBe(1)
+    expect(result.paidTailCents).toBe(600)
+    // 预付 360 + 尾款 240 = 应结 600，两笔流水都进入已打款终态
+    expect(
+      state.operations
+        .map((row) => `${row.settlementId}:${row.action}`)
+        .sort()
+    ).toEqual(['cs_prepay:mark_paid', 'cs_tail:mark_paid'].sort())
+    expect(state.items[0].commissionSettlementId).toBe('cs_tail')
+    expect(state.orders[0].status).toBe('settled')
   })
 
   it('逐单已打款且快照已扣减时只跳过不重付', async () => {

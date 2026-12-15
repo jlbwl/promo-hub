@@ -343,7 +343,7 @@ export interface SettlementOperatorFields {
   userAgent: string
 }
 
-async function insertOperationTx(
+export async function insertOperationTx(
   conn: TxConn,
   input: {
     settlementId: string

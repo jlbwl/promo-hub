@@ -9,10 +9,16 @@ import type { SettlementBatchRow } from './settlement.js'
  * 口径（与方案一致）：
  * - 成员：settlement_items(batchId = ? AND active = 1)；
  * - 合格单尾款：commission_snapshots.tailAmountCents，且 orders.completedAt 非空；
+ * - 预付未打款：审核合格但预付从未实际打款的订单（无流水 / 待打款 / 已作废），
+ *   快照预付金额并入尾款一并结算，即本次活动应结尾款 = 快照尾款 + 未打款预付；
+ *   已打款、已冲正、已抵扣的预付不并入，避免重复付款或与退款/抵扣流水冲突；
  * - 已付尾款：commission_settlements(settleStage = 'tail') 且最新状态为 paid；
  * - 驳回单扣减：max(已付预付 + 已付尾款 − 退款/冲正 − 抵扣回收, 0)；
  *   退款优先，无退款记录时才用冲正金额，避免双扣（与 platformReceipt 口径一致）；
  * - 批次成员释放（orders.payoutBatchId 与当前批次不一致）与缺少快照的订单不计金额，标记异常。
+ *
+ * 留痕：prepayStatus / prepayRolledIntoTailCents 明确指出「这是一笔 0 预付订单」，
+ * 与「快照漏算预付」区分开，保证 预付 + 尾款 = 订单金额。
  */
 
 export type TeamTailPreviewKind = 'qualified' | 'rejected' | 'pending' | 'exception'
@@ -29,6 +35,8 @@ export interface TeamTailPreviewMemberRow {
   optionLabel: string | null
   /** 快照 ID；为空表示该订单没有佣金快照 */
   snapshotId: string | null
+  /** 快照预付金额（下单时固化，0 表示产品本就不预付） */
+  snapshotPrepayCents: number | string | null
   snapshotTailCents: number | string | null
 }
 
@@ -60,11 +68,17 @@ export interface TeamTailPreviewOrder {
   orderStatus: string
   completedAt: string | null
   kind: TeamTailPreviewKind
-  /** 快照尾款（应付基准） */
+  /** 快照尾款（原始应付基准，不含并入的预付） */
   snapshotTailCents: number
+  /** 快照预付金额（下单时固化） */
+  snapshotPrepayCents: number
+  /** 预付阶段最新状态：none / pending / paid / canceled / reversed / offset */
+  prepayStatus: CommissionStageState | 'none'
+  /** 未打款预付并入尾款的金额；> 0 即「0 预付订单」标记 */
+  prepayRolledIntoTailCents: number
   /** 合格单已付尾款（从应付中扣除，防双付） */
   paidTailDeductionCents: number
-  /** 合格单本次应结尾款 */
+  /** 合格单本次应结尾款（= 快照尾款 + 并入的未打款预付 − 已付尾款） */
   qualifiedTailCents: number
   /** 驳回单已付预付 */
   paidPrepayCents: number
@@ -99,6 +113,8 @@ export interface TeamTailPreviewTeam {
   orderCount: number
   qualifiedCount: number
   qualifiedTailCents: number
+  /** 合格单中未打款预付并入尾款的合计（留痕「0 预付」） */
+  prepayRolledIntoTailCents: number
   paidTailDeductionCents: number
   rejectedCount: number
   rejectedPaidPrepayCents: number
@@ -128,6 +144,8 @@ export interface TeamTailPreviewTotals {
   orderCount: number
   qualifiedCount: number
   qualifiedTailCents: number
+  /** 合格单中未打款预付并入尾款的合计（留痕「0 预付」） */
+  prepayRolledIntoTailCents: number
   paidTailDeductionCents: number
   rejectedCount: number
   rejectedPaidPrepayCents: number
@@ -264,11 +282,20 @@ export function computeTeamTailPreview(params: {
     const teamKey = buildTeamKey(managerId, teamName)
     const orderStatus = String(member.orderStatus || '')
     const snapshotTailCents = toNumber(member.snapshotTailCents)
+    const snapshotPrepayCents = toNumber(member.snapshotPrepayCents)
     const refundedCents = refundMap.get(member.orderId) || 0
     const reversalCents = reversalByOrder.get(member.orderId) || 0
     const offsetRecoveredRaw = offsetRecoveredByOrder.get(member.orderId) || 0
     const prepay = stageAmount(byOrder, actionMap, member.orderId, 'prepay')
     const tail = stageAmount(byOrder, actionMap, member.orderId, 'tail')
+    // 只有「从未真正打款」的预付才并入尾款：无流水 / 待打款 / 已作废。
+    // 已打款（paid）不能重复付；已冲正（reversed）、已抵扣（offset）说明资金已处理过，
+    // 继续并入会重复出款或与退款流水冲突，保持原状态并交由人工核对。
+    const prepayFoldable =
+      prepay.state === 'none' || prepay.state === 'pending' || prepay.state === 'canceled'
+    const unpaidPrepayCents = prepayFoldable
+      ? Math.max(snapshotPrepayCents - prepay.amountCents, 0)
+      : 0
     const exceptionLabels: string[] = []
 
     if (Number(member.deleted) === 1 || member.deleted === true) {
@@ -287,6 +314,9 @@ export function computeTeamTailPreview(params: {
       orderStatus,
       completedAt: toDateTimeString(member.completedAt),
       snapshotTailCents,
+      snapshotPrepayCents,
+      prepayStatus: prepay.state,
+      prepayRolledIntoTailCents: 0,
       paidTailDeductionCents: 0,
       qualifiedTailCents: 0,
       paidPrepayCents: prepay.amountCents,
@@ -330,7 +360,8 @@ export function computeTeamTailPreview(params: {
       return {
         ...base,
         kind: 'pending' as const,
-        pendingTailCents: snapshotTailCents,
+        prepayRolledIntoTailCents: unpaidPrepayCents,
+        pendingTailCents: snapshotTailCents + unpaidPrepayCents,
       }
     }
     if (tail.state === 'reversed' || tail.state === 'offset') {
@@ -338,10 +369,14 @@ export function computeTeamTailPreview(params: {
     }
 
     const paidTailDeductionCents = tail.amountCents
-    const qualifiedTailCents = Math.max(snapshotTailCents - paidTailDeductionCents, 0)
+    const qualifiedTailCents = Math.max(
+      snapshotTailCents + unpaidPrepayCents - paidTailDeductionCents,
+      0
+    )
     return {
       ...base,
       kind: 'qualified' as const,
+      prepayRolledIntoTailCents: unpaidPrepayCents,
       paidTailDeductionCents,
       qualifiedTailCents,
       netCents: qualifiedTailCents,
@@ -359,6 +394,7 @@ export function computeTeamTailPreview(params: {
         orderCount: 0,
         qualifiedCount: 0,
         qualifiedTailCents: 0,
+        prepayRolledIntoTailCents: 0,
         paidTailDeductionCents: 0,
         rejectedCount: 0,
         rejectedPaidPrepayCents: 0,
@@ -380,7 +416,9 @@ export function computeTeamTailPreview(params: {
     team.orderCount += 1
     if (order.kind === 'qualified') {
       team.qualifiedCount += 1
-      team.qualifiedTailCents += order.snapshotTailCents
+      // 应付基准 = 快照尾款 + 并入尾款的未打款预付（已付尾款在 net 中扣除）
+      team.qualifiedTailCents += order.snapshotTailCents + order.prepayRolledIntoTailCents
+      team.prepayRolledIntoTailCents += order.prepayRolledIntoTailCents
       team.paidTailDeductionCents += order.paidTailDeductionCents
     } else if (order.kind === 'rejected') {
       team.rejectedCount += 1
@@ -417,6 +455,8 @@ export function computeTeamTailPreview(params: {
       orderCount: acc.orderCount + team.orderCount,
       qualifiedCount: acc.qualifiedCount + team.qualifiedCount,
       qualifiedTailCents: acc.qualifiedTailCents + team.qualifiedTailCents,
+      prepayRolledIntoTailCents:
+        acc.prepayRolledIntoTailCents + team.prepayRolledIntoTailCents,
       paidTailDeductionCents: acc.paidTailDeductionCents + team.paidTailDeductionCents,
       rejectedCount: acc.rejectedCount + team.rejectedCount,
       rejectedPaidPrepayCents: acc.rejectedPaidPrepayCents + team.rejectedPaidPrepayCents,
@@ -435,6 +475,7 @@ export function computeTeamTailPreview(params: {
       orderCount: 0,
       qualifiedCount: 0,
       qualifiedTailCents: 0,
+      prepayRolledIntoTailCents: 0,
       paidTailDeductionCents: 0,
       rejectedCount: 0,
       rejectedPaidPrepayCents: 0,
@@ -484,6 +525,7 @@ export async function readTeamTailPreview(
             o.productName AS productName,
             o.optionLabel AS optionLabel,
             s.id AS snapshotId,
+            s.prepayAmountCents AS snapshotPrepayCents,
             s.tailAmountCents AS snapshotTailCents
      FROM settlement_items si
      JOIN orders o ON o.id = si.orderId

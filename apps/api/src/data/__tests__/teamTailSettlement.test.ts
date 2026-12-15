@@ -34,6 +34,7 @@ function preview(): TeamTailPreviewResult {
         orderCount: 3,
         qualifiedCount: 1,
         qualifiedTailCents: 800,
+        prepayRolledIntoTailCents: 0,
         paidTailDeductionCents: 200,
         rejectedCount: 1,
         rejectedPaidPrepayCents: 300,
@@ -56,6 +57,7 @@ function preview(): TeamTailPreviewResult {
         orderCount: 1,
         qualifiedCount: 0,
         qualifiedTailCents: 0,
+        prepayRolledIntoTailCents: 0,
         paidTailDeductionCents: 0,
         rejectedCount: 1,
         rejectedPaidPrepayCents: 400,
@@ -83,6 +85,9 @@ function preview(): TeamTailPreviewResult {
         completedAt: '2026-11-20 12:00:00',
         kind: 'qualified',
         snapshotTailCents: 1000,
+        snapshotPrepayCents: 0,
+        prepayRolledIntoTailCents: 0,
+        prepayStatus: 'none',
         paidTailDeductionCents: 200,
         qualifiedTailCents: 800,
         paidPrepayCents: 0,
@@ -105,6 +110,9 @@ function preview(): TeamTailPreviewResult {
         completedAt: null,
         kind: 'rejected',
         snapshotTailCents: 0,
+        snapshotPrepayCents: 0,
+        prepayRolledIntoTailCents: 0,
+        prepayStatus: 'paid',
         paidTailDeductionCents: 0,
         qualifiedTailCents: 0,
         paidPrepayCents: 300,
@@ -127,6 +135,9 @@ function preview(): TeamTailPreviewResult {
         completedAt: null,
         kind: 'pending',
         snapshotTailCents: 500,
+        snapshotPrepayCents: 0,
+        prepayRolledIntoTailCents: 0,
+        prepayStatus: 'none',
         paidTailDeductionCents: 0,
         qualifiedTailCents: 0,
         paidPrepayCents: 0,
@@ -149,6 +160,9 @@ function preview(): TeamTailPreviewResult {
         completedAt: null,
         kind: 'rejected',
         snapshotTailCents: 0,
+        snapshotPrepayCents: 0,
+        prepayRolledIntoTailCents: 0,
+        prepayStatus: 'paid',
         paidTailDeductionCents: 0,
         qualifiedTailCents: 0,
         paidPrepayCents: 400,
@@ -167,6 +181,7 @@ function preview(): TeamTailPreviewResult {
       orderCount: 4,
       qualifiedCount: 1,
       qualifiedTailCents: 800,
+      prepayRolledIntoTailCents: 0,
       paidTailDeductionCents: 200,
       rejectedCount: 2,
       rejectedPaidPrepayCents: 700,
@@ -219,6 +234,40 @@ describe('团队尾款 draft 快照', () => {
     const numbers = drafts.map((draft) => draft.header.settlementNo)
     expect(numbers.every((no) => no.startsWith('TTS'))).toBe(true)
     expect(new Set(numbers).size).toBe(numbers.length)
+  })
+
+  it('预付未打款并入尾款：单头与明细固化 0 预付留痕字段', () => {
+    const data = preview()
+    data.teams[0] = {
+      ...data.teams[0],
+      qualifiedTailCents: 1360,
+      prepayRolledIntoTailCents: 360,
+      netAmountCents: 1160,
+    }
+    data.orders[0] = {
+      ...data.orders[0],
+      snapshotPrepayCents: 360,
+      prepayRolledIntoTailCents: 360,
+      prepayStatus: 'pending',
+      qualifiedTailCents: 1360,
+      netCents: 1160,
+    }
+    data.totals = {
+      ...data.totals,
+      qualifiedTailCents: 1360,
+      prepayRolledIntoTailCents: 360,
+      netAmountCents: 760,
+    }
+
+    const drafts = buildTeamTailSettlementDrafts(data, { id: 'admin1', name: '管理员A' })
+    const teamA = drafts[0]
+    expect(teamA.header.prepayRolledIntoTailCents).toBe(360)
+    const item = teamA.items.find((row) => row.orderId === 'o1')!
+    expect(item.snapshotPrepayCents).toBe(360)
+    expect(item.prepayRolledIntoTailCents).toBe(360)
+    expect(item.prepayStatus).toBe('pending')
+    // 金额守恒：快照尾款 + 并入预付 = 应结尾款
+    expect(item.snapshotTailCents + item.prepayRolledIntoTailCents).toBe(item.qualifiedTailCents)
   })
 
   it('明细完成时间按 MySQL 墙钟写入，ISO 输入不会原样落库', () => {

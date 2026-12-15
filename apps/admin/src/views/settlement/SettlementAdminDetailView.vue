@@ -199,6 +199,10 @@
               <strong class="summary-value">{{ formatCents(teamPreview.totals.qualifiedTailCents) }}</strong>
             </div>
             <div class="summary-item">
+              <span class="summary-label">未付预付并入尾款</span>
+              <strong class="summary-value">{{ formatCents(teamPreview.totals.prepayRolledIntoTailCents) }}</strong>
+            </div>
+            <div class="summary-item">
               <span class="summary-label">驳回单扣减合计</span>
               <strong class="summary-value">{{ formatCents(teamPreview.totals.rejectedDeductionCents) }}</strong>
             </div>
@@ -258,12 +262,39 @@
                       </template>
                     </el-table-column>
                     <el-table-column
-                      label="尾款"
-                      width="90"
+                      label="快照尾款"
+                      width="85"
                       align="right"
                     >
                       <template #default="{ row: order }">
                         {{ formatCents(order.snapshotTailCents) }}
+                      </template>
+                    </el-table-column>
+                    <el-table-column
+                      label="未付预付入尾款"
+                      width="120"
+                      align="right"
+                    >
+                      <template #default="{ row: order }">
+                        <span v-if="order.prepayRolledIntoTailCents > 0">
+                          {{ formatCents(order.prepayRolledIntoTailCents) }}
+                          <el-tag
+                            size="small"
+                            type="warning"
+                          >
+                            0 预付
+                          </el-tag>
+                        </span>
+                        <span v-else>—</span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column
+                      label="应结尾款"
+                      width="90"
+                      align="right"
+                    >
+                      <template #default="{ row: order }">
+                        {{ formatCents(order.qualifiedTailCents) }}
                       </template>
                     </el-table-column>
                     <el-table-column
@@ -975,6 +1006,24 @@
               >
                 <template #default="{ row }">
                   {{ formatCents(row.snapshotTailCents) }}
+                </template>
+              </el-table-column>
+              <el-table-column
+                label="未付预付入尾款"
+                width="120"
+                align="right"
+              >
+                <template #default="{ row }">
+                  <span v-if="row.prepayRolledIntoTailCents > 0">
+                    {{ formatCents(row.prepayRolledIntoTailCents) }}
+                    <el-tag
+                      size="small"
+                      type="warning"
+                    >
+                      0 预付
+                    </el-tag>
+                  </span>
+                  <span v-else>—</span>
                 </template>
               </el-table-column>
               <el-table-column

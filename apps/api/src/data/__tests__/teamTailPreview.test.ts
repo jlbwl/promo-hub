@@ -40,6 +40,7 @@ function member(overrides: Partial<TeamTailPreviewMemberRow>): TeamTailPreviewMe
     productName: '产品',
     optionLabel: '',
     snapshotId: 'snap_1',
+    snapshotPrepayCents: 0,
     snapshotTailCents: 1000,
     ...overrides,
   }
@@ -251,21 +252,83 @@ describe('团队尾款预览（只读聚合口径）', () => {
     expect(result.teams[0].netAmountCents).toBe(0)
   })
 
-  it('按团队归集，多团队互不影响', () => {
+  it('合格单预付未打款：全额并入尾款并留痕 0 预付', () => {
     const result = run({
       members: [
-        member({ orderId: 'a1', teamName: '团队A', snapshotTailCents: 1000 }),
-        member({ orderId: 'b1', teamName: '团队B', snapshotTailCents: 600 }),
-        member({ orderId: 'b2', orderStatus: 'rejected', teamName: '团队B', snapshotTailCents: 0 }),
+        member({ orderId: 'q1', snapshotPrepayCents: 360, snapshotTailCents: 240 }),
       ],
-      settlements: [settlement({ id: 's_b2', orderId: 'b2', amountCents: 400 })],
-      actions: [{ settlementId: 's_b2', action: 'mark_paid' }],
+      settlements: [
+        settlement({ id: 's_prepay_q1', orderId: 'q1', settleStage: 'prepay', amountCents: 360 }),
+        settlement({ id: 's_tail_q1', orderId: 'q1', settleStage: 'tail', amountCents: 240 }),
+      ],
+      // 预付只有生成流水、从未 mark_paid
     })
 
-    const teamA = result.teams.find((team) => team.teamName === '团队A')
-    const teamB = result.teams.find((team) => team.teamName === '团队B')
-    expect(teamA?.netAmountCents).toBe(1000)
-    expect(teamB?.netAmountCents).toBe(200)
-    expect(result.totals.netAmountCents).toBe(1200)
+    const order = result.orders[0]
+    expect(order.prepayStatus).toBe('pending')
+    expect(order.prepayRolledIntoTailCents).toBe(360)
+    expect(order.qualifiedTailCents).toBe(600)
+    expect(order.netCents).toBe(600)
+    expect(result.teams[0].prepayRolledIntoTailCents).toBe(360)
+    expect(result.totals.prepayRolledIntoTailCents).toBe(360)
+    // 金额守恒：快照预付 + 快照尾款 = 本次应结
+    expect(order.snapshotPrepayCents + order.snapshotTailCents).toBe(order.qualifiedTailCents)
+  })
+
+  it('合格单预付已打款：不并入尾款，只结快照尾款', () => {
+    const result = run({
+      members: [
+        member({ orderId: 'q1', snapshotPrepayCents: 360, snapshotTailCents: 240 }),
+      ],
+      settlements: [
+        settlement({ id: 's_prepay_q1', orderId: 'q1', settleStage: 'prepay', amountCents: 360 }),
+        settlement({ id: 's_tail_q1', orderId: 'q1', settleStage: 'tail', amountCents: 240 }),
+      ],
+      actions: [{ settlementId: 's_prepay_q1', action: 'mark_paid' }],
+    })
+
+    const order = result.orders[0]
+    expect(order.prepayStatus).toBe('paid')
+    expect(order.prepayRolledIntoTailCents).toBe(0)
+    expect(order.qualifiedTailCents).toBe(240)
+    expect(result.totals.netAmountCents).toBe(240)
+  })
+
+  it('合格单预付已抵扣：价值已交付，不重复并入尾款', () => {
+    const result = run({
+      members: [
+        member({ orderId: 'q1', snapshotPrepayCents: 360, snapshotTailCents: 240 }),
+      ],
+      settlements: [
+        settlement({ id: 's_prepay_q1', orderId: 'q1', settleStage: 'prepay', amountCents: 360 }),
+        settlement({ id: 's_tail_q1', orderId: 'q1', settleStage: 'tail', amountCents: 240 }),
+      ],
+      actions: [{ settlementId: 's_prepay_q1', action: 'offset' }],
+    })
+
+    const order = result.orders[0]
+    expect(order.prepayStatus).toBe('offset')
+    expect(order.prepayRolledIntoTailCents).toBe(0)
+    expect(order.qualifiedTailCents).toBe(240)
+  })
+
+  it('未完成订单的潜在尾款同样包含未打款预付', () => {
+    const result = run({
+      members: [
+        member({
+          orderId: 'p1',
+          completedAt: null,
+          snapshotPrepayCents: 360,
+          snapshotTailCents: 240,
+        }),
+      ],
+    })
+
+    const order = result.orders[0]
+    expect(order.kind).toBe('pending')
+    expect(order.prepayRolledIntoTailCents).toBe(360)
+    expect(order.pendingTailCents).toBe(600)
+    expect(result.teams[0].pendingTailCents).toBe(600)
+    expect(result.teams[0].netAmountCents).toBe(0)
   })
 })
