@@ -115,7 +115,7 @@ describe('收藏列表中的已下架产品', () => {
 
     // 两条收藏都在：下架不等于丢收藏
     expect(wrapper.findAll('.cart-item')).toHaveLength(2)
-    expect(wrapper.find('.mast-count').text()).toContain('2')
+    expect(wrapper.findAll('.mast-stats__item')[0].text()).toContain('2')
 
     const rows = wrapper.findAll('.cart-item')
     expect(rows[0].find('.item-stamp').exists()).toBe(false)
@@ -168,5 +168,75 @@ describe('收藏列表中的已下架产品', () => {
     await flushPromises()
 
     expect(wrapper.find('.item-stamp').text()).toBe('下线了')
+  })
+})
+
+describe('收藏顶部统计标签与筛选', () => {
+  const statText = (wrapper: ReturnType<typeof mountCart>, index: number) =>
+    wrapper.findAll('.mast-stats__item')[index].text().replace(/\s+/g, '')
+
+  it('三个统计格按 全部 / 可做单 / 已下架 展示计数', async () => {
+    const wrapper = mountCart()
+    await flushPromises()
+
+    const items = wrapper.findAll('.mast-stats__item')
+    expect(items).toHaveLength(3)
+    expect(statText(wrapper, 0)).toBe('2全部')
+    expect(statText(wrapper, 1)).toBe('1可做单')
+    expect(statText(wrapper, 2)).toBe('1已下架')
+  })
+
+  it('点击「已下架」统计格只展示下架收藏，点「全部」恢复', async () => {
+    const wrapper = mountCart()
+    await flushPromises()
+
+    await wrapper.findAll('.mast-stats__item')[2].trigger('click')
+    expect(wrapper.findAll('.cart-item')).toHaveLength(1)
+    expect(wrapper.find('.item-stamp').exists()).toBe(true)
+
+    await wrapper.findAll('.mast-stats__item')[0].trigger('click')
+    expect(wrapper.findAll('.cart-item')).toHaveLength(2)
+  })
+
+  it('切换筛选会把不可见的已选收敛掉，批量操作不会作用到看不见的收藏', async () => {
+    const wrapper = mountCart()
+    await flushPromises()
+
+    // 进入管理 → 追加只读的「已选中」格
+    await wrapper.find('.manage-toggle').trigger('click')
+    expect(wrapper.findAll('.mast-stats__item')).toHaveLength(4)
+    expect(statText(wrapper, 3)).toBe('0已选中')
+
+    // 勾选「可做单」的那一条（管理模式下行内点击即切换勾选）
+    await wrapper.findAll('.cart-item')[0].find('.item-info').trigger('click')
+    expect(statText(wrapper, 3)).toBe('1已选中')
+
+    // 切到已下架：可见项变化，已选收敛为 0
+    await wrapper.findAll('.mast-stats__item')[2].trigger('click')
+    expect(wrapper.findAll('.cart-item')).toHaveLength(1)
+    expect(statText(wrapper, 3)).toBe('0已选中')
+  })
+
+  it('筛选后为空时提示与「收藏是空的」区分，并可一键查看全部', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/users/me/price-visibility') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { priceHidden: false, canToggle: true } })
+      }
+      return Promise.resolve({
+        code: 0,
+        message: 'ok',
+        data: [makeItem({ id: 'c1', productStatus: 'published' })],
+      })
+    })
+
+    const wrapper = mountCart()
+    await flushPromises()
+
+    await wrapper.findAll('.mast-stats__item')[2].trigger('click')
+    expect(wrapper.find('.empty-stub').text()).toContain('没有已下架的收藏')
+    expect(wrapper.find('.empty-stub').text()).toContain('查看全部')
+
+    await wrapper.find('.van-button-stub').trigger('click')
+    expect(wrapper.findAll('.cart-item')).toHaveLength(1)
   })
 })

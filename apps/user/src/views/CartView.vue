@@ -1,27 +1,32 @@
 <template>
   <div class="cart-page">
-    <!-- 顶部 hero（与产品大厅一致：大标题在这里，不再用导航栏重复） -->
-    <div class="cart-mast">
-      <div class="mast-inner">
-        <div class="mast-row">
-          <div class="mast-actions">
-            <UsageGuideButton v-bind="CART_USAGE_GUIDE" />
-            <button
-              v-if="canManage"
-              type="button"
-              class="manage-toggle"
-              @click="toggleManage"
-            >
-              {{ manageMode ? '完成' : '管理' }}
-            </button>
-          </div>
-        </div>
-        <div class="title-row">
-          <h1>收藏</h1>
-          <span class="mast-count">共 <b>{{ cartItems.length }}</b> 件</span>
-        </div>
-      </div>
-    </div>
+    <!-- 顶部标题头：与佣金 / 交单同一套结构（标题 → 分割线 → 统计标签），统计格即筛选入口 -->
+    <PageMast>
+      <template #actions>
+        <UsageGuideButton v-bind="CART_USAGE_GUIDE" />
+        <button
+          v-if="canManage"
+          type="button"
+          class="manage-toggle"
+          @click="toggleManage"
+        >
+          {{ manageMode ? '完成' : '管理' }}
+        </button>
+      </template>
+      <template #title>
+        <h1 class="cart-title">
+          收藏
+        </h1>
+      </template>
+      <template #stats>
+        <MastStats
+          :items="statItems"
+          :active="filterTab"
+          interactive
+          @select="setFilter"
+        />
+      </template>
+    </PageMast>
 
     <!-- 购物车列表 -->
     <van-pull-refresh
@@ -33,13 +38,13 @@
         :class="{ 'has-batch-bar': manageMode }"
       >
         <div
-          v-if="cartItems.length > 0"
+          v-if="visibleItems.length > 0"
           class="cart-list"
           :style="swipeVars"
           @touchstart.capture="handleEdgeTouchCapture"
         >
           <van-swipe-cell
-            v-for="item in cartItems"
+            v-for="item in visibleItems"
             :key="`${item.id}-${manageMode}`"
             :ref="el => onCellRef(item.id, el as SwipeCellInstance | null)"
             v-bind="swipeRowAttrs(`${item.productName || '收藏项'} 左滑操作`, !swipeEnabled)"
@@ -105,7 +110,7 @@
 
         <!-- 空状态：使用 Vant 内置内联 SVG，避免依赖境外 CDN -->
         <van-empty
-          v-else
+          v-else-if="cartItems.length === 0"
           description="收藏是空的"
           image-size="100"
         >
@@ -117,6 +122,24 @@
               size="small"
             >
               去选产品
+            </van-button>
+          </template>
+        </van-empty>
+
+        <!-- 筛选后为空：与「收藏是空的」区分，避免用户误以为收藏丢了 -->
+        <van-empty
+          v-else
+          :description="emptyFilterText"
+          image-size="100"
+        >
+          <template #bottom>
+            <van-button
+              round
+              type="primary"
+              size="small"
+              @click="setFilter('all')"
+            >
+              查看全部
             </van-button>
           </template>
         </van-empty>
@@ -160,6 +183,8 @@ import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { CartItem as CartItemEntity } from '@promo/shared/types'
 import { showToast, showConfirmDialog } from 'vant'
 import CartItem from '../components/CartItem.vue'
+import PageMast from '../components/PageMast.vue'
+import MastStats, { type MastStatItem } from '../components/MastStats.vue'
 import UsageGuideButton from '../components/UsageGuideButton.vue'
 import { CART_USAGE_GUIDE } from '../components/usageGuides'
 import { useUser } from '../composables/useLocalStorage'
@@ -196,12 +221,20 @@ const selectedIds = ref<string[]>([])
 const removing = ref(false)
 
 const canManage = computed(() => cartItems.value.length > 0)
+
+/**
+ * 顶部统计标签的筛选维度：统计格本身就是筛选入口，不再额外占一行胶囊
+ */
+type FavoriteFilter = 'all' | 'available' | 'offline'
+const filterTab = ref<FavoriteFilter>('all')
+
 /**
  * 左滑删除是否可用：批量管理模式下沿用原有批量操作
  */
 const swipeEnabled = computed(() => !manageMode.value)
+// 全选基数必须是「当前可见」的收藏：筛选态下不能把看不见的项一起勾上
 const allSelected = computed(
-  () => cartItems.value.length > 0 && selectedIds.value.length === cartItems.value.length
+  () => visibleItems.value.length > 0 && selectedIds.value.length === visibleItems.value.length
 )
 
 // 页面级左滑状态：同一时间只有一行展开；仅在横向拖拽/展开期间绘制菜单
@@ -265,7 +298,7 @@ const toggleItem = (item: CartItemEntity) => {
  * 全选/取消全选
  */
 const toggleAll = () => {
-  selectedIds.value = allSelected.value ? [] : cartItems.value.map((item) => item.id)
+  selectedIds.value = allSelected.value ? [] : visibleItems.value.map((item) => item.id)
 }
 
 /**
@@ -320,6 +353,54 @@ const OFFLINE_FAVORITE_MESSAGE = '该产品已被产品经理下架'
  */
 const isOffline = (item: CartItemEntity): boolean =>
   item.productStatus !== undefined && item.productStatus !== 'published'
+
+/** 已下架数量：与列表里的「下线了」印章同一判定，不做二次过滤 */
+const offlineCount = computed(() => cartItems.value.filter(isOffline).length)
+/** 可做单数量：总数 - 已下架 */
+const availableCount = computed(() => cartItems.value.length - offlineCount.value)
+
+/** 当前筛选下的可见列表：筛选只影响展示，不改动 cartItems 本身 */
+const visibleItems = computed<CartItemEntity[]>(() => {
+  if (filterTab.value === 'available') return cartItems.value.filter(item => !isOffline(item))
+  if (filterTab.value === 'offline') return cartItems.value.filter(isOffline)
+  return cartItems.value
+})
+
+/** 筛选后为空的兜底文案 */
+const emptyFilterText = computed(() =>
+  filterTab.value === 'offline' ? '没有已下架的收藏' : '没有可做单的收藏'
+)
+
+/** 顶部统计标签：前三格同时是筛选项，管理模式下追加只读的「已选中」 */
+const statItems = computed<MastStatItem[]>(() => {
+  const items: MastStatItem[] = [
+    { key: 'all', label: '全部', value: cartItems.value.length },
+    { key: 'available', label: '可做单', value: availableCount.value },
+    {
+      key: 'offline',
+      label: '已下架',
+      value: offlineCount.value,
+      tone: offlineCount.value > 0 ? 'warn' : 'default',
+    },
+  ]
+  if (manageMode.value) {
+    items.push({ key: 'selected', label: '已选中', value: selectedIds.value.length, interactive: false })
+  }
+  return items
+})
+
+/**
+ * 切换筛选：同时把不可见的已选收敛掉，
+ * 否则批量取消会把当前看不见的收藏一起删掉。
+ */
+const setFilter = (key: string): void => {
+  if (key !== 'all' && key !== 'available' && key !== 'offline') return
+  if (key === filterTab.value) return
+  filterTab.value = key
+  const visibleIdSet = new Set(visibleItems.value.map(item => item.id))
+  selectedIds.value = selectedIds.value.filter(id => visibleIdSet.has(id))
+  resetSwipeRow()
+}
 
 /**
  * 点击收藏项：已下架的只提示不下单，其余跳转详情页并自动打开做单表单
@@ -412,71 +493,17 @@ onMounted(() => {
 .cart-page {
   min-height: 100%;
   background-color: var(--paper);
+  // 收藏列表版心 880：标题头与列表用同一列，卡片边缘不会比白卡更宽
+  --mast-max: 880px;
 }
 
-.cart-mast {
-  position: relative;
-  overflow: hidden;
-  padding: 10px 14px 14px;
-  background: var(--mast);
-  border-bottom: 1px solid var(--mast-bottom);
+// 顶部标题头内的标题：与佣金 / 交单保持同一字号规范
+.cart-title {
+  margin: 0 0 14px;
+  font-size: var(--fs-display);
+  font-weight: 650;
+  letter-spacing: 0.01em;
   color: var(--mast-ink);
-
-  &::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: repeating-linear-gradient(
-      96deg,
-      var(--stripe) 0 1px,
-      transparent 1px 7px
-    );
-  }
-}
-
-.mast-inner {
-  position: relative;
-  z-index: 1;
-}
-
-.mast-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  min-height: 28px;
-}
-
-.mast-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.title-row {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  margin-top: 8px;
-
-  h1 {
-    margin: 0;
-    font-size: var(--fs-display);
-    font-weight: 650;
-    letter-spacing: 0.01em;
-    color: var(--mast-ink);
-  }
-
-  .mast-count {
-    padding-bottom: 3px;
-    font-size: var(--fs-micro);
-    color: var(--mast-muted);
-
-    b {
-      font-size: 11px;
-      color: var(--brand);
-    }
-  }
 }
 
 .cart-swipe {
@@ -581,15 +608,6 @@ onMounted(() => {
 
 // 桌面 / 宽屏：列表限宽居中，固定操作条跟随内容宽度
 @include desktop {
-  .cart-mast {
-    padding: 14px 24px 16px;
-  }
-
-  .mast-inner {
-    max-width: 880px;
-    margin: 0 auto;
-  }
-
   .cart-content {
     max-width: 880px;
     margin: 0 auto;

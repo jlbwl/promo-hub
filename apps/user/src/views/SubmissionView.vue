@@ -3,23 +3,37 @@
     class="submission-page"
     :class="{ 'has-submit-bar': showSubmitBar || activeTab === 'pendingReceipt' }"
   >
-    <!-- 顶部主视觉：与收藏 / 我的等页面同款浅色背景标题栏 -->
-    <header class="submission-mast">
-      <div class="mast-inner">
-        <div class="title-row">
-          <h1>交单中心</h1>
-          <UsageGuideButton v-bind="SUBMISSION_USAGE_GUIDE" />
-        </div>
+    <!-- 顶部标题头：与收藏 / 佣金同一套结构（标题 → 分割线 → 统计标签） -->
+    <PageMast>
+      <template #actions>
+        <UsageGuideButton v-bind="SUBMISSION_USAGE_GUIDE" />
+      </template>
+      <template #title>
+        <h1 class="mast-title">
+          交单中心
+        </h1>
+      </template>
+      <template #subtitle>
+        <!-- 始终占位：仅待交单展示文案，避免切换页签时整块头部高度跳动 -->
         <p
-          v-if="activeTab === 'unsubmitted'"
           class="shelf-life-tip"
+          :class="{ 'is-hidden': activeTab !== 'unsubmitted' }"
+          :aria-hidden="activeTab !== 'unsubmitted'"
         >
           超过 3 天未交单的待审核订单将自动废弃进回收站
         </p>
-      </div>
-    </header>
+      </template>
+      <template #stats>
+        <MastStats
+          :items="tabStats"
+          :active="activeTab"
+          interactive
+          @select="onSelectTab"
+        />
+      </template>
+    </PageMast>
 
-    <!-- 筛选区第一行：状态页签（与佣金页状态胶囊同一形态，带实时计数） -->
+    <!-- 筛选区第一行：状态页签（与佣金页状态胶囊同一形态；计数已上提到标题头统计标签） -->
     <div class="status-bar">
       <div class="status-inner">
         <CategoryList
@@ -722,6 +736,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { showConfirmDialog, showToast } from 'vant'
 import CategoryList from '../components/CategoryList.vue'
+import PageMast from '../components/PageMast.vue'
+import MastStats, { type MastStatItem } from '../components/MastStats.vue'
 import UsageGuideButton from '../components/UsageGuideButton.vue'
 import { SUBMISSION_USAGE_GUIDE } from '../components/usageGuides'
 import { useSubmission } from './submission/composables/useSubmission'
@@ -898,11 +914,18 @@ const filterSummary = computed(() => {
   return { visible: !busy && !state.error, total: state.total }
 })
 
-// 页签胶囊：名称带实时计数
+// 页签胶囊：数字已上提到顶部统计标签，这里只保留文案，避免同一屏出现两组相同数字
 const tabCategories = computed(() => [
-  { id: 'unsubmitted', name: `待交单 ${summary.unsubmitted}`, value: 'unsubmitted' },
-  { id: 'pendingReceipt', name: `待收单 ${summary.pendingReceipt}`, value: 'pendingReceipt' },
-  { id: 'received', name: `已收单 ${summary.received}`, value: 'received' },
+  { id: 'unsubmitted', name: '待交单', value: 'unsubmitted' },
+  { id: 'pendingReceipt', name: '待收单', value: 'pendingReceipt' },
+  { id: 'received', name: '已收单', value: 'received' },
+])
+
+// 顶部统计标签：与页签切换共用同一份 summary，点击即切页签
+const tabStats = computed<MastStatItem[]>(() => [
+  { key: 'unsubmitted', label: '待交单', value: summary.unsubmitted },
+  { key: 'pendingReceipt', label: '待收单', value: summary.pendingReceipt },
+  { key: 'received', label: '已收单', value: summary.received },
 ])
 
 // CategoryList 抛出的是字符串 id，这里收敛到页签联合类型
@@ -1243,46 +1266,13 @@ watch(activeTab, () => {
   }
 }
 
-// 顶部主视觉：沿用收藏 / 我的等页面的浅色渐变、斜纹与字号规范
-.submission-mast {
-  position: relative;
-  overflow: hidden;
-  padding: 16px 14px 14px;
-  background: var(--mast);
-  border-bottom: 1px solid var(--mast-bottom);
+// 顶部标题头内的标题：字号与收藏 / 佣金保持同一规范
+.mast-title {
+  margin: 0;
+  font-size: var(--fs-display);
+  font-weight: 650;
+  letter-spacing: 0.01em;
   color: var(--mast-ink);
-
-  &::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: repeating-linear-gradient(
-      96deg,
-      var(--stripe) 0 1px,
-      transparent 1px 7px
-    );
-  }
-}
-
-.mast-inner {
-  position: relative;
-  z-index: 1;
-}
-
-.title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-
-  h1 {
-    margin: 0;
-    font-size: var(--fs-display);
-    font-weight: 650;
-    letter-spacing: 0.01em;
-    color: var(--mast-ink);
-  }
 }
 
 .shelf-life-tip {
@@ -1290,12 +1280,18 @@ watch(activeTab, () => {
   font-size: 12px;
   line-height: 1.5;
   color: var(--mast-muted);
+
+  // 非待交单页签只隐藏文案，保留行高，切页签时头部高度不变
+  &.is-hidden {
+    visibility: hidden;
+  }
 }
 
 .status-bar {
   position: sticky;
   top: 0;
   z-index: 5;
+  padding: 0 14px;
   background: var(--paper);
 }
 
@@ -1767,17 +1763,7 @@ watch(activeTab, () => {
 
 // ============ 桌面 / 宽屏：与佣金页同一口径（1180 版心 + 24px 留白） ============
 @include desktop {
-  .submission-mast {
-    padding: 18px 24px 14px;
-  }
-
-  // 版心 1180（border-box）再留 24，标题与下方各条内容左边缘对齐同一列
-  .mast-inner {
-    max-width: 1132px;
-    margin-right: auto;
-    margin-left: auto;
-  }
-
+  // 标题头版心与留白由 PageMast 统一承担，这里只约束下方各条内容
   .status-bar,
   .date-inner,
   .search-inner,

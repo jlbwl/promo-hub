@@ -150,12 +150,6 @@ const openMergedOrders = (record: Order) => {
 
 // 桌面 / 宽屏：主视觉、概览卡、Tab 与记录列表统一限宽居中
 @include desktop {
-  .commission-page :deep(.commission-overview) {
-    max-width: 1180px;
-    margin: 0 auto;
-    padding: 16px 24px 4px;
-  }
-
   .status-bar {
     padding: 0 24px 8px;
   }

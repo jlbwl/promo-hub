@@ -1,47 +1,35 @@
 <template>
-  <!-- 佣金概览卡片 -->
-  <div class="commission-overview">
-    <div class="overview-card">
-      <div class="overview-actions">
-        <UsageGuideButton v-bind="COMMISSION_USAGE_GUIDE" />
-        <span
-          class="recycle-link"
-          @click="emit('open-recycle')"
-        >
-          回收站
-        </span>
-      </div>
+  <!-- 佣金概览：顶部标题头（标题 + 分割线 + 统计标签）与收藏 / 交单共用同一套结构 -->
+  <PageMast>
+    <template #actions>
+      <UsageGuideButton v-bind="COMMISSION_USAGE_GUIDE" />
+      <span
+        class="recycle-link"
+        @click="emit('open-recycle')"
+      >
+        回收站
+      </span>
+    </template>
+    <template #title>
       <div class="total-commission">
         <span class="label">累计佣金 · 已发放</span>
-        <span class="amount"><i class="cur">¥</i>{{ (Number(overview.settledAmount) || 0).toFixed(2) }}</span>
+        <span class="amount"><i class="cur">¥</i>{{ (Number(props.overview.settledAmount) || 0).toFixed(2) }}</span>
       </div>
-      <div class="commission-details">
-        <div class="detail-item">
-          <span class="value">{{ overview.pending }}</span>
-          <span class="label">待审核</span>
-        </div>
-        <div class="detail-item">
-          <span class="value">{{ overview.approved }}</span>
-          <span class="label">已通过</span>
-        </div>
-        <div class="detail-item">
-          <span class="value">{{ overview.pendingPayment }}</span>
-          <span class="label">待发放</span>
-        </div>
-        <div class="detail-item">
-          <span class="value">{{ overview.settled }}</span>
-          <span class="label">已发放</span>
-        </div>
-      </div>
-    </div>
-  </div>
+    </template>
+    <template #stats>
+      <MastStats :items="stats" />
+    </template>
+  </PageMast>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
+import PageMast from '../../../components/PageMast.vue'
+import MastStats, { type MastStatItem } from '../../../components/MastStats.vue'
 import UsageGuideButton from '../../../components/UsageGuideButton.vue'
 import { COMMISSION_USAGE_GUIDE } from '../../../components/usageGuides'
 
-defineProps<{
+const props = defineProps<{
   overview: {
     total: number
     pending: number
@@ -56,52 +44,17 @@ defineProps<{
 const emit = defineEmits<{
   (e: 'open-recycle'): void
 }>()
+
+// 四个状态计数与下方状态胶囊一一对应，保持只读（筛选由胶囊承担）
+const stats = computed<MastStatItem[]>(() => [
+  { key: 'pending', label: '待审核', value: props.overview.pending },
+  { key: 'approved', label: '已通过', value: props.overview.approved },
+  { key: 'pendingPayment', label: '待发放', value: props.overview.pendingPayment },
+  { key: 'settled', label: '已发放', value: props.overview.settled },
+])
 </script>
 
 <style scoped lang="scss">
-// 佣金概览
-.commission-overview {
-  padding: 12px 14px 4px;
-}
-
-.overview-card {
-  position: relative;
-  overflow: hidden;
-  padding: 18px 16px 16px;
-  border-radius: 14px;
-  color: var(--mast-ink);
-  background: var(--mast);
-  border: 1px solid var(--mast-line);
-
-  &::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: repeating-linear-gradient(
-      96deg,
-      var(--stripe) 0 1px,
-      transparent 1px 7px
-    );
-  }
-}
-
-.total-commission,
-.commission-details {
-  position: relative;
-  z-index: 1;
-}
-
-.overview-actions {
-  position: absolute;
-  top: 12px;
-  right: 14px;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
 .recycle-link {
   font-size: 12px;
   line-height: 1;
@@ -136,31 +89,6 @@ const emit = defineEmits<{
       font-style: normal;
       font-weight: 600;
       color: inherit;
-    }
-  }
-}
-
-.commission-details {
-  display: flex;
-  justify-content: space-around;
-  padding-top: 14px;
-  border-top: 1px solid var(--mast-line);
-
-  .detail-item {
-    text-align: center;
-
-    .value {
-      display: block;
-      font-size: 17px;
-      font-weight: 650;
-      margin-bottom: 3px;
-      font-variant-numeric: tabular-nums;
-      color: var(--mast-ink);
-    }
-
-    .label {
-      font-size: 10px;
-      color: var(--mast-muted);
     }
   }
 }
