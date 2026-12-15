@@ -175,9 +175,9 @@ describe('SubmissionView 待交单列表行状态', () => {
     await flushPromises()
     expect(wrapper.find('.detail-row .detail-state').text()).toBe('已排除')
 
-    const groupButtons = () => wrapper.findAll('.groupby-inner .filter-chips button')
+    const groupButtons = () => wrapper.findAll('.groupby-switch button')
     expect(groupButtons()).toHaveLength(2)
-    expect(groupButtons()[0].text()).toBe('姓名+手机号')
+    expect(groupButtons()[0].attributes('aria-label')).toBe('按姓名和手机号分组')
     expect(groupButtons()[0].classes()).toContain('active')
 
     await groupButtons()[1].trigger('click')
@@ -204,13 +204,24 @@ describe('SubmissionView 待交单列表行状态', () => {
   it('切换到产品分组后，行内不再重复展示产品名称', async () => {
     const wrapper = await mountView()
 
-    await wrapper.findAll('.groupby-inner .filter-chips button')[1].trigger('click')
+    await wrapper.findAll('.groupby-switch button')[1].trigger('click')
     await flushPromises()
     await wrapper.find('.group-header').trigger('click')
     await flushPromises()
 
     expect(wrapper.find('.group-header .group-product').text()).toBe('测试产品')
     expect(wrapper.find('.detail-row .detail-product').exists()).toBe(false)
+  })
+
+  it('已收单页签有搜索框但没有分组切换', async () => {
+    const wrapper = await mountView()
+    expect(wrapper.find('.groupby-switch').exists()).toBe(true)
+
+    await wrapper.find('.select-received').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.search-inner').exists()).toBe(true)
+    expect(wrapper.find('.groupby-switch').exists()).toBe(false)
   })
 })
 

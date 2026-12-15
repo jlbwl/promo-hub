@@ -33,14 +33,43 @@
       </template>
     </PageMast>
 
-    <!-- 筛选区第一行：状态页签（与佣金页状态胶囊同一形态；计数已上提到标题头统计标签） -->
+    <!-- 筛选区第一行：状态页签（与佣金页状态胶囊同一形态；计数已上提到标题头统计标签）
+         + 分组维度切换（待交单 / 待收单；并到页签行右侧，不再单独占一行） -->
     <div class="status-bar">
       <div class="status-inner">
         <CategoryList
+          class="status-tabs"
           :categories="tabCategories"
           :active-category="activeTab"
           @select="onSelectTab"
         />
+
+        <!-- 已收单没有分组维度：页签行只留页签，不露切换按钮 -->
+        <div
+          v-if="activeTab !== 'received'"
+          class="groupby-switch"
+          role="group"
+          aria-label="列表分组"
+        >
+          <button
+            type="button"
+            :class="{ active: groupBy === 'customer' }"
+            :aria-pressed="groupBy === 'customer'"
+            aria-label="按姓名和手机号分组"
+            @click="setGroupBy('customer')"
+          >
+            姓名
+          </button>
+          <button
+            type="button"
+            :class="{ active: groupBy === 'product' }"
+            :aria-pressed="groupBy === 'product'"
+            aria-label="按产品名称分组"
+            @click="setGroupBy('product')"
+          >
+            产品
+          </button>
+        </div>
       </div>
 
       <!-- 已收单：服务端模糊搜索（姓名/手机号/产品/订单号），覆盖全部已收单而非当前页 -->
@@ -55,36 +84,6 @@
           placeholder="搜索姓名 / 手机号 / 产品 / 订单号"
           @update:model-value="setReceivedKeyword"
         />
-      </div>
-
-      <!-- 待交单 / 待收单：分组维度切换（全量加载后在前端分组，无分页） -->
-      <div
-        v-if="activeTab !== 'received'"
-        class="groupby-inner"
-      >
-        <span class="groupby-label">分组</span>
-        <div
-          class="filter-chips"
-          role="group"
-          aria-label="列表分组"
-        >
-          <button
-            type="button"
-            :class="{ active: groupBy === 'customer' }"
-            :aria-pressed="groupBy === 'customer'"
-            @click="setGroupBy('customer')"
-          >
-            姓名+手机号
-          </button>
-          <button
-            type="button"
-            :class="{ active: groupBy === 'product' }"
-            :aria-pressed="groupBy === 'product'"
-            @click="setGroupBy('product')"
-          >
-            产品名称
-          </button>
-        </div>
       </div>
 
       <!-- 筛选区：交单日期（弱化样式），仅待收单 / 已收单可用，待交单没有交单时间 -->
@@ -1296,13 +1295,13 @@ watch(activeTab, () => {
 }
 
 // ============ 筛选区第二行：交单日期筛选（字号缩小、颜色弱化，与页签行拉开间距） ============
+// 水平留白由外层 .status-bar 统一提供：这里再加一层会与页签行 / 切换按钮 / 汇总栏错位
 .date-inner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   margin: 12px 0;
-  padding: 0 14px;
 }
 
 .date-trigger {
@@ -1329,18 +1328,49 @@ watch(activeTab, () => {
   }
 }
 
-// 分组维度切换行：仅待交单 / 待收单显示，与日期筛选行同一水平留白
-.groupby-inner {
+// 页签行：状态页签 + 分组维度切换同排。
+// 页签区可压缩（窄屏自己横向滚动），切换按钮始终贴右侧、不换行、不把页面撑出横向滚动。
+.status-inner {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 12px 0;
-  padding: 0 14px;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
 
-  .groupby-label {
-    flex: 0 0 auto;
-    font-size: 11.5px;
+  .status-tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}
+
+// 分组维度切换：紧凑分段控件，与页签行底边对齐（页签条自带 10px 顶部留白）
+.groupby-switch {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 1px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--mast-chip-bg);
+
+  button {
+    height: 22px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
     color: var(--muted);
+    font-size: 11px;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &.active {
+      background: var(--brand);
+      color: #fff;
+      font-weight: 650;
+    }
   }
 }
 
@@ -1763,11 +1793,9 @@ watch(activeTab, () => {
 
 // ============ 桌面 / 宽屏：与佣金页同一口径（1180 版心 + 24px 留白） ============
 @include desktop {
-  // 标题头版心与留白由 PageMast 统一承担，这里只约束下方各条内容
+  // 标题头版心与留白由 PageMast 统一承担，这里只约束下方各条内容。
+  // 日期行 / 搜索行是 .status-bar 的子节点，留白已由 .status-bar 下发，不再重复叠加。
   .status-bar,
-  .date-inner,
-  .search-inner,
-  .groupby-inner,
   .filter-summary,
   .tab-panel {
     max-width: 1180px;
