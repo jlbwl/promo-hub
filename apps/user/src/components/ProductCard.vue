@@ -360,8 +360,8 @@ const handleToggleFavorite = () => {
   backdrop-filter: blur(4px);
 }
 
-// 派单变更水印：沿用收藏页「下线了」印章语言
-// （细圆环衬底 + 深灰实底白字章条逆时针 8° + 右侧渐隐风线 + 半透明），
+// 派单变更水印：沿用收藏页「下线了」印章语言，但改用印泥红（朱砂印章色）
+// （细圆环衬底 + 朱砂实底米白字章条逆时针 8° + 右侧渐隐风线 + 半透明），
 // 只标记相对上次派单的变化，不拦截卡片点击、不影响原有布局
 .change-stamp {
   position: absolute;
@@ -382,24 +382,24 @@ const handleToggleFavorite = () => {
   width: 56px;
   height: 56px;
   margin: -28px 0 0 -28px;
-  border: 1px solid rgba(64, 64, 64, 0.55);
+  border: 1px solid rgba(176, 58, 46, 0.6);
   border-radius: 50%;
-  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 0 0 2px rgba(255, 214, 206, 0.3);
 }
 
 .change-stamp__text {
   position: relative;
   padding: 0 7px;
   border-radius: 2px;
-  background: rgba(46, 46, 46, 0.86);
-  color: #fff;
+  background: rgba(192, 57, 43, 0.88);
+  color: #fff8f3;
   font-size: 12px;
   font-weight: 800;
   line-height: 18px;
   letter-spacing: 0.1em;
   white-space: nowrap;
   transform: rotate(-8deg);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 1px 2px rgba(122, 32, 24, 0.22);
 }
 
 .change-stamp__wind {
@@ -412,7 +412,7 @@ const handleToggleFavorite = () => {
   transform: rotate(-8deg);
   background: repeating-linear-gradient(
     to bottom,
-    rgba(64, 64, 64, 0.5) 0 1.5px,
+    rgba(176, 58, 46, 0.55) 0 1.5px,
     transparent 1.5px 5px
   );
   -webkit-mask-image: linear-gradient(to right, #000, transparent);
