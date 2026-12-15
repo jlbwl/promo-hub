@@ -231,8 +231,10 @@ export async function getOrdersPaginated(params: {
   /** 收单日期范围（YYYY-MM-DD，自然日闭区间）；内存模式无收单标记表，无收单时间的订单不命中 */
   receivedStartDate?: string
   receivedEndDate?: string
-  /** 列表排序字段（白名单）：createdAt=做单时间倒序（默认），submittedAt=交单时间倒序 */
-  orderBy?: 'createdAt' | 'submittedAt'
+  /** 列表排序字段（白名单）：createdAt=做单时间倒序（默认），submittedAt=交单时间倒序，userName=按客户姓名排序 */
+  orderBy?: 'createdAt' | 'submittedAt' | 'userName'
+  /** 仅 orderBy=userName 时生效：升序（默认）/降序 */
+  sortOrder?: 'asc' | 'desc'
   page?: number
   pageSize?: number
 }): Promise<{ list: OrderRow[]; total: number }> {
@@ -332,7 +334,17 @@ export async function getOrdersPaginated(params: {
     orders = []
   }
 
-  if (params.orderBy === 'submittedAt') {
+  if (params.orderBy === 'userName') {
+    // 姓名 + 手机号 + id 组合键，与 SQL 侧口径一致；dir 让整体升降序同步翻转
+    const dir = params.sortOrder === 'desc' ? -1 : 1
+    orders.sort((a, b) => {
+      return (
+        dir * String(a.userName || '').localeCompare(String(b.userName || ''), 'zh-CN') ||
+        dir * String(a.userPhone || '').localeCompare(String(b.userPhone || '')) ||
+        dir * String(a.id).localeCompare(String(b.id))
+      )
+    })
+  } else if (params.orderBy === 'submittedAt') {
     // 交单时间倒序；无交单时间的历史单排在最后，与 SQL NULL 在 DESC 下的位置一致
     orders.sort((a, b) => {
       const diff = (b.submittedAt || '').localeCompare(a.submittedAt || '')

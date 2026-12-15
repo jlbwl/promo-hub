@@ -649,6 +649,23 @@ describe('data/order.ts', () => {
       expect(lastSql()).toContain('ORDER BY createdAt DESC')
     })
 
+    it('orderBy=userName 时按姓名 + 手机号 + id 组合键排序，翻页稳定', async () => {
+      mockQueryOne.mockResolvedValue({ total: 1 })
+      mockQuery.mockResolvedValue([])
+
+      await getOrdersPaginated({ orderBy: 'userName', sortOrder: 'asc', pageSize: 10 })
+      expect(lastSql()).toContain('ORDER BY userName ASC, userPhone ASC, id ASC')
+
+      mockQuery.mockClear()
+      await getOrdersPaginated({ orderBy: 'userName', sortOrder: 'desc', pageSize: 10 })
+      expect(lastSql()).toContain('ORDER BY userName DESC, userPhone DESC, id DESC')
+
+      // 未传方向时默认升序
+      mockQuery.mockClear()
+      await getOrdersPaginated({ orderBy: 'userName', pageSize: 10 })
+      expect(lastSql()).toContain('ORDER BY userName ASC, userPhone ASC, id ASC')
+    })
+
     it('待交单列表显式返回产品名称与选项，客户分组行可展示产品', async () => {
       mockQueryOne.mockResolvedValue({ total: 1 })
       mockQuery.mockResolvedValue([

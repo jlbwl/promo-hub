@@ -164,7 +164,7 @@
       <el-pagination
         :current-page="page"
         :page-size="pageSize"
-        :page-sizes="[10, 20, 50]"
+        :page-sizes="[10, 30, 50]"
         :total="total"
         layout="prev, pager, next"
         :pager-count="5"

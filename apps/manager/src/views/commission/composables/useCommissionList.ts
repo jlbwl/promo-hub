@@ -25,6 +25,10 @@ export function useCommissionList() {
   // 只看重单（服务端筛选）
   const filterOnlyDuplicate = ref(false)
 
+  // 列表排序：默认由服务端按做单时间倒序；userName 时按客户姓名（姓名 + 手机号 + id）排序
+  const sortBy = ref<'' | 'userName'>('')
+  const sortOrder = ref<'' | 'asc' | 'desc'>('')
+
   // 分页数据
   const pagination = reactive({
     page: 1,
@@ -88,6 +92,8 @@ export function useCommissionList() {
         createdStartDate: filterCreatedDateRange.value?.[0],
         createdEndDate: filterCreatedDateRange.value?.[1],
         onlyDuplicate: filterOnlyDuplicate.value || undefined,
+        orderBy: sortBy.value || undefined,
+        sortOrder: sortBy.value ? sortOrder.value || undefined : undefined,
       })
       if (res.data) {
         const { list, total } = res.data
@@ -114,6 +120,29 @@ export function useCommissionList() {
 
   // 筛选条件变化后从第一页重新请求（避免停留在旧页码导致空页）
   const handleFilterChange = () => {
+    pagination.page = 1
+    fetchData()
+  }
+
+  // 切换每页条数后回到第一页，并按新 pageSize 重新拉取列表与总数
+  const handlePageSizeChange = () => {
+    pagination.page = 1
+    fetchData()
+  }
+
+  // 表头/移动端排序入口：ascending → descending → null（null 即恢复做单时间倒序）
+  const handleSortChange = (payload: { prop: string; order: 'ascending' | 'descending' | null }) => {
+    const nextOrder = payload.order === 'ascending' ? 'asc' : payload.order === 'descending' ? 'desc' : ''
+    if (payload.prop !== 'userName' || !nextOrder) {
+      if (!sortBy.value) return
+      sortBy.value = ''
+      sortOrder.value = ''
+    } else {
+      if (sortBy.value === 'userName' && sortOrder.value === nextOrder) return
+      sortBy.value = 'userName'
+      sortOrder.value = nextOrder
+    }
+    // 排序键变化后页码必须归零，否则会停在旧排序下的页码造成错页
     pagination.page = 1
     fetchData()
   }
@@ -242,6 +271,8 @@ export function useCommissionList() {
     filterReviewDateRange,
     filterCreatedDateRange,
     filterOnlyDuplicate,
+    sortBy,
+    sortOrder,
     pagination,
     stats,
     tableData,
@@ -249,6 +280,8 @@ export function useCommissionList() {
     fetchStats,
     fetchData,
     handleFilterChange,
+    handlePageSizeChange,
+    handleSortChange,
     handleReset,
     handleApprove,
     handleReject,

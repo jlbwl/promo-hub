@@ -63,3 +63,20 @@ describe('useCommissionAdmin 审核日期筛选', () => {
     expect(lastParams).not.toHaveProperty('reviewedEndDate')
   })
 })
+
+describe('useCommissionAdmin 每页条数切换', () => {
+  beforeEach(() => {
+    get.mockReset()
+    get.mockResolvedValue(ok({ list: [], total: 0 }))
+  })
+
+  it('切换每页条数后按新的 pageSize 请求列表', async () => {
+    const { pagination, fetchData } = useCommissionAdmin()
+    // 模拟 v-model:page-size 回写后触发的 page-change
+    pagination.pageSize = 30
+
+    await fetchData()
+
+    expect(get.mock.calls[0][1]).toMatchObject({ pageSize: 30 })
+  })
+})

@@ -245,6 +245,7 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       receivedStartDate,
       receivedEndDate,
       orderBy,
+      sortOrder,
     } = req.query
     // 「只看重单」：服务端筛选，兼容 true/1 两种传值
     const onlyDuplicateFilter = onlyDuplicate === 'true' || onlyDuplicate === '1'
@@ -267,9 +268,11 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
     // 收单日期（已收单页签）：按收单时间归日，单日查看时起止同值
     const receivedStart = parseYmdQuery(receivedStartDate)
     const receivedEnd = parseYmdQuery(receivedEndDate)
-    // 排序白名单：默认做单时间倒序；交单中心按交单日期筛选时可显式改为交单时间倒序
-    const ORDER_BY_WHITELIST = ['createdAt', 'submittedAt'] as const
+    // 排序白名单：默认做单时间倒序；交单中心按交单日期筛选时可显式改为交单时间倒序；
+    // 佣金管理「用户姓名」列按姓名排序，方向由 sortOrder 控制（缺省升序）
+    const ORDER_BY_WHITELIST = ['createdAt', 'submittedAt', 'userName'] as const
     const normalizedOrderBy = ORDER_BY_WHITELIST.find((item) => item === orderBy)
+    const normalizedSortOrder = sortOrder === 'asc' || sortOrder === 'desc' ? sortOrder : undefined
 
     const pageNum = parseInt(page as string, 10)
     const pageSizeNum = parseInt(pageSize as string, 10)
@@ -344,6 +347,7 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         receivedStartDate: receivedStart,
         receivedEndDate: receivedEnd,
         orderBy: normalizedOrderBy,
+        sortOrder: normalizedOrderBy === 'userName' ? normalizedSortOrder : undefined,
         page: clampedPage,
         pageSize: clampedPageSize,
       })
@@ -384,6 +388,7 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         receivedStartDate: receivedStart,
         receivedEndDate: receivedEnd,
         orderBy: normalizedOrderBy,
+        sortOrder: normalizedOrderBy === 'userName' ? normalizedSortOrder : undefined,
         page: clampedPage,
         pageSize: clampedPageSize,
       })

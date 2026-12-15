@@ -43,6 +43,34 @@
       </el-button>
     </div>
 
+    <!-- 移动端排序入口：与桌面表头同一套服务端排序，第三项回到默认做单时间倒序 -->
+    <div
+      v-if="!firstLoading"
+      class="card-sort-bar"
+    >
+      <span class="sort-label">排序</span>
+      <el-select
+        :model-value="mobileSortValue"
+        class="sort-select"
+        size="small"
+        aria-label="列表排序"
+        @change="handleMobileSortChange"
+      >
+        <el-option
+          label="默认（做单时间倒序）"
+          value=""
+        />
+        <el-option
+          label="用户姓名 升序"
+          value="userName-asc"
+        />
+        <el-option
+          label="用户姓名 降序"
+          value="userName-desc"
+        />
+      </el-select>
+    </div>
+
     <SwipeActionCell
       v-for="row in data"
       :key="row.id"
@@ -160,11 +188,28 @@
       {{ onlyDuplicate ? '当前筛选条件下没有已合并去重的订单' : '暂无数据' }}
     </p>
 
-    <!-- 移动端分页：每页固定 10 条，展示总条数与页码，与产品列表保持一致 -->
+    <!-- 移动端分页：总条数与每页条数单独一行，页码单独一行，窄屏下互不挤压 -->
     <div
       v-if="total > 0"
       class="pagination-container pagination-container--mobile"
     >
+      <div class="pagination-meta">
+        <span class="pagination-total">共 {{ total }} 条</span>
+        <el-select
+          :model-value="pageSize"
+          class="page-size-select"
+          size="small"
+          aria-label="每页条数"
+          @change="handleMobileSizeChange"
+        >
+          <el-option
+            v-for="size in PAGE_SIZE_OPTIONS"
+            :key="size"
+            :label="`${size}条/页`"
+            :value="size"
+          />
+        </el-select>
+      </div>
       <el-pagination
         :current-page="page"
         :page-size="pageSize"
@@ -172,7 +217,7 @@
         :pager-count="5"
         size="small"
         background
-        layout="total, prev, pager, next"
+        layout="prev, pager, next"
         @current-change="handleMobilePageChange"
       />
     </div>
@@ -183,10 +228,12 @@
     <el-table
       v-loading="loading"
       :data="data"
+      :default-sort="defaultSort"
       :empty-text="onlyDuplicate ? '当前筛选条件下没有已合并去重的订单' : '暂无数据'"
       border
       stripe
       style="width: 100%;"
+      @sort-change="emit('sort-change', $event)"
     >
       <el-table-column
         prop="productName"
@@ -244,6 +291,8 @@
         prop="userName"
         label="用户姓名"
         width="120"
+        sortable="custom"
+        :sort-orders="USER_NAME_SORT_ORDERS"
         show-overflow-tooltip
       >
         <template #default="{ row }">
@@ -358,13 +407,12 @@
       <el-pagination
         :current-page="page"
         :page-size="pageSize"
-        :page-sizes="[10, 20, 50, 100]"
+        :page-sizes="PAGE_SIZE_OPTIONS"
         :total="total"
         layout="total, sizes, prev, pager, next, jumper"
         background
         @update:current-page="emit('update:page', $event)"
-        @update:page-size="emit('update:pageSize', $event)"
-        @size-change="emit('page-change')"
+        @size-change="handleSizeChange"
         @current-change="emit('page-change')"
       />
     </div>
@@ -388,6 +436,8 @@ const props = defineProps<{
   page: number
   pageSize: number
   onlyDuplicate: boolean
+  /** 姓名排序方向：'' 表示默认排序（服务端按做单时间倒序） */
+  sortOrder?: '' | 'asc' | 'desc'
   /** 列表加载失败提示（移动端展示），空字符串表示无错误 */
   loadError?: string
 }>()
@@ -396,6 +446,8 @@ const emit = defineEmits<{
   'update:page': [value: number]
   'update:pageSize': [value: number]
   'page-change': []
+  'page-size-change': []
+  'sort-change': [payload: { prop: string; order: 'ascending' | 'descending' | null }]
   retry: []
   approve: [row: Order]
   reject: [row: Order]
@@ -404,6 +456,46 @@ const emit = defineEmits<{
 }>()
 
 const { isMobile } = useIsMobile()
+
+// 每页条数选项：与后台其他列表的切换文案（X条/页）保持一致
+const PAGE_SIZE_OPTIONS = [10, 30, 50]
+
+// 姓名列三态排序：升序 → 降序 → 取消（取消即回到默认做单时间倒序）
+const USER_NAME_SORT_ORDERS: Array<'ascending' | 'descending' | null> = ['ascending', 'descending', null]
+
+// 从移动端切回桌面端时，用当前排序状态初始化表头箭头
+const defaultSort = computed<{ prop: string; order: 'ascending' | 'descending' } | undefined>(() => {
+  if (!props.sortOrder) return undefined
+  return {
+    prop: 'userName',
+    order: props.sortOrder === 'asc' ? 'ascending' : 'descending',
+  }
+})
+
+// 移动端排序下拉的当前值：与桌面表头共享同一份排序状态
+const mobileSortValue = computed(() => (props.sortOrder ? `userName-${props.sortOrder}` : ''))
+
+const handleMobileSortChange = (value: string) => {
+  const order = value === 'userName-asc'
+    ? 'ascending'
+    : value === 'userName-desc'
+      ? 'descending'
+      : null
+  emit('sort-change', { prop: 'userName', order })
+  scrollListToTop()
+}
+
+// 切换每页条数：先同步 pageSize，再由父级重置到第一页并刷新列表
+const handleSizeChange = (size: number) => {
+  emit('update:pageSize', size)
+  emit('page-size-change')
+}
+
+// 移动端切换每页条数：额外回到列表顶部
+const handleMobileSizeChange = (size: number) => {
+  handleSizeChange(size)
+  scrollListToTop()
+}
 
 // 首屏加载中（移动端展示骨架卡片）
 const firstLoading = computed(() => props.loading && props.data.length === 0)
@@ -572,6 +664,28 @@ const scrollListToTop = () => {
   text-align: center;
 }
 
+/* 移动端排序入口：与卡片同宽，右侧下拉展示当前排序 */
+.card-sort-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background-color: #ffffff;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+
+  .sort-label {
+    flex: none;
+    font-size: 13px;
+    color: #606266;
+  }
+
+  .sort-select {
+    width: 168px;
+  }
+}
+
 // 首屏加载失败反馈（移动端）
 .load-feedback {
   padding: 32px 16px;
@@ -603,12 +717,13 @@ const scrollListToTop = () => {
   }
 }
 
-// 移动端分页：居中、单行不换行，320px 下也不溢出
+// 移动端分页：总条数/每页条数一行、页码一行，320px 下互不挤压
 .pagination-container--mobile {
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
   margin-top: 12px;
   padding-bottom: 4px;
-  overflow: hidden;
 
   :deep(.el-pagination) {
     flex-wrap: nowrap;
@@ -616,12 +731,7 @@ const scrollListToTop = () => {
     column-gap: 2px;
   }
 
-  :deep(.el-pagination__total) {
-    margin-right: 2px;
-    font-size: 12px;
-  }
-
-  // 收窄翻页按钮与页码间距，保证 320px 下「总条数 + 5 个页码位」单行放下
+  // 收窄翻页按钮与页码间距，保证 320px 下「5 个页码位」单行放下
   :deep(.btn-prev),
   :deep(.btn-next) {
     margin-left: 0;
@@ -630,6 +740,23 @@ const scrollListToTop = () => {
 
   :deep(.el-pager li) {
     margin: 0 2px;
+  }
+
+  .pagination-meta {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+
+    .pagination-total {
+      font-size: 12px;
+      color: #909399;
+      white-space: nowrap;
+    }
+
+    .page-size-select {
+      width: 104px;
+    }
   }
 }
 

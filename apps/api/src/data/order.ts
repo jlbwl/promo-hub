@@ -713,8 +713,13 @@ export async function getOrdersPaginated(params: {
   /** 收单日期范围（YYYY-MM-DD，自然日闭区间，Asia/Shanghai）：按 daily_order_receipts.markedAt 归日 */
   receivedStartDate?: string
   receivedEndDate?: string
-  /** 列表排序字段（白名单）：createdAt=做单时间倒序（默认），submittedAt=交单时间倒序 */
-  orderBy?: 'createdAt' | 'submittedAt'
+  /**
+   * 列表排序字段（白名单）：createdAt=做单时间倒序（默认），submittedAt=交单时间倒序，
+   * userName=按客户姓名排序（姓名 + 脱敏前手机号 + id 组合，保证同客户行聚在一起且翻页稳定）
+   */
+  orderBy?: 'createdAt' | 'submittedAt' | 'userName'
+  /** 仅 orderBy=userName 时生效：升序（默认）/降序 */
+  sortOrder?: 'asc' | 'desc'
   page?: number
   pageSize?: number
 }): Promise<{ list: OrderRow[]; total: number }> {
@@ -843,9 +848,16 @@ export async function getOrdersPaginated(params: {
 
     let orders: OrderRow[] = []
     if (total > 0) {
-      // 排序字段白名单：只允许按做单时间（默认）或交单时间倒序，禁止外部拼接
+      // 排序字段白名单：只允许按做单时间（默认）、交单时间或客户姓名排序，禁止外部拼接。
+      // 姓名排序用「姓名 + 手机号（库中原值）+ id」组合键：同姓名同手机号的行聚在一起，
+      // 末位唯一键保证 OFFSET 翻页时不会重复或漏行。
+      const nameDirection = params.sortOrder === 'desc' ? 'DESC' : 'ASC'
       const orderByClause =
-        params.orderBy === 'submittedAt' ? 'submittedAt DESC, id DESC' : 'createdAt DESC'
+        params.orderBy === 'userName'
+          ? `userName ${nameDirection}, userPhone ${nameDirection}, id ${nameDirection}`
+          : params.orderBy === 'submittedAt'
+            ? 'submittedAt DESC, id DESC'
+            : 'createdAt DESC'
       orders = (await query(
         `${ORDER_SELECT} WHERE ${whereClause} ORDER BY ${orderByClause} LIMIT ? OFFSET ?`,
         [...values, pageSize, offset]

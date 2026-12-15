@@ -395,6 +395,32 @@ describe('order.controller', () => {
       expect(payload.orderBy).toBeUndefined()
     })
 
+    it('按用户姓名排序时透传排序方向，非法方向忽略', async () => {
+      vi.mocked(orderService.getOrders).mockResolvedValue(pageResult)
+      await getOrders(
+        makeReq({
+          query: { orderBy: 'userName', sortOrder: 'desc' },
+          user: { id: 'u_1', role: 'user' },
+        }),
+        makeRes()
+      )
+
+      expect(orderService.getOrders).toHaveBeenLastCalledWith(
+        expect.objectContaining({ orderBy: 'userName', sortOrder: 'desc' })
+      )
+
+      await getOrders(
+        makeReq({
+          query: { orderBy: 'userName', sortOrder: 'sideways' },
+          user: { id: 'u_1', role: 'user' },
+        }),
+        makeRes()
+      )
+
+      const payload = vi.mocked(orderService.getOrders).mock.calls.at(-1)?.[0] as Record<string, unknown>
+      expect(payload.sortOrder).toBeUndefined()
+    })
+
     it('page 参数无效应返回 400', async () => {
       const res = makeRes()
 

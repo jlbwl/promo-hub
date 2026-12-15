@@ -37,8 +37,11 @@
       :data="tableData"
       :total="pagination.total"
       :only-duplicate="filterOnlyDuplicate"
+      :sort-order="sortOrder"
       :load-error="loadError"
       @page-change="fetchData"
+      @page-size-change="handlePageSizeChange"
+      @sort-change="handleSortChange"
       @retry="fetchData"
       @approve="handleApprove"
       @reject="handleReject"
@@ -82,6 +85,7 @@ const {
   filterReviewDateRange,
   filterCreatedDateRange,
   filterOnlyDuplicate,
+  sortOrder,
   pagination,
   stats,
   tableData,
@@ -89,6 +93,8 @@ const {
   fetchStats,
   fetchData,
   handleFilterChange,
+  handlePageSizeChange,
+  handleSortChange,
   handleReset,
   handleApprove,
   handleReject,
