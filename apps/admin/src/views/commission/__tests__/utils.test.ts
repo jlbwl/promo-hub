@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { Order } from '@promo/shared/types'
-import { auditResultText, displayProductPrice, sumDisplayProductPrice } from '../utils'
+import { auditResultText, compoundRemarkText, displayProductPrice, sumDisplayProductPrice } from '../utils'
 
 const createOrder = (overrides: Partial<Order> = {}): Order =>
   ({
@@ -46,5 +46,20 @@ describe('admin auditResultText 审核结果口径（与经理端一致）', () 
 
   it('待审核保持横杠，不臆造为合格', () => {
     expect(auditResultText(createOrder({ status: 'pending' }))).toBe('--')
+  })
+})
+
+describe('admin compoundRemarkText 券商备注口径', () => {
+  it('复合码订单返回 orders.remark（去首尾空格）', () => {
+    expect(compoundRemarkText(createOrder({ isCompoundCode: true, remark: ' 子任务A ' }))).toBe('子任务A')
+  })
+
+  it('复合码订单没有备注时返回空串，不产出占位', () => {
+    expect(compoundRemarkText(createOrder({ isCompoundCode: true }))).toBe('')
+    expect(compoundRemarkText(createOrder({ isCompoundCode: true, remark: '' }))).toBe('')
+  })
+
+  it('非复合码订单即使有备注也不展示', () => {
+    expect(compoundRemarkText(createOrder({ remark: '子任务A' }))).toBe('')
   })
 })

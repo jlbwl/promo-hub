@@ -35,6 +35,15 @@ export const sumDisplayProductPrice = (orders: Order[]): number =>
   orders.reduce((sum, order) => sum + displayProductPrice(order), 0)
 
 /**
+ * 复合码订单的券商备注（orders.remark）：仅复合码订单展示，非复合码订单返回空串，
+ * 调用方据此不渲染任何占位，保持原有列表行不变
+ */
+export const compoundRemarkText = (order: Order): string => {
+  if (!order.isCompoundCode) return ''
+  return String(order.remark || '').trim()
+}
+
+/**
  * 审核结果展示：通过（含已发放）显示「合格」，驳回显示驳回原因，
  * 待审核或原因缺失显示「--」，不臆造为合格（与经理端口径一致）
  */

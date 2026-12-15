@@ -56,6 +56,14 @@
             {{ formatMergedOrderTag(row.mergedCount) }}
           </el-tag>
         </button>
+        <!-- 券商备注：仅复合码订单展示（用户交单或管理端收单确认时写入 orders.remark），非复合码订单不占位 -->
+        <div
+          v-if="compoundRemarkText(row)"
+          class="order-remark"
+          :title="`券商备注：${compoundRemarkText(row)}`"
+        >
+          券商备注：{{ compoundRemarkText(row) }}
+        </div>
       </template>
     </el-table-column>
     <el-table-column
@@ -281,6 +289,7 @@ import {
   commissionStageTagType,
   commissionStageText,
   formatCents,
+  compoundRemarkText,
 } from '../utils'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import type { Manager, Order } from '@promo/shared/types'
@@ -349,6 +358,16 @@ const teamNameOf = (managerId: string) => getManagerTeamName(props.managers, man
 .commission-empty {
   font-size: 12px;
   color: #c0c4cc;
+}
+
+/* 券商备注：产品名称单元格的第二行，超长省略并用 title 展示全文 */
+.order-remark {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12px;
+  color: #909399;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 // 「已合并去重」标签可点击：保留 el-tag 视觉，按钮只做点击热区

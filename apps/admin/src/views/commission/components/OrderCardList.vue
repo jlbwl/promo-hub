@@ -116,6 +116,17 @@
               <span>团队名称</span>
               <span class="info-value">{{ row.teamName || '--' }}</span>
             </div>
+            <!-- 券商备注：仅复合码订单展示，非复合码订单不占位 -->
+            <div
+              v-if="compoundRemarkText(row)"
+              class="info-row"
+            >
+              <span>券商备注</span>
+              <span
+                class="info-value"
+                :title="compoundRemarkText(row)"
+              >{{ compoundRemarkText(row) }}</span>
+            </div>
             <div class="info-row">
               <span>审核结果</span>
               <span
@@ -171,7 +182,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
-import { maskPhone, formatTime, statusTagType, statusText, getManagerTeamName, displayProductPrice, auditResultText } from '../utils'
+import { maskPhone, formatTime, statusTagType, statusText, getManagerTeamName, displayProductPrice, auditResultText, compoundRemarkText } from '../utils'
 import type { Manager, Order } from '@promo/shared/types'
 import SkeletonList from '@promo/shared/components/SkeletonList.vue'
 import SwipeActionCell from '@promo/shared/components/SwipeActionCell.vue'

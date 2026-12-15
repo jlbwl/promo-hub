@@ -84,6 +84,7 @@ describe('exportCommissionOrders', () => {
           status: 'rejected',
           productPrice: 99,
           rejectReason: '资料不全',
+          remark: '子任务A',
         },
       ] as never)
       .mockResolvedValueOnce([])
@@ -96,7 +97,10 @@ describe('exportCommissionOrders', () => {
     expect(chunks[0]).toBe('\uFEFF')
 
     const csv = chunks.join('')
-    expect(csv).toContain('"订单ID","归属用户ID","产品名称","规格","资金账号","渠道名称","团队名称","客户姓名","手机号","推广费(元)","订单状态","已收单","预付金额(元)","预付状态","尾款金额(元)","尾款状态","佣金合计(元)","审核结果","驳回理由","做单时间","审核时间","完成时间","发放时间"')
+    expect(csv).toContain('"订单ID","归属用户ID","产品名称","规格","资金账号","备注","渠道名称","团队名称","客户姓名","手机号","推广费(元)","订单状态","已收单","预付金额(元)","预付状态","尾款金额(元)","尾款状态","佣金合计(元)","审核结果","驳回理由","做单时间","审核时间","完成时间","发放时间"')
+    // 券商备注（orders.remark）随订单落盘，无备注时留空
+    expect(csv).toContain('"证券","6222****8888","子任务A","渠道一"')
+    expect(csv).toContain('"证券","6222****8888","","渠道一"')
     // 团队名缺失时用 users.teamName 兜底，渠道名取经理团队名
     expect(csv).toContain('"渠道一","兜底团队"')
     // 手机号脱敏，原始号码不落盘
