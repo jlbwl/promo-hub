@@ -1,11 +1,12 @@
 import { Request, Response } from 'express'
 import { getErrorMessage } from '@promo/shared'
-import type { Product, PublicProduct } from '@promo/shared/types'
+import type { DispatchChangeTag, Product, PublicProduct } from '@promo/shared/types'
 import { sendSuccess, sendError, sendPagination, sendServerError } from '../utils/response.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { sanitizeRichText } from '../utils/sanitize.js'
 import { normalizeProductFields, validateProductFields } from '../utils/productFields.js'
 import { productService } from '../services/index.js'
+import { readDispatchTagByProductId } from '../data/dispatchSnapshot.js'
 import logger from '../utils/logger.js'
 import { ResourcePermissionChecker } from '../middleware/resourcePermission.js'
 
@@ -19,6 +20,30 @@ export const maskProductPriceForGuest = (product: Product): PublicProduct => ({
   originalPrice: null,
   priceMasked: true,
 })
+
+/**
+ * 用户端产品大厅：附加「一键派单」产出的变更水印标签。
+ * 标签来自最近两次派单快照的对比（与派单表「更新状态」列同口径），
+ * 读取失败按无标签降级，不影响产品列表本身返回。
+ */
+const attachDispatchTags = async <T extends { id: string }>(
+  list: T[]
+): Promise<(T & { dispatchTag?: DispatchChangeTag })[]> => {
+  if (list.length === 0) return list
+  try {
+    const tagByProductId = await readDispatchTagByProductId()
+    if (tagByProductId.size === 0) return list
+    return list.map((product) => {
+      const dispatchTag = tagByProductId.get(product.id)
+      return dispatchTag ? { ...product, dispatchTag } : product
+    })
+  } catch (error) {
+    logger.warn('[ProductController] 读取派单变更水印失败，本次不展示水印', {
+      error: getErrorMessage(error),
+    })
+    return list
+  }
+}
 
 /**
  * 获取产品列表
@@ -73,7 +98,11 @@ export const getProducts = async (req: Request, res: Response): Promise<void> =>
     // 访客（无有效身份）不下发真实价格；已登录用户/经理/管理员保持原值
     const visibleList: PublicProduct[] = user ? list : list.map(maskProductPriceForGuest)
 
-    sendPagination(res, visibleList, total, pageNum, pageSizeNum)
+    // 仅用户端大厅（访客/普通用户）附加派单变更水印；
+    // 管理员/经理产品管理视图不附带，避免把对比标记混进后台数据
+    const resultList = canViewUnpublished ? visibleList : await attachDispatchTags(visibleList)
+
+    sendPagination(res, resultList, total, pageNum, pageSizeNum)
   } catch (error) {
     logger.error('[ProductController] 获取产品列表失败', {
       error: getErrorMessage(error),

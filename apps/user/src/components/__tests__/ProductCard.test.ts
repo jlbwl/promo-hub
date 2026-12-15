@@ -117,3 +117,28 @@ describe('ProductCard', () => {
     expect(w100.find('.prepay-ribbon').text()).toBe('预付 100%')
   })
 })
+
+describe('ProductCard 派单变更水印', () => {
+  it('无变更标签时不渲染水印，保持卡片原样', () => {
+    expect(mountCard().find('.change-stamp').exists()).toBe(false)
+  })
+
+  it.each([
+    ['new', '上新'],
+    ['price_up', '涨价'],
+    ['price_down', '降价'],
+    ['file', '换文件'],
+  ] as const)('标签 %s 渲染为「%s」水印', (dispatchTag, text) => {
+    const w = mountCard({ product: { ...product, dispatchTag } })
+    const stamp = w.find('.change-stamp')
+    expect(stamp.exists()).toBe(true)
+    expect(stamp.find('.change-stamp__text').text()).toBe(text)
+    expect(stamp.attributes('aria-label')).toBe(text)
+  })
+
+  it('水印没有独立点击处理，点击事件仍冒泡到卡片', async () => {
+    const w = mountCard({ product: { ...product, dispatchTag: 'price_up' } })
+    await w.find('.change-stamp').trigger('click')
+    expect(w.emitted('click')?.[0]?.[0]).toMatchObject({ id: 'p_1' })
+  })
+})

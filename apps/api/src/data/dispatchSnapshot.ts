@@ -1,4 +1,6 @@
+import type { DispatchChangeTag } from '@promo/shared/types'
 import { query, queryOne } from '../db.js'
+import { computeDispatchTagMap } from '../utils/dispatchTags.js'
 
 /**
  * 「一键派单 → 导出表格」快照持久化。
@@ -73,6 +75,30 @@ export async function readLatestDispatchSnapshot(): Promise<DispatchSnapshot | n
     itemCount: Number(row.itemCount) || 0,
     items: parseItems(row.items),
   }
+}
+
+/**
+ * 读取最近 N 份快照的 items（按 id 倒序，最新在前）。
+ * 仅内部用于变更标签判定，不走管理端基线接口。
+ */
+export async function readRecentDispatchSnapshotItems(limit = 2): Promise<DispatchSnapshotItem[][]> {
+  const safeLimit = Math.min(Math.max(Math.floor(limit) || 2, 1), KEEP_SNAPSHOTS)
+  const rows = (await query(
+    `SELECT items FROM dispatch_export_snapshots ORDER BY id DESC LIMIT ${safeLimit}`
+  )) as { items: string }[]
+
+  return rows.map(row => parseItems(row.items))
+}
+
+/**
+ * 用户端产品大厅变更水印：对比最近两次派单快照，
+ * 产出 productId → 变更标签（上新 / 涨价 / 降价 / 换文件）。
+ * 不足两份快照（首次派单）时不产出任何标签，与派单表「无基线留空」一致。
+ */
+export async function readDispatchTagByProductId(): Promise<Map<string, DispatchChangeTag>> {
+  const snapshots = await readRecentDispatchSnapshotItems(2)
+  if (snapshots.length < 2) return new Map()
+  return computeDispatchTagMap(snapshots[0], snapshots[1])
 }
 
 /** 写入一份快照，并按保留策略截断历史 */

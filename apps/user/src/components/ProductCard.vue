@@ -42,6 +42,23 @@
         >
           {{ categoryName }}
         </div>
+        <!-- 派单变更水印：跟随「一键派单」派单表的更新状态，无变更不渲染 -->
+        <span
+          v-if="dispatchTagText"
+          class="change-stamp"
+          role="img"
+          :aria-label="dispatchTagText"
+        >
+          <span
+            class="change-stamp__ring"
+            aria-hidden="true"
+          />
+          <span class="change-stamp__text">{{ dispatchTagText }}</span>
+          <span
+            class="change-stamp__wind"
+            aria-hidden="true"
+          />
+        </span>
       </div>
       <!-- 产品信息 -->
       <div class="product-info">
@@ -87,7 +104,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import type { Product } from '@promo/shared/types'
+import type { DispatchChangeTag, Product } from '@promo/shared/types'
 
 /**
  * 产品数据接口（在 Product 基础上附加本地展示状态）
@@ -101,6 +118,16 @@ interface ProductCardProduct extends Omit<Product, 'price' | 'originalPrice'> {
   cover?: string
   inCart?: boolean
   sales?: number
+  /** 服务端按派单批次下发的变更标签（无变更时不下发） */
+  dispatchTag?: DispatchChangeTag
+}
+
+/** 派单变更标签文案：服务端已按优先级只下发一个标签 */
+const DISPATCH_TAG_TEXT: Record<DispatchChangeTag, string> = {
+  new: '上新',
+  price_up: '涨价',
+  price_down: '降价',
+  file: '换文件',
 }
 
 interface ProductCardProps {
@@ -170,6 +197,14 @@ const prepayRatioText = computed(() => {
   const value = Number(ratio)
   if (!Number.isFinite(value) || value <= 0) return ''
   return `${value.toFixed(2).replace(/\.?0+$/, '')}%`
+})
+
+/**
+ * 派单变更水印文案：仅在服务端下发标签时出现，无变更保持卡片原样
+ */
+const dispatchTagText = computed(() => {
+  const tag = props.product.dispatchTag
+  return tag ? DISPATCH_TAG_TEXT[tag] || '' : ''
 })
 
 /**
@@ -323,6 +358,65 @@ const handleToggleFavorite = () => {
   background: var(--tag-overlay-bg);
   border: 1px solid var(--tag-overlay-line);
   backdrop-filter: blur(4px);
+}
+
+// 派单变更水印：沿用收藏页「下线了」印章语言
+// （细圆环衬底 + 深灰实底白字章条逆时针 8° + 右侧渐隐风线 + 半透明），
+// 只标记相对上次派单的变化，不拦截卡片点击、不影响原有布局
+.change-stamp {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.92;
+  pointer-events: none;
+  user-select: none;
+}
+
+.change-stamp__ring {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  border: 1px solid rgba(64, 64, 64, 0.55);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.22);
+}
+
+.change-stamp__text {
+  position: relative;
+  padding: 0 7px;
+  border-radius: 2px;
+  background: rgba(46, 46, 46, 0.86);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 18px;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  transform: rotate(-8deg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+
+.change-stamp__wind {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 18px;
+  height: 14px;
+  margin: -7px 0 0 26px;
+  transform: rotate(-8deg);
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(64, 64, 64, 0.5) 0 1.5px,
+    transparent 1.5px 5px
+  );
+  -webkit-mask-image: linear-gradient(to right, #000, transparent);
+  mask-image: linear-gradient(to right, #000, transparent);
 }
 
 .product-info {

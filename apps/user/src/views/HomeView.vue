@@ -180,7 +180,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { get, post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import type { CartItem, Product } from '@promo/shared/types'
+import type { CartItem, DispatchChangeTag, Product } from '@promo/shared/types'
 import { showToast, showConfirmDialog } from 'vant'
 import ProductCard from '../components/ProductCard.vue'
 import CategoryList from '../components/CategoryList.vue'
@@ -279,6 +279,8 @@ type HomeProduct = Omit<Product, 'price' | 'originalPrice'> & {
   priceMasked?: boolean
   cover?: string
   inCart?: boolean
+  /** 服务端按派单批次下发的变更水印标签（无变更不下发） */
+  dispatchTag?: DispatchChangeTag
   /** 对应的购物车条目 id：取消收藏（DELETE /cart/:id）时凭此定位 */
   cartItemId?: string
 }

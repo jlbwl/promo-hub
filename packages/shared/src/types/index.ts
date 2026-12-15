@@ -72,6 +72,12 @@ export type PublicProduct = Omit<Product, 'price' | 'originalPrice'> & {
 }
 
 /**
+ * 派单变更标签：与「一键派单 → 导出表格」的「更新状态」列同口径。
+ * 由服务端对比最近两次派单快照产出，仅用户端产品大厅展示，不落库到产品表。
+ */
+export type DispatchChangeTag = 'new' | 'price_up' | 'price_down' | 'file'
+
+/**
  * 价格可见性偏好的服务端视图（按账号持久化，跨设备一致）。
  * - priceHidden：当前用户应呈现的效果，取本人值。
  * - canToggle：该身份是否允许改写。仅用户本人为 true。
