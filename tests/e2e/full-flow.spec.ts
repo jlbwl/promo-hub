@@ -61,8 +61,13 @@ test('用户登录 → 做单 → 做单记录 → 经理审核通过', async ({
   await page.getByRole('button', { name: '去做单' }).click()
   await page.locator('input[placeholder="请输入姓名"]').fill(E2E.userName)
   await page.locator('input[placeholder="请输入手机号"]').fill(E2E.userPhone)
+  // 选项配置了「提交后跳转」：提交成功后页面/新窗口会跳走，不再有「做单成功」toast，
+  // 因此以做单接口返回 200 作为成功依据（订单是否落库由下面做单记录断言）
+  const orderCreated = page.waitForResponse(
+    (res) => res.url().includes('/api/orders') && res.request().method() === 'POST'
+  )
   await page.getByRole('button', { name: '确认提交并做单' }).click()
-  await expect(page.locator('.van-toast', { hasText: '做单成功' })).toBeVisible()
+  expect((await orderCreated).status()).toBe(200)
 
   // —— 4. 做单记录可见（我的佣金 → 做单记录，状态待审核）——
   await page.goto('/user/commissions')

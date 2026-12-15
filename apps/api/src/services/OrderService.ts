@@ -88,6 +88,28 @@ function assertOptionLabelValid(options: ProductOption[] | undefined, optionLabe
 }
 
 /**
+ * 选项「提交后跳转」是做单任务的唯一落地链接，服务端以产品配置为准（不信任请求体）。
+ * 为空说明经理还在上架产品：拒绝落单，避免产生「有订单、无任务链接」的脏数据。
+ * 调用点必须在库存扣减与插单之前，拒绝时不消耗库存、不写订单。
+ * 无选项产品没有选项级跳转配置，保持原有行为（做单后不跳转）。
+ */
+function assertOptionRedirectConfigured(
+  options: ProductOption[] | undefined,
+  optionConfig: ProductOption | undefined,
+  optionLabel: string
+): void {
+  if (!options || options.length === 0) return
+  const configured = (optionConfig?.redirectUrl || '').replace(/`/g, '').trim()
+  if (configured) return
+  throw new AppError(
+    '产品经理正在上架产品，请稍后再试',
+    ErrorCode.PRODUCT_REDIRECT_PENDING,
+    HttpStatus.CONFLICT,
+    { reason: 'PRODUCT_REDIRECT_PENDING', optionLabel }
+  )
+}
+
+/**
  * 解析该选项的限量：同名选项若配置不同，取最严格（最小）的限制，避免重复名称绕过额度。
  * 空值/历史自由文本视为不限量。
  */
@@ -662,6 +684,8 @@ export class OrderServiceImpl implements OrderService {
       (opt) => (opt.label || '').trim() === cleanOptionLabel
     )
     const isCompoundCode = optionConfig?.compoundCode === true
+    // 落库前拦截：所选选项没有「提交后跳转」时不算有效做单（不扣库存、不建单、无佣金/交单记录）
+    assertOptionRedirectConfigured(product.options, optionConfig, cleanOptionLabel)
     // 只有存在有限量选项时才需要在事务内锁产品行，避免不限量产品被无谓串行
     const hasFiniteOptionLimit = (product.options || []).some(
       (opt) => parseOptionLimit(opt.limit) !== undefined

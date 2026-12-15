@@ -20,7 +20,16 @@ export const E2E = {
   // stock=10（有库存限制）：主链路会命中 OrderService.createOrder 的扣库存分支
   // （该分支曾对 query() 返回的 ResultSetHeader 做数组解构导致 500，现已修复），
   // e2e 结束后库存应为 10-1=9，用于验证扣减生效
-  product: { id: 'e2e_product', title: 'E2E测试产品', price: 1, stock: 10, optionLabel: '默认' },
+  // redirectUrl：选项「提交后跳转」必填（为空会被服务端判定为「上架中」拒绝做单），
+  // 指向本机用户端首页，避免跳转 e2e 依赖外网
+  product: {
+    id: 'e2e_product',
+    title: 'E2E测试产品',
+    price: 1,
+    stock: 10,
+    optionLabel: '默认',
+    redirectUrl: 'http://localhost:3003/user/home',
+  },
 } as const
 
 interface MinimalConnection {
@@ -46,7 +55,9 @@ export async function seedE2eData(): Promise<void> {
 
   const managerHash = bcrypt.hashSync(E2E.manager.password, 10)
   const userHash = bcrypt.hashSync(E2E.user.password, 10)
-  const optionsJson = JSON.stringify([{ label: E2E.product.optionLabel, limit: 1 }])
+  const optionsJson = JSON.stringify([
+    { label: E2E.product.optionLabel, limit: 1, redirectUrl: E2E.product.redirectUrl },
+  ])
 
   try {
     // 幂等清理：固定 id + 该产品历史订单

@@ -65,6 +65,12 @@ export const resolveSharerId = (productId: string): string => {
 export const PRODUCT_UNAVAILABLE_MESSAGE = '该产品暂时不可用，请重试或者联系群管理核实原因'
 
 /**
+ * 所选选项的「提交后跳转」为空时的统一提示：
+ * 说明经理还在上架产品，做单缺少任务链接，此时不产生有效做单。
+ */
+export const PRODUCT_REDIRECT_PENDING_MESSAGE = '产品经理正在上架产品，请稍后再试'
+
+/**
  * 跳转结果。
  * 注意：跨域整页导航一旦发起，浏览器不会把目标页面的结果回调给当前页，
  * 因此这里只能反映「发起跳转前」就能确定的失败；同标签页是否真正离开

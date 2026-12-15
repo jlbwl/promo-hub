@@ -377,6 +377,7 @@ import {
   endShareVisit,
   jumpToUrl,
   normalizeJumpUrl,
+  PRODUCT_REDIRECT_PENDING_MESSAGE,
   PRODUCT_UNAVAILABLE_MESSAGE,
   resolveOrderIdempotencyKey,
   resolveSharerId,
@@ -579,6 +580,11 @@ const notifyProductUnavailable = () => {
   showToast({ message: PRODUCT_UNAVAILABLE_MESSAGE, duration: 4000, teleport: 'body' })
 }
 
+// 所选选项还没配置「提交后跳转」：经理正在上架产品，做单不成立
+const notifyProductRedirectPending = () => {
+  showToast({ message: PRODUCT_REDIRECT_PENDING_MESSAGE, duration: 4000, teleport: 'body' })
+}
+
 const handlePageLeave = () => {
   clearJumpFallbackTimer()
 }
@@ -685,6 +691,11 @@ const handleGoOrder = async () => {
 
   // 已选选项配置了跳转链接但地址非法：直接提示，避免填完表单才失败
   const chosenRedirectUrl = (chosen?.redirectUrl || '').replace(/`/g, '').trim()
+  if (chosen && !chosenRedirectUrl) {
+    // 「提交后跳转」为空：经理还在上架产品，不打开表单、不落单
+    notifyProductRedirectPending()
+    return
+  }
   if (chosenRedirectUrl && !normalizeJumpUrl(chosenRedirectUrl)) {
     notifyProductUnavailable()
     return
@@ -898,6 +909,13 @@ const submitGoOrder = async (
     }
   } catch (error) {
     logger.error('[做单] 失败:', error)
+    // 选项「提交后跳转」未配置（服务端在落库前拦截）：本次未落单，
+    // 给出明确提示；同时轮换幂等键，下一次提交重新走后端校验、不复用旧结果
+    if ((error as { code?: number })?.code === ErrorCode.PRODUCT_REDIRECT_PENDING) {
+      rotateOrderIdempotencyKey(idempotencySignature)
+      submitError.value = PRODUCT_REDIRECT_PENDING_MESSAGE
+      return
+    }
     // 真实价格变动：带新旧价格确认，确认后按新价重试；其余错误在弹窗内原地提示
     if (!(await confirmPriceChangeAndRetry(error, userName, userPhone))) {
       submitError.value = getErrorMessage(error, '做单失败')

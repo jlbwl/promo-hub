@@ -9,7 +9,7 @@ import { showToast, showDialog } from 'vant'
 import { post } from '@promo/shared/utils/request'
 import { ErrorCode } from '@promo/shared/utils/errors'
 import ProductDetailView from '../ProductDetailView.vue'
-import { PRODUCT_UNAVAILABLE_MESSAGE } from '../../composables/useProductOrder'
+import { PRODUCT_REDIRECT_PENDING_MESSAGE, PRODUCT_UNAVAILABLE_MESSAGE } from '../../composables/useProductOrder'
 import {
   ORDER_CONTACTS_TTL_MS,
   loadOrderContacts,
@@ -324,7 +324,10 @@ afterEach(() => {
 
 describe('做单信息弹窗', () => {
   it('弹窗内静态展示已选中的选项组与选项值', async () => {
-    productState.options = [{ label: '中泰' }, { label: '平安' }]
+    productState.options = [
+      { label: '中泰', redirectUrl: 'https://example.com/zt' },
+      { label: '平安', redirectUrl: 'https://example.com/pa' },
+    ]
     detailState.selectedOption.value = 1
     const wrapper = mountView()
 
@@ -641,6 +644,64 @@ describe('价格变动确认', () => {
     expect(mockPost).toHaveBeenCalledTimes(1)
     expect(wrapper.find('.van-popup-stub').exists()).toBe(true)
     expect((wrapper.find('input[name="name"]').element as HTMLInputElement).value).toBe('张三')
+  })
+})
+
+describe('提交后跳转未配置', () => {
+  it('选项没有跳转地址时点去做单直接提示，不打开表单也不提交订单', async () => {
+    productState.options = [{ label: '上架中' }]
+    detailState.selectedOption.value = 0
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({ message: PRODUCT_REDIRECT_PENDING_MESSAGE })
+    )
+    expect(wrapper.find('.van-popup-stub').exists()).toBe(false)
+    expect(mockPost).not.toHaveBeenCalled()
+  })
+
+  it('服务端返回新错误码时弹窗内提示精确文案，不提示「做单成功」', async () => {
+    // 选项在页面上有链接（否则前端就拦下了），模拟服务端侧链接已被清空的情形
+    productState.options = [{ label: '默认', redirectUrl: 'https://example.com/task' }]
+    detailState.selectedOption.value = 0
+    mockPost.mockRejectedValueOnce({
+      code: ErrorCode.PRODUCT_REDIRECT_PENDING,
+      message: PRODUCT_REDIRECT_PENDING_MESSAGE,
+    } as never)
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    await wrapper.find('input[name="name"]').setValue('张三')
+    await wrapper.find('input[name="phone"]').setValue('13800138000')
+    await submitForm(wrapper)
+
+    expect(wrapper.find('.info-form-error').text()).toContain(PRODUCT_REDIRECT_PENDING_MESSAGE)
+    expect(mockToast).not.toHaveBeenCalledWith('做单成功')
+    // 不算有效做单：弹窗保留已填内容，不写入最近使用
+    expect(wrapper.find('.van-popup-stub').exists()).toBe(true)
+    expect(loadOrderContacts()).toHaveLength(0)
+  })
+
+  it('该错误后重试换用新幂等键，避免复用上一次的幂等结果', async () => {
+    productState.options = [{ label: '默认', redirectUrl: 'https://example.com/task' }]
+    detailState.selectedOption.value = 0
+    mockPost.mockRejectedValueOnce({ code: ErrorCode.PRODUCT_REDIRECT_PENDING } as never)
+    mockPost.mockRejectedValueOnce({ code: ErrorCode.PRODUCT_REDIRECT_PENDING } as never)
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    await wrapper.find('input[name="name"]').setValue('张三')
+    await wrapper.find('input[name="phone"]').setValue('13800138000')
+    await submitForm(wrapper)
+    await submitForm(wrapper)
+
+    expect(mockPost).toHaveBeenCalledTimes(2)
+    const firstKey = mockPost.mock.calls[0][2]?.headers?.['Idempotency-Key']
+    const secondKey = mockPost.mock.calls[1][2]?.headers?.['Idempotency-Key']
+    expect(firstKey).toBeTruthy()
+    expect(secondKey).not.toBe(firstKey)
   })
 })
 

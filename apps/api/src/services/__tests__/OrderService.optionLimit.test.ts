@@ -95,7 +95,7 @@ const baseProduct = {
   title: '选项限量产品',
   price: 10,
   stock: -1,
-  options: [{ label: '选项A', limit: '1' }],
+  options: [{ label: '选项A', limit: '1', redirectUrl: 'https://example.com/task-a' }],
 }
 
 const baseOrderInput = {
@@ -236,9 +236,9 @@ describe('OrderService 选项限量', () => {
   it('limit 为空表示不限量，已有订单仍可继续做单', async () => {
     vi.mocked(readProduct).mockResolvedValue({
       ...baseProduct,
-      options: [{ label: '选项A', limit: '' }],
+      options: [{ label: '选项A', limit: '', redirectUrl: 'https://example.com/task-a' }],
     } as never)
-    dbState.options = [{ label: '选项A', limit: '' }]
+    dbState.options = [{ label: '选项A', limit: '', redirectUrl: 'https://example.com/task-a' }]
     dbState.store = [pendingOrder()]
 
     const result = await orderService.createOrder({

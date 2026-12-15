@@ -12,6 +12,7 @@ import {
   rotateOrderIdempotencyKey,
   jumpToUrl,
   normalizeJumpUrl,
+  PRODUCT_REDIRECT_PENDING_MESSAGE,
   PRODUCT_UNAVAILABLE_MESSAGE,
 } from '../useProductOrder'
 import type { ProductOption } from '@promo/shared/types'
@@ -152,6 +153,10 @@ describe('normalizeJumpUrl', () => {
 
   it('统一提示文案固定，避免各页面各写一份', () => {
     expect(PRODUCT_UNAVAILABLE_MESSAGE).toBe('该产品暂时不可用，请重试或者联系群管理核实原因')
+  })
+
+  it('「提交后跳转」未配置的提示文案固定，不复用「做单成功」或泛化失败文案', () => {
+    expect(PRODUCT_REDIRECT_PENDING_MESSAGE).toBe('产品经理正在上架产品，请稍后再试')
   })
 })
 

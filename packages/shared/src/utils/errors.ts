@@ -48,6 +48,11 @@ export enum ErrorCode {
   GUEST_PRICE_UNVERIFIED = 3004,
   /** 产品选项达到限量，拒绝继续做单 */
   OPTION_LIMIT_REACHED = 3005,
+  /**
+   * 所选选项的「提交后跳转」未配置（经理还在上架中）：
+   * 做单缺少任务落地链接，服务端在落库前拒绝，不产生订单/佣金/交单记录
+   */
+  PRODUCT_REDIRECT_PENDING = 3006,
 }
 
 /**

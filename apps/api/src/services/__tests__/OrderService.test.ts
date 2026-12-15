@@ -315,7 +315,13 @@ describe('OrderService', () => {
       price: 9,
       stock: undefined,
       prepayRatio: 60,
-      options: [{ label: '中行三方一拖三数据单', compoundCode: true }],
+      options: [
+        {
+          label: '中行三方一拖三数据单',
+          compoundCode: true,
+          redirectUrl: 'https://example.com/compound',
+        },
+      ],
     }
     const base = {
       productId: 'p1',
