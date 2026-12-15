@@ -5,6 +5,10 @@ const dataMocks = vi.hoisted(() => ({
   listTeamTailSettlementsByBatch: vi.fn(),
   listTeamTailSettlementItemsBySettlementIds: vi.fn(),
   readOrdersForTeamTailExport: vi.fn(),
+  isCompoundOrderRow: vi.fn(
+    (row: { isCompoundCode?: number | boolean | null } | null | undefined) =>
+      row?.isCompoundCode === true || Number(row?.isCompoundCode) === 1
+  ),
   readCommissionSnapshotsForTeamTailExport: vi.fn(),
   readManager: vi.fn(),
   readSettlementBatchByIdempotencyKey: vi.fn(),
@@ -155,6 +159,8 @@ const orders = [
     createdAt: '2026-11-26 09:00:00',
     rejectReason: '',
     deleted: 0,
+    remark: '子任务A',
+    isCompoundCode: 1,
   },
   {
     // 已删除订单：保留行并备注
@@ -167,6 +173,8 @@ const orders = [
     createdAt: '2026-11-26 09:30:00',
     rejectReason: '资料不全',
     deleted: 1,
+    remark: '',
+    isCompoundCode: 0,
   },
   // o3 缺失（物理清理）
 ]
@@ -239,15 +247,30 @@ describe('exportTeamTailSettlementsCsv（订单级明细）', () => {
     dataMocks.readCommissionSnapshotsForTeamTailExport.mockResolvedValue(prepayRows)
   })
 
-  it('首行为口径说明，次行为 21 列固定表头顺序', async () => {
+  it('首行为口径说明，次行为 22 列固定表头顺序', async () => {
     const csv = await service.exportTeamTailSettlementsCsv('b1', admin)
     const rows = parseCsv(csv)
     expect(rows[0][0]).toContain('客户信息与订单金额为导出时点回查订单表所得')
+    expect(rows[0][0]).toContain('券商备注')
     expect(rows[1]).toEqual([
       '批次号', '快照单号', '团队', '订单号', '产品/选项', '客户姓名', '脱敏手机号',
       '下单时间', '完成时间', '审核结果', '驳回原因', '订单金额', '预付金额', '尾款金额',
-      '已付预付', '已付尾款', '已退款', '抵扣回收', '驳回扣减', '本单净额', '备注',
+      '已付预付', '已付尾款', '已退款', '抵扣回收', '驳回扣减', '本单净额', '备注', '券商备注',
     ])
+  })
+
+  it('券商备注仅复合码订单输出，非复合码与缺失订单留空', async () => {
+    const csv = await service.exportTeamTailSettlementsCsv('b1', admin)
+    const rows = parseCsv(csv)
+    const o1 = rows.find((row) => row[3] === 'o1')!
+    const o2 = rows.find((row) => row[3] === 'o2')!
+    const o3 = rows.find((row) => row[3] === 'o3')!
+    expect(o1[21]).toBe('子任务A')
+    expect(o2[21]).toBe('')
+    expect(o3[21]).toBe('')
+
+    const subtotalA = rows.find((row) => row[3] === '团队小计' && row[2] === '甲队')!
+    expect(subtotalA[21]).toBe('')
   })
 
   it('订单行数与明细一致，团队小计与全批合计求和正确', async () => {

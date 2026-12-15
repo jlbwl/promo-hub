@@ -141,6 +141,10 @@ export interface TeamTailSettlementItemRecord {
   commissionSettlementId: string
   prepayRefundTaskId: string
   createdAt: string
+  /** 详情/导出时回查 orders 得到的复合码标记（快照表不落该列，历史快照同样可展示） */
+  isCompoundCode?: boolean
+  /** 详情/导出时回查 orders.remark 得到的券商备注；非复合码订单为空 */
+  orderRemark?: string
 }
 
 export interface TeamTailSettlementRecalcLogRecord {
@@ -787,6 +791,27 @@ export async function readTeamTailSettlement(
   return row ? mapHeaderRow(row) : null
 }
 
+/**
+ * 详情用：按 orderId 回查 orders 补「复合码标记 + 券商备注」。
+ * 快照表只落财务口径，不含 orders.remark；收单备注在收单前后都允许修正，
+ * 因此这里取订单当前值，历史快照无需重新生成也能展示。
+ */
+async function attachLiveCompoundRemarks(
+  items: TeamTailSettlementItemRecord[]
+): Promise<TeamTailSettlementItemRecord[]> {
+  if (items.length === 0) return items
+  const orderRows = await readOrdersForTeamTailExport([
+    ...new Set(items.map((item) => item.orderId).filter(Boolean)),
+  ])
+  const orderMap = new Map(orderRows.map((row) => [row.id, row]))
+  for (const item of items) {
+    const order = orderMap.get(item.orderId)
+    item.isCompoundCode = isCompoundOrderRow(order)
+    item.orderRemark = item.isCompoundCode ? String(order?.remark || '').trim() : ''
+  }
+  return items
+}
+
 export async function readTeamTailSettlementDetail(
   id: string
 ): Promise<TeamTailSettlementDetail | null> {
@@ -838,7 +863,7 @@ export async function readTeamTailSettlementDetail(
   )) as Array<Record<string, unknown>>
   return {
     settlement,
-    items: itemRows.map(mapItemRow),
+    items: await attachLiveCompoundRemarks(itemRows.map(mapItemRow)),
     recalcLogs: logRows.map(mapRecalcLogRow),
     deductionLogs: deductionRows.map(mapDeductionLogRow),
     adjustments: adjustmentRows.map(mapAdjustmentRow),
@@ -901,6 +926,9 @@ export interface TeamTailExportOrderRow {
   createdAt: string | Date | null
   rejectReason: string
   deleted: number | boolean | null
+  /** 券商备注（orders.remark，复合码订单在收单确认/交单中心填写） */
+  remark: string | null
+  isCompoundCode: number | boolean | null
 }
 
 export async function readOrdersForTeamTailExport(
@@ -910,10 +938,17 @@ export async function readOrdersForTeamTailExport(
   const placeholders = orderIds.map(() => '?').join(', ')
   return (await query(
     `SELECT id, userName, userPhone, productName, optionLabel, productPrice,
-            createdAt, rejectReason, deleted
+            createdAt, rejectReason, deleted, remark, isCompoundCode
        FROM orders WHERE id IN (${placeholders})`,
     orderIds
   )) as TeamTailExportOrderRow[]
+}
+
+/** orders.isCompoundCode 兼容 0/1 与 true/false 两种驱动返回值 */
+export function isCompoundOrderRow(
+  row: Pick<TeamTailExportOrderRow, 'isCompoundCode'> | null | undefined
+): boolean {
+  return row?.isCompoundCode === true || Number(row?.isCompoundCode) === 1
 }
 
 /** 导出用佣金快照：预付应付金额（快照口径） */

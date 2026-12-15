@@ -1042,6 +1042,17 @@
                   {{ parseExceptionLabels(row.exceptionLabels) }}
                 </template>
               </el-table-column>
+              <!-- 券商备注：仅当本快照含复合码订单时展示该列（orders.remark 实时回查，历史快照同样可见） -->
+              <el-table-column
+                v-if="hasCompoundItems"
+                label="券商备注"
+                min-width="120"
+                show-overflow-tooltip
+              >
+                <template #default="{ row }">
+                  {{ compoundOrderRemark(row) }}
+                </template>
+              </el-table-column>
             </el-table>
 
             <template v-if="settlementDetail.recalcLogs.length">
@@ -1498,6 +1509,7 @@ import type {
   TeamTailPreviewOrder,
   TeamTailPreviewResult,
   TeamTailSettlementDetail,
+  TeamTailSettlementItemRecord,
   TeamTailSettlementRecord,
   TeamTailSettlementVoucherRecord,
 } from '@promo/shared/types'
@@ -1700,6 +1712,15 @@ const parseExceptionLabels = (value: string): string => {
     return value
   }
 }
+
+/** 本快照是否含复合码订单：仅此时展示「券商备注」列，非复合码团队不出现空列 */
+const hasCompoundItems = computed(
+  () => settlementDetail.value?.items.some((item) => item.isCompoundCode) ?? false
+)
+
+/** 券商备注：仅复合码订单展示（后端按 orderId 回查 orders.remark），非复合码订单不占位 */
+const compoundOrderRemark = (item: TeamTailSettlementItemRecord): string =>
+  item.isCompoundCode ? String(item.orderRemark || '').trim() || '—' : ''
 
 const handleExportTeamPreview = async () => {
   if (exportingTeamPreview.value) return

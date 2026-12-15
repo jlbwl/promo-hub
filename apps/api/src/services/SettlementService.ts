@@ -34,6 +34,7 @@ import {
   readCustomersByTeamUserIds,
   listTeamTailSettlementItemsBySettlementIds,
   readOrdersForTeamTailExport,
+  isCompoundOrderRow,
   readCommissionSnapshotsForTeamTailExport,
   readTeamTailPreviewWithCarryIn,
   readTeamTailBackfillPreview,
@@ -1890,10 +1891,11 @@ export class SettlementService {
       '驳回扣减',
       '本单净额',
       '备注',
+      '券商备注',
     ]
 
     const noteLine = escapeCsv(
-      '口径说明：客户信息与订单金额为导出时点回查订单表所得，金额类为快照口径；时间为北京时间（UTC+8）；空值表示无可取值。'
+      '口径说明：客户信息与订单金额为导出时点回查订单表所得，金额类为快照口径；券商备注为复合码订单 orders.remark 的导出时点值，非复合码订单留空；时间为北京时间（UTC+8）；空值表示无可取值。'
     )
 
     interface Bucket {
@@ -1975,6 +1977,7 @@ export class SettlementService {
       yuanFromCents(bucket.deductionCents),
       yuanFromCents(bucket.netCents),
       cells.remark,
+      '',
     ]
 
     const lines: string[] = [noteLine, header.map(escapeCsv).join(',')]
@@ -2014,6 +2017,7 @@ export class SettlementService {
           yuanFromCents(item.deductionCents),
           yuanFromCents(item.netCents),
           remarks.join('、'),
+          isCompoundOrderRow(order) ? String(order?.remark || '').trim() : '',
         ]
         addItem(bucket, row, item, orderPrice)
       })

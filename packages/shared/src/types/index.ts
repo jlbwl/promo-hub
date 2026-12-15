@@ -880,6 +880,13 @@ export interface TeamTailSettlementItemRecord {
   commissionSettlementId: string
   prepayRefundTaskId: string
   createdAt: string
+  /**
+   * 详情/导出时按 orderId 回查 orders 得到的「是否复合码订单」。
+   * 快照表不落这列，历史快照同样可展示，无需重新生成。
+   */
+  isCompoundCode?: boolean
+  /** 详情/导出时按 orderId 回查 orders.remark 得到的券商备注；非复合码订单为空 */
+  orderRemark?: string
 }
 
 export interface TeamTailSettlementRecalcLogRecord {
