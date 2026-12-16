@@ -18,6 +18,22 @@ import { createUserWithTeamCard } from './PaymentCardService.js'
 import { buildRegisteredPayload, writeEventTx } from './eventOutbox.js'
 import { hashPhone, PHONE_HASH_KEY_ID } from '../internal/phone/hash.js'
 import { normalizePhone } from '../internal/phone/normalize.js'
+import { backfillLeadRegisteredSafely } from '../internal/services/leads.js'
+
+/**
+ * 渠道账本回写用的手机号哈希：与 lead_source 同一算法、同一 keyId。
+ * 算不出来就返回空串（回写内部会整体跳过），注册/登录不因此失败。
+ */
+function phoneHashOf(phone: string): string {
+  const normalized = normalizePhone(phone)
+  if (!normalized.ok) return ''
+  try {
+    return hashPhone(normalized.value)
+  } catch (e) {
+    logger.warn('phoneHash 计算失败，跳过渠道账本回写', { error: getErrorMessage(e) })
+    return ''
+  }
+}
 
 /** 对外返回的安全用户信息（不包含密码），形状与 data 层 UserRow 一致 */
 export interface SafeUser {
@@ -146,6 +162,20 @@ export const userService: UserService = {
       throwUnauthorized('手机号或密码错误，或账号已被禁用', ErrorCode.INVALID_CREDENTIALS)
     }
 
+    // 登录成功补一次渠道账本（幂等：已回写过的行整行跳过，不覆盖首次 registeredAt）
+    try {
+      await backfillLeadRegisteredSafely({
+        phoneHash: phoneHashOf(phone),
+        promoUserId: user.id,
+        registeredAt: formatMySQLDateTime(user.createdAt) || formatMySQLDateTime(new Date()) || '',
+      })
+    } catch (e) {
+      logger.warn('[lead_source] 回写调用异常（不影响登录）', {
+        userId: user.id,
+        error: getErrorMessage(e),
+      })
+    }
+
     const { password: _, ...safeUser } = user
     return safeUser
   },
@@ -240,18 +270,8 @@ export const userService: UserService = {
         updatedAt: now,
       } as UserRow
       // 手机号哈希与 lead_source 同一算法、同一 keyId，注册后才能真正匹配到线索。
-      // 哈希只是事件的关联键：密钥缺失/非法时必须降级为空，绝不能让注册失败。
-      const normalizedPhone = normalizePhone(phone)
-      let phoneHash = ''
-      if (normalizedPhone.ok) {
-        try {
-          phoneHash = hashPhone(normalizedPhone.value)
-        } catch (e) {
-          logger.warn('phoneHash 计算失败，本次注册事件不带 phoneHash', {
-            error: getErrorMessage(e),
-          })
-        }
-      }
+      // 哈希只是事件的关联键：密钥缺失/非法时降级为空，绝不能让注册失败。
+      const phoneHash = phoneHashOf(phone)
       if (phoneHash) {
         newUser.phoneHash = phoneHash
         newUser.phoneHashKeyId = PHONE_HASH_KEY_ID
@@ -305,6 +325,20 @@ export const userService: UserService = {
       await touchUserLastLogin(finalUser.id)
     } catch (e) {
       logger.warn('Update lastLoginAt failed', { userId: finalUser.id, error: getErrorMessage(e) })
+    }
+
+    // 老用户登录同样补一次：老线索可能在注册时还没有回写能力（幂等，已注册则整行跳过）
+    try {
+      await backfillLeadRegisteredSafely({
+        phoneHash: phoneHashOf(phone),
+        promoUserId: finalUser.id,
+        registeredAt: formatMySQLDateTime(finalUser.createdAt) || formatMySQLDateTime(new Date()) || '',
+      })
+    } catch (e) {
+      logger.warn('[lead_source] 回写调用异常（不影响登录）', {
+        userId: finalUser.id,
+        error: getErrorMessage(e),
+      })
     }
 
     const { password: _, ...safeUser } = finalUser

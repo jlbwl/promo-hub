@@ -389,3 +389,75 @@ export async function markLeadsVerified(phoneHash: string): Promise<number> {
   const header = result as { affectedRows?: number }
   return header.affectedRows ?? 0
 }
+
+export interface LeadRegisteredBackfill {
+  updated: number
+  leadIds: string[]
+}
+
+/**
+ * 用户注册/登录成功后的幂等回写（promo 自己这张表的账）。
+ *
+ * 口径：
+ * - 只补空：`promoUserId` 已有值就整行跳过，`registeredAt` 用 IFNULL 保留首次值；
+ * - 同一号码可能有多条线索（不同 channel/campaign），一次全部推进；
+ * - 只更新已有行，**不新建 leadId**，与 growth 侧始终是同一个 leadId；
+ * - 已撤回的线索不复活（撤回时 promoUserId 已被清空，这里必须显式排除）。
+ */
+export async function backfillLeadRegistered(input: {
+  phoneHash: string
+  promoUserId: string
+  registeredAt: string
+}): Promise<LeadRegisteredBackfill> {
+  const { phoneHash, promoUserId, registeredAt } = input
+  if (!phoneHash || !promoUserId) return { updated: 0, leadIds: [] }
+
+  const pending =
+    "phoneHash = ? AND (promoUserId IS NULL OR promoUserId = '') AND consentRevokedAt IS NULL AND status <> 'revoked'"
+  const rows = (await query(`SELECT leadId FROM lead_source WHERE ${pending}`, [phoneHash])) as Array<{
+    leadId: string
+  }>
+  if (rows.length === 0) return { updated: 0, leadIds: [] }
+
+  const result = await query(
+    `UPDATE lead_source
+        SET promoUserId = ?, registeredAt = IFNULL(registeredAt, ?),
+            status = 'registered', lastSeenAt = NOW()
+      WHERE ${pending}`,
+    [promoUserId, registeredAt, phoneHash]
+  )
+  const header = result as { affectedRows?: number }
+  return {
+    updated: header.affectedRows ?? 0,
+    leadIds: rows.map((row) => String(row.leadId)),
+  }
+}
+
+/**
+ * 回写的安全外壳：注册/登录是主流程，渠道账本写失败只能告警。
+ * 日志只带 userId / leadId / 原因，不出现手机号或哈希明文。
+ */
+export async function backfillLeadRegisteredSafely(input: {
+  phoneHash: string
+  promoUserId: string
+  registeredAt: string
+}): Promise<void> {
+  let leadIds: string[] = []
+  try {
+    const result = await backfillLeadRegistered(input)
+    leadIds = result.leadIds
+    if (result.updated > 0) {
+      logger.info('[lead_source] 注册/登录回写成功', {
+        userId: input.promoUserId,
+        leadIds: result.leadIds,
+        updated: result.updated,
+      })
+    }
+  } catch (error) {
+    logger.warn('[lead_source] 注册/登录回写失败（不影响主流程）', {
+      userId: input.promoUserId,
+      leadIds,
+      error: (error as Error)?.message ?? String(error),
+    })
+  }
+}
