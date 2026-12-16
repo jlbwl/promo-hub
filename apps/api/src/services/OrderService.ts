@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import type { ResultSetHeader } from 'mysql2/promise'
 import { injectable } from 'tsyringe'
 import { CacheKeys, getCacheService as getGlobalCacheService } from './cache/index.js'
+import { writeEventTx } from './eventOutbox.js'
 import logger from '../utils/logger.js'
 import {
   readUser,
@@ -1271,7 +1272,17 @@ export class OrderServiceImpl implements OrderService {
         undefined,
         async (conn) => {
           const result = await completeOrderTx(conn, { orderId, ...settlementOperator })
-          if (result.ok) return
+          if (result.ok) {
+            // 首次审核通过的事实写入发件箱（同事务），供 AI 获客系统衡量渠道质量。
+            // 幂等由 event_outbox 的 UNIQUE(eventType, aggregateId) 保证：重复审核不会重复发事件。
+            // payload 严禁金额字段（金额属结算域，不进增长域）。
+            await writeEventTx(conn, {
+              eventType: 'order.first_approved',
+              aggregateId: orderId,
+              payload: { orderId, approvedAt: nowMySQL, productId: order.productId ?? '' },
+            })
+            return
+          }
           const error = new Error(
             result.reason === 'ORDER_ALREADY_SETTLED'
               ? '订单已结算，无法重复生成尾款'

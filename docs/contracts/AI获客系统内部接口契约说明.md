@@ -1,4 +1,6 @@
-# AI 获客系统 ↔ 放单系统 · 内部接口契约说明（v1 定稿）
+# AI 获客系统 ↔ 放单系统 · 内部接口契约说明（v1.1）
+
+> **版本：1.1.0（2026-12-16）**。相对 v1.0.0 的变更：①短信验证码 Redis 键改用 `phoneHash`；②补 `MatchStatus.revoked` 语义（枚举值 v1.0 已有）；③事件拉取补 3 秒安全延迟；④新增第 12 节「尚未实现的能力」。**只增不删**，未改任何字段名与必填性。
 
 配套文件：`openapi.internal.v1.yaml`（字段级接口契约）。
 
@@ -119,7 +121,7 @@ signature = lowercase_hex( HMAC_SHA256(secret, signingString) )
 
 | 枚举 | 取值 | 说明 |
 |---|---|---|
-| matchStatus | `unmatched` / `matched` / `registered` / `revoked` | 与放单账号的匹配结果 |
+| matchStatus | `unmatched` / `matched` / `registered` / `revoked` | 与放单账号的匹配结果；`revoked` = 已撤回同意，**撤回后不得被 upsert 复活**（不写回 phoneHash、不改状态、不回填渠道） |
 | leadStatus | `unverified` / `verified` / `registered` / `revoked` / `expired` / `anonymized` | `unverified` = 手机号未验证（短信失败也不丢线索）；`anonymized` = 注册账号注销后保留统计行但个人数据已清空 |
 
 ### 4.5 留资页 URL 规范
@@ -182,6 +184,12 @@ loop:
 - **不卡**：未知 `type` 直接跳过并推进游标（记录 `unknown_event_type` 计数）。
 - **保留期**：`event_outbox` 保留 180 天；cursor 落在窗口外返回 6302，走人工对账。
 
+### 5.4 3 秒安全延迟（游标正确性必需）
+
+`event_outbox.seq` 是自增列，按**分配顺序**生成、不保证**提交顺序**：并发事务下可能出现 seq=101 先提交、seq=100 后提交。若只按 `seq > cursor` 读，某一批就会把"seq 更小但尚未提交"的记录永久跳过。
+
+因此可读窗口额外加一条：`occurredAt <= NOW(3) - INTERVAL 3 SECOND`。3 秒远大于普通事务耗时，可把在途事务排除在可读范围外；代价是事件可见性延迟约 3 秒（增长域不涉及实时业务，可接受）。
+
 ---
 
 ## 6. 短信代发设计（growth 不持密钥、不落明文）
@@ -192,7 +200,7 @@ loop:
 |---|---|---|
 | 号码格式校验 | promo | 复用 `/^1[3-9]\d{9}$/` |
 | 验证码生成 | promo | `crypto.randomInt`，6 位 |
-| 存储 | promo | Redis，键 `sms:code:int:{scene}:{phone}`，TTL 300s |
+| 存储 | promo | Redis，键 `sms:code:int:{scene}:{phoneHash}`（用哈希而非明文：key 会进 MONITOR/慢日志），TTL 300s |
 | 发送 | promo | 阿里云 SMS（密钥只在 promo `.env`） |
 | 频控 | promo | 号码 1/min、5/天；IP 20/天；keyId 60/min |
 | 校验与消费 | promo | 一次性消费 + 跨进程锁；失败 5 次作废 |
@@ -436,3 +444,19 @@ piiPurgedAt = now(), consentRevokedAt = now()
 | 4 | 是否保留 `phoneEnc` 回访能力 | **保留**：AES-256-GCM + 独立密钥 + 仅 promo 存储 + admin 带理由解密 + 180 天自动清除 + 注册即清空 + 撤回同批清空 | 第 8 节全章、`openapi` 的 `x-pii-policy` |
 
 > 仍未决（不影响 P0 冻结，但需在 P1 前给出口径）：`order.first_approved` 的统计窗口（建议"注册后 7 天内"）与渠道质量阈值（建议首次只做展示不做告警）。
+
+---
+
+## 12. 尚未实现的能力（v1.1 登记）
+
+| 能力 | 归属 | 状态 | 影响 |
+|---|---|---|---|
+| 回访手机号解密 `POST /api/admin/leads/{leadId}/reveal-phone` | promo 管理端（非 internal 契约） | **P1 未实现** | `lead_source.phoneEnc` 当前**只写不读**，无法回拨未注册线索 |
+
+实现时必须同时满足（否则不应上线）：
+
+- 仅 `admin` 可调用；`manager` 与 growth 一律不可；
+- 必填「解密理由」（`other` 需补说明）+ 二次确认；
+- 每次调用写 `lead_pii_access_log`；明文只显示 30 秒、不落前端存储、不提供导出；
+- 限流与告警：单 admin 20 次/时、100 次/天，全站 200 次/天，超限 429 + 告警；
+- 同意版本闸门：`consentVersion` 早于"含回访用途"的版本直接拒绝解密。

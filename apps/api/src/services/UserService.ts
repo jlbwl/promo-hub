@@ -14,6 +14,7 @@ import {
   normalizeTeamName,
 } from './TeamNameService.js'
 import { createUserWithTeamCard } from './PaymentCardService.js'
+import { writeEventTx } from './eventOutbox.js'
 
 /** 对外返回的安全用户信息（不包含密码），形状与 data 层 UserRow 一致 */
 export interface SafeUser {
@@ -239,6 +240,15 @@ export const userService: UserService = {
       newUser.teamName = await createUserWithTeamCard({
         user: newUser,
         rawTeamName: teamName,
+        // 注册事实与建号同事务写入发件箱，供 AI 获客系统按 seq 游标拉取做渠道 ROI。
+        // payload 不含手机号（PII 不出 promo），growth 侧用 phoneHash 对齐。
+        onCreated: async (conn) => {
+          await writeEventTx(conn, {
+            eventType: 'user.registered',
+            aggregateId: newUser.id,
+            payload: { userId: newUser.id, source: 'sms', registeredAt: now },
+          })
+        },
       })
       user = newUser
       logger.info('New user created via SMS', { userId: user.id })

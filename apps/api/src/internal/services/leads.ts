@@ -1,0 +1,355 @@
+import { query, queryOne, withTransaction } from '../../db.js'
+import logger from '../../utils/logger.js'
+import { normalizePhone, phoneTailOf } from '../phone/normalize.js'
+import { hashPhone, PHONE_HASH_KEY_ID } from '../phone/hash.js'
+import { encryptPhone, piiKeyConfigured } from '../pii.js'
+import {
+  invalidPhoneError,
+  invalidPayloadError,
+  notFoundError,
+  InternalErrorCode,
+} from '../errors.js'
+import { AppError } from '../../utils/response.js'
+import type { RowDataPacket } from 'mysql2'
+
+/**
+ * lead_source 读写（promo 侧）。
+ *
+ * 该表只存"渠道归因 + 合规凭证"，不存会话内容、不存业绩归属。
+ * 所有手机号相关写入都必须先过 normalizePhone + hashPhone，禁止在别处自行清洗。
+ */
+
+export type MatchStatus = 'unmatched' | 'matched' | 'registered' | 'revoked'
+export type LeadStatus = 'unverified' | 'verified' | 'registered' | 'revoked' | 'expired' | 'anonymized'
+
+export interface ConsentInput {
+  version?: unknown
+  textHash?: unknown
+  source?: unknown
+  acceptedAt?: unknown
+}
+
+export interface LeadUpsertInput {
+  leadId?: unknown
+  phone?: unknown
+  channel?: unknown
+  campaignId?: unknown
+  consent?: ConsentInput
+  occurredAt?: unknown
+  phoneVerified?: unknown
+  channelTrust?: unknown
+  sourceIp?: unknown
+  userAgent?: unknown
+}
+
+export interface LeadUpsertResult {
+  leadId: string
+  phoneHash: string | null
+  phoneTail: string
+  isNewLead: boolean
+  matchStatus: MatchStatus
+  leadStatus: LeadStatus
+  phoneEncStored: boolean
+}
+
+interface LeadRow extends RowDataPacket {
+  leadId: string
+  phoneHash: string | null
+  phoneHashKeyId: string
+  phoneTail: string
+  channel: string
+  campaignId: string
+  status: LeadStatus
+  promoUserId: string | null
+  consentRevokedAt: string | null
+}
+
+interface UserHashRow extends RowDataPacket {
+  id: string
+  acquiredChannel: string
+}
+
+const asString = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
+
+const CONSENT_SOURCES = new Set(['h5_form', 'wecom_session', 'manual_import', 'other'])
+
+function assertConsent(raw: ConsentInput | undefined): {
+  version: string
+  textHash: string
+  source: string
+  acceptedAt: string
+} {
+  const version = asString(raw?.version)
+  const textHash = asString(raw?.textHash)
+  const source = asString(raw?.source)
+  const acceptedAt = asString(raw?.acceptedAt)
+  if (!version || !textHash || !source || !acceptedAt) {
+    throw invalidPayloadError('consent 缺少必填字段（version/textHash/source/acceptedAt）')
+  }
+  if (!CONSENT_SOURCES.has(source)) {
+    throw invalidPayloadError('consent.source 非法')
+  }
+  // 验证码（sms_verify）不是同意来源，这里不接受，避免"用验证动作冒充同意"
+  return { version, textHash, source, acceptedAt }
+}
+
+const toMysqlDateTime = (iso: string): string => {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) throw invalidPayloadError('occurredAt 不是合法时间')
+  return d.toISOString().slice(0, 19).replace('T', ' ')
+}
+
+async function findUserByHash(phoneHash: string): Promise<UserHashRow | null> {
+  return queryOne<UserHashRow>(
+    'SELECT id, acquiredChannel FROM users WHERE phoneHash = ? LIMIT 1',
+    [phoneHash]
+  )
+}
+
+/**
+ * 线索幂等 upsert。
+ *
+ * - 同 leadId 重复提交：内容（phoneHash）必须一致，否则 6007；
+ * - 新建为 unverified；growth 完成号码校验后二次提交（phoneVerified=true）升 verified；
+ * - 命中的 users 会把渠道回填到 users.acquiredChannel（仅当为空），
+ *   这样老用户也能进入渠道 ROI 统计。
+ */
+export async function upsertLead(input: LeadUpsertInput): Promise<LeadUpsertResult> {
+  const leadId = asString(input.leadId)
+  if (!leadId) throw invalidPayloadError('leadId 必填')
+
+  const normalized = normalizePhone(input.phone)
+  if (!normalized.ok) {
+    throw invalidPhoneError(`手机号不可用（${normalized.reason}）`)
+  }
+
+  const channel = asString(input.channel) || 'other'
+  const campaignId = asString(input.campaignId)
+  const consent = assertConsent(input.consent)
+  const occurredAt = toMysqlDateTime(asString(input.occurredAt))
+  const wantVerified = input.phoneVerified === true
+
+  const phoneHash = hashPhone(normalized.value)
+  const phoneTail = phoneTailOf(normalized.value)
+
+  const existing = await queryOne<LeadRow>(
+    'SELECT leadId, phoneHash, phoneHashKeyId, phoneTail, channel, campaignId, status, promoUserId, consentRevokedAt FROM lead_source WHERE leadId = ? LIMIT 1',
+    [leadId]
+  )
+
+  if (existing) {
+    if (existing.consentRevokedAt) {
+      // 已撤回：不得复活，直接返回现有状态
+      return {
+        leadId,
+        phoneHash: existing.phoneHash,
+        phoneTail: existing.phoneTail,
+        isNewLead: false,
+        matchStatus: 'revoked',
+        leadStatus: 'revoked',
+        phoneEncStored: false,
+      }
+    }
+    if (existing.phoneHash && existing.phoneHash !== phoneHash) {
+      throw new AppError(
+        'leadId 已存在且手机号不一致',
+        InternalErrorCode.IDEMPOTENCY_CONFLICT,
+        409
+      )
+    }
+    const nextStatus: LeadStatus =
+      wantVerified && existing.status === 'unverified' ? 'verified' : existing.status
+    await query('UPDATE lead_source SET status = ?, lastSeenAt = NOW() WHERE leadId = ?', [
+      nextStatus,
+      leadId,
+    ])
+    const user = await findUserByHash(phoneHash)
+    return {
+      leadId,
+      phoneHash,
+      phoneTail,
+      isNewLead: false,
+      matchStatus: user ? 'matched' : 'unmatched',
+      leadStatus: nextStatus,
+      phoneEncStored: Boolean(existing.phoneHash),
+    }
+  }
+
+  // 是否首触：同 phoneHash 是否已有别的线索
+  const prior = await queryOne<RowDataPacket>('SELECT leadId FROM lead_source WHERE phoneHash = ? LIMIT 1', [
+    phoneHash,
+  ])
+  const isFirstTouch = !prior
+
+  const storeEnc = piiKeyConfigured()
+  const phoneEnc = storeEnc
+    ? encryptPhone(normalized.value, leadId, channel, campaignId)
+    : null
+
+  const user = await findUserByHash(phoneHash)
+  const status: LeadStatus = wantVerified ? 'verified' : 'unverified'
+  const expireAt = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 19)
+    .replace('T', ' ')
+
+  await withTransaction(async (conn) => {
+    await conn.execute(
+      `INSERT INTO lead_source
+        (leadId, phoneHash, phoneHashKeyId, phoneTail, phoneEnc, channel, campaignId, status, firstTouch,
+         promoUserId, consentVersion, consentTextHash, consentSource, consentAt, consentIp, consentUserAgent,
+         registeredAt, lastSeenAt, expireAt, createdAt, updatedAt)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(3),NOW(3))
+       ON DUPLICATE KEY UPDATE lastSeenAt = NOW()`,
+      [
+        leadId,
+        phoneHash,
+        PHONE_HASH_KEY_ID,
+        phoneTail,
+        phoneEnc,
+        channel,
+        campaignId,
+        status,
+        isFirstTouch ? 1 : 0,
+        user?.id ?? null,
+        consent.version,
+        consent.textHash,
+        consent.source,
+        consent.acceptedAt,
+        asString(input.sourceIp).slice(0, 64),
+        asString(input.userAgent).slice(0, 512),
+        user ? occurredAt : null,
+        occurredAt,
+        expireAt,
+      ]
+    )
+    // 老用户补渠道归因：只在为空时写，避免覆盖首次来源
+    if (user && !user.acquiredChannel) {
+      await conn.execute('UPDATE users SET acquiredChannel = ?, acquiredCampaignId = ? WHERE id = ? AND acquiredChannel = ?', [
+        channel,
+        campaignId,
+        user.id,
+        '',
+      ])
+    }
+  })
+
+  return {
+    leadId,
+    phoneHash,
+    phoneTail,
+    isNewLead: true,
+    matchStatus: user ? 'matched' : 'unmatched',
+    leadStatus: status,
+    phoneEncStored: Boolean(phoneEnc),
+  }
+}
+
+export interface IdentityLookupResult {
+  matchStatus: MatchStatus
+  promoUserId?: string
+  maskedPhone?: string
+  registeredAt?: string
+}
+
+export async function lookupIdentity(phoneHashRaw: unknown): Promise<IdentityLookupResult> {
+  const phoneHash = asString(phoneHashRaw).toLowerCase()
+  if (!/^[a-f0-9]{64}$/.test(phoneHash)) {
+    throw invalidPayloadError('phoneHash 格式非法')
+  }
+
+  const revoked = await queryOne<RowDataPacket>(
+    'SELECT leadId FROM lead_source WHERE phoneHash = ? AND consentRevokedAt IS NOT NULL LIMIT 1',
+    [phoneHash]
+  )
+  if (revoked) return { matchStatus: 'revoked' }
+
+  const user = await queryOne<RowDataPacket & { id: string; phone: string; createdAt: string }>(
+    'SELECT id, phone, createdAt FROM users WHERE phoneHash = ? LIMIT 1',
+    [phoneHash]
+  )
+  if (!user) return { matchStatus: 'unmatched' }
+
+  const lead = await queryOne<RowDataPacket>(
+    'SELECT leadId FROM lead_source WHERE phoneHash = ? AND promoUserId IS NOT NULL LIMIT 1',
+    [phoneHash]
+  )
+  return {
+    matchStatus: lead ? 'registered' : 'matched',
+    promoUserId: user.id,
+    // 只回脱敏号，明文永不出网
+    maskedPhone: user.phone ? `${user.phone.slice(0, 3)}****${user.phone.slice(-4)}` : '',
+    registeredAt: String(user.createdAt ?? ''),
+  }
+}
+
+export interface ConsentRevokeResult {
+  revoked: boolean
+  alreadyRevoked: boolean
+  affectedLeadIds: string[]
+  piiCleared: boolean
+  clearedFields: string[]
+}
+
+const CLEARED_FIELDS = ['phoneEnc', 'phoneHash', 'phoneTail', 'consentIp', 'consentUserAgent']
+
+/**
+ * 撤回同意：一次事务内清空全部 PII 列，并解除 users 的渠道关联。
+ * 幂等：重复撤回返回 revoked=false / alreadyRevoked=true。
+ */
+export async function revokeConsent(input: {
+  phoneHash?: unknown
+  reason?: unknown
+  requestedAt?: unknown
+}): Promise<ConsentRevokeResult> {
+  const phoneHash = asString(input.phoneHash).toLowerCase()
+  if (!/^[a-f0-9]{64}$/.test(phoneHash)) throw invalidPayloadError('phoneHash 格式非法')
+  const reason = asString(input.reason).slice(0, 32)
+
+  return withTransaction(async (conn) => {
+    const [rows] = await conn.execute<Array<RowDataPacket & { leadId: string; revokedAt: string | null }>>(
+      'SELECT leadId, consentRevokedAt AS revokedAt FROM lead_source WHERE phoneHash = ? FOR UPDATE',
+      [phoneHash]
+    )
+    if (rows.length === 0) {
+      throw notFoundError('未找到该手机号对应的线索')
+    }
+
+    const affected = rows.map((r) => r.leadId)
+    const allRevoked = rows.every((r) => Boolean(r.revokedAt))
+    if (allRevoked) {
+      return { revoked: false, alreadyRevoked: true, affectedLeadIds: affected, piiCleared: true, clearedFields: CLEARED_FIELDS }
+    }
+
+    await conn.execute(
+      `UPDATE lead_source
+          SET consentRevokedAt = NOW(), status = 'revoked', phoneEnc = NULL, phoneHash = NULL,
+              phoneTail = '', consentIp = '', consentUserAgent = '', promoUserId = NULL, updatedAt = NOW(3)
+        WHERE phoneHash = ? AND consentRevokedAt IS NULL`,
+      [phoneHash]
+    )
+    await conn.execute(
+      "UPDATE users SET acquiredChannel = '', acquiredCampaignId = '' WHERE phoneHash = ?",
+      [phoneHash]
+    )
+    // 审计：只记录动作与原因，不记手机号
+    await conn.execute(
+      `INSERT INTO lead_pii_access_log (leadId, actorId, actorRole, action, reason, reasonNote, ip, userAgent)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      [affected[0], 'growth-service', 'internal', 'revoke_consent', reason, '', '', '']
+    )
+
+    logger.info('[internal] 同意已撤回', { affected: affected.length, reason })
+    return { revoked: true, alreadyRevoked: false, affectedLeadIds: affected, piiCleared: true, clearedFields: CLEARED_FIELDS }
+  })
+}
+
+/** 短信校验通过后把线索升为 verified */
+export async function markLeadsVerified(phoneHash: string): Promise<number> {
+  const result = await query(
+    "UPDATE lead_source SET status = 'verified' WHERE phoneHash = ? AND status = 'unverified'",
+    [phoneHash]
+  )
+  const header = result as { affectedRows?: number }
+  return header.affectedRows ?? 0
+}

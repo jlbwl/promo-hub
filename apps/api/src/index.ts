@@ -13,6 +13,7 @@ import cookieParser from 'cookie-parser'
 import { attachUser, requireManager, requireAdmin } from './middleware/auth.js'
 import { csrfGenerate, csrfVerify, getCsrfToken } from './middleware/csrf-v2.js'
 import routes from './routes/index.js'
+import internalRouter from './internal/routes/index.js'
 import { clearBusinessCache } from './controllers/cache.controller.js'
 import { uploadCustomerQrcode } from './controllers/customer.controller.js'
 import { errorHandler, notFoundHandler, sendError, sendUploadError } from './utils/response.js'
@@ -62,6 +63,10 @@ const corsOptions: cors.CorsOptions = {
   allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'X-Refresh-Token', 'Idempotency-Key'],
 }
 app.use(cors(corsOptions))
+// AI 获客系统内部接口（growth → promo）：必须挂在 express.json() 之前，
+// 用 express.raw 保留原始字节以便 HMAC 验签；body 由路由层显式 JSON.parse。
+// 不注册 /api/internal 别名 —— 公网 404 依赖"Nginx 无 location + 无别名 + 应用层 HMAC"三层。
+app.use('/internal/v1', express.raw({ type: () => true, limit: '1mb' }), internalRouter)
 // 客户档案批量导入是整表 JSON 提交，2000 行会超过 body-parser 默认 100kb；
 // 这里在全局解析前单独放宽该路径的上限，其余接口维持默认值
 app.use('/admin/customers/import', express.json({ limit: '5mb' }))

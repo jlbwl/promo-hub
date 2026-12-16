@@ -4,6 +4,7 @@
 /* eslint-disable no-console -- 本文件是 console 的统一封装出口 */
 
 import { maskPhone } from './phone.js'
+import { redactMeta } from './logRedaction.js'
 
 // 日志级别
 export enum LogLevel {
@@ -28,7 +29,8 @@ const formatLog = (entry: LogEntry): string => {
   let log = `[${entry.timestamp}] [${entry.level}] ${entry.message}`
   
   if (entry.meta && Object.keys(entry.meta).length > 0) {
-    log += `\n  Meta: ${JSON.stringify(entry.meta, null, 2)}`
+    // 统一脱敏出口：手机号/密文/哈希/签名/nonce/验证码/body 等不得进日志采集系统
+    log += `\n  Meta: ${JSON.stringify(redactMeta(entry.meta), null, 2)}`
   }
   
   return log

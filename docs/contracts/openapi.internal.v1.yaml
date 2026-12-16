@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI 获客系统（ai-growth-service）↔ 放单系统（promo-hub）内部接口契约
-  version: 1.0.0
+  version: 1.1.0
   description: |
     P0 契约定稿（v1）· 仅服务间调用（growth → promo），不对外暴露。
 
@@ -160,6 +160,11 @@ paths:
         直至 hasMore=false，再以 nextCursor 作为新 cursor 开始下一轮。
         未知事件类型：growth 必须「跳过但推进游标」，不得阻塞队列。
 
+        3 秒安全延迟（游标正确性必需）：自增 seq 按「分配顺序」而非「提交顺序」生成，
+        并发事务下可能出现 seq=101 先提交、seq=100 后提交。可读窗口因此限定为
+        `occurredAt <= NOW(3) - INTERVAL 3 SECOND`，把仍在途的事务排除在可读范围之外；
+        若不加这条，某批拉取可能永久跳过 seq=100（事件已提交但当时不可见）。
+
         保留期：event_outbox 建议保留 180 天；cursor 早于最小 seq 时返回 6302 CURSOR_EXPIRED，
         growth 需走一次全量对账（可选，二期）。
       parameters:
@@ -282,8 +287,11 @@ paths:
         号码校验、验证码生成、存储、阿里云发送、失败回滚全部在 promo 侧完成；
         growth 只拿结果。
 
-        存储隔离：内部调用使用独立命名空间 sms:code:int:{scene}:{phone}，
+        存储隔离：内部调用使用独立命名空间 sms:code:int:{scene}:{phoneHash}，
         与 promo 现有登录验证码 sms:code:{phone} 完全隔离，互不串用。
+        为什么用 phoneHash 而不是明文号码：Redis 的 key 会出现在 MONITOR、慢日志与
+        keyspace 采样里，用明文等于把手机号写进运维日志（不可逆泄露），故 key 段一律用
+        HMAC(normalize(phone))；明文只在 promo 进程内存在，用于当次调阿里云 SMS。
 
         幂等：requestId 在 60 秒内重复提交，直接返回上次结果（不重复计费、不重复发码）。
 
@@ -527,8 +535,12 @@ components:
       example: h5_form
     MatchStatus:
       type: string
-      description: 线索与放单账号的匹配状态（由 promo 计算并返回）
-      enum: [unmatched, matched, registered, revoked]
+      description: |
+        线索与放单账号的匹配状态（由 promo 计算并返回）。
+
+        revoked 语义：该手机号已撤回同意（consentRevokedAt 非空）。
+        **撤回后不得被 leads upsert 复活** —— 重复提交同一 leadId 只返回当前状态，
+        不得把 phoneHash 写回、不得改回 unverified/verified、不得重新回填 users 渠道。
       example: unmatched
     LeadStatus:
       type: string
@@ -1028,3 +1040,21 @@ components:
         batchSize: 500
         runLogTable: lead_pii_cleanup_run
         alert: 连续 2 次失败或最近成功时间 >26h
+
+x-changelog:
+  - version: 1.1.0
+    date: 2026-12-16
+    changes:
+      - 短信验证码 Redis 键由 sms:code:int:{scene}:{phone} 改为 {phoneHash}（避免明文手机号进 MONITOR/慢日志）
+      - 明确 MatchStatus.revoked 语义：撤回后不得被 upsert 复活（枚举值 v1.0 已存在，本次仅补语义）
+      - 事件拉取补充 3 秒安全延迟约束（occurredAt <= NOW(3) - 3s），用于保证 seq 游标不丢不重
+      - 新增 x-not-implemented 段，登记 P1 未实现的管理端能力
+    compatibility: 只增不删；未改任何字段名、类型与必填性
+
+x-not-implemented:
+  - capability: 回访手机号解密
+    endpoint: POST /api/admin/leads/{leadId}/reveal-phone
+    owner: promo 管理端（不属于本契约的 internal 接口）
+    status: P1 未实现
+    impact: lead_source.phoneEnc 当前只写不读；在实现前无法回拨未注册线索
+    requirement: 实现时必须带「理由 + 二次确认 + 审计留痕 + 限流告警」，且仅 admin 可调用
