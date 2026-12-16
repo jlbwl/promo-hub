@@ -121,3 +121,4 @@ VITE_APP_TITLE=推广管理系统
 - [TESTING.md](./TESTING.md)：测试范围、覆盖率口径与质量门
 - [DEVELOPMENT_WORKFLOW.md](./DEVELOPMENT_WORKFLOW.md)：日常开发流程
 - [docs/archive/](./docs/archive/)：历史设计与迁移文档（仅存档，不代表当前架构）
+- [docs/contracts/](./docs/contracts/)：AI 获客系统 ↔ 放单系统内部接口契约（v1 定稿）

@@ -1,0 +1,1030 @@
+openapi: 3.1.0
+info:
+  title: AI 获客系统（ai-growth-service）↔ 放单系统（promo-hub）内部接口契约
+  version: 1.0.0
+  description: |
+    P0 契约定稿（v1）· 仅服务间调用（growth → promo），不对外暴露。
+
+    调用方式：growth 直连 http://127.0.0.1:3000/internal/v1/...，不经 Nginx。
+    promo 的 Nginx 不为 /internal/ 建任何 location，因此公网访问自然 404（纵深防御第一层）。
+
+    三条硬约定：
+    1. 方向固定：本契约只有「growth 调 promo」，promo 不主动回调 growth。
+    2. 不含金额：本契约任何字段都不得出现佣金/单价/结算金额，避免被误当作结算口径。
+    3. 契约只加不改：见 x-evolution 段与《P0 契约设计说明》第 10 节。
+
+    响应信封沿用 promo 现有 ApiResponse { code, message, data, timestamp }。
+    业务错误码新增 6xxx 段（内部服务），并复用 promo 已有的 2xxx 手机号/验证码语义。
+  x-decisions:
+    - id: phone-hash-backfill
+      decision: users.phoneHash 存量回填只覆盖 users 表，不含 managers / admins
+    - id: sms-verify-not-consent
+      decision: 短信验证码只证明号码可控，不构成个人信息处理同意；consentSource 不包含 sms_verify
+    - id: first-approved-enabled
+      decision: 开启 order.first_approved 事件，仅用于线索质量统计，契约内禁止出现任何金额字段
+    - id: phone-enc-retained
+      decision: 保留 phoneEnc 回访能力；密文只存 promo，解密仅 admin 且需理由，180 天自动清除、注册即清空、撤回同批清空
+servers:
+  - url: http://127.0.0.1:3000
+    description: 仅回环地址；禁止经公网域名调用
+tags:
+  - name: leads
+    description: 线索落库与回填（幂等 upsert）
+  - name: identity
+    description: 手机号哈希身份查询
+  - name: events
+    description: 事实事件游标拉取
+  - name: consent
+    description: 同意撤回与数据删除
+  - name: sms
+    description: 短信验证码代发/代校验（growth 不持有短信密钥）
+security:
+  - InternalHmac: []
+paths:
+  /internal/v1/leads:
+    post:
+      tags: [leads]
+      operationId: upsertLead
+      summary: 线索落库 / 回填（幂等 upsert）
+      description: |
+        以 leadId 为唯一键做 upsert，重复提交安全（含验证码验证成功后的二次回填）。
+
+        幂等键：leadId（由 growth 生成，全局唯一，永不复用）。
+        冲突：同一 leadId 携带不同 phoneHash → 409 LEAD_CONFLICT，不覆盖原记录。
+
+        时点语义：
+        - 首次提交：status=unverified（手机号未验证），保证「短信通道故障也不丢线索」。
+        - 带 phoneVerifiedAt 二次提交：status=verified。
+        - promo 侧注册成功后由 promo 自行置为 registered（growth 不需要再提交）。
+
+        隐私：phone 仅用于 promo 侧当次计算哈希与落库校验，promo 不持久化明文；
+        promo 返回 phoneHash 与 phoneTail，growth 只持久化这两项。
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LeadUpsertRequest'
+      responses:
+        '200':
+          description: 已落库（新建或更新）
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/LeadUpsertResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: leadId 与 phoneHash 冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      x-idempotency: leadId
+      x-rate-limit:
+        perKeyMinute: 60
+        perKeyDay: 2000
+        scope: keyId
+
+  /internal/v1/identities/lookup:
+    get:
+      tags: [identity]
+      operationId: lookupIdentity
+      summary: 按手机号哈希查询是否已注册
+      description: |
+        只读接口，返回最小必要信息（不返回明文手机号、不返回团队名以外的资料）。
+
+        前提：promo 侧 users 表需新增 phoneHash 列（HMAC-SHA256，小写十六进制）并对存量数据回填；
+        否则本接口无法按哈希索引查询。回填完成前该接口一律返回 matchStatus=unmatched。
+      parameters:
+        - name: phoneHash
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/PhoneHash'
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: 查询成功
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/IdentityLookupResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      x-rate-limit:
+        perKeyMinute: 300
+        scope: keyId
+
+  /internal/v1/events:
+    get:
+      tags: [events]
+      operationId: pullEvents
+      summary: 按游标拉取事实事件（append-only）
+      description: |
+        游标 = promo 侧 event_outbox.seq（BIGINT AUTO_INCREMENT，单调递增，不复用）。
+
+        不丢：只有 growth 成功处理完一批事件后才推进本地 cursor。
+        不重：eventId 唯一，growth 侧按 eventId 做 upsert 幂等；重复拉取安全。
+        一致快照：首次请求返回 upperBound（本次快照的最大 seq）。后续请求带同一个 upperBound
+        直至 hasMore=false，再以 nextCursor 作为新 cursor 开始下一轮。
+        未知事件类型：growth 必须「跳过但推进游标」，不得阻塞队列。
+
+        保留期：event_outbox 建议保留 180 天；cursor 早于最小 seq 时返回 6302 CURSOR_EXPIRED，
+        growth 需走一次全量对账（可选，二期）。
+      parameters:
+        - name: cursor
+          in: query
+          required: true
+          description: 上次已成功处理的最后一个 seq；首次传 0
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
+            example: 0
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+        - name: upperBound
+          in: query
+          required: false
+          description: 快照上界；由首次响应返回，后续同轮请求原样回传
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+        - name: types
+          in: query
+          required: false
+          description: 逗号分隔的事件类型白名单；缺省返回全部
+          schema:
+            type: string
+            example: user.registered,order.first_approved
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: 拉取成功
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/EventPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      x-rate-limit:
+        perKeyMinute: 60
+        scope: keyId
+
+  /internal/v1/consent/revoke:
+    post:
+      tags: [consent]
+      operationId: revokeConsent
+      summary: 撤回同意并删除对应个人数据
+      description: |
+        幂等：同一 phoneHash 重复撤回返回 200 且 revoked=false（alreadyRevoked=true）。
+
+        执行内容（promo 侧）：
+        1. lead_source 置 consentRevokedAt、清空 phoneHash 与 promoUserId 关联；
+        2. users.acquiredChannel / acquiredCampaignId 清空；
+        3. 写审计记录（操作者、原因、时间）。
+        growth 侧收到 200 后自行删除会话原文与手机号密文，只保留 leadId + revoked 标记。
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsentRevokeRequest'
+      responses:
+        '200':
+          description: 已处理（含重复撤回）
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ConsentRevokeResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      x-idempotency: phoneHash
+      x-rate-limit:
+        perKeyMinute: 30
+        scope: keyId
+
+  /internal/v1/sms/send:
+    post:
+      tags: [sms]
+      operationId: sendSmsCode
+      summary: 代发短信验证码（growth 不持有短信密钥）
+      description: |
+        号码校验、验证码生成、存储、阿里云发送、失败回滚全部在 promo 侧完成；
+        growth 只拿结果。
+
+        存储隔离：内部调用使用独立命名空间 sms:code:int:{scene}:{phone}，
+        与 promo 现有登录验证码 sms:code:{phone} 完全隔离，互不串用。
+
+        幂等：requestId 在 60 秒内重复提交，直接返回上次结果（不重复计费、不重复发码）。
+
+        频控（沿用 promo 现有口径，全部在 promo 侧）：
+        - 同号码 1 次/分钟、5 次/天；
+        - 同来源 IP 20 次/天（IP 取真实客户端 IP，由 growth 在请求体 sourceIp 传入并校验格式）；
+        - 同 keyId 60 次/分钟。
+        超限返回 429 + Retry-After 秒数。
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SmsSendRequest'
+      responses:
+        '200':
+          description: 已发送
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SmsSendResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      x-idempotency: requestId（60 秒窗口）
+      x-rate-limit:
+        perPhoneMinute: 1
+        perPhoneDay: 5
+        perSourceIpDay: 20
+        perKeyMinute: 60
+
+  /internal/v1/sms/verify:
+    post:
+      tags: [sms]
+      operationId: verifySmsCode
+      summary: 代校验并消费短信验证码
+      description: |
+        与 /sms/send 使用同一命名空间；校验成功即消费（一次性，跨进程消费锁）。
+        校验失败累计 5 次立即作废该验证码。
+
+        growth 不得持久化明文验证码；本接口调用完成后验证码即刻失效。
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SmsVerifyRequest'
+      responses:
+        '200':
+          description: 校验通过
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/SmsVerifyResult'
+        '400':
+          description: 验证码错误或过期（2005 / 2006）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      x-rate-limit:
+        perPhoneMinute: 10
+        perKeyMinute: 300
+
+components:
+  securitySchemes:
+    InternalHmac:
+      type: apiKey
+      in: header
+      name: X-Jlb-Signature
+      description: |
+        四个头配合使用（HMAC-SHA256）：
+
+        X-Jlb-Key-Id     密钥标识，支持双活轮换（形如 growth-2026a）
+        X-Jlb-Timestamp  Unix 秒（十进制），与本机时间偏差不得超过 ±300 秒
+        X-Jlb-Nonce      16–64 位随机串（[A-Za-z0-9_-]），600 秒内不得重复
+        X-Jlb-Signature  小写十六进制 HMAC-SHA256
+
+        签名串（严格按此拼接，字段间用 \n）：
+        METHOD \n PATH \n QUERY \n TIMESTAMP \n NONCE \n SHA256_HEX(BODY)
+
+        - PATH：不含域名的路径，例如 /internal/v1/leads
+        - QUERY：按 key 字典序升序、URL 编码后的原始查询串；无查询串时为空串
+        - BODY：原始字节（GET/DELETE 为空串），先取 SHA256 再转小写十六进制
+        - 签名结果再取小写十六进制
+
+        校验失败统一返回 401，不回显具体失败原因（防探测）。
+  parameters:
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: 调用方链路 ID，8–64 位。promo 侧原样回写，用于两侧日志对齐。
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{8,64}$'
+        example: 8f3a1c0e9b7d4a52
+  headers:
+    XRequestId:
+      description: 原样回写调用方 X-Request-Id；调用方未提供时由 promo 生成
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: 参数校验失败（400 / 2004 手机号格式等）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: 签名/时间窗/nonce/密钥状态校验失败（6001–6004）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    RateLimited:
+      description: 触发限流（429），响应头含 Retry-After 与 X-RateLimit-Limit
+      headers:
+        Retry-After:
+          description: 建议重试等待秒数
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ServerError:
+      description: 服务端错误（生产不回显原始异常）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+  schemas:
+    # ---------- 信封 ----------
+    Envelope:
+      type: object
+      required: [code, message, timestamp]
+      properties:
+        code:
+          type: integer
+          const: 0
+          description: 0 表示成功
+        message:
+          type: string
+          example: 操作成功
+        data:
+          type: object
+        timestamp:
+          type: integer
+          format: int64
+          description: 毫秒时间戳
+          example: 1765862400000
+    ErrorEnvelope:
+      type: object
+      required: [code, message, timestamp]
+      properties:
+        code:
+          type: integer
+          description: 业务错误码，见《P0 契约设计说明》第 3 节
+          example: 6001
+        message:
+          type: string
+          example: 签名校验失败
+        data:
+          type: object
+          nullable: true
+        timestamp:
+          type: integer
+          format: int64
+          example: 1765862400000
+    # ---------- 枚举 ----------
+    Channel:
+      type: string
+      description: 获客渠道。新增值只追加到本枚举并预留 other 兜底；客户端必须对未知值容错。
+      enum:
+        - douyin
+        - xiaohongshu
+        - shipinhao
+        - kuaishou
+        - tieba
+        - zhihu
+        - wecom_kf
+        - wecom_group
+        - referral_share
+        - offline
+        - manual_import
+        - other
+      example: douyin
+    CampaignId:
+      type: string
+      description: 活动/内容编号。由运营在 growth 侧创建并在服务端做白名单校验，禁止前端任意透传。
+      pattern: '^[a-z0-9][a-z0-9_-]{2,31}$'
+      example: dy_2026w12_a1
+    ChannelTrust:
+      type: string
+      description: 渠道参数可信度。签名校验失败时降级为 untrusted，但线索仍落库（不因参数问题丢粉）。
+      enum: [trusted, untrusted]
+      default: trusted
+    ConsentSource:
+      type: string
+      description: |
+        同意获取方式 —— 唯一的同意依据。短信验证码（sms_verify）已被明确排除：
+        验证码只证明"号码可控"，不构成个人信息处理同意，因此不在本枚举内。
+      enum:
+        - h5_form
+        - wecom_session
+        - manual_import
+        - other
+      example: h5_form
+    MatchStatus:
+      type: string
+      description: 线索与放单账号的匹配状态（由 promo 计算并返回）
+      enum: [unmatched, matched, registered, revoked]
+      example: unmatched
+    LeadStatus:
+      type: string
+      description: 线索状态（promo 内部维护，growth 只读）
+      enum: [unverified, verified, registered, revoked, expired, anonymized]
+    PhoneHash:
+      type: string
+      description: |
+        HMAC-SHA256(normalizePhone(phone), key) 的小写十六进制，64 位。
+
+        规范化口径：先做唯一规范化（去空白/分隔符、全角转半角、去零宽字符、剥离 +86/0086/86 前缀），
+        再校验 ^1[3-9]\d{9}$；不可规范化（掩码号、座机、位数不符、含字母）一律不产生哈希。
+        因此同一号码的不同写法必须得到同一个哈希。
+
+        keyId 是「算法 + 规范化规则 + 密钥」三者的联合版本号：换密钥或改规范化规则都必须升版，
+        否则无法区分某行哈希出自哪套口径。
+      pattern: '^[a-f0-9]{64}$'
+      example: 4f1d2c3b4a5968778695a4b3c2d1e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091
+    PromoUserId:
+      type: string
+      pattern: '^u_[A-Za-z0-9_]{4,60}$'
+      example: u_1765862400000_ab12cd
+    # ---------- leads ----------
+    Consent:
+      type: object
+      description: |
+        个人信息处理同意凭证，是永久留资与 phoneEnc 回访的唯一合法依据。
+        version 必须与线上文案版本严格对应（改文案即升版本号），
+        textHash 为用户实际看到全文的 SHA256；早于"含回访用途"版本的线索禁止解密。
+      required: [version, textHash, source, acceptedAt]
+      properties:
+        version:
+          type: string
+          description: 同意文案版本号，格式 YYYY-MM-DD
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+          example: '2026-12-16'
+        textHash:
+          type: string
+          description: 用户实际看到的文案全文 SHA256，用于举证（同步正文快照到 promo）
+          pattern: '^sha256:[a-f0-9]{64}$'
+        source:
+          $ref: '#/components/schemas/ConsentSource'
+        acceptedAt:
+          type: string
+          format: date-time
+          example: '2026-12-16T10:00:00+08:00'
+        ip:
+          type: string
+          maxLength: 64
+          description: 客户端 IP（由 growth 从可信代理链取得）
+          example: 203.0.113.10
+        userAgent:
+          type: string
+          maxLength: 500
+    LeadUpsertRequest:
+      type: object
+      required: [leadId, phone, channel, consent, occurredAt]
+      properties:
+        leadId:
+          type: string
+          pattern: '^lead_[A-Za-z0-9]{6,58}$'
+          description: growth 生成的全局唯一线索 ID；永不复用，即幂等键
+          example: lead_01HZX4M8Q2V7K3
+        phone:
+          type: string
+          pattern: '^1[3-9]\d{9}$'
+          description: |
+            明文手机号，仅用于当次规范化+哈希计算与落库校验，promo 不持久化。
+            必须先 normalizePhone 再算哈希；同一号码的 +86/全角/带空格写法视为同一号码。
+          example: '13800138000'
+        channel:
+          $ref: '#/components/schemas/Channel'
+        campaignId:
+          $ref: '#/components/schemas/CampaignId'
+        channelTrust:
+          $ref: '#/components/schemas/ChannelTrust'
+        consent:
+          $ref: '#/components/schemas/Consent'
+        phoneVerifiedAt:
+          type: [string, 'null']
+          format: date-time
+          description: 验证码校验通过时间；为空表示未验证。二次提交用于把 unverified 升级为 verified。
+          example: null
+        occurredAt:
+          type: string
+          format: date-time
+          description: 线索产生时间（用户提交表单的时间），非请求时间
+          example: '2026-12-16T10:00:00+08:00'
+        extra:
+          type: object
+          additionalProperties: true
+          description: 预留扩展位，禁止放个人敏感信息（身份证/银行卡/密码）
+          example:
+            landingPath: /p/dy_2026w12_a1
+            utmTerm: jz
+    LeadUpsertResult:
+      type: object
+      required: [leadId, phoneHash, phoneTail, isNewLead, matchStatus, leadStatus, phoneEncStored]
+      properties:
+        leadId:
+          type: string
+        phoneHash:
+          $ref: '#/components/schemas/PhoneHash'
+        phoneTail:
+          type: string
+          pattern: '^\d{4}$'
+          description: 手机号后四位，仅用于运营侧识别，不可用于回拨
+          example: '8000'
+        isNewLead:
+          type: boolean
+          description: false 表示本次为更新（幂等命中）
+        matchStatus:
+          $ref: '#/components/schemas/MatchStatus'
+        leadStatus:
+          $ref: '#/components/schemas/LeadStatus'
+        promoUserId:
+          type: [string, 'null']
+          description: 已注册用户的 ID；未匹配为 null。growth 只存储不展示明文手机号。
+        acquiredChannel:
+          anyOf:
+            - $ref: '#/components/schemas/Channel'
+            - type: 'null'
+        phoneEncStored:
+          type: boolean
+          description: |
+            手机号密文是否已在 promo 侧落库（用于双方对账 growth 是否"零副本"）。
+            密文本身永不返回给 growth，也永不出现在任何响应体中。
+            已注册线索为 false（注册成功即清空密文）。
+        piiRetentionDays:
+          type: integer
+          minimum: 0
+          maximum: 180
+          description: phoneEnc 剩余保留天数（未注册按 180 天倒计时；已注册或已撤回为 0）
+    # ---------- identity ----------
+    IdentityLookupResult:
+      type: object
+      required: [matchStatus]
+      properties:
+        matchStatus:
+          $ref: '#/components/schemas/MatchStatus'
+        promoUserId:
+          type: [string, 'null']
+        phoneTail:
+          type: [string, 'null']
+          pattern: '^\d{4}$'
+        userStatus:
+          type: [string, 'null']
+          description: 账号状态（active/disabled），不返回昵称手机号等资料
+          enum: [active, disabled, null]
+        acquiredChannel:
+          anyOf:
+            - $ref: '#/components/schemas/Channel'
+            - type: 'null'
+        registeredAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+    # ---------- events ----------
+    EventBase:
+      type: object
+      required: [eventId, seq, type, version, occurredAt]
+      properties:
+        eventId:
+          type: string
+          pattern: '^evt_[A-Za-z0-9]{6,58}$'
+          description: 全局唯一事件 ID，作为 growth 侧幂等键
+          example: evt_01HZX5A2B3C4D5
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 单调递增游标（AUTO_INCREMENT），不复用
+        type:
+          $ref: '#/components/schemas/EventType'
+        version:
+          type: string
+          const: '1.0'
+        occurredAt:
+          type: string
+          format: date-time
+        leadId:
+          type: [string, 'null']
+          description: 关联线索；无关联为 null
+        promoUserId:
+          type: [string, 'null']
+        phoneHash:
+          type: [string, 'null']
+        channel:
+          anyOf:
+            - $ref: '#/components/schemas/Channel'
+            - type: 'null'
+        campaignId:
+          type: [string, 'null']
+    EventType:
+      type: string
+      description: 事件类型。未知类型必须跳过并推进游标，不得阻塞。
+      enum:
+        - user.registered
+        - user.deleted
+        - order.first_approved
+    EventUserRegistered:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [type, data]
+          properties:
+            type:
+              type: string
+              const: user.registered
+            data:
+              type: object
+              required: [isNewUser, registeredAt]
+              properties:
+                isNewUser:
+                  type: boolean
+                  description: 是否本次注册新建账号（区分拉新与老号回流）
+                registeredAt:
+                  type: string
+                  format: date-time
+                acquiredChannel:
+                  anyOf:
+                    - $ref: '#/components/schemas/Channel'
+                    - type: 'null'
+                acquiredCampaignId:
+                  anyOf:
+                    - $ref: '#/components/schemas/CampaignId'
+                    - type: 'null'
+                sourceLeadId:
+                  type: [string, 'null']
+                  description: 命中的线索 ID（=Event.leadId，冗余一份便于消费方直读）
+    EventOrderFirstApproved:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          description: |
+            已定开启（P0）。唯一用途是衡量"该渠道来的粉是否真的做成单"的质量指标。
+            **严禁出现任何金额/佣金/结算字段**，任何金额信息都不得进入本事件。
+          required: [type, data]
+          properties:
+            type:
+              type: string
+              const: order.first_approved
+            data:
+              type: object
+              required: [orderId, approvedAt]
+              properties:
+                orderId:
+                  type: string
+                  description: 订单号（仅用于去重与质量统计，不含金额）
+                approvedAt:
+                  type: string
+                  format: date-time
+                productCount:
+                  type: integer
+                  minimum: 1
+                  maximum: 999
+                  description: 订单内商品件数，仅作质量维度，不含价格
+    EventUserDeleted:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [type, data]
+          properties:
+            type:
+              type: string
+              const: user.deleted
+            data:
+              type: object
+              required: [deletedAt]
+              properties:
+                deletedAt:
+                  type: string
+                  format: date-time
+                reason:
+                  type: string
+                  enum: [user_request, admin_delete, account_merged]
+    Event:
+      oneOf:
+        - $ref: '#/components/schemas/EventUserRegistered'
+        - $ref: '#/components/schemas/EventOrderFirstApproved'
+        - $ref: '#/components/schemas/EventUserDeleted'
+      discriminator:
+        propertyName: type
+        mapping:
+          user.registered: '#/components/schemas/EventUserRegistered'
+          order.first_approved: '#/components/schemas/EventOrderFirstApproved'
+          user.deleted: '#/components/schemas/EventUserDeleted'
+    EventPage:
+      type: object
+      required: [events, nextCursor, hasMore, upperBound]
+      properties:
+        events:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/Event'
+        nextCursor:
+          type: integer
+          format: int64
+          description: 本批最后一个 seq；本批为空时等于入参 cursor
+        hasMore:
+          type: boolean
+          description: 是否还有未拉取事件（以 upperBound 为界）
+        upperBound:
+          type: integer
+          format: int64
+          description: 本轮快照上界；首次请求生成，后续同轮请求原样回传
+        serverTime:
+          type: string
+          format: date-time
+    # ---------- consent ----------
+    ConsentRevokeRequest:
+      type: object
+      required: [phoneHash, reason, requestedAt]
+      properties:
+        phoneHash:
+          $ref: '#/components/schemas/PhoneHash'
+        leadId:
+          type: [string, 'null']
+          description: 已知线索 ID 时提供，便于精确定位
+        reason:
+          type: string
+          enum: [user_request, account_deleted, admin_delete, expired_cleanup]
+        requestedAt:
+          type: string
+          format: date-time
+        operator:
+          type: [string, 'null']
+          maxLength: 64
+          description: 管理员操作时填写操作者 ID；用户自助撤回为 null
+    ConsentRevokeResult:
+      type: object
+      required: [revoked, alreadyRevoked, affectedLeadIds, piiCleared]
+      properties:
+        revoked:
+          type: boolean
+          description: 本次是否实际执行了删除
+        alreadyRevoked:
+          type: boolean
+          description: true 表示此前已撤回（幂等命中）
+        affectedLeadIds:
+          type: array
+          items:
+            type: string
+        piiCleared:
+          type: boolean
+          description: 个人数据是否已清空（phoneEnc / phoneHash / phoneTail / consentIp / userAgent 全部置 NULL）
+        clearedFields:
+          type: array
+          description: 实际被清空的字段名清单，用于调用方断言"删干净"
+          items:
+            type: string
+          example: [phoneEnc, phoneEncKeyId, phoneEncAt, phoneHash, phoneTail, consentIp, consentUserAgent]
+        promoUserIdCleared:
+          type: [string, 'null']
+    # ---------- sms ----------
+    SmsScene:
+      type: string
+      description: 短信场景。用于命名空间隔离与频控分桶，新增值须双方同步。
+      enum: [lead_verify]
+      example: lead_verify
+    SmsSendRequest:
+      type: object
+      required: [phone, scene, requestId]
+      properties:
+        phone:
+          type: string
+          pattern: '^1[3-9]\d{9}$'
+        scene:
+          $ref: '#/components/schemas/SmsScene'
+        requestId:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{8,64}$'
+          description: 幂等键（60 秒窗口内重复提交返回同一结果，不重复发送）
+        sourceIp:
+          type: string
+          maxLength: 64
+          description: 真实客户端 IP，用于按来源频控
+    SmsSendResult:
+      type: object
+      required: [expiresIn, resendAfterSeconds]
+      properties:
+        expiresIn:
+          type: integer
+          description: 验证码有效期（秒），固定 300
+          example: 300
+        resendAfterSeconds:
+          type: integer
+          description: 允许再次发送的最短间隔（秒），前端据此倒计时
+          example: 60
+        duplicate:
+          type: boolean
+          description: true 表示幂等命中（未实际发送）
+    SmsVerifyRequest:
+      type: object
+      required: [phone, code, scene]
+      properties:
+        phone:
+          type: string
+          pattern: '^1[3-9]\d{9}$'
+        code:
+          type: string
+          pattern: '^\d{6}$'
+        scene:
+          $ref: '#/components/schemas/SmsScene'
+    SmsVerifyResult:
+      type: object
+      description: |
+        校验通过只代表"号码可控"。**不构成个人信息处理同意**：
+        同意必须由留资页勾选（h5_form）或用户主动发送手机号（wecom_session）取得。
+      required: [verified, phoneHash, registered]
+      properties:
+        verified:
+          type: boolean
+          const: true
+        phoneHash:
+          $ref: '#/components/schemas/PhoneHash'
+        registered:
+          type: boolean
+          description: 该手机号是否已存在放单账号（可直接用于绑定，省一次 lookup）
+        promoUserId:
+          type: [string, 'null']
+        verifiedAt:
+          type: string
+          format: date-time
+  x-evolution:
+    frozen:
+      description: P0 必须冻结、改动即视为破坏性变更
+      items:
+        - 路径前缀 /internal/v1 与 6 个 operationId
+        - HMAC 四个头名、签名串拼接顺序、时间窗 ±300s、nonce 600s 去重
+        - 响应信封 { code, message, data, timestamp }
+        - leadId 语义与幂等（含 409 冲突规则）
+        - phoneHash 算法与密钥版本化
+        - events 的 seq 游标语义与 upperBound 一致快照
+        - consent 必填字段（version/textHash/source/acceptedAt）
+        - channel 基础枚举（含 other）与 campaignId 正则
+        - sms 的 scene 命名空间与频控口径
+    appendOnly:
+      description: 允许后续追加、不破坏兼容
+      items:
+        - 新增 channel / event type / scene / 错误码
+        - 新增可选字段（消费方必须忽略未知字段）
+        - 新增可选能力位（如 channelCapabilities）
+        - 新增接口（如 leads/{id}/events）
+    forbidding:
+      description: 明确禁止
+      items:
+        - 删除字段或改字段语义
+        - 改枚举值拼写（只能新增）
+        - 在 v1 内加入金额/佣金字段
+        - 让 growth 直接读写 promo 业务表
+  x-pii-policy:
+    description: |
+      phoneEnc 回访能力的定稿口径（详见《P0 契约设计说明》第 8 节）。
+      本节描述存储与访问策略，不是接口字段；任何字段都不得返回密文或明文。
+    storage:
+      owner: promo
+      column: lead_source.phoneEnc
+      growthCopies: 0
+    algorithm:
+      cipher: AES-256-GCM
+      iv: 随机 96 bit
+      tag: 128 bit
+      format: 'v<keyId>:base64(iv[12] || ciphertext || tag[16])'
+      aad: 'leadId|channel|campaignId'
+      keyEnv: LEAD_PII_KEY_V1
+      keyReuse: 禁止复用 JWT_SECRET / 短信 AK / 任何现有密钥
+      rotation: 双读单写 → 后台重加密 → 全量校验 → 下线旧版本
+    decrypt:
+      roles: [admin]
+      deniedRoles: [manager, growth_service]
+      requiresReason: true
+      consentVersionGate: 早于"含回访用途"文案版本的线索禁止解密
+      auditTable: lead_pii_access_log
+      maxPlaintextVisibleSeconds: 30
+      rateLimit:
+        perAdminHour: 20
+        perAdminDay: 100
+        globalDay: 200
+    retention:
+      clock: lead_source.createdAt
+      unregistered:
+        phoneEncDays: 180
+        action: 第 180 天整行删除（含 phoneHash / phoneTail，即"连 hash 都不留"）
+      registered:
+        phoneEnc: 注册成功即刻清空
+        phoneHash: 随账号生命周期（注销即删）
+      revoked:
+        action: 撤回当次同批清空全部个人数据，仅保留 leadId 与 consentRevokedAt
+      cleanupJob:
+        owner: promo
+        type: 系统 cron 调用一次性脚本（非进程内定时器）
+        frequency: 每日
+        lock: Redis SETNX
+        batchSize: 500
+        runLogTable: lead_pii_cleanup_run
+        alert: 连续 2 次失败或最近成功时间 >26h
