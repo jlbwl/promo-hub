@@ -10,6 +10,7 @@ import {
   InternalErrorCode,
 } from '../errors.js'
 import { AppError } from '../../utils/response.js'
+import { formatMySQLDateTime } from '../../data/utils.js'
 import type { RowDataPacket } from 'mysql2'
 
 /**
@@ -82,8 +83,8 @@ function assertConsent(raw: ConsentInput | undefined): {
   const version = asString(raw?.version)
   const textHash = asString(raw?.textHash)
   const source = asString(raw?.source)
-  const acceptedAt = asString(raw?.acceptedAt)
-  if (!version || !textHash || !source || !acceptedAt) {
+  const acceptedAt = toMysqlDateTime(raw?.acceptedAt, 'consent.acceptedAt')
+  if (!version || !textHash || !source) {
     throw invalidPayloadError('consent 缺少必填字段（version/textHash/source/acceptedAt）')
   }
   if (!CONSENT_SOURCES.has(source)) {
@@ -93,10 +94,19 @@ function assertConsent(raw: ConsentInput | undefined): {
   return { version, textHash, source, acceptedAt }
 }
 
-const toMysqlDateTime = (iso: string): string => {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) throw invalidPayloadError('occurredAt 不是合法时间')
-  return d.toISOString().slice(0, 19).replace('T', ' ')
+/**
+ * 任意时间输入 → 落库用的 `YYYY-MM-DD HH:mm:ss`（**东八区墙钟**）。
+ *
+ * 复用 `data/utils.formatMySQLDateTime` 的既有口径（`OrderService` 的 nowMySQL 也走它），
+ * 不另造一套时区换算：库时区是 +08:00，若按 UTC 落库会整体偏 8 小时。
+ * 非法/缺失一律 6006（400），不允许冒泡成 500。
+ */
+export function toMysqlDateTime(value: unknown, field: string): string {
+  const raw = asString(value)
+  if (!raw) throw invalidPayloadError(`${field} 必填`)
+  const formatted = formatMySQLDateTime(raw)
+  if (!formatted) throw invalidPayloadError(`${field} 不是合法时间`)
+  return formatted
 }
 
 async function findUserByHash(phoneHash: string): Promise<UserHashRow | null> {
@@ -126,7 +136,7 @@ export async function upsertLead(input: LeadUpsertInput): Promise<LeadUpsertResu
   const channel = asString(input.channel) || 'other'
   const campaignId = asString(input.campaignId)
   const consent = assertConsent(input.consent)
-  const occurredAt = toMysqlDateTime(asString(input.occurredAt))
+  const occurredAt = toMysqlDateTime(input.occurredAt, 'occurredAt')
   const wantVerified = input.phoneVerified === true
 
   const phoneHash = hashPhone(normalized.value)
@@ -188,10 +198,8 @@ export async function upsertLead(input: LeadUpsertInput): Promise<LeadUpsertResu
 
   const user = await findUserByHash(phoneHash)
   const status: LeadStatus = wantVerified ? 'verified' : 'unverified'
-  const expireAt = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000)
-    .toISOString()
-    .slice(0, 19)
-    .replace('T', ' ')
+  // 保留期起算：180 天后（同样走东八区口径）
+  const expireAt = formatMySQLDateTime(new Date(Date.now() + 180 * 24 * 60 * 60 * 1000)) as string
 
   await withTransaction(async (conn) => {
     await conn.execute(
