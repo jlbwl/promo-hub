@@ -36,6 +36,50 @@ export function assertNoMoneyFields(payload: Record<string, unknown>): void {
   }
 }
 
+export interface RegisteredPayloadInput {
+  userId: string
+  registeredAt: string
+  phoneHash?: string
+  phoneHashKeyId?: string
+}
+
+/**
+ * `user.registered` 的 payload。
+ * phoneHash 是 growth 回填线索的唯一公共键（不含手机号明文）；
+ * 无哈希时**不带该字段**（而不是 null），避免下游把 null 误判为"匹配失败"。
+ */
+export function buildRegisteredPayload(input: RegisteredPayloadInput): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    userId: input.userId,
+    source: 'sms',
+    registeredAt: input.registeredAt,
+  }
+  if (input.phoneHash) {
+    payload.phoneHash = input.phoneHash
+    payload.phoneHashKeyId = input.phoneHashKeyId ?? ''
+  }
+  return payload
+}
+
+export interface FirstApprovedPayloadInput {
+  orderId: string
+  userId?: string
+  approvedAt: string
+  productId?: string
+}
+
+/** `order.first_approved` 的 payload：userId 供 growth 回填"首单通过"，金额字段永不进入 */
+export function buildFirstApprovedPayload(
+  input: FirstApprovedPayloadInput
+): Record<string, unknown> {
+  return {
+    orderId: input.orderId,
+    userId: input.userId ?? '',
+    approvedAt: input.approvedAt,
+    productId: input.productId ?? '',
+  }
+}
+
 const INSERT_SQL = `INSERT INTO event_outbox
   (eventId, eventType, aggregateId, payload, occurredAt, createdAt)
   VALUES (?,?,?,?,?,NOW(3))`

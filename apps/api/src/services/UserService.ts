@@ -14,7 +14,9 @@ import {
   normalizeTeamName,
 } from './TeamNameService.js'
 import { createUserWithTeamCard } from './PaymentCardService.js'
-import { writeEventTx } from './eventOutbox.js'
+import { buildRegisteredPayload, writeEventTx } from './eventOutbox.js'
+import { hashPhone, PHONE_HASH_KEY_ID } from '../internal/phone/hash.js'
+import { normalizePhone } from '../internal/phone/normalize.js'
 
 /** 对外返回的安全用户信息（不包含密码），形状与 data 层 UserRow 一致 */
 export interface SafeUser {
@@ -236,6 +238,23 @@ export const userService: UserService = {
         createdAt: now,
         updatedAt: now,
       } as UserRow
+      // 手机号哈希与 lead_source 同一算法、同一 keyId，注册后才能真正匹配到线索。
+      // 哈希只是事件的关联键：密钥缺失/非法时必须降级为空，绝不能让注册失败。
+      const normalizedPhone = normalizePhone(phone)
+      let phoneHash = ''
+      if (normalizedPhone.ok) {
+        try {
+          phoneHash = hashPhone(normalizedPhone.value)
+        } catch (e) {
+          logger.warn('phoneHash 计算失败，本次注册事件不带 phoneHash', {
+            error: getErrorMessage(e),
+          })
+        }
+      }
+      if (phoneHash) {
+        newUser.phoneHash = phoneHash
+        newUser.phoneHashKeyId = PHONE_HASH_KEY_ID
+      }
       // 建号与建卡同事务：手填名冲突 409；未填名用手机号（冲突自动加后缀）
       newUser.teamName = await createUserWithTeamCard({
         user: newUser,
@@ -246,7 +265,13 @@ export const userService: UserService = {
           await writeEventTx(conn, {
             eventType: 'user.registered',
             aggregateId: newUser.id,
-            payload: { userId: newUser.id, source: 'sms', registeredAt: now },
+            // phoneHash 让 growth 把"注册"回填到对应线索；无哈希时不带该字段（而非 null）
+            payload: buildRegisteredPayload({
+              userId: newUser.id,
+              registeredAt: now,
+              phoneHash,
+              phoneHashKeyId: PHONE_HASH_KEY_ID,
+            }),
           })
         },
       })

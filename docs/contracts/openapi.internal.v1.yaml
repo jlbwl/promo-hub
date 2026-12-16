@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI 获客系统（ai-growth-service）↔ 放单系统（promo-hub）内部接口契约
-  version: 1.1.0
+  version: 1.2.0
   description: |
     P0 契约定稿（v1）· 仅服务间调用（growth → promo），不对外暴露。
 
@@ -755,9 +755,23 @@ components:
               type: object
               required: [isNewUser, registeredAt]
               properties:
+                userId:
+                  type: string
+                  description: 注册用户 ID（1.2.0 新增；growth 用于回填线索的 promoUserId）
+                phoneHash:
+                  type: string
+                  pattern: '^[0-9a-f]{64}$'
+                  description: |
+                    该用户手机号的哈希，与 lead_source.phoneHash 同一算法、同一 keyId（h1）。
+                    这是 growth 把「注册」回填到对应线索的**唯一公共键**（不含手机号明文）。
+                    1.2.0 新增。约定：用户无哈希时**整个字段不出现**（不返回 null），
+                    下游据此区分「没有哈希」与「哈希为空串」。
+                phoneHashKeyId:
+                  type: string
+                  description: 与 phoneHash 配套的密钥版本（当前恒为 h1）；phoneHash 缺席时同样不出现
                 isNewUser:
                   type: boolean
-                  description: 是否本次注册新建账号（区分拉新与老号回流）
+                  description: 是否本次注册新建账号（区分拉新与老号回流）；实现待补，当前未回传
                 registeredAt:
                   type: string
                   format: date-time
@@ -791,6 +805,11 @@ components:
                 orderId:
                   type: string
                   description: 订单号（仅用于去重与质量统计，不含金额）
+                userId:
+                  type: string
+                  description: |
+                    下单用户 ID（1.2.0 新增）。growth 用它或 phoneHash 回填线索的
+                    firstApprovedAt；缺失时给空串占位。**禁止**用它反查金额。
                 approvedAt:
                   type: string
                   format: date-time
@@ -1042,6 +1061,14 @@ components:
         alert: 连续 2 次失败或最近成功时间 >26h
 
 x-changelog:
+  - version: 1.2.0
+    date: 2026-12-16
+    changes:
+      - 补漏：事件 payload 缺关联键。user.registered 增加 phoneHash + phoneHashKeyId（可选，无哈希时不出现），order.first_approved 增加 userId
+      - 背景：此前 growth 拉到的注册事件只有 userId、首单事件只有 orderId，无法映射回任何线索，45 条历史事件全部 unmatched，"留资→注册→首单"整条转化链路算不出来
+      - 明确 phoneHash 与 lead_source.phoneHash 同算法同 keyId（h1）；仍不含手机号明文，金额字段依旧严禁
+      - 登记既存偏差：user.registered 的 isNewUser / acquiredChannel / acquiredCampaignId 为规划字段，当前实现未回传（本次不删，留待补充实现）
+    compatibility: 纯新增字段；未改任何既有字段名、类型与必填性，未升 breaking
   - version: 1.1.0
     date: 2026-12-16
     changes:

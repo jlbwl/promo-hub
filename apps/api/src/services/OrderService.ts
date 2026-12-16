@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import type { ResultSetHeader } from 'mysql2/promise'
 import { injectable } from 'tsyringe'
 import { CacheKeys, getCacheService as getGlobalCacheService } from './cache/index.js'
-import { writeEventTx } from './eventOutbox.js'
+import { buildFirstApprovedPayload, writeEventTx } from './eventOutbox.js'
 import logger from '../utils/logger.js'
 import {
   readUser,
@@ -1279,7 +1279,13 @@ export class OrderServiceImpl implements OrderService {
             await writeEventTx(conn, {
               eventType: 'order.first_approved',
               aggregateId: orderId,
-              payload: { orderId, approvedAt: nowMySQL, productId: order.productId ?? '' },
+              // userId 供 growth 按线索回填"首单通过"；金额属结算域，永不进增长域
+            payload: buildFirstApprovedPayload({
+              orderId,
+              userId: order.userId ?? '',
+              approvedAt: nowMySQL,
+              productId: order.productId ?? '',
+            }),
             })
             return
           }

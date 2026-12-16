@@ -1,6 +1,6 @@
 # AI 获客系统 ↔ 放单系统 · 内部接口契约说明（v1.1）
 
-> **版本：1.1.0（2026-12-16）**。相对 v1.0.0 的变更：①短信验证码 Redis 键改用 `phoneHash`；②补 `MatchStatus.revoked` 语义（枚举值 v1.0 已有）；③事件拉取补 3 秒安全延迟；④新增第 12 节「尚未实现的能力」。**只增不删**，未改任何字段名与必填性。
+> **版本：1.2.0（2026-12-16）**。相对 v1.1.0 的变更：①补漏——事件 payload 缺关联键（`user.registered` 增 `phoneHash`/`phoneHashKeyId`，`order.first_approved` 增 `userId`）。相对 v1.0.0 的变更：①短信验证码 Redis 键改用 `phoneHash`；②补 `MatchStatus.revoked` 语义（枚举值 v1.0 已有）；③事件拉取补 3 秒安全延迟；④新增第 12 节「尚未实现的能力」。**只增不删**，未改任何字段名与必填性。
 
 配套文件：`openapi.internal.v1.yaml`（字段级接口契约）。
 
@@ -158,6 +158,18 @@ https://www.jlbtg.cn/growth-api/p/{campaignId}?ch=douyin&cp=dy_2026w12_a1&ts=176
 | `user.registered` | 必须 | 线索→注册回填、渠道 ROI 分母 | 手机号、昵称、团队名 |
 | `order.first_approved` | **已定：开启** | 衡量"有效粉"质量（首单通过），是唯一客观质量信号 | **金额、佣金、结算口径** |
 | `user.deleted` | 必须 | 通知 growth 清理映射 | 删除原因以外的资料 |
+
+> **v1.2.0 补漏：事件 payload 必须带关联键。**
+> 20 年 12 月实测发现：`user.registered` 只回传 `userId`、`order.first_approved` 只回传 `orderId`，
+> growth 拉过去无法映射回**任何**线索（45 条历史事件全部 `unmatched`），"留资→注册→首单"整条漏斗算不出来。
+> 现约定：
+>
+> | 事件 | 关联键 | 约定 |
+> |---|---|---|
+> | `user.registered` | `phoneHash`（+ `phoneHashKeyId`） | 与 `lead_source.phoneHash` **同算法、同 keyId（h1）**；用户无哈希时**整个字段不出现**（不返回 null），下游据此区分"没有哈希"与"空串" |
+> | `order.first_approved` | `userId` | 缺失时给空串占位，保持字段形状稳定 |
+>
+> 仍未回传的规划字段：`user.registered.isNewUser` / `acquiredChannel` / `acquiredCampaignId`（本次不动，留待补实现）。
 
 `order.first_approved` 的定位（已定开启）：**只回答"这条渠道来的粉有没有真的做成单"**，与业绩归属/分成分文无关，因此契约里强制不含任何金额字段（只有 `orderId`、`approvedAt`、`productCount`）。保留开关 `ENABLE_QUALITY_EVENTS` 用于应急关闭，但默认开启；关闭只影响质量指标，不影响主链路闭合。
 

@@ -138,6 +138,11 @@ function buildUserColumns(u: UserRow): { columns: string[]; values: unknown[] } 
     u.wechatOpenId || '',
     serialize(u.loginMethods),
   ]
+  // 手机号哈希：phoneHash 有 UNIQUE 约束，历史/无哈希用户必须写 NULL 而不是 ''，否则多行 '' 会互撞
+  if (u.phoneHash) {
+    columns.push('phoneHash', 'phoneHashKeyId')
+    values.push(u.phoneHash, u.phoneHashKeyId || '')
+  }
   return { columns, values }
 }
 
