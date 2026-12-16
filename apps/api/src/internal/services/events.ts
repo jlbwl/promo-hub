@@ -78,7 +78,10 @@ export async function readEvents(input: ReadEventsInput): Promise<EventPage> {
   params.push(limit + 1)
 
   const rows = await query(
-    `SELECT seq, eventId, eventType, aggregateId, payload, occurredAt
+    // occurredAt 显式格式化成东八区 ISO：直接返回 DATETIME 会被驱动转成 JS Date，
+    // String(Date) 是 "Wed Dec 16 ... GMT+0800" 这种文本，下游按 date-time 解析必然失败
+    `SELECT seq, eventId, eventType, aggregateId, payload,
+            DATE_FORMAT(occurredAt, '%Y-%m-%dT%H:%i:%s+08:00') AS occurredAt
        FROM event_outbox
       WHERE seq > ? AND seq <= ?
         AND occurredAt <= DATE_SUB(NOW(3), INTERVAL ? SECOND)

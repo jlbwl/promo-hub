@@ -6,6 +6,7 @@ import { ErrorCode, throwBadRequest, throwNotFound, throwConflict, throwUnauthor
 import { hashPassword, verifyPassword } from '../utils/password.js'
 import { verifySmsCode } from '../utils/sms.js'
 import { readUser, readUserByPhone, type UserRow, queryOne, updateUser as updateUserData, touchUserLastLogin, deserialize } from '../data/index.js'
+import { formatMySQLDateTime } from '../data/utils.js'
 import { withTransaction } from '../db.js'
 import logger from '../utils/logger.js'
 import { maskPhone } from '../utils/phone.js'
@@ -265,10 +266,11 @@ export const userService: UserService = {
           await writeEventTx(conn, {
             eventType: 'user.registered',
             aggregateId: newUser.id,
-            // phoneHash 让 growth 把"注册"回填到对应线索；无哈希时不带该字段（而非 null）
+            // phoneHash 让 growth 把"注册"回填到对应线索；无哈希时不带该字段（而非 null）。
+            // 时间必须是东八区墙钟：growth 按无时区文本解析，传 toISOString() 的 UTC 会整体早 8 小时
             payload: buildRegisteredPayload({
               userId: newUser.id,
-              registeredAt: now,
+              registeredAt: formatMySQLDateTime(new Date()) || now,
               phoneHash,
               phoneHashKeyId: PHONE_HASH_KEY_ID,
             }),
