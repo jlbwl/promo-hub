@@ -122,3 +122,4 @@ VITE_APP_TITLE=推广管理系统
 - [DEVELOPMENT_WORKFLOW.md](./DEVELOPMENT_WORKFLOW.md)：日常开发流程
 - [docs/archive/](./docs/archive/)：历史设计与迁移文档（仅存档，不代表当前架构）
 - [docs/contracts/](./docs/contracts/)：AI 获客系统 ↔ 放单系统内部接口契约（v1 定稿）
+- [docs/运维/AI获客系统运维交接.md](./docs/运维/AI获客系统运维交接.md)：AI 获客系统运维交接（架构、部署拓扑、密钥、排障、回滚、数据保留）

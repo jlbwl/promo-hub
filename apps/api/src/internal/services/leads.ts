@@ -202,12 +202,11 @@ export async function upsertLead(input: LeadUpsertInput): Promise<LeadUpsertResu
   ])
   const isFirstTouch = !prior
 
-  const storeEnc = piiKeyConfigured()
-  const phoneEnc = storeEnc
-    ? encryptPhone(normalized.value, leadId, channel, campaignId)
-    : null
-
   const user = await findUserByHash(phoneHash)
+  // 已注册号码不落密文：留资页承诺"注册后不再单独保存"，密文只服务未注册期间的回访；
+  // 已注册行的历史密文由清理任务规则 1 每天兜底清空。
+  const phoneEnc =
+    user || !piiKeyConfigured() ? null : encryptPhone(normalized.value, leadId, channel, campaignId)
   // 已注册号首建就是 registered：状态必须与 promoUserId 说的事实一致，
   // 否则明细里出现 status=unverified 且 registered=true 的自相矛盾（看板按 promoUserId 计数倒是不受影响）。
   const status: LeadStatus = user ? 'registered' : wantVerified ? 'verified' : 'unverified'
@@ -420,7 +419,10 @@ export interface LeadRegisteredBackfill {
  * - 只补空：`promoUserId` 已有值就整行跳过，`registeredAt` 用 IFNULL 保留首次值；
  * - 同一号码可能有多条线索（不同 channel/campaign），一次全部推进；
  * - 只更新已有行，**不新建 leadId**，与 growth 侧始终是同一个 leadId；
- * - 已撤回的线索不复活（撤回时 promoUserId 已被清空，这里必须显式排除）。
+ * - 已撤回的线索不复活（撤回时 promoUserId 已被清空，这里必须显式排除）；
+ * - 注册即清 `phoneEnc`（留资页承诺"注册后不再单独保存"），`phoneHash`/`phoneTail`
+ *   保留：前者是账号侧去重锚点，随账号生命周期。存量已注册行的残留密文由
+ *   清理任务的规则 1 兜底清空（每日一次）。
  */
 export async function backfillLeadRegistered(input: {
   phoneHash: string
@@ -440,7 +442,7 @@ export async function backfillLeadRegistered(input: {
   const result = await query(
     `UPDATE lead_source
         SET promoUserId = ?, registeredAt = IFNULL(registeredAt, ?),
-            status = 'registered', lastSeenAt = NOW()
+            status = 'registered', phoneEnc = NULL, lastSeenAt = NOW()
       WHERE ${pending}`,
     [promoUserId, registeredAt, phoneHash]
   )
