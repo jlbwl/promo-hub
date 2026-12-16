@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI 获客系统（ai-growth-service）↔ 放单系统（promo-hub）内部接口契约
-  version: 1.2.0
+  version: 1.2.1
   description: |
     P0 契约定稿（v1）· 仅服务间调用（growth → promo），不对外暴露。
 
@@ -54,6 +54,8 @@ paths:
 
         时点语义：
         - 首次提交：status=unverified（手机号未验证），保证「短信通道故障也不丢线索」。
+        - 例外：该号码在 promo 已注册（users 命中）时，首次提交即为 status=registered 并回填 promoUserId/registeredAt，不停留在 unverified。
+        - 同号（phoneHash+channel+campaignId）再次提交命中既存行时，同样补写 promoUserId/registeredAt 并把 status 推进到 registered；已撤回（consentRevokedAt 非空或 status=revoked）的行一律不改写。
         - 带 phoneVerifiedAt 二次提交：status=verified。
         - promo 侧注册成功后由 promo 自行置为 registered（growth 不需要再提交）。
 
@@ -1061,6 +1063,12 @@ components:
         alert: 连续 2 次失败或最近成功时间 >26h
 
 x-changelog:
+  - version: 1.2.1
+    date: 2026-12-16
+    changes:
+      - 澄清实现口径：已注册号码首次提交 lead_source 即落 status=registered（并写 promoUserId/registeredAt），不再出现 status=unverified 与 registered=true 自相矛盾
+      - ON DUPLICATE KEY UPDATE 命中既存行时同口径补写并推进 status；已撤回行（consentRevokedAt 非空 / status=revoked）不改写
+    compatibility: 未改任何字段名、类型、必填性与枚举取值（registered 为 v1.0 既有枚举值），仅澄清状态取值口径
   - version: 1.2.0
     date: 2026-12-16
     changes:

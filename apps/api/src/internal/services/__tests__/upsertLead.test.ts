@@ -19,6 +19,8 @@ type Row = {
   campaignId: string
   status: string
   promoUserId: string | null
+  registeredAt: string | null
+  consentRevokedAt: string | null
   lastSeenAt: string
 }
 
@@ -36,7 +38,13 @@ const h = vi.hoisted(() => {
         (r) => r.phoneHash === phoneHash && r.channel === channel && r.campaignId === campaignId
       )
       if (dup) {
-        // ON DUPLICATE KEY UPDATE lastSeenAt = NOW()
+        // ON DUPLICATE KEY UPDATE：刷新 lastSeenAt，并在"本次发现已注册"时补 promoUserId 且推进 status
+        const writable = dup.consentRevokedAt === null && dup.status !== 'revoked'
+        if (writable && promoUserId) {
+          dup.registeredAt = dup.registeredAt ?? (params[16] as string | null)
+          if (!dup.promoUserId) dup.promoUserId = promoUserId
+        }
+        if (writable && dup.promoUserId) dup.status = 'registered'
         dup.lastSeenAt = 'updated'
         return [{ affectedRows: 2 }, []]
       }
@@ -50,6 +58,8 @@ const h = vi.hoisted(() => {
         campaignId,
         status,
         promoUserId: (promoUserId as string) ?? null,
+        registeredAt: (params[16] as string | null) ?? null,
+        consentRevokedAt: null,
         lastSeenAt: 'inserted',
       })
       return [{ affectedRows: 1 }, []]
@@ -144,22 +154,23 @@ describe('upsertLead 幂等回显', () => {
     expect(h.rows[0].lastSeenAt).toBe('updated') // lastSeenAt 仍正常刷新
   })
 
-  it('更新时其他字段以库为准，不被本次入参污染', async () => {
+  it('更新时字段以库为准，本次入参只补「已注册」事实', async () => {
     // 首次：库里还没有对应用户
     await upsertLead(baseInput('lead_aaa'))
 
-    // 第二次：同号，但此时 users 已有该号 → 本次入参能算出 matched / verified
+    // 第二次：同号，但此时 users 已有该号 → 本次入参能查出已注册
     const hash = (await import('../../phone/hash.js')).hashPhone(PHONE)
     h.users.set(hash, { id: 'user_1', acquiredChannel: '' })
 
     const second = await upsertLead({ ...baseInput('lead_bbb'), phoneVerified: true })
 
     expect(second.leadId).toBe('lead_aaa')
-    expect(second.matchStatus).toBe('unmatched') // 不因本次命中用户就改成 matched
-    expect(second.leadStatus).toBe('unverified') // ON DUPLICATE 不更新 status
+    // 库里已写入 promoUserId ⇒ 回显随之变为 matched / registered（事实推进，不是被入参强行覆盖）
+    expect(second.matchStatus).toBe('matched')
+    expect(second.leadStatus).toBe('registered')
     expect(second.promoUserId).toBeUndefined()
     expect(second.phoneEncStored).toBe(false) // 库里没写密文，不因本次配置了 key 就报 true
-    expect(h.rows[0].promoUserId).toBeNull() // 库未被污染
+    expect(h.rows[0].promoUserId).toBe('user_1')
 
     // 老用户补渠道归因仍会发生（这是独立的、有意的写入）
     expect(h.updateUsersCalls).toHaveLength(1)
@@ -177,6 +188,8 @@ describe('upsertLead 幂等回显', () => {
       campaignId: 'test-upsert',
       status: 'unverified',
       promoUserId: null,
+      registeredAt: null,
+      consentRevokedAt: null,
       lastSeenAt: 'inserted',
     })
 

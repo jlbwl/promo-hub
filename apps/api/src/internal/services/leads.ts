@@ -130,6 +130,8 @@ async function findUserByHash(phoneHash: string): Promise<UserHashRow | null> {
  *
  * - 同 leadId 重复提交：内容（phoneHash）必须一致，否则 6007；
  * - 新建为 unverified；growth 完成号码校验后二次提交（phoneVerified=true）升 verified；
+ * - 该号码在 users 里已注册时，新建即落 registered 并写 promoUserId/registeredAt，
+ *   不能让"已注册"的行停在 unverified（与 registered=true 自相矛盾）；
  * - 命中的 users 会把渠道回填到 users.acquiredChannel（仅当为空），
  *   这样老用户也能进入渠道 ROI 统计。
  */
@@ -206,12 +208,19 @@ export async function upsertLead(input: LeadUpsertInput): Promise<LeadUpsertResu
     : null
 
   const user = await findUserByHash(phoneHash)
-  const status: LeadStatus = wantVerified ? 'verified' : 'unverified'
+  // 已注册号首建就是 registered：状态必须与 promoUserId 说的事实一致，
+  // 否则明细里出现 status=unverified 且 registered=true 的自相矛盾（看板按 promoUserId 计数倒是不受影响）。
+  const status: LeadStatus = user ? 'registered' : wantVerified ? 'verified' : 'unverified'
   // 保留期起算：180 天后（同样走东八区口径）
   const expireAt = formatMySQLDateTime(new Date(Date.now() + 180 * 24 * 60 * 60 * 1000)) as string
 
-  // 唯一键（phoneHash, channel, campaignId）命中时，ON DUPLICATE KEY UPDATE 只更新
-  // lastSeenAt，入参 leadId **并没有入库**。所以必须在同一事务内按唯一键回查真实行，
+  // 唯一键（phoneHash, channel, campaignId）命中时，ON DUPLICATE KEY UPDATE 不只刷新
+  // lastSeenAt，还要把"这次才发现已注册"的事实补到既存行上（同号再次留资也一致）。
+  // 赋值顺序有讲究：MySQL 按从左到右求值，registeredAt 先写（读旧 registeredAt 保留首值），
+  // 再写 promoUserId，最后 status 才能看到本次刚写入的 promoUserId。
+  // 撤回保护：consentRevokedAt 非空或 status='revoked' 的行一律不改写（不得复活撤回）。
+  //
+  // 入参 leadId **并没有入库**。所以必须在同一事务内按唯一键回查真实行，
   // 用它的 leadId / status / promoUserId 作为响应——否则会回显一个库里不存在的 id，
   // 调用方（growth）拿它去对账、回填 events 时必然找不到记录。
   //
@@ -224,7 +233,16 @@ export async function upsertLead(input: LeadUpsertInput): Promise<LeadUpsertResu
          promoUserId, consentVersion, consentTextHash, consentSource, consentAt, consentIp, consentUserAgent,
          registeredAt, lastSeenAt, expireAt, createdAt, updatedAt)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(3),NOW(3))
-       ON DUPLICATE KEY UPDATE lastSeenAt = NOW()`,
+       ON DUPLICATE KEY UPDATE
+         registeredAt = IF(consentRevokedAt IS NULL AND status <> 'revoked' AND VALUES(promoUserId) IS NOT NULL,
+                           IFNULL(registeredAt, VALUES(registeredAt)), registeredAt),
+         promoUserId = IF(consentRevokedAt IS NULL AND status <> 'revoked'
+                            AND (promoUserId IS NULL OR promoUserId = ''),
+                          VALUES(promoUserId), promoUserId),
+         status = IF(consentRevokedAt IS NULL AND status <> 'revoked'
+                       AND promoUserId IS NOT NULL AND promoUserId <> '',
+                     'registered', status),
+         lastSeenAt = NOW()`,
       [
         leadId,
         phoneHash,
