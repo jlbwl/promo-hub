@@ -73,13 +73,15 @@ export type CleanupRedis = {
 }
 
 export interface CleanupRunRow {
-  runDate: string
+  // mysql2 会把 DATE/DATETIME 转成 JS Date（pool 配了 timezone: '+08:00'），
+  // 单独跑 SQL 时又是字符串，两种形态都要能吃
+  runDate: string | Date
   scanned: number
   encryptedCleared: number
   rowsDeleted: number
   status: string
   errorSample: string
-  finishedAt: string | null
+  finishedAt: string | Date | null
 }
 
 export interface CleanupOptions {
@@ -137,14 +139,21 @@ export function retentionCutoff(now: Date): string {
   return beijingDateTime(new Date(now.getTime() - RETENTION_DAYS * DAY_MS))
 }
 
-/** 库里存的是东八区墙钟，解析时必须显式按 +08:00 解释，否则跨时区机器会算错 */
-function parseMysqlDateTime(value: string | null): Date | null {
+/** 库里存的是东八区墙钟；mysql2 已按 +08:00 转成 Date，字符串形态则必须显式按 +08:00 解释 */
+function parseMysqlDateTime(value: string | Date | null): Date | null {
   if (!value) return null
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
   const normalized = String(value).trim().replace(' ', 'T')
   if (!normalized) return null
   const withZone = /[zZ]|[+-]\d{2}:\d{2}$/.test(normalized) ? normalized : `${normalized}+08:00`
   const parsed = new Date(withZone)
   return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+/** 运行日期在告警文案里的展示形态：Date 与字符串两种入参都归一成 YYYY-MM-DD */
+export function formatRunDate(value: string | Date): string {
+  if (value instanceof Date) return beijingDate(value)
+  return String(value).substring(0, 10)
 }
 
 /**
@@ -179,7 +188,7 @@ export function evaluateAlerts(runs: CleanupRunRow[], now: Date): string[] {
   const lastTwo = runs.slice(0, 2)
   if (lastTwo.length === 2 && lastTwo.every((run) => run.status === 'failed')) {
     alerts.push(
-      `连续 2 次清理失败（runDate=${lastTwo[1].runDate} / ${lastTwo[0].runDate}），` +
+      `连续 2 次清理失败（runDate=${formatRunDate(lastTwo[1].runDate)} / ${formatRunDate(lastTwo[0].runDate)}），` +
         '查 lead_pii_cleanup_run.errorSample 与 /var/log/promo-lead-pii-cleanup.log'
     )
   }
@@ -191,13 +200,15 @@ export function evaluateAlerts(runs: CleanupRunRow[], now: Date): string[] {
   }
   const finishedAt = parseMysqlDateTime(lastSuccess.finishedAt)
   if (!finishedAt) {
-    alerts.push(`最近一次成功记录缺少 finishedAt（runDate=${lastSuccess.runDate}），无法判定时效`)
+    alerts.push(
+      `最近一次成功记录缺少 finishedAt（runDate=${formatRunDate(lastSuccess.runDate)}），无法判定时效`
+    )
     return alerts
   }
   if (now.getTime() - finishedAt.getTime() > STALE_SUCCESS_HOURS * HOUR_MS) {
     alerts.push(
       `最近一次成功清理距今超过 ${STALE_SUCCESS_HOURS} 小时` +
-        `（runDate=${lastSuccess.runDate}，finishedAt=${lastSuccess.finishedAt}）`
+        `（runDate=${formatRunDate(lastSuccess.runDate)}，finishedAt=${beijingDateTime(finishedAt)}）`
     )
   }
   return alerts
@@ -559,7 +570,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 }
 
 async function main(): Promise<number> {
-  dotenv.config({ path: join(__dirname, '..', '.env') })
+  // quiet: dotenv v17 默认会打印 "injected env (N) from .env"，cron 日志里是纯噪音
+  dotenv.config({ path: join(__dirname, '..', '.env'), quiet: true })
   const args = parseArgs(process.argv.slice(2))
 
   const pool = mysql.createPool({

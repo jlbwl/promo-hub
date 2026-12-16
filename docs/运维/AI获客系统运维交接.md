@@ -206,7 +206,7 @@ cd /www/wwwroot/ai-growth/current
 venv/bin/alembic current
 venv/bin/alembic upgrade head
 
-# promo 不要手工迁移：由发布流程执行（当前 head=20261216140000_ai_growth_lead_roi_index，batch 47）
+# promo 不要手工迁移：由发布流程执行（当前 head=20261216150000_lead_pii_retention_comment，batch 48）
 bash /www/wwwroot/promo-hub/deploy/deploy-remote.sh --drill migrate
 
 # promo 备份（cron 每日 03:30 自动跑）

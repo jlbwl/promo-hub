@@ -468,6 +468,40 @@ describe('失败与告警', () => {
   it('从未成功过时也告警', () => {
     expect(evaluateAlerts([], NOW).some((alert) => alert.includes('尚无成功运行记录'))).toBe(true)
   })
+
+  it('mysql2 返回 Date 形态的 runDate/finishedAt 不会误报（线上实测过的坑）', () => {
+    const finishedAt = new Date(NOW.getTime() - 1 * 60 * 60 * 1000)
+    const runs = [
+      {
+        // DATE 列经 mysql2 + timezone:'+08:00' 转换后的形态
+        runDate: new Date('2026-12-16T16:00:00.000Z'),
+        scanned: 3,
+        encryptedCleared: 2,
+        rowsDeleted: 1,
+        status: 'done',
+        errorSample: '',
+        finishedAt,
+      },
+    ]
+    expect(evaluateAlerts(runs, NOW)).toEqual([])
+  })
+
+  it('Date 形态且超期时文案仍是 YYYY-MM-DD', () => {
+    const runs = [
+      {
+        runDate: new Date('2026-12-14T16:00:00.000Z'),
+        scanned: 0,
+        encryptedCleared: 0,
+        rowsDeleted: 0,
+        status: 'done',
+        errorSample: '',
+        finishedAt: new Date(NOW.getTime() - 30 * 60 * 60 * 1000),
+      },
+    ]
+    const alerts = evaluateAlerts(runs, NOW)
+    expect(alerts.some((alert) => alert.includes('runDate=2026-12-15'))).toBe(true)
+    expect(alerts.some((alert) => alert.includes('超过 26 小时'))).toBe(true)
+  })
 })
 
 describe('分批上限', () => {
