@@ -65,6 +65,15 @@ interface LeadRow extends RowDataPacket {
   consentRevokedAt: string | null
 }
 
+/** 写入后按唯一键回查到的真实行（响应的唯一来源） */
+interface PersistedLeadRow extends RowDataPacket {
+  leadId: string
+  phoneTail: string
+  status: LeadStatus
+  promoUserId: string | null
+  phoneEnc: string | null
+}
+
 interface UserHashRow extends RowDataPacket {
   id: string
   acquiredChannel: string
@@ -201,7 +210,14 @@ export async function upsertLead(input: LeadUpsertInput): Promise<LeadUpsertResu
   // 保留期起算：180 天后（同样走东八区口径）
   const expireAt = formatMySQLDateTime(new Date(Date.now() + 180 * 24 * 60 * 60 * 1000)) as string
 
-  await withTransaction(async (conn) => {
+  // 唯一键（phoneHash, channel, campaignId）命中时，ON DUPLICATE KEY UPDATE 只更新
+  // lastSeenAt，入参 leadId **并没有入库**。所以必须在同一事务内按唯一键回查真实行，
+  // 用它的 leadId / status / promoUserId 作为响应——否则会回显一个库里不存在的 id，
+  // 调用方（growth）拿它去对账、回填 events 时必然找不到记录。
+  //
+  // 刻意不依赖 insertId / affectedRows：并发下"插入时被别人抢先"的情形里，
+  // insertId 指向的是本次尝试的行，而不是最终生效的那一行。
+  const persisted = await withTransaction(async (conn) => {
     await conn.execute(
       `INSERT INTO lead_source
         (leadId, phoneHash, phoneHashKeyId, phoneTail, phoneEnc, channel, campaignId, status, firstTouch,
@@ -231,6 +247,10 @@ export async function upsertLead(input: LeadUpsertInput): Promise<LeadUpsertResu
         expireAt,
       ]
     )
+    const [rows] = await conn.execute<PersistedLeadRow[]>(
+      'SELECT leadId, phoneTail, status, promoUserId, phoneEnc FROM lead_source WHERE phoneHash = ? AND channel = ? AND campaignId = ? LIMIT 1',
+      [phoneHash, channel, campaignId]
+    )
     // 老用户补渠道归因：只在为空时写，避免覆盖首次来源
     if (user && !user.acquiredChannel) {
       await conn.execute('UPDATE users SET acquiredChannel = ?, acquiredCampaignId = ? WHERE id = ? AND acquiredChannel = ?', [
@@ -240,16 +260,24 @@ export async function upsertLead(input: LeadUpsertInput): Promise<LeadUpsertResu
         '',
       ])
     }
+    return rows[0]
   })
 
+  if (!persisted) {
+    // 刚写完却查不到，说明唯一键与查询条件不一致（库/模型漂移）。宁可 500 也不回显脏数据。
+    throw new Error('lead_source 写入后回查失败：唯一键与查询列可能不一致')
+  }
+
   return {
-    leadId,
+    leadId: persisted.leadId,
     phoneHash,
-    phoneTail,
-    isNewLead: true,
-    matchStatus: user ? 'matched' : 'unmatched',
-    leadStatus: status,
-    phoneEncStored: Boolean(phoneEnc),
+    phoneTail: persisted.phoneTail || phoneTail,
+    // 入参 leadId 与回查行一致 ⇒ 本次确实新建；不一致 ⇒ 命中唯一键，复用了首条
+    isNewLead: persisted.leadId === leadId,
+    // 归因以库里真实行为准，不用本次入参覆盖（如首次未命中用户、本次命中）
+    matchStatus: persisted.promoUserId ? 'matched' : 'unmatched',
+    leadStatus: persisted.status,
+    phoneEncStored: Boolean(persisted.phoneEnc),
   }
 }
 
