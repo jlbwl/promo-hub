@@ -87,6 +87,9 @@
             <el-menu-item index="/promo-materials">
               宣传资料
             </el-menu-item>
+            <el-menu-item index="/lead-roi">
+              获客渠道 ROI
+            </el-menu-item>
           </el-sub-menu>
           <el-menu-item index="/feedback">
             <el-icon><ChatDotRound /></el-icon>

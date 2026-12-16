@@ -97,6 +97,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '宣传资料' }
       },
       {
+        path: 'lead-roi',
+        name: 'LeadRoi',
+        component: () => import('../views/leadRoi/LeadRoiView.vue'),
+        meta: { title: '获客渠道 ROI' }
+      },
+      {
         path: 'product-listings',
         name: 'ProductListings',
         component: () => import('../views/productListing/ProductListingReviewView.vue'),

@@ -15,6 +15,7 @@ import settlementRoutes from './settlement.routes.js'
 import commissionSettlementRoutes from './commissionSettlement.routes.js'
 import promoRoutes from './promo.routes.js'
 import feedbackRoutes from './feedback.routes.js'
+import leadRoiRoutes from './leadRoi.routes.js'
 
 const router: Router = Router()
 
@@ -38,5 +39,7 @@ router.use(commissionSettlementRoutes)
 router.use(promoRoutes)
 // 意见反馈：用户端公开提交 + 管理端最小收纳
 router.use(feedbackRoutes)
+// AI 获客渠道 ROI 只读看板（manager / admin）
+router.use(leadRoiRoutes)
 
 export default router
