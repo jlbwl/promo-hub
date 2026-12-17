@@ -12,6 +12,20 @@ import { setSessionExpiredHandler } from '@promo/shared/utils/request'
 import './styles/theme.scss'
 import './styles/global.scss'
 
+/**
+ * 真实可视高度（--vh = 1vh 对应的 px）：移动端浏览器 / 微信地址栏、工具栏未收起时，
+ * 100vh 按包含工具栏的大视口计算，页面会比可视区高，顶部内容被顶出屏幕。
+ * 把 window.innerHeight 写入 CSS 变量，CSS 用 calc(var(--vh, 1vh) * 100) 兜底；
+ * 统一在入口挂一次监听（横竖屏切换、地址栏收展、键盘弹起都会触发 resize），避免各页面重复挂。
+ */
+const syncViewportHeight = (): void => {
+  document.documentElement.style.setProperty('--vh', `${window.innerHeight * 0.01}px`)
+}
+
+// 挂载前先算一次，首屏即按真实可视高度布局
+syncViewportHeight()
+window.addEventListener('resize', syncViewportHeight)
+
 // 创建应用实例
 const app = createApp(App)
 

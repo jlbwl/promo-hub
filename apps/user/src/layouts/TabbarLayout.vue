@@ -232,6 +232,11 @@ watch(
   // iOS Safari / 微信地址栏展开时 100% 仍按布局视口计算，比可视高度大，
   // 会让内容底部（分页条）沉到固定 Tabbar 之下并产生整页回弹；用 dvh 锁定可视视口
   height: 100dvh;
+  // 不支持 dvh 的旧内核（低版本 Android 微信 X5 等）：回退到 main.ts 实测写入的真实可视高度，
+  // 否则滚动区域比可视区高，页面顶部内容会被顶出屏幕
+  @supports not (height: 100dvh) {
+    height: calc(var(--vh, 1vh) * 100);
+  }
   overflow: hidden;
   background: var(--paper);
 }

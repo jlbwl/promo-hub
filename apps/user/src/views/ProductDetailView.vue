@@ -1,5 +1,8 @@
 <template>
-  <div class="product-detail-page">
+  <div
+    ref="pageRef"
+    class="product-detail-page"
+  >
     <!-- 顶部导航栏 -->
     <van-nav-bar
       title="产品详情"
@@ -620,7 +623,21 @@ const submitError = ref('')
 // 当前账号最近使用的被推广人（最多 5 条，12 小时内有效）
 const recentContacts = ref<OrderContact[]>([])
 
+// 进入详情页不继承上一页的滚动位置：大厅与详情共用同一个滚动容器（TabbarLayout 的 .tabbar-content），
+// 保留大厅的滚动距离会让详情页初始状态顶部（返回按钮、价格）被顶出可视区，需手动下拉才恢复。
+// 文档本身滚动（独立页）与元素级滚动容器（列表页所在布局）都要清零。
+const pageRef = ref<HTMLElement | null>(null)
+const resetScrollPosition = (): void => {
+  window.scrollTo(0, 0)
+  let el: HTMLElement | null = pageRef.value
+  while (el) {
+    if (el.scrollTop > 0) el.scrollTop = 0
+    el = el.parentElement
+  }
+}
+
 onMounted(async () => {
+  resetScrollPosition()
   // 与详情请求并行取偏好：未取到之前价格按隐藏渲染，不阻塞页面
   void loadPriceVisibility()
   await initDetail()

@@ -215,25 +215,28 @@ const ActionBarButtonStub = defineComponent({
   },
 })
 
-const mountView = () =>
+const viewStubs = {
+  'van-nav-bar': true,
+  'van-radio-group': PassthroughStub,
+  'van-radio': true,
+  'van-cell-group': PassthroughStub,
+  'van-cell': VanCellStub,
+  'van-icon': true,
+  'van-loading': true,
+  'van-action-bar': ActionBarStub,
+  'van-action-bar-icon': ActionBarIconStub,
+  'van-action-bar-button': ActionBarButtonStub,
+  'van-popup': VanPopupStub,
+  'van-form': VanFormStub,
+  'van-field': VanFieldStub,
+  'van-button': VanButtonStub,
+}
+
+const mountView = (options?: { attachTo?: HTMLElement }) =>
   mount(ProductDetailView, {
+    attachTo: options?.attachTo,
     global: {
-      stubs: {
-        'van-nav-bar': true,
-        'van-radio-group': PassthroughStub,
-        'van-radio': true,
-        'van-cell-group': PassthroughStub,
-        'van-cell': VanCellStub,
-        'van-icon': true,
-        'van-loading': true,
-        'van-action-bar': ActionBarStub,
-        'van-action-bar-icon': ActionBarIconStub,
-        'van-action-bar-button': ActionBarButtonStub,
-        'van-popup': VanPopupStub,
-        'van-form': VanFormStub,
-        'van-field': VanFieldStub,
-        'van-button': VanButtonStub,
-      },
+      stubs: viewStubs,
     },
   })
 
@@ -868,5 +871,31 @@ describe('最近使用的被推广人', () => {
 
     await openForm(wrapper)
     expect(wrapper.find('.recent-contact').exists()).toBe(false)
+  })
+})
+
+describe('进入详情页的初始滚动位置', () => {
+  it('清掉上一页留在大厅滚动容器上的滚动距离，并把文档滚回顶部', async () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    // 模拟列表页与详情页共用的滚动容器（TabbarLayout 的 .tabbar-content）已滚动一段距离
+    const scroller = document.createElement('div')
+    let scrollTop = 320
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => { scrollTop = value },
+    })
+    document.body.appendChild(scroller)
+
+    const wrapper = mountView({ attachTo: scroller })
+    await flushPromises()
+
+    // 初始状态顶部（返回按钮、价格）不应被滚动内容顶出可视区
+    expect(scrollTop).toBe(0)
+    expect(scrollTo).toHaveBeenCalledWith(0, 0)
+
+    wrapper.unmount()
+    scroller.remove()
+    scrollTo.mockRestore()
   })
 })
