@@ -18,6 +18,7 @@ import feedbackRoutes from './feedback.routes.js'
 import leadRoiRoutes from './leadRoi.routes.js'
 import leadSourceRoutes from './leadSource.routes.js'
 import kbAdminRoutes from './kbAdmin.routes.js'
+import marketingLinkRoutes from './marketingLink.routes.js'
 
 const router: Router = Router()
 
@@ -47,5 +48,7 @@ router.use(leadRoiRoutes)
 router.use(leadSourceRoutes)
 // AI 答疑知识库维护（仅 admin，转发 growth /internal/v1/kb）
 router.use(kbAdminRoutes)
+// AI 获客推广链接（仅 admin）：服务端现签落地页链接，密钥不出进程
+router.use(marketingLinkRoutes)
 
 export default router

@@ -28,6 +28,17 @@ export interface EnvConfig {
     keyId: string
     timeoutMs: number
   }
+  /**
+   * AI 获客推广链接签发。
+   * 签名密钥与 growth 侧 `LEAD_PARAM_SIGNING_KEY` 必须是同一个值，只在服务端使用：
+   * 不进前端、不进日志、错误信息也不回显；未配置时链接页返回 503，不影响其它功能。
+   */
+  leadLink: {
+    signingKey: string
+    baseUrl: string
+    /** 剩余天数 <= 该值即提示「即将过期」 */
+    expiringDays: number
+  }
 }
 
 export interface EnvParseResult {
@@ -116,6 +127,20 @@ export function parseEnv(source: Record<string, string | undefined> = process.en
     issues
   )
 
+  // 落地页链接签名：与 growth 共用密钥，未配置只让链接页不可用（503），不阻断启动
+  const leadLinkSigningKey = (source.LEAD_PARAM_SIGNING_KEY || '').trim()
+  if (!leadLinkSigningKey) {
+    warnings.push('LEAD_PARAM_SIGNING_KEY 未配置：AI 获客推广链接页不可用（503）')
+  }
+  const leadLinkExpiringDays = parseIntInRange(
+    'LEAD_LINK_EXPIRING_DAYS',
+    source.LEAD_LINK_EXPIRING_DAYS,
+    7,
+    1,
+    90,
+    issues
+  )
+
   if (issues.length > 0) {
     throw new Error(`环境变量校验失败：\n - ${issues.join('\n - ')}`)
   }
@@ -139,6 +164,14 @@ export function parseEnv(source: Record<string, string | undefined> = process.en
         keys: growthKeys,
         keyId: growthKeyId,
         timeoutMs: growthTimeout,
+      },
+      leadLink: {
+        signingKey: leadLinkSigningKey,
+        // 落地页前缀，默认与 growth 现有对外路径一致；不要带结尾斜杠
+        baseUrl: (source.GROWTH_LANDING_BASE_URL || 'https://www.jlbtg.cn/growth-api')
+          .trim()
+          .replace(/\/+$/, ''),
+        expiringDays: leadLinkExpiringDays,
       },
     },
     warnings,

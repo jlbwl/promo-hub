@@ -115,6 +115,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'AI 答疑知识库' }
       },
       {
+        path: 'marketing-links',
+        name: 'MarketingLinks',
+        component: () => import('../views/marketingLink/MarketingLinkView.vue'),
+        meta: { title: 'AI 获客推广链接' }
+      },
+      {
         path: 'product-listings',
         name: 'ProductListings',
         component: () => import('../views/productListing/ProductListingReviewView.vue'),
