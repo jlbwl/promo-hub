@@ -2,6 +2,7 @@
   <div
     ref="pageRef"
     class="home-page"
+    :style="{ '--hall-sticky-top': stickyTop }"
   >
     <!-- 顶部主视觉：搜索 / 分类（吸顶，锚点定位时需减去其高度，避免分组标题被遮挡） -->
     <div
@@ -247,6 +248,7 @@ const mastRef = ref<HTMLElement | null>(null)
  */
 const {
   activeKey: activeCategory,
+  stickyTop,
   scrollToCategory,
   scrollToTop,
   refreshActive,
@@ -760,10 +762,14 @@ const onRefresh = async () => {
 }
 
 // 浅色主视觉：吸顶固定，分类标签随页面滚动始终可点；锚点定位需减掉它的高度
+// 层级高于吸顶的分组标题（10）：分组切换时旧标题被上推，从头部下方滑出而不是盖住头部
 .home-mast {
   position: sticky;
   top: 0;
-  z-index: 3;
+  z-index: 20;
+  // 与产品卡片同为合成层，避免 iOS Safari 里已提层的卡片盖住吸顶头部
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
   overflow: hidden;
   padding: 14px 14px 10px;
   background: var(--mast);
@@ -929,6 +935,13 @@ const onRefresh = async () => {
   padding: 12px 14px;
 }
 
+// Vant 下拉刷新容器默认 overflow: hidden，会把内部分组标题的 sticky 限制在自身盒子里（等于不吸顶）；
+// overflow: clip 保留同样的裁剪效果但不建立滚动容器，标题才能相对页面滚动容器吸顶
+// （旧内核不支持 clip 时该声明失效，自动退化为原来的随页滚动）
+:deep(.van-pull-refresh) {
+  overflow: clip;
+}
+
 // 列表头部工具条：左侧总数，右侧价格可见性开关
 .list-toolbar {
   display: flex;
@@ -980,17 +993,44 @@ const onRefresh = async () => {
 }
 
 // 分类分组：每组一个锚点容器，组标题作为定位后的视觉落点
+// 组间距加大，配合标题自身的「分组条」底色，滑动时组与组的分界更明确
 .product-group + .product-group {
-  margin-top: 16px;
+  margin-top: 22px;
 }
 
+// 分组条：浅底 + 上下内边距 + 底部细线，与下方白色产品卡片形成层级
+// 吸顶：top 取吸顶头部实测高度（--hall-sticky-top 由 useCategoryAnchor 下发），与锚点落点一致
+// 标题盒子顶部与分组容器顶部对齐（无上外边距），锚点落点仍落在标题上
 .product-group__title {
-  margin-bottom: 8px;
-  font-size: 12.5px;
-  font-weight: 650;
+  position: sticky;
+  top: var(--hall-sticky-top, 0px);
+  z-index: 10;
+  // 与产品卡片同为合成层，避免 iOS Safari 里已提层的卡片盖住吸顶标题
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
+  display: flex;
+  align-items: center;
+  margin: 0 0 12px;
+  padding: 10px 15px;
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  font-size: 16px;
+  font-weight: bold;
   line-height: 1.4;
   letter-spacing: 0.02em;
   color: var(--ink);
+
+  // 左侧装饰竖条：4px 宽、14px 高，强调分组起点
+  &::before {
+    content: '';
+    flex: 0 0 auto;
+    width: 4px;
+    height: 14px;
+    margin-right: 8px;
+    border-radius: 2px;
+    background: var(--brand);
+  }
 }
 
 // 移动端（<769px）：固定 3 列；卡片宽度随屏宽缩放，封面在 ProductCard 内按原比例等比缩放

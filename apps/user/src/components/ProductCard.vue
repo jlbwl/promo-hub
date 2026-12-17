@@ -231,25 +231,31 @@ const handleToggleFavorite = () => {
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   overflow: hidden;
-  box-shadow: var(--shadow-card);
+  // 阴影改为小半径：iOS Safari 长列表滚动时，大 blur 阴影会逐卡重绘导致卡片闪失
+  box-shadow: 0 1px 2px rgba(60, 45, 25, 0.06);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   // 长按禁止选中文字与系统「拷贝/查询」菜单，保证卡片整体按压体验
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
+  // 每张卡片独立合成层：iOS Safari 滚动时避免卡片被裁掉 / 重绘丢失（表现为短暂消失或闪白）
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+  will-change: transform;
   transition: transform var(--duration) var(--ease), border-color var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
 
   // 按压流光层：锥形渐变 360° 全覆盖金色，色值对齐管理后台仪表盘
   // 统计卡片按压金边（#e6a23c 深金 + #f5c77e 浅金高光），亮色带随旋转扫过形成流光；
-  // blur(0.5px) 柔化环边缘，避免锐利生硬；
+  // 不叠加 filter: blur()——它会让每张卡片额外分配一张大尺寸离屏图层，iOS 长列表下开销过高；
   // 默认暂停（animation-play-state），闲置零功耗，按压时才运行
   &::before {
     content: '';
     position: absolute;
     inset: -150%;
     background: conic-gradient(from 0deg, #e6a23c, #f5c77e 90deg, #e6a23c 180deg, #f5c77e 270deg, #e6a23c 360deg);
-    filter: blur(0.5px);
     opacity: 0;
     transition: opacity 0.15s ease;
     animation: product-card-flow 1.6s linear infinite;
@@ -271,11 +277,13 @@ const handleToggleFavorite = () => {
   }
 
   &:active {
-    transform: scale(0.98);
+    // 保留 translateZ(0)，按压时不丢合成层，避免松手后卡片重新光栅化闪一下
+    -webkit-transform: translateZ(0) scale(0.98);
+    transform: translateZ(0) scale(0.98);
     // 静态描边让位给流光，松手随 :active 失效自动恢复
     border-color: transparent;
     // 外发光 halo：管理后台同款金色光晕向卡片四周溢出，叠加在原有投影之上
-    box-shadow: var(--shadow-card), 0 0 8px rgba(230, 162, 60, 0.6), 0 4px 16px rgba(230, 162, 60, 0.3);
+    box-shadow: 0 1px 2px rgba(60, 45, 25, 0.06), 0 0 8px rgba(230, 162, 60, 0.6), 0 4px 16px rgba(230, 162, 60, 0.3);
 
     &::before {
       opacity: 1;
@@ -364,7 +372,9 @@ const handleToggleFavorite = () => {
   color: var(--tag-overlay-ink);
   background: var(--tag-overlay-bg);
   border: 1px solid var(--tag-overlay-line);
-  backdrop-filter: blur(4px);
+  // 去掉 backdrop-filter：逐卡实时模糊会在 iOS 滚动时反复重建图层，改为独立合成层
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
 }
 
 // 派单变更水印：沿用收藏页「下线了」印章语言，但改用印泥红（朱砂印章色）
@@ -501,7 +511,9 @@ const handleToggleFavorite = () => {
   left: 22px;
   width: max-content;
   padding: 2px 26px;
-  transform: translate(-50%, -50%) rotate(-45deg);
+  // 末尾补 translateZ(0)：飘带单独合成，避免压在封面图上被反复重绘
+  -webkit-transform: translate(-50%, -50%) rotate(-45deg) translateZ(0);
+  transform: translate(-50%, -50%) rotate(-45deg) translateZ(0);
   background-color: #c2410c;
   color: #fff8ed;
   font-size: 8.5px;
@@ -509,7 +521,6 @@ const handleToggleFavorite = () => {
   line-height: 1.5;
   letter-spacing: 0.02em;
   white-space: nowrap;
-  box-shadow: 0 3px 8px rgba(154, 52, 18, 0.25);
 }
 
 .product-actions {

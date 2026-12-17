@@ -2,12 +2,13 @@
  * 产品大厅分类锚点联动
  *
  * 职责：
- * 1. 点击顶部分类标签，平滑滚动到对应分组（滚动位置减去吸顶头部高度，避免分组标题被遮挡）
+ * 1. 点击顶部分类标签，平滑滚动到对应分组（分组标题本身吸顶，落点取吸顶头部下沿，避免标题被遮挡）
  * 2. 监听滚动容器滚动，反向高亮当前视口所在分组（节流 + 程序化滚动期间锁定，避免闪烁）
+ * 3. 实测吸顶头部高度并下发给分组标题，保证标题吸顶位置与锚点落点一致
  *
  * 页面结构约定：分组容器带 data-category="<分类 key>" 属性，按 DOM 顺序即为分类展示顺序。
  */
-import { onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
 
 /** 「全部」：没有对应分组容器，点击直接回顶部 */
 export const ALL_CATEGORY_KEY = 'all'
@@ -15,11 +16,13 @@ export const ALL_CATEGORY_KEY = 'all'
 /** 分组容器的锚点标识属性，值为分类 key */
 export const CATEGORY_ANCHOR_ATTR = 'data-category'
 
-/** 判定「已进入某分组」的容差（px）：抵消亚像素与吸顶边界抖动 */
-const ACTIVE_TOLERANCE = 4
-
-/** 锚点定位时在吸顶头部下方额外留出的呼吸间距（px） */
-const ANCHOR_GAP = 8
+/**
+ * 判定「已进入某分组」的容差（px）
+ *
+ * 分组标题吸顶后的位置就是锚点落点，判定线与吸顶位置重合；
+ * 容差只用于吸收亚像素误差，避免边界处来回抖动。
+ */
+const ACTIVE_TOLERANCE = 1
 
 /** 滚动监听节流窗口（ms） */
 const SCROLL_THROTTLE_MS = 80
@@ -106,8 +109,13 @@ export interface CategoryAnchorOptions {
 export function useCategoryAnchor(options: CategoryAnchorOptions) {
   /** 当前高亮的分类 key（初始为「全部」） */
   const activeKey = ref<string>(ALL_CATEGORY_KEY)
+  /** 吸顶头部实测高度（px）：同时作为分组标题的 sticky top 下发 */
+  const headerHeight = ref(0)
+  /** 分组标题吸顶位置：与吸顶头部下沿齐平，也是锚点落点 */
+  const stickyTop = computed(() => `${headerHeight.value}px`)
 
   let container: ScrollContainer | null = null
+  let headerObserver: ResizeObserver | null = null
   /** 程序化滚动锁定截止时间戳 */
   let lockUntil = 0
   /** 上次执行高亮计算的时间戳 */
@@ -127,6 +135,13 @@ export function useCategoryAnchor(options: CategoryAnchorOptions) {
    * 吸顶头部高度
    */
   const getHeaderHeight = (): number => options.header?.value?.offsetHeight ?? 0
+
+  /**
+   * 实测吸顶头部高度并下发给分组标题
+   */
+  const measureHeaderHeight = (): void => {
+    headerHeight.value = getHeaderHeight()
+  }
 
   /**
    * 取滚动容器（首次访问时解析并缓存）
@@ -150,7 +165,7 @@ export function useCategoryAnchor(options: CategoryAnchorOptions) {
     const scroller = ensureContainer()
     const containerTop = getContainerTop(scroller)
     const scrollTop = getScrollTop(scroller)
-    // 进入判定线：视口顶部 + 吸顶头部 + 容差
+    // 进入判定线：视口顶部 + 吸顶头部高度（分组标题吸顶后就停在这条线上）+ 容差
     const line = scrollTop + getHeaderHeight() + ACTIVE_TOLERANCE
 
     let current = ALL_CATEGORY_KEY
@@ -206,12 +221,12 @@ export function useCategoryAnchor(options: CategoryAnchorOptions) {
     )
     if (!section) return false
     const scroller = ensureContainer()
+    // 落点与分组标题的吸顶位置一致：标题刚好停在吸顶头部下沿，既不被遮挡也不会先留出空隙
     const target =
       getScrollTop(scroller) +
       section.getBoundingClientRect().top -
       getContainerTop(scroller) -
-      getHeaderHeight() -
-      ANCHOR_GAP
+      getHeaderHeight()
     lockUntil = Date.now() + PROGRAMMATIC_SCROLL_LOCK_MS
     activeKey.value = key
     scrollContainerTo(scroller, target)
@@ -230,10 +245,20 @@ export function useCategoryAnchor(options: CategoryAnchorOptions) {
   onMounted(() => {
     const scroller = ensureContainer()
     scroller.addEventListener('scroll', handleScroll, { passive: true })
+    // 头部高度随搜索栏 / 分类标签换行变化，实测后同步给吸顶的分组标题
+    measureHeaderHeight()
+    if (typeof ResizeObserver !== 'undefined' && options.header?.value) {
+      headerObserver = new ResizeObserver(measureHeaderHeight)
+      headerObserver.observe(options.header.value)
+    }
+    window.addEventListener('resize', measureHeaderHeight)
   })
 
   onBeforeUnmount(() => {
     container?.removeEventListener('scroll', handleScroll)
+    headerObserver?.disconnect()
+    headerObserver = null
+    window.removeEventListener('resize', measureHeaderHeight)
     if (trailingTimer !== null) {
       window.clearTimeout(trailingTimer)
       trailingTimer = null
@@ -243,6 +268,10 @@ export function useCategoryAnchor(options: CategoryAnchorOptions) {
   return {
     /** 当前高亮的分类 key */
     activeKey,
+    /** 吸顶头部实测高度（px） */
+    headerHeight,
+    /** 分组标题的吸顶位置，供样式绑定 top */
+    stickyTop,
     /** 滚动到指定分类分组 */
     scrollToCategory,
     /** 滚动回顶部 */

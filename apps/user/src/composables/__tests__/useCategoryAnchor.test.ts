@@ -118,8 +118,8 @@ describe('点击标签定位', () => {
     const scrolled = api.scrollToCategory('limit3')
 
     expect(scrolled).toBe(true)
-    // 900（分组位置） - 100（吸顶头部） - 8（呼吸间距）
-    expect(fixture.scrollTo).toHaveBeenCalledWith({ top: 792, behavior: 'smooth' })
+    // 900（分组位置） - 100（吸顶头部）：落点与分组标题吸顶位置对齐，正好停在头部下沿
+    expect(fixture.scrollTo).toHaveBeenCalledWith({ top: 800, behavior: 'smooth' })
     expect(api.activeKey.value).toBe('limit3')
   })
 

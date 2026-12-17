@@ -239,9 +239,10 @@ watch(
 .tabbar-content {
   flex: 1;
   overflow-y: auto;
-  // 约束 2：不使用独立惯性滚动容器，避免其破坏子合成层的裁剪；
+  // 产品大厅 iOS Safari 滑动时卡片闪失，按真机反馈开启原生惯性滚动；
+  // Safari 13+ 该属性已无实际作用，仅老内核生效（独立惯性滚动容器可能影响子合成层裁剪，异常时优先回退这一行）
   // overscroll-behavior 阻止滚动链传递到 body，减少边缘回弹
-  -webkit-overflow-scrolling: auto;
+  -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   background: var(--paper);
 }
