@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import express from 'express'
 import jwt from 'jsonwebtoken'
 
-// 路由层使用真实 requireManager：只替换账号查询与数据源，鉴权链路不被绕过
+// 路由层使用真实 requireManager / requireAdmin：只替换账号查询与数据源，鉴权链路不被绕过
 vi.mock('../../data/index.js', () => ({
   readUser: vi.fn(),
   readManager: vi.fn(),
@@ -77,16 +77,23 @@ interface HttpBody {
 function request(
   method: 'GET' | 'POST',
   path: string,
-  token?: string
+  token?: string,
+  body?: unknown
 ): Promise<{ status: number; body: HttpBody }> {
   return new Promise((resolve, reject) => {
+    const payload = body === undefined ? '' : JSON.stringify(body)
     const req = http.request(
       {
         host: '127.0.0.1',
         port,
         path,
         method,
-        headers: token ? { authorization: `Bearer ${token}` } : {},
+        headers: {
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          ...(body === undefined
+            ? {}
+            : { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) }),
+        },
       },
       (res) => {
         let raw = ''
@@ -95,17 +102,18 @@ function request(
         })
         res.on('end', () => {
           // 非 JSON（如 Express 默认错误页）不抛异常，直接把原始响应交给断言
-          let body: HttpBody = {} as HttpBody
+          let parsed: HttpBody = {} as HttpBody
           try {
-            body = raw ? (JSON.parse(raw) as HttpBody) : ({} as HttpBody)
+            parsed = raw ? (JSON.parse(raw) as HttpBody) : ({} as HttpBody)
           } catch {
-            body = { message: raw } as HttpBody
+            parsed = { message: raw } as HttpBody
           }
-          resolve({ status: res.statusCode || 0, body })
+          resolve({ status: res.statusCode || 0, body: parsed })
         })
       }
     )
     req.on('error', reject)
+    if (payload) req.write(payload)
     req.end()
   })
 }
@@ -124,6 +132,11 @@ beforeAll(async () => {
 afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()))
 })
+
+const ADMIN_TOKEN = (): string => accessToken('admin_1', 'admin')
+const MANAGER_TOKEN = (): string => accessToken('manager_1', 'manager')
+const USER_TOKEN = (): string => accessToken('user_1', 'user')
+const REASON = { reason: '回访' }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -152,7 +165,7 @@ beforeEach(() => {
 describe('AI 获客线索明细 权限', () => {
   it('未登录时列表与解密都返回 401', async () => {
     const list = await request('GET', '/api/admin/leads')
-    const reveal = await request('POST', '/api/admin/leads/lead_1/reveal-phone')
+    const reveal = await request('POST', '/api/admin/leads/lead_1/reveal-phone', undefined, REASON)
 
     expect(list.status).toBe(401)
     expect(reveal.status).toBe(401)
@@ -161,14 +174,23 @@ describe('AI 获客线索明细 权限', () => {
     expect(writePiiAccessLog).not.toHaveBeenCalled()
   })
 
-  it('普通用户返回 403，且不触发解密与审计', async () => {
-    const token = accessToken('user_1', 'user')
-    const list = await request('GET', '/api/admin/leads', token)
-    const reveal = await request('POST', '/api/admin/leads/lead_1/reveal-phone', token)
+  it('普通用户列表与解密都返回 403', async () => {
+    const list = await request('GET', '/api/admin/leads', USER_TOKEN())
+    const reveal = await request('POST', '/api/admin/leads/lead_1/reveal-phone', USER_TOKEN(), REASON)
 
     expect(list.status).toBe(403)
     expect(reveal.status).toBe(403)
     expect(listLeadSources).not.toHaveBeenCalled()
+    expect(revealLeadPhone).not.toHaveBeenCalled()
+    expect(writePiiAccessLog).not.toHaveBeenCalled()
+  })
+
+  it('manager 可看列表，但解密返回 403 且不写审计', async () => {
+    const list = await request('GET', '/api/admin/leads?from=2026-12-01&to=2026-12-02', MANAGER_TOKEN())
+    const reveal = await request('POST', '/api/admin/leads/lead_1/reveal-phone', MANAGER_TOKEN(), REASON)
+
+    expect(list.status).toBe(200)
+    expect(reveal.status).toBe(403)
     expect(revealLeadPhone).not.toHaveBeenCalled()
     expect(writePiiAccessLog).not.toHaveBeenCalled()
   })
@@ -194,7 +216,7 @@ describe('AI 获客线索明细 权限', () => {
       total: 1,
     })
 
-    const res = await request('GET', '/api/admin/leads?from=2026-12-01&to=2026-12-02', accessToken('manager_1', 'manager'))
+    const res = await request('GET', '/api/admin/leads?from=2026-12-01&to=2026-12-02', MANAGER_TOKEN())
 
     expect(res.status).toBe(200)
     expect(res.body.data?.total).toBe(1)
@@ -206,18 +228,19 @@ describe('AI 获客线索明细 权限', () => {
     }
   })
 
-  it('admin 也可访问', async () => {
-    const res = await request('GET', '/api/admin/leads?from=2026-12-01&to=2026-12-02', accessToken('admin_1', 'admin'))
+  it('admin 也可访问列表', async () => {
+    const res = await request('GET', '/api/admin/leads?from=2026-12-01&to=2026-12-02', ADMIN_TOKEN())
 
     expect(res.status).toBe(200)
   })
 })
 
-describe('查看完整号码', () => {
-  it('解密成功返回明文，并写入一条审计（操作人 / 线索 / IP）', async () => {
-    const token = accessToken('manager_1', 'manager')
-
-    const res = await request('POST', '/api/admin/leads/lead_1/reveal-phone', token)
+describe('查看完整号码（仅 admin）', () => {
+  it('解密成功返回明文，并写入带理由的审计（操作人 / 线索 / 理由 / IP）', async () => {
+    const res = await request('POST', '/api/admin/leads/lead_1/reveal-phone', ADMIN_TOKEN(), {
+      reason: '客诉',
+      reasonNote: '客户投诉需核对号码',
+    })
 
     expect(res.status).toBe(200)
     expect(res.body.data).toMatchObject({
@@ -231,19 +254,41 @@ describe('查看完整号码', () => {
     expect(writePiiAccessLog).toHaveBeenCalledWith(
       expect.objectContaining({
         leadId: 'lead_1',
-        actorId: 'manager_1',
-        actorRole: 'manager',
+        actorId: 'admin_1',
+        actorRole: 'admin',
         action: 'reveal_phone',
+        reason: '客诉',
+        reasonNote: '客户投诉需核对号码',
         ip: expect.any(String),
       })
     )
   })
 
-  it('每次查看都单独记一条审计', async () => {
-    const token = accessToken('manager_1', 'manager')
+  it('理由缺失或不合法时 400，不触发解密与审计', async () => {
+    const missing = await request('POST', '/api/admin/leads/lead_1/reveal-phone', ADMIN_TOKEN(), {})
+    const invalid = await request('POST', '/api/admin/leads/lead_1/reveal-phone', ADMIN_TOKEN(), {
+      reason: '随便看看',
+    })
 
-    await request('POST', '/api/admin/leads/lead_1/reveal-phone', token)
-    await request('POST', '/api/admin/leads/lead_1/reveal-phone', token)
+    expect(missing.status).toBe(400)
+    expect(invalid.status).toBe(400)
+    expect(revealLeadPhone).not.toHaveBeenCalled()
+    expect(writePiiAccessLog).not.toHaveBeenCalled()
+  })
+
+  it('理由为 other 但没填说明时 400', async () => {
+    const res = await request('POST', '/api/admin/leads/lead_1/reveal-phone', ADMIN_TOKEN(), {
+      reason: 'other',
+    })
+
+    expect(res.status).toBe(400)
+    expect(String(res.body.message)).toContain('补充说明')
+    expect(revealLeadPhone).not.toHaveBeenCalled()
+  })
+
+  it('每次查看都单独记一条审计', async () => {
+    await request('POST', '/api/admin/leads/lead_1/reveal-phone', ADMIN_TOKEN(), REASON)
+    await request('POST', '/api/admin/leads/lead_1/reveal-phone', ADMIN_TOKEN(), REASON)
 
     expect(writePiiAccessLog).toHaveBeenCalledTimes(2)
   })
@@ -251,7 +296,7 @@ describe('查看完整号码', () => {
   it('号码不可解密时返回业务提示且不写审计', async () => {
     vi.mocked(revealLeadPhone).mockResolvedValue({ ok: false, reason: 'cipher_unavailable' })
 
-    const res = await request('POST', '/api/admin/leads/lead_1/reveal-phone', accessToken('manager_1', 'manager'))
+    const res = await request('POST', '/api/admin/leads/lead_1/reveal-phone', ADMIN_TOKEN(), REASON)
 
     expect(res.status).toBe(400)
     expect(String(res.body.message)).toContain('无法查看完整号码')
@@ -261,7 +306,7 @@ describe('查看完整号码', () => {
   it('线索不存在返回 404', async () => {
     vi.mocked(revealLeadPhone).mockResolvedValue({ ok: false, reason: 'not_found' })
 
-    const res = await request('POST', '/api/admin/leads/missing/reveal-phone', accessToken('manager_1', 'manager'))
+    const res = await request('POST', '/api/admin/leads/missing/reveal-phone', ADMIN_TOKEN(), REASON)
 
     expect(res.status).toBe(404)
     expect(writePiiAccessLog).not.toHaveBeenCalled()
@@ -270,7 +315,7 @@ describe('查看完整号码', () => {
   it('超过每小时上限返回 429，不写审计', async () => {
     vi.mocked(countActorReveals).mockResolvedValue(20)
 
-    const res = await request('POST', '/api/admin/leads/lead_1/reveal-phone', accessToken('manager_1', 'manager'))
+    const res = await request('POST', '/api/admin/leads/lead_1/reveal-phone', ADMIN_TOKEN(), REASON)
 
     expect(res.status).toBe(429)
     expect(revealLeadPhone).not.toHaveBeenCalled()
@@ -280,7 +325,7 @@ describe('查看完整号码', () => {
   it('全站日上限达到后返回 429', async () => {
     vi.mocked(countGlobalReveals).mockResolvedValue(200)
 
-    const res = await request('POST', '/api/admin/leads/lead_1/reveal-phone', accessToken('manager_1', 'manager'))
+    const res = await request('POST', '/api/admin/leads/lead_1/reveal-phone', ADMIN_TOKEN(), REASON)
 
     expect(res.status).toBe(429)
     expect(writePiiAccessLog).not.toHaveBeenCalled()

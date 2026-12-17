@@ -45,7 +45,7 @@
         </el-button>
       </div>
       <div class="hint">
-        手机号默认掩码显示；「查看完整号码」需二次确认，服务端解密后写入访问审计（操作人 / 线索 / 时间 / 来源 IP）。
+        手机号默认掩码显示；「查看完整号码」需选择理由并二次确认，服务端解密后写入访问审计（操作人 / 线索 / 理由 / 时间 / 来源 IP），仅管理员可用。
         <span class="muted">已撤回同意的线索不展示，也不提供导出。</span>
       </div>
     </el-card>
@@ -164,6 +164,65 @@
     </el-card>
 
     <el-dialog
+      v-model="reasonVisible"
+      title="查看完整号码"
+      width="420px"
+      :close-on-click-modal="false"
+    >
+      <div class="reason-tip">
+        解密会写入访问审计（操作人 / 线索 / 理由 / 时间 / 来源 IP），请如实选择理由。
+      </div>
+      <el-form
+        label-width="84px"
+        class="reason-form"
+      >
+        <el-form-item
+          label="查看理由"
+          required
+        >
+          <el-select
+            v-model="reasonForm.reason"
+            class="reason-select"
+            placeholder="请选择"
+          >
+            <el-option
+              v-for="item in REASON_OPTIONS"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item
+          v-if="reasonForm.reason === 'other'"
+          label="补充说明"
+          required
+        >
+          <el-input
+            v-model="reasonForm.reasonNote"
+            type="textarea"
+            :rows="2"
+            maxlength="255"
+            show-word-limit
+            placeholder="请说明查看用途，如「客户投诉需核对号码」"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="reasonVisible = false">
+          取消
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="revealingId !== ''"
+          @click="submitReveal"
+        >
+          确认查看
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
       v-model="revealVisible"
       title="完整手机号"
       width="360px"
@@ -189,9 +248,17 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { fetchLeadSources, revealLeadPhone, type LeadSourceItem } from './api'
+
+/** 查看理由枚举，与服务端 lead_pii_access_log.reason 口径一致 */
+const REASON_OPTIONS = [
+  { value: '回访', label: '回访' },
+  { value: '客诉', label: '客诉' },
+  { value: '对账', label: '对账' },
+  { value: 'other', label: '其他' },
+]
 
 const CHANNEL_LABELS: Record<string, string> = {
   douyin: '抖音',
@@ -233,6 +300,9 @@ const loading = ref(false)
 const pagination = reactive({ page: 1, pageSize: 20, total: 0 })
 
 const revealingId = ref('')
+const reasonVisible = ref(false)
+const reasonTarget = ref<LeadSourceItem | null>(null)
+const reasonForm = reactive({ reason: '', reasonNote: '' })
 const revealVisible = ref(false)
 const revealPhone = ref('')
 const revealRemaining = ref(0)
@@ -319,24 +389,36 @@ function clearReveal(): void {
   revealRemaining.value = 0
 }
 
-async function handleReveal(row: LeadSourceItem): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      `解密该线索（${row.phoneMasked || row.leadId}）的完整手机号？本次查看会写入访问审计日志（操作人 / 线索 / 时间 / 来源 IP）。`,
-      '二次确认',
-      {
-        type: 'warning',
-        confirmButtonText: '确认查看',
-        cancelButtonText: '取消',
-      }
-    )
-  } catch {
+/** 第一步：先选查看理由（理由必填，other 需补充说明） */
+function handleReveal(row: LeadSourceItem): void {
+  reasonTarget.value = row
+  reasonForm.reason = ''
+  reasonForm.reasonNote = ''
+  reasonVisible.value = true
+}
+
+/** 第二步：确认后调解密接口，明文只在结果弹窗里显示倒计时秒数 */
+async function submitReveal(): Promise<void> {
+  const target = reasonTarget.value
+  if (!target) return
+
+  if (!reasonForm.reason) {
+    ElMessage.warning('请选择查看理由')
+    return
+  }
+  const note = reasonForm.reasonNote.trim()
+  if (reasonForm.reason === 'other' && !note) {
+    ElMessage.warning('选择「其他」时必须填写补充说明')
     return
   }
 
-  revealingId.value = row.leadId
+  revealingId.value = target.leadId
   try {
-    const data = await revealLeadPhone(row.leadId)
+    const data = await revealLeadPhone(target.leadId, {
+      reason: reasonForm.reason,
+      reasonNote: note || undefined,
+    })
+    reasonVisible.value = false
     revealPhone.value = data.phone
     revealVisible.value = true
     startRevealTimer(data.visibleSeconds || 30)
@@ -403,6 +485,17 @@ onBeforeUnmount(() => {
 
 .reveal-body {
   text-align: center;
+}
+
+.reason-tip {
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: #606266;
+  line-height: 1.6;
+}
+
+.reason-select {
+  width: 100%;
 }
 
 .reveal-phone {

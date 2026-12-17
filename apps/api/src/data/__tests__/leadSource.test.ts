@@ -188,14 +188,16 @@ describe('revealLeadPhone', () => {
 })
 
 describe('审计与限流计数', () => {
-  it('审计只写动作与上下文，不写号码', async () => {
+  it('审计只写动作与理由，不写号码', async () => {
     vi.mocked(query).mockResolvedValue({ affectedRows: 1 })
 
     await writePiiAccessLog({
       leadId: 'lead_1',
-      actorId: 'manager_1',
-      actorRole: 'manager',
+      actorId: 'admin_1',
+      actorRole: 'admin',
       action: 'reveal_phone',
+      reason: '客诉',
+      reasonNote: '客户投诉需核对号码',
       ip: '203.0.113.9',
       userAgent: 'Mozilla/5.0',
     })
@@ -206,11 +208,11 @@ describe('审计与限流计数', () => {
     expect(sql).toContain('INSERT INTO lead_pii_access_log')
     expect(params).toEqual([
       'lead_1',
-      'manager_1',
-      'manager',
+      'admin_1',
+      'admin',
       'reveal_phone',
-      '',
-      '',
+      '客诉',
+      '客户投诉需核对号码',
       '203.0.113.9',
       'Mozilla/5.0',
     ])

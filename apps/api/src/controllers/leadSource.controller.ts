@@ -17,11 +17,11 @@ import {
 import { readLeadRoiScope } from './leadRoi.controller.js'
 
 /**
- * AI 获客线索明细（manager / admin 可看）。
+ * AI 获客线索明细（列表 manager / admin 可看，解密仅 admin）。
  *
  * 隐私边界：
  * - 列表只返回掩码号（`138****4400`），不返回 phoneEnc / phoneHash / 明文；
- * - 「查看完整号码」是唯一出口：单条解密 + 每次写 `lead_pii_access_log` + 限流，
+ * - 「查看完整号码」是唯一出口：单条解密 + 必填理由 + 每次写 `lead_pii_access_log` + 限流，
  *   明文只回一次，不落日志、不落前端持久化（前端只在弹窗里显示 30 秒）；
  * - 不提供导出整表号码的能力。
  */
@@ -90,6 +90,28 @@ async function assertRevealRateLimit(actorId: string): Promise<void> {
   }
 }
 
+/**
+ * 查看理由（契约 x-pii-policy.decrypt.requiresReason）：必填，`other` 必须附说明。
+ * 口径与 lead_pii_access_log.reason 的枚举一致：回访 / 客诉 / 对账 / other。
+ */
+const REVEAL_REASONS = new Set(['回访', '客诉', '对账', 'other'])
+const REASON_NOTE_MAX_LENGTH = 255
+
+function readRevealReason(body: unknown): { reason: string; reasonNote: string } {
+  const payload = (body ?? {}) as { reason?: unknown; reasonNote?: unknown }
+  const reason = typeof payload.reason === 'string' ? payload.reason.trim() : ''
+  if (!reason) throw badRequest('请选择查看理由')
+  if (!REVEAL_REASONS.has(reason)) throw badRequest('查看理由不合法')
+
+  const noteRaw = typeof payload.reasonNote === 'string' ? payload.reasonNote.trim() : ''
+  if (noteRaw.length > REASON_NOTE_MAX_LENGTH) {
+    throw badRequest(`补充说明超长（最多 ${REASON_NOTE_MAX_LENGTH} 字）`)
+  }
+  if (reason === 'other' && !noteRaw) throw badRequest('选择「其他」时必须填写补充说明')
+
+  return { reason, reasonNote: noteRaw }
+}
+
 /** POST /admin/leads/:leadId/reveal-phone —— 单条解密（每次必写审计） */
 export async function revealLeadPhoneHandler(req: Request, res: Response): Promise<void> {
   const leadId = String(req.params.leadId ?? '').trim()
@@ -97,6 +119,9 @@ export async function revealLeadPhoneHandler(req: Request, res: Response): Promi
 
   const actor = req.user
   if (!actor?.id) throw new AppError('未登录或会话已过期', ErrorCode.UNAUTHORIZED, HttpStatus.UNAUTHORIZED)
+
+  // 理由先校验：没有合规理由就不该触发解密与限流计数
+  const { reason, reasonNote } = readRevealReason(req.body)
 
   await assertRevealRateLimit(actor.id)
 
@@ -115,11 +140,13 @@ export async function revealLeadPhoneHandler(req: Request, res: Response): Promi
     actorId: actor.id,
     actorRole: actor.role,
     action: 'reveal_phone',
+    reason,
+    reasonNote,
     ip: req.ip ?? '',
     userAgent: String(req.headers['user-agent'] ?? ''),
   })
 
-  logger.info('[lead_source] 查看完整号码', { leadId, actorId: actor.id })
+  logger.info('[lead_source] 查看完整号码', { leadId, actorId: actor.id, reason })
 
   sendSuccess(
     res,

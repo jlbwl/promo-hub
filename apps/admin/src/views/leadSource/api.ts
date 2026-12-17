@@ -39,6 +39,13 @@ export interface RevealPhoneResult {
   visibleSeconds: number
 }
 
+export interface RevealPhonePayload {
+  /** 必填：回访 / 客诉 / 对账 / other */
+  reason: string
+  /** reason=other 时必填 */
+  reasonNote?: string
+}
+
 export async function fetchLeadSources(
   params: LeadSourceQuery & { page: number; pageSize: number }
 ): Promise<PaginatedResponse<LeadSourceItem>> {
@@ -46,9 +53,13 @@ export async function fetchLeadSources(
   return res.data
 }
 
-export async function revealLeadPhone(leadId: string): Promise<RevealPhoneResult> {
+export async function revealLeadPhone(
+  leadId: string,
+  payload: RevealPhonePayload
+): Promise<RevealPhoneResult> {
   const res = await post<RevealPhoneResult>(
-    `/admin/leads/${encodeURIComponent(leadId)}/reveal-phone`
+    `/admin/leads/${encodeURIComponent(leadId)}/reveal-phone`,
+    payload
   )
   return res.data
 }
