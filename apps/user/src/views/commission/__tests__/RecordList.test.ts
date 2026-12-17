@@ -15,14 +15,22 @@ vi.mock('vant', () => ({
 
 const VanButtonStub = defineComponent({
   props: { text: { type: String, default: '' }, disabled: { type: Boolean, default: false } },
-  setup(props) {
-    return () => h('button', { disabled: props.disabled }, props.text)
+  setup(props, { slots }) {
+    return () =>
+      h('button', { disabled: props.disabled }, slots.default?.() ?? props.text)
   },
 })
 
 const VanTagStub = defineComponent({
   setup(_, { slots }) {
     return () => h('span', slots.default?.())
+  },
+})
+
+const VanEmptyStub = defineComponent({
+  props: { description: { type: String, default: '' } },
+  setup(props, { slots }) {
+    return () => h('div', { class: 'empty-stub' }, [props.description, slots.default?.()])
   },
 })
 
@@ -50,7 +58,7 @@ const mountList = (status: Order['status'], overrides: Partial<Order> = {}) =>
       stubs: {
         'van-button': VanButtonStub,
         'van-tag': VanTagStub,
-        'van-empty': true,
+        'van-empty': VanEmptyStub,
         'van-loading': true,
         'van-pagination': true,
       },
@@ -69,6 +77,46 @@ describe('RecordList 操作入口', () => {
     const wrapper = mountList('approved')
     expect(wrapper.text()).not.toContain('仅待审核订单支持操作')
     expect(wrapper.find('.record-card').exists()).toBe(true)
+  })
+})
+
+describe('RecordList 空态', () => {
+  const mountEmpty = (filtered?: boolean) =>
+    mount(RecordList, {
+      props: {
+        records: [],
+        loading: false,
+        page: 1,
+        total: 0,
+        pageSize: 10,
+        ...(filtered === undefined ? {} : { filtered }),
+      },
+      global: {
+        stubs: {
+          'van-button': VanButtonStub,
+          'van-tag': VanTagStub,
+          'van-empty': VanEmptyStub,
+          'van-loading': true,
+          'van-pagination': true,
+        },
+      },
+    })
+
+  it('无检索条件时沿用「暂无做单记录」文案', () => {
+    const wrapper = mountEmpty()
+
+    expect(wrapper.text()).toContain('暂无做单记录')
+    expect(wrapper.text()).not.toContain('清空筛选')
+  })
+
+  it('有检索条件且无结果时提示无匹配，并给出清空入口', async () => {
+    const wrapper = mountEmpty(true)
+    const clearButton = wrapper.findAll('button').find((item) => item.text() === '清空筛选')
+
+    expect(wrapper.text()).toContain('没有找到符合条件的记录')
+    expect(clearButton).toBeDefined()
+    await clearButton!.trigger('click')
+    expect(wrapper.emitted('clear-filters')).toHaveLength(1)
   })
 })
 

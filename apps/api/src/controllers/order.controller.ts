@@ -20,6 +20,9 @@ const SUBMISSION_CALENDAR_MAX_DAYS = 92
 /** 已收单按天折叠：单页最多返回的天数（pageSize 在该模式下语义为「每页天数」） */
 const ORDER_GROUP_MAX_DAYS_PER_PAGE = 30
 
+/** 订单列表关键词最大长度：与操作日志等列表同一口径，避免超长 LIKE 拖慢查询 */
+const ORDER_KEYWORD_MAX_LENGTH = 50
+
 /** 解析 YYYY-MM-DD 查询参数：非法或不存在（如 02-30）返回 undefined */
 function parseYmdQuery(value: unknown): string | undefined {
   const text = String(value ?? '')
@@ -27,6 +30,19 @@ function parseYmdQuery(value: unknown): string | undefined {
   const parsed = new Date(`${text}T00:00:00Z`)
   if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text) return undefined
   return text
+}
+
+/**
+ * 解析关键词查询参数：
+ * - 只接受字符串（数组/对象等形态一律忽略，避免 LIKE 参数被污染）；
+ * - 去首尾空白并截断到上限；
+ * - 空串等价未传，不追加查询条件。
+ * LIKE 通配符转义与 ESCAPE 子句由数据层统一处理。
+ */
+function parseKeywordQuery(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const keyword = value.trim().slice(0, ORDER_KEYWORD_MAX_LENGTH)
+  return keyword || undefined
 }
 
 /**
@@ -237,7 +253,6 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       status,
       page = '1',
       pageSize = '20',
-      keyword,
       managedBy,
       onlyDuplicate,
       reviewedStartDate,
@@ -251,6 +266,8 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       orderBy,
       sortOrder,
     } = req.query
+    // 关键字：只接受字符串，去空白并截断上限，空串视为未传（通配符转义在数据层）
+    const keyword = parseKeywordQuery(req.query.keyword)
     // 「只看重单」：服务端筛选，兼容 true/1 两种传值
     const onlyDuplicateFilter = onlyDuplicate === 'true' || onlyDuplicate === '1'
     // 交单/收单标记筛选（交单中心页签）：仅接受明确的 1/0/true/false，其余忽略
@@ -351,7 +368,7 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         status: normalizedStatus,
         userPhone: queryUserPhone,
         teamName: queryTeamName,
-        keyword: keyword as string,
+        keyword,
         managedBy: managedBy as string,
         onlyDuplicate: onlyDuplicateFilter,
         submitted: submittedFilter,
@@ -393,7 +410,7 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         status: normalizedStatus,
         userPhone: queryUserPhone,
         teamName: queryTeamName,
-        keyword: keyword as string,
+        keyword,
         managedBy: managedBy as string,
         onlyDuplicate: onlyDuplicateFilter || undefined,
         submitted: submittedFilter,

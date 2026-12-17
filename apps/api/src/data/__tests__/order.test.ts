@@ -614,6 +614,36 @@ describe('data/order.ts', () => {
       expect(sql).not.toContain('createdAt >=')
     })
 
+    it('佣金检索条件（归属/关键词/做单日期/状态/交单标记）AND 叠加', async () => {
+      mockQueryOne.mockResolvedValue({ total: 0 })
+
+      await getOrdersPaginated({
+        userId: 'u_1',
+        keyword: '张三',
+        status: 'approved',
+        createdStartDate: '2026-12-01',
+        createdEndDate: '2026-12-18',
+        submitted: true,
+        pageSize: 10,
+      })
+
+      const sql = String(mockQueryOne.mock.calls[0][0])
+      const params = (mockQueryOne.mock.calls[0][1] || []) as unknown[]
+
+      expect(sql).toContain('userId = ?')
+      expect(sql).toContain('status = ?')
+      expect(sql).toContain('createdAt >= ?')
+      expect(sql).toContain('createdAt < DATE_ADD(?, INTERVAL 1 DAY)')
+      expect(sql).toContain('submitted = ?')
+      expect(params).toContain('u_1')
+      expect(params).toContain('approved')
+      // 结束日按北京时间次晨 00:00 开区间，覆盖 12-18 全天
+      expect(params).toContain('2026-12-01 00:00:00')
+      expect(params).toContain('2026-12-18 00:00:00')
+      expect(params).toContain(1)
+      expect(params.filter((item) => item === '%张三%')).toHaveLength(5)
+    })
+
     it('交单日期按自然日边界过滤，单日与区间共用同一条件', async () => {
       mockQueryOne.mockResolvedValue({ total: 0 })
 

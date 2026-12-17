@@ -141,11 +141,21 @@
       </van-button>
     </van-empty>
 
-    <!-- 空状态 -->
+    <!-- 空状态：有检索条件时提示无匹配，并提供一键清空 -->
     <van-empty
       v-else-if="!loading && records.length === 0"
-      description="暂无做单记录"
-    />
+      :description="filtered ? '没有找到符合条件的记录' : '暂无做单记录'"
+    >
+      <van-button
+        v-if="filtered"
+        size="small"
+        type="primary"
+        plain
+        @click="emit('clear-filters')"
+      >
+        清空筛选
+      </van-button>
+    </van-empty>
 
     <!-- 分页：每页 10 条 -->
     <div
@@ -176,12 +186,15 @@ const props = defineProps<{
   page: number
   total: number
   pageSize: number
+  /** 是否处于检索状态：决定空态文案与「清空筛选」入口 */
+  filtered?: boolean
 }>()
 
 const emit = defineEmits<{
   'page-change': [page: number]
   retry: []
   'show-merged': [record: Order]
+  'clear-filters': []
 }>()
 
 // 翻页：交给父组件按页码拉取，避免重复触发当前页

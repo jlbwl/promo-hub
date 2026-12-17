@@ -381,6 +381,56 @@ describe('order.controller', () => {
       expect(payload.createdStartDate).toBeUndefined()
     })
 
+    it('keyword 去首尾空格后透传，空白与非字符串忽略', async () => {
+      vi.mocked(orderService.getOrders).mockResolvedValue(pageResult)
+      await getOrders(
+        makeReq({
+          query: { keyword: '  张三  ' },
+          user: { id: 'u_1', role: 'user' },
+        }),
+        makeRes()
+      )
+      expect(orderService.getOrders).toHaveBeenLastCalledWith(
+        expect.objectContaining({ keyword: '张三' })
+      )
+
+      // 数组形态（?keyword=a&keyword=b）不是合法关键字，不下传
+      await getOrders(
+        makeReq({
+          query: { keyword: ['a', 'b'] } as unknown as Request['query'],
+          user: { id: 'u_1', role: 'user' },
+        }),
+        makeRes()
+      )
+      const arrPayload = vi.mocked(orderService.getOrders).mock.calls.at(-1)?.[0] as Record<string, unknown>
+      expect(arrPayload.keyword).toBeUndefined()
+
+      // 纯空白等价未传
+      await getOrders(
+        makeReq({
+          query: { keyword: '   ' },
+          user: { id: 'u_1', role: 'user' },
+        }),
+        makeRes()
+      )
+      const blankPayload = vi.mocked(orderService.getOrders).mock.calls.at(-1)?.[0] as Record<string, unknown>
+      expect(blankPayload.keyword).toBeUndefined()
+    })
+
+    it('keyword 超长截断到 50 字，避免超长 LIKE', async () => {
+      vi.mocked(orderService.getOrders).mockResolvedValue(pageResult)
+      await getOrders(
+        makeReq({
+          query: { keyword: 'a'.repeat(80) },
+          user: { id: 'u_1', role: 'user' },
+        }),
+        makeRes()
+      )
+
+      const payload = vi.mocked(orderService.getOrders).mock.calls.at(-1)?.[0] as Record<string, unknown>
+      expect(payload.keyword).toBe('a'.repeat(50))
+    })
+
     it('orderBy 仅接受白名单字段', async () => {
       vi.mocked(orderService.getOrders).mockResolvedValue(pageResult)
       await getOrders(

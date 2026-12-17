@@ -1,10 +1,21 @@
 import { logger } from '@promo/shared/utils/logger'
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
 import { get, post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { getUserId } from '../utils'
+import {
+  buildCommissionListParams,
+  hasActiveCommissionFilters,
+  normalizeDateRange,
+  type CommissionFilters,
+  type SubmittedFilter,
+} from '../query'
+import { exportCommissionOrders } from '../exportOrders'
 import type { Order, OrderStats } from '@promo/shared/types'
+
+/** 关键字输入防抖：避免逐字符请求，与交单中心搜索同一口径 */
+const KEYWORD_DEBOUNCE_MS = 300
 
 /**
  * 佣金页：概览统计、订单分页加载、回收站的数据获取与业务逻辑
@@ -41,6 +52,35 @@ export function useCommission() {
 
   // 订单记录
   const records = ref<Order[]>([])
+
+  // ============ 检索条件（列表与导出共用同一套参数口径） ============
+  // 结算状态复用 activeTab（吸顶胶囊），这里维护关键字 / 做单日期范围 / 交单状态
+  const keyword = ref('')
+  const createdStartDate = ref('')
+  const createdEndDate = ref('')
+  const submittedFilter = ref<SubmittedFilter>('all')
+
+  // 关键字输入防抖定时器
+  let keywordTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** 当前生效的检索条件快照：导出时按同一份条件取数 */
+  const currentFilters = (): CommissionFilters => ({
+    keyword: keyword.value,
+    // activeTab 由状态胶囊写入，取值始终来自 COMMISSION_STATUS_OPTIONS
+    status: activeTab.value as CommissionFilters['status'],
+    createdStartDate: createdStartDate.value,
+    createdEndDate: createdEndDate.value,
+    submitted: submittedFilter.value,
+  })
+
+  // 含结算状态的完整条件：用于空态文案判断
+  const hasActiveFilters = computed(() => hasActiveCommissionFilters(currentFilters()))
+  // 除结算状态外的条件数量：用于「筛选」按钮角标
+  const filterCount = computed(
+    () =>
+      (createdStartDate.value ? 1 : 0) +
+      (submittedFilter.value !== 'all' ? 1 : 0)
+  )
 
   // 请求序号：切换 Tab/下拉刷新/重新初始化时自增，用于丢弃过期响应
   let querySeq = 0
@@ -102,20 +142,16 @@ export function useCommission() {
     loading.value = true
     inFlightCount += 1
     try {
-      const params: {
-        page: number
-        pageSize: number
-        userId?: string
-        status?: string
-      } = {
-        page: targetPage,
-        pageSize,
-      }
+      // 检索条件统一由 buildCommissionListParams 生成：与导出完全同源
+      const params: Record<string, string | number> = buildCommissionListParams(
+        currentFilters(),
+        targetPage,
+        pageSize
+      )
 
-      params.userId = getUserId() || undefined
-
-      if (activeTab.value !== 'all') {
-        params.status = activeTab.value
+      const userId = getUserId()
+      if (userId) {
+        params.userId = userId
       }
 
       const res = await get<{ list: Order[]; total: number }>('/orders', params)
@@ -299,13 +335,103 @@ export function useCommission() {
     }
   }
 
-  // Tab 切换：回到第一页重新查询
-  const onTabChange = () => {
+  const clearKeywordTimer = () => {
+    if (keywordTimer) {
+      clearTimeout(keywordTimer)
+      keywordTimer = null
+    }
+  }
+
+  // 检索条件变化：清空当前列表并回到第 1 页重新查询，避免残留上一条件的页码/总数
+  const restartQuery = () => {
+    // 条件已经落到状态里，取消待触发的防抖请求，避免紧接着再发一次重复查询
+    clearKeywordTimer()
     page.value = 1
     records.value = []
     total.value = 0
     loadError.value = false
     loadRecords(1)
+  }
+
+  // 关键字输入：防抖后才请求，避免逐字符打接口
+  const setKeyword = (value: string): void => {
+    const next = typeof value === 'string' ? value : ''
+    if (next === keyword.value) return
+    keyword.value = next
+    clearKeywordTimer()
+    keywordTimer = setTimeout(() => {
+      keywordTimer = null
+      restartQuery()
+    }, KEYWORD_DEBOUNCE_MS)
+  }
+
+  // 键盘「搜索」/清空按钮：跳过防抖立即查询
+  const applyKeyword = (): void => {
+    clearKeywordTimer()
+    restartQuery()
+  }
+
+  /**
+   * 应用筛选面板的条件（做单日期范围 + 交单状态）：
+   * 面板一次提交多个条件，合并后只发一次请求，避免连续两次翻页查询。
+   */
+  const applyFilters = (patch: {
+    createdStartDate?: string
+    createdEndDate?: string
+    submitted?: SubmittedFilter
+  }): void => {
+    const [start, end] = normalizeDateRange(
+      patch.createdStartDate ?? createdStartDate.value,
+      patch.createdEndDate ?? createdEndDate.value
+    )
+    const nextSubmitted = patch.submitted ?? submittedFilter.value
+    if (
+      start === createdStartDate.value &&
+      end === createdEndDate.value &&
+      nextSubmitted === submittedFilter.value
+    ) {
+      return
+    }
+    createdStartDate.value = start
+    createdEndDate.value = end
+    submittedFilter.value = nextSubmitted
+    restartQuery()
+  }
+
+  // 一键清空：关键字、做单日期、交单状态、结算状态全部复位后回到第 1 页
+  const clearFilters = (): void => {
+    clearKeywordTimer()
+    keyword.value = ''
+    createdStartDate.value = ''
+    createdEndDate.value = ''
+    submittedFilter.value = 'all'
+    activeTab.value = 'all'
+    restartQuery()
+  }
+
+  // 导出当前检索条件下的全量结果（不是当前页），失败/超限/无结果均给出提示
+  const exporting = ref(false)
+  const exportFilteredOrders = async (): Promise<void> => {
+    if (exporting.value) return
+    exporting.value = true
+    try {
+      const { count } = await exportCommissionOrders(currentFilters())
+      if (count === 0) {
+        showToast('当前筛选下没有可导出的记录')
+        return
+      }
+      showToast(`已导出 ${count} 条记录`)
+    } catch (error) {
+      logger.error('导出佣金记录失败:', error)
+      showToast(getErrorMessage(error, '导出失败，请稍后重试'))
+    } finally {
+      exporting.value = false
+    }
+  }
+
+  // Tab 切换（结算状态）：保留其余检索条件，回到第一页重新查询
+  const onTabChange = () => {
+    restartQuery()
   }
 
   // 初始化加载
@@ -330,6 +456,8 @@ export function useCommission() {
       refreshing.value = false
       return
     }
+    // 本次刷新已带最新关键字，取消待触发的防抖请求，避免重复查询
+    clearKeywordTimer()
     const [statsOk, recordsOk] = await Promise.all([loadStats(true), loadRecords(1)])
     if (!statsOk || !recordsOk) {
       showToast('刷新失败，请稍后重试')
@@ -340,6 +468,11 @@ export function useCommission() {
   // 页面首次挂载时加载数据（当前路由未启用 keep-alive，无需 onActivated 兜底）
   onMounted(() => {
     initData()
+  })
+
+  // 卸载时清掉防抖定时器，避免离开页面后仍发起请求
+  onUnmounted(() => {
+    clearKeywordTimer()
   })
 
   return {
@@ -365,5 +498,18 @@ export function useCommission() {
     onTabChange,
     openRecycleBin,
     handleRestore,
+    // 检索与导出
+    keyword,
+    createdStartDate,
+    createdEndDate,
+    submittedFilter,
+    hasActiveFilters,
+    filterCount,
+    setKeyword,
+    applyKeyword,
+    applyFilters,
+    clearFilters,
+    exporting,
+    exportFilteredOrders,
   }
 }
