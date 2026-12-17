@@ -17,15 +17,16 @@ const mountSidebar = (options: {
 })
 
 describe('AppSidebar', () => {
-  it('登录后渲染 5 个一级入口 + 1 个二级入口，分组标题齐全', () => {
+  it('登录后渲染 3 个一级入口 + 3 个二级入口，分组标题齐全', () => {
     const wrapper = mountSidebar({ isLoggedIn: true, activeName: 'home' })
     const labels = wrapper.findAll('.app-sidebar__item').map(node => node.text())
-    expect(labels).toEqual(['产品大厅', '收藏', '交单', '佣金', '我的', '收款信息'])
+    expect(labels).toEqual(['产品大厅', '交单', '我的', '我的收藏', '收款信息', '佣金信息'])
 
     const titles = wrapper.findAll('.app-sidebar__group-title').map(node => node.text())
     expect(titles).toEqual(['选品', '我的业务', '账户'])
 
-    expect(wrapper.find('.app-sidebar__item--child').text()).toBe('收款信息')
+    expect(wrapper.findAll('.app-sidebar__item--child').map(node => node.text()))
+      .toEqual(['我的收藏', '收款信息', '佣金信息'])
   })
 
   it('访客只渲染「产品大厅」与「我的」', () => {
@@ -50,17 +51,25 @@ describe('AppSidebar', () => {
     expect(parent[0].text()).toBe('我的')
   })
 
+  it('我的收藏高亮时父项「我的」弱高亮', () => {
+    const wrapper = mountSidebar({ isLoggedIn: true, activeName: 'cart' })
+    expect(wrapper.findAll('.app-sidebar__item--active')[0].text()).toBe('我的收藏')
+    const parent = wrapper.findAll('.app-sidebar__item--parent-active')
+    expect(parent).toHaveLength(1)
+    expect(parent[0].text()).toBe('我的')
+  })
+
   it('角标：0 不渲染，超过 99 收敛为 99+', () => {
     const empty = mountSidebar({ isLoggedIn: true, activeName: 'home', badges: { favorite: 0, submission: 0 } })
     expect(empty.findAll('.app-sidebar__badge')).toHaveLength(0)
 
     const many = mountSidebar({ isLoggedIn: true, activeName: 'home', badges: { favorite: 3, submission: 128 } })
-    expect(many.findAll('.app-sidebar__badge').map(node => node.text())).toEqual(['3', '99+'])
+    expect(many.findAll('.app-sidebar__badge').map(node => node.text())).toEqual(['99+', '3'])
   })
 
   it('点击入口抛出 select 事件，由布局层复用访客拦截与跳转', async () => {
     const wrapper = mountSidebar({ isLoggedIn: true, activeName: 'home' })
-    await wrapper.findAll('.app-sidebar__item')[2].trigger('click')
+    await wrapper.findAll('.app-sidebar__item')[1].trigger('click')
     const emitted = wrapper.emitted('select')
     expect(emitted).toHaveLength(1)
     expect((emitted?.[0][0] as { name: string }).name).toBe('submission')

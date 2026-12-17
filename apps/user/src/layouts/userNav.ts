@@ -4,10 +4,11 @@
  * 三种形态共用这里的入口、图标、文案、可见条件与高亮规则，避免各写一套后漂移。
  */
 
-export type NavName = 'home' | 'cart' | 'submission' | 'commissions' | 'profile'
+// 底部 Tab / 顶部导航的一级入口：佣金与收藏已收进「我的」，不再占用一级位置
+export type NavName = 'home' | 'submission' | 'profile'
 
-// 收款信息是「我的」的二级页：只出现在侧边菜单，不占底部 Tab / 顶部导航的位置
-export type NavEntryName = NavName | 'payment'
+// 收藏 / 收款信息 / 佣金信息是「我的」的二级页：只出现在侧边菜单，不占底部 Tab / 顶部导航的位置
+export type NavEntryName = NavName | 'cart' | 'payment' | 'commissions'
 
 export type NavBadge = 'favorite' | 'submission'
 
@@ -38,22 +39,37 @@ export const buildNavGroups = (isLoggedIn: boolean): NavGroup[] => {
     groups.push({
       title: '我的业务',
       items: [
-        { name: 'cart', label: '收藏', icon: 'star-o', path: '/cart', badge: 'favorite' },
-        { name: 'submission', label: '交单', icon: 'todo-list-o', path: '/submission', badge: 'submission' },
-        { name: 'commissions', label: '佣金', icon: 'gold-coin', path: '/commissions' }
+        { name: 'submission', label: '交单', icon: 'todo-list-o', path: '/submission', badge: 'submission' }
       ]
     })
   }
 
   const account: NavItem[] = [PROFILE]
   if (isLoggedIn) {
-    account.push({
-      name: 'payment',
-      label: '收款信息',
-      icon: 'balance-o',
-      path: '/profile/payment',
-      parent: 'profile'
-    })
+    account.push(
+      {
+        name: 'cart',
+        label: '我的收藏',
+        icon: 'star-o',
+        path: '/cart',
+        badge: 'favorite',
+        parent: 'profile'
+      },
+      {
+        name: 'payment',
+        label: '收款信息',
+        icon: 'balance-o',
+        path: '/profile/payment',
+        parent: 'profile'
+      },
+      {
+        name: 'commissions',
+        label: '佣金信息',
+        icon: 'gold-coin',
+        path: '/commissions',
+        parent: 'profile'
+      }
+    )
   }
   groups.push({ title: '账户', items: account })
 
@@ -67,7 +83,8 @@ export const buildNavItems = (isLoggedIn: boolean): NavItem[] =>
     .filter(item => !item.parent)
 
 /**
- * 路由 → 导航项高亮。产品详情并入「产品大厅」，收款信息优先于「我的」匹配。
+ * 路由 → 导航项高亮。产品详情并入「产品大厅」；我的收藏 / 收款信息 / 佣金信息是「我的」的二级入口，
+ * 高亮二级项，父项「我的」由 resolveActiveParent 弱高亮。
  * 三种形态共用这一份规则（底部 Tab 的 route 模式也用它兜底同步）。
  */
 export const resolveActiveNav = (path: string): NavEntryName | '' => {

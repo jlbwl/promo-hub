@@ -16,25 +16,55 @@ describe('userNav · 入口清单', () => {
     expect(groups.flatMap(group => group.items).map(item => item.name)).toEqual(['home', 'profile'])
   })
 
-  it('登录后 5 个 Tab 入口顺序与底部栏一致，收款信息只进侧边分组', () => {
+  it('登录后底部 Tab 只剩 3 项，收藏与佣金不再占一级入口', () => {
     const items = buildNavItems(true)
-    expect(items.map(item => item.name)).toEqual(['home', 'cart', 'submission', 'commissions', 'profile'])
+    expect(items.map(item => item.name)).toEqual(['home', 'submission', 'profile'])
+    const labels = items.map(item => item.label)
+    expect(labels).not.toContain('佣金')
+    expect(labels).not.toContain('收藏')
+  })
 
+  it('我的收藏 / 收款信息 / 佣金信息同为「我的」的二级入口，只进侧边分组', () => {
     const groups = buildNavGroups(true)
     const all = groups.flatMap(group => group.items)
     expect(all.map(item => item.name)).toEqual([
-      'home', 'cart', 'submission', 'commissions', 'profile', 'payment'
+      'home', 'submission', 'profile', 'cart', 'payment', 'commissions'
     ])
+
+    const cart = all.find(item => item.name === 'cart')
+    expect(cart).toMatchObject({
+      label: '我的收藏',
+      path: '/cart',
+      parent: 'profile',
+      badge: 'favorite'
+    })
 
     const payment = all.find(item => item.name === 'payment')
     expect(payment).toMatchObject({ path: '/profile/payment', parent: 'profile' })
+
+    const commission = all.find(item => item.name === 'commissions')
+    expect(commission).toMatchObject({
+      label: '佣金信息',
+      path: '/commissions',
+      parent: 'profile'
+    })
+    // 二级入口不参与底部 Tab / 顶部导航
+    const bottomNames = buildNavItems(true).map(item => item.name)
+    expect(bottomNames).not.toContain('cart')
+    expect(bottomNames).not.toContain('commissions')
   })
 
-  it('角标数据源与底部 Tab 一致：收藏、交单', () => {
-    const badges = buildNavItems(true)
+  it('角标数据源：交单在底部，收藏在「我的」二级入口', () => {
+    const bottomBadges = buildNavItems(true)
       .filter(item => item.badge)
       .map(item => item.badge)
-    expect(badges).toEqual(['favorite', 'submission'])
+    expect(bottomBadges).toEqual(['submission'])
+
+    const allBadges = buildNavGroups(true)
+      .flatMap(group => group.items)
+      .filter(item => item.badge)
+      .map(item => item.badge)
+    expect(allBadges).toEqual(['submission', 'favorite'])
   })
 })
 
@@ -45,11 +75,15 @@ describe('userNav · 路由高亮', () => {
   })
 
   it('一级页按前缀匹配', () => {
-    expect(resolveActiveNav('/cart')).toBe('cart')
     expect(resolveActiveNav('/submission')).toBe('submission')
-    expect(resolveActiveNav('/commissions')).toBe('commissions')
     expect(resolveActiveNav('/profile')).toBe('profile')
     expect(resolveActiveNav('/profile/')).toBe('profile')
+  })
+
+  it('收藏页高亮「我的收藏」二级入口（父级「我的」弱高亮）', () => {
+    expect(resolveActiveNav('/cart')).toBe('cart')
+    const groups = buildNavGroups(true)
+    expect(resolveActiveParent(groups, 'cart')).toBe('profile')
   })
 
   it('收款信息优先于「我的」匹配', () => {
@@ -60,6 +94,12 @@ describe('userNav · 路由高亮', () => {
     expect(resolveActiveNav('/login')).toBe('')
     expect(resolveActiveNav('/guide/1')).toBe('')
     expect(resolveActiveNav('/feedback')).toBe('')
+  })
+
+  it('佣金信息页高亮二级入口（父级「我的」弱高亮）', () => {
+    expect(resolveActiveNav('/commissions')).toBe('commissions')
+    const groups = buildNavGroups(true)
+    expect(resolveActiveParent(groups, 'commissions')).toBe('profile')
   })
 
   it('二级项高亮时父项弱高亮，一级项无父级', () => {

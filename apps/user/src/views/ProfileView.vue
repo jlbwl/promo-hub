@@ -13,10 +13,22 @@
         class="func-group"
       >
         <van-cell
+          title="我的收藏"
+          icon="star-o"
+          is-link
+          @click="openFavorites"
+        />
+        <van-cell
           title="收款信息"
           icon="qr"
           is-link
           @click="openPaymentInfo"
+        />
+        <van-cell
+          title="佣金信息"
+          icon="gold-coin"
+          is-link
+          @click="openCommissionInfo"
         />
       </van-cell-group>
 
@@ -122,9 +134,19 @@ const onRefresh = async () => {
   refreshing.value = false
 }
 
+// 我的收藏：底部 Tab 已移除收藏，这里作为「我的」的二级入口，复用原收藏页
+const openFavorites = () => {
+  router.push('/cart')
+}
+
 // 收款信息
 const openPaymentInfo = () => {
   router.push('/profile/payment')
+}
+
+// 佣金信息：底部 Tab 已移除佣金，这里作为「我的」的二级入口，直接复用原佣金页
+const openCommissionInfo = () => {
+  router.push('/commissions')
 }
 
 // 修改密码

@@ -525,6 +525,136 @@ describe('收藏状态', () => {
 })
 
 /**
+ * 只看收藏：只过滤掉未收藏的产品，分组 / 锚点 / 分页逻辑保持不变，关闭即恢复
+ */
+describe('只看收藏', () => {
+  const HALL = [
+    { id: 'p1', title: '未收藏综合', category: 'v-comprehensive', categoryNameSnapshot: '综合', price: 10 },
+    { id: 'p2', title: '已收藏综合', category: 'v-comprehensive', categoryNameSnapshot: '综合', price: 10 },
+    { id: 'p3', title: '未收藏限三', category: 'v-limit3', categoryNameSnapshot: '限三', price: 10 },
+  ]
+
+  const mockHallWithFavorites = (favoriteProductIds: string[]) => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/categories') {
+        return Promise.resolve({
+          code: 0,
+          message: 'ok',
+          data: {
+            list: [
+              { id: 'c1', name: '综合', value: 'v-comprehensive' },
+              { id: 'c2', name: '限三', value: 'v-limit3' },
+            ],
+          },
+        })
+      }
+      if (url === '/users/me/price-visibility') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { priceHidden: false, canToggle: true } })
+      }
+      if (url === '/products') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: HALL, total: HALL.length } })
+      }
+      if (url === '/cart') {
+        return Promise.resolve({
+          code: 0,
+          message: 'ok',
+          data: favoriteProductIds.map((productId, index) => ({
+            id: `cart_${index}`,
+            userId: 'u1',
+            productId,
+            productName: productId,
+            productPrice: 10,
+            coverImage: '',
+            addedAt: '2026-01-01 00:00:00',
+          })),
+        })
+      }
+      return Promise.reject(new Error(`unexpected url ${url}`))
+    })
+  }
+
+  const login = () => {
+    localStorage.setItem('user_token', 't')
+    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
+  }
+
+  const visibleProductIds = (wrapper: VueWrapper) =>
+    wrapper.findAllComponents({ name: 'ProductCard' })
+      .map((c) => (c.props('product') as { id: string }).id)
+
+  beforeEach(() => {
+    login()
+  })
+
+  it('开启后只展示已收藏的产品，关闭后恢复全部', async () => {
+    mockHallWithFavorites(['p2'])
+    const wrapper = mountHome()
+    await flushPromises()
+
+    const toggle = wrapper.find('.favorite-toggle')
+    expect(toggle.text()).toBe('只看收藏')
+    expect(toggle.attributes('aria-pressed')).toBe('false')
+
+    await toggle.trigger('click')
+    await flushPromises()
+
+    expect(toggle.attributes('aria-pressed')).toBe('true')
+    expect(visibleProductIds(wrapper)).toEqual(['p2'])
+    expect(wrapper.find('.list-count').text()).toBe('共 1 件')
+
+    await toggle.trigger('click')
+    await flushPromises()
+
+    expect(toggle.attributes('aria-pressed')).toBe('false')
+    expect(visibleProductIds(wrapper)).toEqual(['p1', 'p2', 'p3'])
+  })
+
+  it('过滤后为空的分组沿用现有表现：不渲染该分组容器', async () => {
+    mockHallWithFavorites(['p2'])
+    const wrapper = mountHome()
+    await flushPromises()
+
+    await wrapper.find('.favorite-toggle').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('#category-综合').exists()).toBe(true)
+    expect(wrapper.find('#category-限三').exists()).toBe(false)
+  })
+
+  it('没有收藏时给出空态提示，可一键查看全部', async () => {
+    mockHallWithFavorites([])
+    const wrapper = mountHome()
+    await flushPromises()
+
+    await wrapper.find('.favorite-toggle').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.list-empty').text()).toContain('还没有收藏的产品')
+    expect(visibleProductIds(wrapper)).toEqual([])
+
+    await wrapper.find('.list-empty .van-button-stub').trigger('click')
+    await flushPromises()
+
+    expect(visibleProductIds(wrapper)).toEqual(['p1', 'p2', 'p3'])
+  })
+
+  it('未登录点击提示先登录，不进入空列表', async () => {
+    localStorage.clear()
+    mockHallWithFavorites([])
+    const { showConfirmDialog } = await import('vant')
+    const wrapper = mountHome()
+    await flushPromises()
+
+    await wrapper.find('.favorite-toggle').trigger('click')
+    await flushPromises()
+
+    expect(showConfirmDialog).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.favorite-toggle').attributes('aria-pressed')).toBe('false')
+    expect(visibleProductIds(wrapper)).toEqual(['p1', 'p2', 'p3'])
+  })
+})
+
+/**
  * 分类锚点联动：产品按分类分组渲染（分组容器即锚点），点击标签只滚动定位、不再筛选列表
  */
 describe('分类锚点联动', () => {

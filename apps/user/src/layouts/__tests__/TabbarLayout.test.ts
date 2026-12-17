@@ -1,0 +1,93 @@
+/**
+ * 底部导航回归：佣金从底部 Tab 移除（收进「我的 - 佣金信息」），
+ * 打开佣金页时底栏仍在，且不会出现已删除 Tab 的选中态。
+ */
+/* eslint-disable vue/one-component-per-file */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, reactive } from 'vue'
+import { mount } from '@vue/test-utils'
+import TabbarLayout from '../TabbarLayout.vue'
+
+const routerState = vi.hoisted(() => ({ path: '/profile', push: vi.fn() }))
+
+vi.mock('vue-router', () => ({
+  useRoute: () => reactive({ path: routerState.path }),
+  useRouter: () => ({ push: routerState.push }),
+}))
+
+vi.mock('vant', () => ({
+  showConfirmDialog: vi.fn(),
+}))
+
+vi.mock('@promo/shared/utils/request', () => ({
+  get: vi.fn().mockResolvedValue({ code: 0, data: [] }),
+}))
+
+const VanTabbarStub = defineComponent({
+  name: 'VanTabbar',
+  props: { modelValue: { type: String, default: '' } },
+  template: '<div class="van-tabbar"><slot /></div>',
+})
+
+const VanTabbarItemStub = defineComponent({
+  name: 'VanTabbarItem',
+  props: {
+    to: { type: String, default: '' },
+    name: { type: String, default: '' },
+    icon: { type: String, default: '' },
+    badge: { type: [String, Number], default: '' },
+  },
+  template: '<div class="tabbar-item">{{ $props.name }}<slot /></div>',
+})
+
+const stubs = {
+  'van-tabbar': VanTabbarStub,
+  'van-tabbar-item': VanTabbarItemStub,
+  'van-icon': true,
+  'van-badge': true,
+  AppSidebar: true,
+  IcpFooter: true,
+  'router-view': true,
+}
+
+const mountLayout = (path: string, loggedIn: boolean) => {
+  routerState.path = path
+  if (loggedIn) localStorage.setItem('user_token', 'test-token')
+  else localStorage.removeItem('user_token')
+  return mount(TabbarLayout, { global: { stubs } })
+}
+
+const tabLabels = (wrapper: ReturnType<typeof mountLayout>) =>
+  wrapper.findAll('.van-tabbar .tabbar-item').map(node => node.text())
+
+describe('底部导航 · 佣金入口', () => {
+  beforeEach(() => {
+    routerState.push.mockClear()
+  })
+
+  it('登录后底部只有产品大厅 / 交单 / 我的，不再有收藏与佣金', () => {
+    const wrapper = mountLayout('/home', true)
+    const labels = tabLabels(wrapper)
+    expect(labels).toHaveLength(3)
+    expect(labels.join('')).toContain('产品大厅')
+    expect(labels.join('')).toContain('交单')
+    expect(labels.join('')).toContain('我的')
+    expect(labels.join('')).not.toContain('收藏')
+    expect(labels.join('')).not.toContain('佣金')
+  })
+
+  it('访客底部只有产品大厅与我的', () => {
+    const wrapper = mountLayout('/home', false)
+    expect(tabLabels(wrapper)).toHaveLength(2)
+  })
+
+  it('打开已移除一级入口的二级页时，底栏不会把已删除的 Tab 当作选中项', () => {
+    for (const path of ['/commissions', '/cart']) {
+      const wrapper = mountLayout(path, true)
+      expect(tabLabels(wrapper)).toHaveLength(3)
+
+      const tabbar = wrapper.findComponent(VanTabbarStub)
+      expect(['home', 'submission', 'profile']).toContain(tabbar.props('modelValue'))
+    }
+  })
+})

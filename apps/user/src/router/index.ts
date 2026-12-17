@@ -41,7 +41,8 @@ export const routes: RouteRecordRaw[] = [
         path: 'commissions',
         name: 'Commissions',
         component: () => import('../views/CommissionView.vue'),
-        meta: { title: '佣金', requiresAuth: true }
+        // 「我的 - 佣金信息」二级页：不再占底部 Tab，路由沿用原路径以兼容旧链接/书签
+        meta: { title: '佣金信息', requiresAuth: true }
       },
       {
         path: 'submission',

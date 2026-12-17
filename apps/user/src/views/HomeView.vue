@@ -129,25 +129,50 @@
               重新加载
             </van-button>
           </div>
-          <!-- 列表头部工具条：价格可见性开关（访客由服务端脱敏，不提供开关） -->
+          <!-- 列表头部工具条：收藏筛选 + 价格可见性开关（访客由服务端脱敏，不提供价格开关） -->
           <div
             v-if="products.length > 0"
             class="list-toolbar"
           >
-            <span class="list-count">共 {{ totalCount }} 件</span>
-            <span
-              v-if="guestPriceMasked"
-              class="price-toggle-hint"
-            >登录后查看价格</span>
-            <button
-              v-else-if="canToggle"
-              type="button"
-              class="price-toggle"
-              :aria-pressed="priceHidden"
-              @click="handleTogglePrice"
+            <span class="list-count">共 {{ displayedCount }} 件</span>
+            <div class="toolbar-actions">
+              <span
+                v-if="guestPriceMasked"
+                class="price-toggle-hint"
+              >登录后查看价格</span>
+              <button
+                type="button"
+                class="favorite-toggle"
+                :aria-pressed="onlyFavorites"
+                @click="handleToggleOnlyFavorites"
+              >
+                只看收藏
+              </button>
+              <button
+                v-if="canToggle"
+                type="button"
+                class="price-toggle"
+                :aria-pressed="priceHidden"
+                @click="handleTogglePrice"
+              >
+                {{ priceHidden ? '显示价格' : '隐藏价格' }}
+              </button>
+            </div>
+          </div>
+          <!-- 收藏筛选后无结果：与「产品加载失败」区分，避免误以为产品丢了 -->
+          <div
+            v-if="onlyFavorites && !loading && !listError && visibleProducts.length === 0"
+            class="list-empty"
+          >
+            <p>还没有收藏的产品</p>
+            <van-button
+              size="small"
+              type="primary"
+              plain
+              @click="handleToggleOnlyFavorites"
             >
-              {{ priceHidden ? '显示价格' : '隐藏价格' }}
-            </button>
+              查看全部
+            </van-button>
           </div>
           <!-- 按分类分组渲染，分组容器即锚点，供顶部分类标签联动定位 -->
           <section
@@ -323,6 +348,20 @@ type HomeProduct = Omit<Product, 'price' | 'originalPrice'> & {
 const products = ref<HomeProduct[]>([])
 
 /**
+ * 只看收藏：纯前端过滤，只隐藏当前已加载数据里未收藏的产品
+ * （分组渲染、锚点联动、分页加载逻辑保持不变，关闭即恢复全部）
+ */
+const onlyFavorites = ref(false)
+
+/**
+ * 实际展示的产品：收藏筛选开启时只保留已收藏项
+ * 收藏态来自每次加载产品后同步的 GET /cart（inCart / cartItemId），不额外预取
+ */
+const visibleProducts = computed(() =>
+  onlyFavorites.value ? products.value.filter(product => product.inCart) : products.value
+)
+
+/**
  * 分组后的产品列表：按分类展示顺序归并，「全部」不单独成组
  * 分组容器即滚动锚点，id 形如 category-限三
  */
@@ -336,7 +375,7 @@ const productGroups = computed(() => {
       products: [] as HomeProduct[],
     }))
   const groupByKey = new Map(groups.map(group => [group.key, group]))
-  products.value.forEach((product) => {
+  visibleProducts.value.forEach((product) => {
     // 分类名优先取产品快照，快照缺失时回落到分类接口数据
     const name = getCategoryName(product.category, product.categoryNameSnapshot)
     groupByKey.get(resolveCategoryGroupKey(name))?.products.push(product)
@@ -352,6 +391,13 @@ watch(productGroups, () => refreshActive(), { flush: 'post' })
  * 产品总数（展示用，来自 /products 的 total）
  */
 const totalCount = ref(0)
+
+/**
+ * 工具条上的件数：收藏筛选下按实际展示条数计，避免显示全量总数
+ */
+const displayedCount = computed(() =>
+  onlyFavorites.value ? visibleProducts.value.length : totalCount.value
+)
 
 /**
  * 手动隐藏价格：按账号存服务端，可切换
@@ -398,11 +444,31 @@ const handleTogglePrice = async () => {
 }
 
 /**
+ * 只看收藏开关：登录用户本地过滤已加载数据；访客提示登录，不展示空列表
+ */
+const handleToggleOnlyFavorites = () => {
+  if (!onlyFavorites.value && !localStorage.getItem('user_token')) {
+    showConfirmDialog({
+      title: '提示',
+      message: '登录后可筛选自己收藏的产品',
+      confirmButtonText: '去登录',
+      cancelButtonText: '随便逛逛',
+      teleport: 'body'
+    })
+      .then(() => {
+        router.push('/login')
+      })
+      .catch(() => {})
+    return
+  }
+  onlyFavorites.value = !onlyFavorites.value
+}
+
+/**
  * 加载状态
  */
 const loading = ref(false)
 const finished = ref(false)
-
 /**
  * 列表加载失败状态：用于呈现独立错误态，避免伪装成空列表
  */
@@ -947,13 +1013,19 @@ const onRefresh = async () => {
   overflow: clip;
 }
 
-// 列表头部工具条：左侧总数，右侧价格可见性开关
+// 列表头部工具条：左侧总数，右侧收藏筛选与价格可见性开关
 .list-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   min-height: 26px;
   margin-bottom: 8px;
+}
+
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .list-count {
@@ -963,7 +1035,9 @@ const onRefresh = async () => {
   font-variant-numeric: tabular-nums;
 }
 
-.price-toggle {
+// 收藏筛选与价格开关共用同一套标签形态，只差一个语义化的类名
+.price-toggle,
+.favorite-toggle {
   display: inline-flex;
   align-items: center;
   padding: 4px 10px;
@@ -989,6 +1063,18 @@ const onRefresh = async () => {
   &:focus-visible {
     outline: 2px solid var(--brand);
     outline-offset: 2px;
+  }
+}
+
+// 收藏筛选后无结果：轻量提示，不占满屏
+.list-empty {
+  padding: 40px 16px;
+  text-align: center;
+
+  p {
+    margin-bottom: 12px;
+    font-size: 14px;
+    color: var(--ink-2);
   }
 }
 

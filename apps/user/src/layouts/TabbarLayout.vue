@@ -60,16 +60,7 @@
       >
         产品大厅
       </van-tabbar-item>
-      <!-- 收藏（仅登录用户可见） -->
-      <van-tabbar-item
-        v-if="isLoggedIn"
-        to="/cart"
-        icon="star-o"
-        name="cart"
-        :badge="favoriteCount > 0 ? favoriteCount : ''"
-      >
-        收藏
-      </van-tabbar-item>
+      <!-- 收藏 / 佣金已收进「我的」二级入口，底部栏只保留产品大厅 / 交单 / 我的 -->
       <!-- 交单（仅登录用户可见；角标 = 待交单数量，提醒 3 天保质期） -->
       <van-tabbar-item
         v-if="isLoggedIn"
@@ -80,15 +71,7 @@
       >
         交单
       </van-tabbar-item>
-      <!-- 佣金（仅登录用户可见） -->
-      <van-tabbar-item
-        v-if="isLoggedIn"
-        to="/commissions"
-        icon="gold-coin"
-        name="commissions"
-      >
-        佣金
-      </van-tabbar-item>
+      <!-- 我的（收藏 / 收款信息 / 佣金信息都在这里） -->
       <van-tabbar-item
         to="/profile"
         icon="user-o"
@@ -111,7 +94,7 @@ import type { CartItem } from '@promo/shared/types'
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 import { useSubmissionSummary } from '../composables/useSubmissionSummary'
 import AppSidebar from './AppSidebar.vue'
-import { buildNavGroups, buildNavItems, resolveActiveNav, type NavItem } from './userNav'
+import { buildNavGroups, buildNavItems, resolveActiveNav, type NavEntryName, type NavItem } from './userNav'
 
 // 从环境变量读取 ICP 备案号（未配置时使用三端统一兜底值）
 const icpNumber = import.meta.env.VITE_ICP_NUMBER || DEFAULT_ICP_NUMBER
@@ -178,10 +161,10 @@ const isLoggedIn = computed(() => {
   return !!localStorage.getItem('user_token')
 })
 
-// Tab 切换前拦截：访客不允许进入收藏/佣金/交单页
+// Tab 切换前拦截：访客不允许进入交单页（收藏 / 佣金已收进「我的」，由路由守卫兜底）
 const onBeforeTabChange = (name: string | number) => {
   const isGuest = !localStorage.getItem('user_token')
-  if (isGuest && (name === 'cart' || name === 'commissions' || name === 'submission')) {
+  if (isGuest && name === 'submission') {
     const guestDialogOptions = {
       title: '提示',
       message: '访客模式不支持此功能，请登录后使用',
@@ -202,11 +185,14 @@ const navGroups = computed(() => buildNavGroups(isLoggedIn.value))
 // 三种形态共用的高亮规则：按路由推导（与 van-tabbar 的 route 模式同一口径）
 const activeNav = computed(() => resolveActiveNav(route.path))
 
+// 「我的」的二级页：不占底部 Tab，高亮交给侧边菜单的父子规则
+const SECONDARY_NAV: NavEntryName[] = ['cart', 'payment', 'commissions']
+
 // 导航点击：沿用底部 Tab 的访客拦截逻辑与跳转行为
 const onNavClick = (item: NavItem) => {
   if (!onBeforeTabChange(item.name)) return
   if (route.path === item.path) return
-  if (item.name !== 'payment') activeTab.value = item.name
+  if (!SECONDARY_NAV.includes(item.name)) activeTab.value = item.name
   router.push(item.path)
 }
 
@@ -215,8 +201,8 @@ watch(
   () => route.path,
   (newPath) => {
     const name = resolveActiveNav(newPath)
-    // 收款信息是「我的」的二级页：底部 Tab 不参与高亮，保持在上一个 Tab 上
-    if (name && name !== 'payment') activeTab.value = name
+    // 二级页（我的收藏 / 收款信息 / 佣金信息）底部 Tab 不参与高亮，保持在上一个 Tab 上
+    if (name && !SECONDARY_NAV.includes(name)) activeTab.value = name
     // 路由切换时刷新待交单：从产品详情做单后返回列表页，角标与页面需拿到同一份最新计数
     refreshUnsubmittedCount()
   },
