@@ -103,6 +103,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '获客渠道 ROI' }
       },
       {
+        path: 'lead-sources',
+        name: 'LeadSourceList',
+        component: () => import('../views/leadSource/LeadSourceView.vue'),
+        meta: { title: 'AI 获客线索' }
+      },
+      {
         path: 'kb',
         name: 'KbManage',
         component: () => import('../views/kb/KbManageView.vue'),
