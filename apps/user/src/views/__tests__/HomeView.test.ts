@@ -57,7 +57,18 @@ const VanButtonStub = defineComponent({
   template: '<button class="van-button-stub" @click="$emit(\'click\')"><slot /></button>',
 })
 
-const mountHome = () =>
+/** 可触发 select 的分类标签 stub，用于验证标签与列表的锚点联动 */
+const CategoryListStub = defineComponent({
+  name: 'CategoryList',
+  props: {
+    categories: { type: Array, default: () => [] },
+    activeCategory: { type: String, default: '' },
+  },
+  emits: ['select', 'update:activeCategory'],
+  template: '<div class="category-list-stub" />',
+})
+
+const mountHome = (stubOverrides: Record<string, unknown> = {}) =>
   mount(HomeView, {
     global: {
       stubs: {
@@ -67,6 +78,7 @@ const mountHome = () =>
         'van-pull-refresh': PassthroughStub,
         'van-search': true,
         'van-button': VanButtonStub,
+        ...stubOverrides,
       },
     },
   })
@@ -509,5 +521,87 @@ describe('收藏状态', () => {
     // 其它收藏不受影响
     expect(card(wrapper, 'p12').props('product')).toMatchObject({ inCart: true })
     expect(serverCart.has('p12')).toBe(true)
+  })
+})
+
+/**
+ * 分类锚点联动：产品按分类分组渲染（分组容器即锚点），点击标签只滚动定位、不再筛选列表
+ */
+describe('分类锚点联动', () => {
+  const mockHall = () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/categories') {
+        return Promise.resolve({
+          code: 0,
+          message: 'ok',
+          data: {
+            list: [
+              { id: 'c1', name: '综合', value: 'v-comprehensive' },
+              { id: 'c2', name: '限三', value: 'v-limit3' },
+            ],
+          },
+        })
+      }
+      if (url === '/products') {
+        return Promise.resolve({
+          code: 0,
+          message: 'ok',
+          data: {
+            list: [
+              { id: 'p1', title: '综合产品', category: 'v-comprehensive', categoryNameSnapshot: '综合' },
+              { id: 'p2', title: '限三产品', category: 'v-limit3', categoryNameSnapshot: '限三' },
+            ],
+            total: 2,
+          },
+        })
+      }
+      return Promise.reject(new Error('network down'))
+    })
+  }
+
+  const productIdsIn = (wrapper: VueWrapper, selector: string) => {
+    const section = wrapper.find(selector)
+    return wrapper
+      .findAllComponents({ name: 'ProductCard' })
+      .filter((c) => section.element.contains(c.element))
+      .map((c) => (c.props('product') as { id: string }).id)
+  }
+
+  it('产品按分类分组渲染，分组容器带可定位的锚点 id', async () => {
+    mockHall()
+    const wrapper = mountHome()
+    await flushPromises()
+
+    expect(wrapper.find('#category-综合').exists()).toBe(true)
+    expect(wrapper.find('#category-限三').exists()).toBe(true)
+    expect(productIdsIn(wrapper, '#category-综合')).toEqual(['p1'])
+    expect(productIdsIn(wrapper, '#category-限三')).toEqual(['p2'])
+    // 「全部」是回到顶部的入口，不单独成组
+    expect(wrapper.find('#category-全部').exists()).toBe(false)
+  })
+
+  it('点击已有产品的分类标签只做锚点定位，不再重新筛选请求', async () => {
+    mockHall()
+    const wrapper = mountHome({ CategoryList: CategoryListStub })
+    await flushPromises()
+    const productCallsBefore = mockGet.mock.calls.filter(([url]) => url === '/products').length
+
+    wrapper.findComponent(CategoryListStub).vm.$emit('select', 'limit3')
+    await flushPromises()
+
+    expect(mockGet.mock.calls.filter(([url]) => url === '/products').length).toBe(productCallsBefore)
+    expect(wrapper.findComponent(CategoryListStub).props('activeCategory')).toBe('limit3')
+  })
+
+  it('分类下没有产品时点击标签只给出提示，不报错', async () => {
+    mockHall()
+    const { showToast } = await import('vant')
+    const wrapper = mountHome({ CategoryList: CategoryListStub })
+    await flushPromises()
+
+    wrapper.findComponent(CategoryListStub).vm.$emit('select', 'personal')
+    await flushPromises()
+
+    expect(showToast).toHaveBeenCalledWith('该分类暂无产品')
   })
 })

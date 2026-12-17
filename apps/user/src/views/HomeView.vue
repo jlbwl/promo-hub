@@ -1,47 +1,53 @@
 <template>
-  <div class="home-page">
+  <div
+    ref="pageRef"
+    class="home-page"
+  >
+    <!-- 顶部主视觉：搜索 / 分类（吸顶，锚点定位时需减去其高度，避免分组标题被遮挡） -->
+    <div
+      ref="mastRef"
+      class="home-mast"
+    >
+      <div class="mast-inner">
+        <!-- 顶部搜索栏 + 使用说明入口 -->
+        <div class="mast-top-row">
+          <van-search
+            v-model="searchKeyword"
+            class="mast-search"
+            shape="round"
+            placeholder="搜索产品"
+            @search="handleSearch"
+          />
+          <UsageGuideButton v-bind="HOME_USAGE_GUIDE" />
+        </div>
+
+        <!-- 产品分类横向滚动：点击联动下方分组锚点，滚动时反向高亮 -->
+        <CategoryList
+          :categories="displayCategories"
+          :active-category="activeCategory"
+          @select="handleCategorySelect"
+        />
+        <!-- 分类加载失败：显式错误态与重试，不使用硬编码兜底分类 -->
+        <div
+          v-if="categoryError"
+          class="category-error"
+        >
+          <span>分类加载失败</span>
+          <button
+            type="button"
+            class="retry-link"
+            @click="retryCategories"
+          >
+            重试
+          </button>
+        </div>
+      </div>
+    </div>
+
     <van-pull-refresh
       v-model="refreshing"
       @refresh="onRefresh"
     >
-      <!-- 顶部主视觉：搜索 / 分类 -->
-      <div class="home-mast">
-        <div class="mast-inner">
-          <!-- 顶部搜索栏 + 使用说明入口 -->
-          <div class="mast-top-row">
-            <van-search
-              v-model="searchKeyword"
-              class="mast-search"
-              shape="round"
-              placeholder="搜索产品"
-              @search="handleSearch"
-            />
-            <UsageGuideButton v-bind="HOME_USAGE_GUIDE" />
-          </div>
-
-          <!-- 产品分类横向滚动 -->
-          <CategoryList
-            :categories="displayCategories"
-            :active-category="activeCategory"
-            @select="selectCategory"
-          />
-          <!-- 分类加载失败：显式错误态与重试，不使用硬编码兜底分类 -->
-          <div
-            v-if="categoryError"
-            class="category-error"
-          >
-            <span>分类加载失败</span>
-            <button
-              type="button"
-              class="retry-link"
-              @click="retryCategories"
-            >
-              重试
-            </button>
-          </div>
-        </div>
-      </div>
-
       <!-- 运营轮播：完全由后台配置。无配置不展示；加载失败给出可见的失败态与重试 -->
       <div
         v-if="bannerError"
@@ -142,17 +148,29 @@
               {{ priceHidden ? '显示价格' : '隐藏价格' }}
             </button>
           </div>
-          <div class="product-grid">
-            <ProductCard
-              v-for="product in products"
-              :key="product.id"
-              :product="product"
-              :category-name="getCategoryName(product.category, product.categoryNameSnapshot)"
-              :mask-price="priceHidden"
-              @click="goToDetail"
-              @toggle-favorite="toggleFavorite"
-            />
-          </div>
+          <!-- 按分类分组渲染，分组容器即锚点，供顶部分类标签联动定位 -->
+          <section
+            v-for="group in productGroups"
+            :id="group.anchorId"
+            :key="group.key"
+            :data-category="group.key"
+            class="product-group"
+          >
+            <h2 class="product-group__title">
+              {{ group.name }}
+            </h2>
+            <div class="product-grid">
+              <ProductCard
+                v-for="product in group.products"
+                :key="product.id"
+                :product="product"
+                :category-name="getCategoryName(product.category, product.categoryNameSnapshot)"
+                :mask-price="priceHidden"
+                @click="goToDetail"
+                @toggle-favorite="toggleFavorite"
+              />
+            </div>
+          </section>
           <!-- 追加分页失败：只在已有数据时出现在列表尾部，点击重试同一页 -->
           <div
             v-if="loadMoreError"
@@ -188,7 +206,8 @@ import UsageGuideButton from '../components/UsageGuideButton.vue'
 import { HOME_USAGE_GUIDE } from '../components/usageGuides'
 import { useUser } from '../composables/useLocalStorage'
 import { usePriceVisibility } from '../composables/usePriceVisibility'
-import { useProductCategories } from '../composables/useProductCategories'
+import { useProductCategories, resolveCategoryGroupKey } from '../composables/useProductCategories'
+import { useCategoryAnchor } from '../composables/useCategoryAnchor'
 import { usePromoBanners, type HomeBannerItem } from '../composables/usePromoBanners'
 
 /**
@@ -216,6 +235,22 @@ const displayCategories = computed(() =>
     value: group.key,
   }))
 )
+
+/**
+ * 页面根节点与吸顶头部：供分类锚点联动查找滚动容器、计算遮挡高度
+ */
+const pageRef = ref<HTMLElement | null>(null)
+const mastRef = ref<HTMLElement | null>(null)
+
+/**
+ * 分类锚点联动：点击标签平滑滚动到分组，滚动时反向高亮标签
+ */
+const {
+  activeKey: activeCategory,
+  scrollToCategory,
+  scrollToTop,
+  refreshActive,
+} = useCategoryAnchor({ root: pageRef, header: mastRef })
 
 /**
  * 搜索关键词
@@ -265,11 +300,6 @@ onMounted(() => {
 })
 
 /**
- * 当前激活的分类
- */
-const activeCategory = ref('all')
-
-/**
  * 首页产品项（在 Product 基础上附加本地展示状态）
  * 访客脱敏时服务端返回 price=null + priceMasked=true
  */
@@ -289,6 +319,32 @@ type HomeProduct = Omit<Product, 'price' | 'originalPrice'> & {
  * 产品列表数据
  */
 const products = ref<HomeProduct[]>([])
+
+/**
+ * 分组后的产品列表：按分类展示顺序归并，「全部」不单独成组
+ * 分组容器即滚动锚点，id 形如 category-限三
+ */
+const productGroups = computed(() => {
+  const groups = categoryGroups.value
+    .filter(group => group.key !== 'all')
+    .map(group => ({
+      key: group.key,
+      name: group.name,
+      anchorId: `category-${group.name}`,
+      products: [] as HomeProduct[],
+    }))
+  const groupByKey = new Map(groups.map(group => [group.key, group]))
+  products.value.forEach((product) => {
+    // 分类名优先取产品快照，快照缺失时回落到分类接口数据
+    const name = getCategoryName(product.category, product.categoryNameSnapshot)
+    groupByKey.get(resolveCategoryGroupKey(name))?.products.push(product)
+  })
+  // 空分类不渲染容器，避免出现无内容的锚点
+  return groups.filter(group => group.products.length > 0)
+})
+
+// 分组内容变化（首屏、翻页、搜索）后按当前滚动位置校正高亮
+watch(productGroups, () => refreshActive(), { flush: 'post' })
 
 /**
  * 产品总数（展示用，来自 /products 的 total）
@@ -361,7 +417,7 @@ const loadMoreError = ref(false)
 const refreshing = ref(false)
 
 /**
- * 请求序号：切换分类/搜索/下拉刷新时自增，用于丢弃过期响应
+ * 请求序号：搜索/下拉刷新时自增，用于丢弃过期响应
  */
 let querySeq = 0
 
@@ -378,7 +434,7 @@ const pageSize = 10
 
 /**
  * 加载产品列表
- * @param replace 为 true 时整体替换列表（下拉刷新、切换分类/搜索）
+ * @param replace 为 true 时整体替换列表（下拉刷新、搜索）
  * @returns 请求是否成功（分页追加时若有请求进行中则跳过，避免重复请求）
  */
 const loadProducts = async (replace = false): Promise<boolean> => {
@@ -389,7 +445,7 @@ const loadProducts = async (replace = false): Promise<boolean> => {
     loading.value = false
     return false
   }
-  // 分页追加请求：已有请求未完成时忽略；首屏/刷新/切换查询需要覆盖旧结果，允许并发发起
+  // 分页追加请求：已有请求未完成时忽略；首屏/刷新/搜索需要覆盖旧结果，允许并发发起
   if (!replace && inFlightCount > 0) {
     return true
   }
@@ -399,14 +455,13 @@ const loadProducts = async (replace = false): Promise<boolean> => {
   const seq = querySeq
   inFlightCount += 1
   try {
-    const activeGroup = categoryGroups.value.find(group => group.key === activeCategory.value)
+    // 分类标签只做锚点联动，不参与服务端筛选：一次拉取全部分类再按分组展示
     const res = await get<{ list: HomeProduct[]; total: number }>('/products', {
       page: page.value,
       pageSize,
-      categories: activeGroup && activeGroup.key !== 'all' ? activeGroup.values.join(',') : undefined,
       keyword: searchKeyword.value || undefined,
     })
-    // 请求期间切换了分类/搜索或再次刷新，丢弃过期响应
+    // 请求期间切换了搜索或再次刷新，丢弃过期响应
     if (seq !== querySeq) {
       return true
     }
@@ -492,7 +547,7 @@ const checkCartStatus = async () => {
 }
 
 /**
- * 重置分页并重新加载第一页（切换分类/搜索后使用）
+ * 重置分页并重新加载第一页（搜索后使用）
  */
 const reloadProducts = async () => {
   products.value = []
@@ -517,33 +572,32 @@ const retryLoadMore = async () => {
 }
 
 /**
- * 分类加载失败重试：成功后重新加载当前筛选结果
+ * 分类加载失败重试：成功后分组名称按最新分类归并（列表本身不再按分类筛选）
  */
 const retryCategories = async () => {
   const success = await fetchCategories()
   if (!success) {
     showToast('分类加载失败，请稍后重试')
-    return
-  }
-  if (activeCategory.value !== 'all') {
-    await reloadProducts()
   }
 }
 
 /**
- * 选择分类
+ * 选择分类：锚点联动，平滑滚动到对应分组；「全部」回到页面顶部
  */
-const selectCategory = (categoryId: string) => {
-  if (categoryId === activeCategory.value) {
+const handleCategorySelect = (categoryId: string) => {
+  if (categoryId === 'all') {
+    scrollToTop()
     return
   }
-  // 分类未加载成功时切换分组只会得到空列表，提示先重试分类
-  if (categoryError.value && categoryId !== 'all') {
+  // 分类未加载成功时无法归并出分组，提示先重试分类
+  if (categoryError.value) {
     showToast('分类加载失败，请先点击重试')
     return
   }
-  activeCategory.value = categoryId
-  reloadProducts()
+  // 该分类下暂无产品（没有对应分组容器）：不报错，只给出轻提示
+  if (!scrollToCategory(categoryId)) {
+    showToast('该分类暂无产品')
+  }
 }
 
 /**
@@ -705,9 +759,11 @@ const onRefresh = async () => {
   padding: 20px 16px;
 }
 
-// 浅色主视觉
+// 浅色主视觉：吸顶固定，分类标签随页面滚动始终可点；锚点定位需减掉它的高度
 .home-mast {
-  position: relative;
+  position: sticky;
+  top: 0;
+  z-index: 3;
   overflow: hidden;
   padding: 14px 14px 10px;
   background: var(--mast);
@@ -921,6 +977,20 @@ const onRefresh = async () => {
 .price-toggle-hint {
   font-size: 11px;
   color: var(--faint);
+}
+
+// 分类分组：每组一个锚点容器，组标题作为定位后的视觉落点
+.product-group + .product-group {
+  margin-top: 16px;
+}
+
+.product-group__title {
+  margin-bottom: 8px;
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  color: var(--ink);
 }
 
 // 移动端（<769px）：固定 3 列；卡片宽度随屏宽缩放，封面在 ProductCard 内按原比例等比缩放
