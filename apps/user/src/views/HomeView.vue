@@ -2,10 +2,6 @@
   <div
     ref="pageRef"
     class="home-page"
-    :class="{
-      'render-card-layer': renderMode === 'layer',
-      'render-no-clip': renderMode === 'noclip',
-    }"
     :style="{ '--hall-sticky-top': stickyTop }"
   >
     <!-- 顶部主视觉：搜索 / 分类（吸顶，锚点定位时需减去其高度，避免分组标题被遮挡） -->
@@ -200,7 +196,7 @@
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { get, post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { CartItem, DispatchChangeTag, Product } from '@promo/shared/types'
@@ -219,19 +215,6 @@ import { usePromoBanners, type HomeBannerItem } from '../composables/usePromoBan
  * 路由实例
  */
 const router = useRouter()
-const route = useRoute()
-
-/**
- * 渲染 A/B 开关（临时诊断用，真机验证后删除）：
- * - ?render=layer：恢复上一版「每张卡片独立合成层」（will-change + translateZ）
- * - ?render=noclip：关掉下拉刷新容器的 overflow: clip（对照组）
- *
- * 默认（无参数）为本次修复：卡片不建合成层、列表容器保持 clip
- */
-const renderMode = computed(() => {
-  const value = route.query.render
-  return typeof value === 'string' ? value : ''
-})
 
 /**
  * 用户信息 composable
@@ -447,9 +430,14 @@ let inFlightCount = 0
 
 /**
  * 分页
+ *
+ * 每页条数取 30：大厅按分类分组展示，而服务端按创建时间倒序返回，
+ * 同一分类的产品可能被页边界切开（线上实测：pageSize=10 时「综合」2 件中的 1 件落在第 2 页，
+ * 首屏该组只画 1 张，滚动加载下一页才补齐）。首屏一页取够，分组才能一次成型。
+ * 超过一页仍按原有滚动分页追加（后端单页上限 100）。
  */
 const page = ref(1)
-const pageSize = 10
+const pageSize = 30
 
 /**
  * 加载产品列表
@@ -957,21 +945,6 @@ const onRefresh = async () => {
 // （旧内核不支持 clip 时该声明失效，自动退化为原来的随页滚动）
 :deep(.van-pull-refresh) {
   overflow: clip;
-}
-
-// 临时 A/B（真机诊断用，验证完可删）：
-// ?render=layer 恢复上一版「每卡独立合成层」，用于对照首帧少画卡片是否随之复现
-.home-page.render-card-layer :deep(.product-card) {
-  -webkit-transform: translateZ(0);
-  transform: translateZ(0);
-  -webkit-backface-visibility: hidden;
-  backface-visibility: hidden;
-  will-change: transform;
-}
-
-// 临时 A/B：?render=noclip 关闭下拉刷新容器的裁剪，用于对照「clip + sticky」组合的影响
-.home-page.render-no-clip :deep(.van-pull-refresh) {
-  overflow: visible;
 }
 
 // 列表头部工具条：左侧总数，右侧价格可见性开关

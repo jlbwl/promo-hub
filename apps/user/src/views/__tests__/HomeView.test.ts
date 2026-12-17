@@ -20,8 +20,6 @@ vi.mock('@promo/shared/utils/request', () => ({
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
-  // 渲染 A/B 开关读取 query，测试默认无参数（走本次修复的默认样式）
-  useRoute: () => ({ query: {} }),
 }))
 
 vi.mock('vant', () => ({
@@ -580,6 +578,53 @@ describe('分类锚点联动', () => {
     expect(productIdsIn(wrapper, '#category-限三')).toEqual(['p2'])
     // 「全部」是回到顶部的入口，不单独成组
     expect(wrapper.find('#category-全部').exists()).toBe(false)
+  })
+
+  it('首屏一次请求即取全同一分类的产品，分组不会被页边界切开', async () => {
+    // 线上真实形态：17 件在售按创建时间倒序，「综合」2 件分别排在第 9、15 位，
+    // 每页 10 条时第二件要等第 2 页才出现，首屏该组只剩 1 张卡
+    const hall = Array.from({ length: 17 }, (_, index) => {
+      const isComposite = index === 8 || index === 14
+      return {
+        id: `p${index + 1}`,
+        title: `产品${index + 1}`,
+        category: isComposite ? 'v-comprehensive' : 'v-limit3',
+        categoryNameSnapshot: isComposite ? '综合' : '限三',
+      }
+    })
+
+    mockGet.mockImplementation((url: string, params?: { page?: number; pageSize?: number }) => {
+      if (url === '/categories') {
+        return Promise.resolve({
+          code: 0,
+          message: 'ok',
+          data: {
+            list: [
+              { id: 'c1', name: '综合', value: 'v-comprehensive' },
+              { id: 'c2', name: '限三', value: 'v-limit3' },
+            ],
+          },
+        })
+      }
+      if (url === '/products') {
+        const page = params?.page || 1
+        const size = params?.pageSize || 10
+        return Promise.resolve({
+          code: 0,
+          message: 'ok',
+          data: { list: hall.slice((page - 1) * size, page * size), total: hall.length },
+        })
+      }
+      return Promise.reject(new Error('network down'))
+    })
+
+    const wrapper = mountHome()
+    await flushPromises()
+
+    // 首屏一次请求就够（pageSize 覆盖在售总量），「综合」2 张卡片同时渲染
+    const productCalls = mockGet.mock.calls.filter(([url]) => url === '/products')
+    expect(productCalls).toHaveLength(1)
+    expect(productIdsIn(wrapper, '#category-综合')).toEqual(['p9', 'p15'])
   })
 
   it('点击已有产品的分类标签只做锚点定位，不再重新筛选请求', async () => {
