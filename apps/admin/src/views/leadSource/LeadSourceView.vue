@@ -30,6 +30,20 @@
           clearable
           @keyup.enter="handleSearch"
         />
+        <el-select
+          v-model="followStatusFilter"
+          class="filter-input"
+          placeholder="跟进状态"
+          clearable
+          @change="handleSearch"
+        >
+          <el-option
+            v-for="item in FOLLOW_STATUS_OPTIONS"
+            :key="item.value"
+            :label="item.label"
+            :value="String(item.value)"
+          />
+        </el-select>
         <el-button
           type="primary"
           :loading="loading"
@@ -100,6 +114,34 @@
           </template>
         </el-table-column>
         <el-table-column
+          label="跟进状态"
+          width="110"
+        >
+          <template #default="{ row }">
+            <el-tag
+              v-if="row.followStatus !== null && row.followStatus !== undefined"
+              :type="followTagType(row.followStatus)"
+              size="small"
+              effect="light"
+              class="follow-status-tag"
+            >
+              {{ followStatusLabel(row.followStatus) }}
+            </el-tag>
+            <span
+              v-else
+              class="muted"
+            >—</span>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="最近跟进"
+          width="170"
+        >
+          <template #default="{ row }">
+            {{ row.lastFollowTime || '—' }}
+          </template>
+        </el-table-column>
+        <el-table-column
           label="已注册"
           width="90"
         >
@@ -130,7 +172,7 @@
         />
         <el-table-column
           label="操作"
-          width="210"
+          width="330"
           fixed="right"
         >
           <template #default="{ row }">
@@ -143,6 +185,20 @@
               @click="handleReveal(row)"
             >
               查看完整号码
+            </el-button>
+            <el-button
+              link
+              type="primary"
+              @click="openFollow(row)"
+            >
+              添加跟进
+            </el-button>
+            <el-button
+              link
+              type="primary"
+              @click="openStatus(row)"
+            >
+              修改状态
             </el-button>
             <el-button
               link
@@ -314,14 +370,194 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <el-drawer
+      v-model="followVisible"
+      :title="followTitle"
+      size="480px"
+      direction="rtl"
+      :close-on-click-modal="false"
+      @closed="resetFollowDrawer"
+    >
+      <div
+        v-loading="followLoading"
+        class="follow-drawer"
+      >
+        <div class="follow-summary">
+          <span class="muted">当前状态</span>
+          <el-tag
+            :type="followTagType(followState.followStatus)"
+            size="small"
+            effect="light"
+          >
+            {{ followStatusLabel(followState.followStatus) }}
+          </el-tag>
+          <span class="muted">最近跟进</span>
+          <span>{{ followState.lastFollowTime || '—' }}</span>
+        </div>
+
+        <el-timeline
+          v-if="followLogs.length"
+          class="follow-timeline"
+        >
+          <el-timeline-item
+            v-for="log in followLogs"
+            :key="log.id"
+            :timestamp="log.createdAt"
+            placement="top"
+          >
+            <div class="follow-log">
+              <div class="follow-log-head">
+                <el-tag
+                  size="small"
+                  effect="plain"
+                >
+                  {{ log.followType }}
+                </el-tag>
+                <span class="muted">{{ log.createdBy || '—' }}</span>
+              </div>
+              <div class="follow-log-content">
+                {{ log.content }}
+              </div>
+              <div
+                v-if="log.nextFollowTime"
+                class="follow-log-next"
+              >
+                下次跟进：{{ log.nextFollowTime }}
+              </div>
+            </div>
+          </el-timeline-item>
+        </el-timeline>
+        <el-empty
+          v-else-if="!followLoading"
+          description="还没有跟进记录"
+          :image-size="72"
+        />
+
+        <el-divider content-position="left">
+          新增跟进
+        </el-divider>
+
+        <el-form
+          label-width="88px"
+          class="follow-form"
+        >
+          <el-form-item
+            label="跟进方式"
+            required
+          >
+            <el-select
+              v-model="followForm.followType"
+              class="follow-select"
+            >
+              <el-option
+                v-for="item in FOLLOW_TYPE_OPTIONS"
+                :key="item"
+                :label="item"
+                :value="item"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item
+            label="跟进内容"
+            required
+          >
+            <el-input
+              v-model="followForm.content"
+              type="textarea"
+              :rows="4"
+              maxlength="2000"
+              show-word-limit
+              placeholder="记录本次沟通内容、客户诉求与下一步动作"
+            />
+          </el-form-item>
+          <el-form-item label="下次跟进">
+            <el-date-picker
+              v-model="followForm.nextFollowTime"
+              type="datetime"
+              value-format="YYYY-MM-DD HH:mm:ss"
+              placeholder="可不填"
+              class="follow-select"
+            />
+          </el-form-item>
+          <el-form-item>
+            <el-button
+              type="primary"
+              :loading="followSubmitting"
+              @click="submitFollow"
+            >
+              提交跟进
+            </el-button>
+          </el-form-item>
+        </el-form>
+      </div>
+    </el-drawer>
+
+    <el-dialog
+      v-model="statusVisible"
+      title="修改跟进状态"
+      width="400px"
+      :close-on-click-modal="false"
+    >
+      <el-form
+        label-width="84px"
+        class="reason-form"
+      >
+        <el-form-item
+          label="跟进状态"
+          required
+        >
+          <el-select
+            v-model="statusForm.status"
+            class="reason-select"
+          >
+            <el-option
+              v-for="item in FOLLOW_STATUS_OPTIONS"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <div class="reason-tip">
+        已转化 / 已流失是人工终态：之后仍可补充跟进记录，但状态不会被自动改回「跟进中」。
+      </div>
+      <template #footer>
+        <el-button
+          :disabled="statusSubmitting"
+          @click="statusVisible = false"
+        >
+          取消
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="statusSubmitting"
+          @click="submitStatus"
+        >
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { fetchLeadSources, revealLeadPhone, revokeLead, type LeadSourceItem } from './api'
+import {
+  fetchLeadFollowLogs,
+  fetchLeadSources,
+  FOLLOW_STATUS_OPTIONS,
+  FOLLOW_TYPE_OPTIONS,
+  revealLeadPhone,
+  revokeLead,
+  submitLeadFollow,
+  updateLeadFollowStatus,
+  type LeadFollowLog,
+  type LeadSourceItem,
+} from './api'
 
 /** 查看理由枚举，与服务端 lead_pii_access_log.reason 口径一致 */
 const REASON_OPTIONS = [
@@ -374,9 +610,26 @@ function defaultRange(): [string, string] {
 
 const dateRange = ref<[string, string] | null>(defaultRange())
 const channel = ref('')
+/** 空串 = 全部；用字符串承载便于 el-select 的 clearable 清空 */
+const followStatusFilter = ref('')
 const list = ref<LeadSourceItem[]>([])
 const loading = ref(false)
 const pagination = reactive({ page: 1, pageSize: 20, total: 0 })
+
+const FOLLOW_STATUS_MAP = new Map(
+  FOLLOW_STATUS_OPTIONS.map((item) => [item.value as number, item])
+)
+
+function followStatusLabel(value: number | null): string {
+  if (value === null || value === undefined) return '—'
+  return FOLLOW_STATUS_MAP.get(value)?.label ?? String(value)
+}
+
+/** 待跟进红 / 跟进中蓝 / 已转化绿 / 已流失灰（与需求约定的 Tag 颜色一致） */
+function followTagType(value: number | null): 'danger' | 'primary' | 'success' | 'info' {
+  if (value === null || value === undefined) return 'info'
+  return FOLLOW_STATUS_MAP.get(value)?.tagType ?? 'info'
+}
 
 const revealingId = ref('')
 const reasonVisible = ref(false)
@@ -392,6 +645,23 @@ const revokeVisible = ref(false)
 const revokeTarget = ref<LeadSourceItem | null>(null)
 const revokeForm = reactive({ reason: '', reasonNote: '' })
 
+const followVisible = ref(false)
+const followLoading = ref(false)
+const followSubmitting = ref(false)
+const followTarget = ref<LeadSourceItem | null>(null)
+const followLogs = ref<LeadFollowLog[]>([])
+const followState = reactive({ followStatus: 0, lastFollowTime: '' })
+const followForm = reactive({ followType: '电话' as string, content: '', nextFollowTime: '' })
+
+const statusVisible = ref(false)
+const statusSubmitting = ref(false)
+const statusTarget = ref<LeadSourceItem | null>(null)
+const statusForm = reactive({ status: 0 })
+
+const followTitle = computed(() =>
+  followTarget.value ? `跟进 · ${followTarget.value.leadId}` : '跟进'
+)
+
 function channelLabel(value: string): string {
   return CHANNEL_LABELS[value] || value || '—'
 }
@@ -406,6 +676,10 @@ function queryParams() {
     from,
     to,
     channel: channel.value.trim() || undefined,
+    followStatus:
+      followStatusFilter.value === '' || followStatusFilter.value === undefined
+        ? undefined
+        : Number(followStatusFilter.value),
   }
 }
 
@@ -552,6 +826,111 @@ async function submitRevoke(): Promise<void> {
   }
 }
 
+/** 用最新状态同步当前行与抽屉头部，避免提交后仍显示旧 Tag */
+function syncFollowState(state: { followStatus: number; lastFollowTime: string }): void {
+  followState.followStatus = state.followStatus
+  followState.lastFollowTime = state.lastFollowTime
+  const target = followTarget.value
+  if (target) {
+    target.followStatus = state.followStatus
+    target.lastFollowTime = state.lastFollowTime
+  }
+}
+
+async function loadFollowLogs(leadId: string): Promise<void> {
+  followLoading.value = true
+  try {
+    const data = await fetchLeadFollowLogs(leadId)
+    followLogs.value = data.logs
+    syncFollowState(data)
+  } catch (error) {
+    followLogs.value = []
+    ElMessage.error(getErrorMessage(error))
+  } finally {
+    followLoading.value = false
+  }
+}
+
+/** 打开跟进抽屉：先渲染历史时间轴，再允许新增 */
+async function openFollow(row: LeadSourceItem): Promise<void> {
+  followTarget.value = row
+  followForm.followType = '电话'
+  followForm.content = ''
+  followForm.nextFollowTime = ''
+  followLogs.value = []
+  followState.followStatus = row.followStatus ?? 0
+  followState.lastFollowTime = row.lastFollowTime || ''
+  followVisible.value = true
+  await loadFollowLogs(row.leadId)
+}
+
+function resetFollowDrawer(): void {
+  followTarget.value = null
+  followLogs.value = []
+  followForm.content = ''
+  followForm.nextFollowTime = ''
+  followLoading.value = false
+  followSubmitting.value = false
+}
+
+/** 提交跟进后：刷新时间轴 + 刷新列表（状态 Tag 与「最近跟进」立即更新） */
+async function submitFollow(): Promise<void> {
+  const target = followTarget.value
+  if (!target) return
+
+  const content = followForm.content.trim()
+  if (!content) {
+    ElMessage.warning('请填写跟进内容')
+    return
+  }
+
+  followSubmitting.value = true
+  try {
+    const data = await submitLeadFollow(target.leadId, {
+      followType: followForm.followType,
+      content,
+      nextFollowTime: followForm.nextFollowTime || undefined,
+    })
+    syncFollowState(data)
+    followForm.content = ''
+    followForm.nextFollowTime = ''
+    ElMessage.success('已记录跟进')
+    await Promise.all([loadFollowLogs(target.leadId), loadList()])
+    // loadList 会整体替换列表，把抽屉指向新行，避免后续状态显示旧对象
+    const fresh = list.value.find((item) => item.leadId === target.leadId)
+    if (fresh) followTarget.value = fresh
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error))
+  } finally {
+    followSubmitting.value = false
+  }
+}
+
+function openStatus(row: LeadSourceItem): void {
+  statusTarget.value = row
+  statusForm.status = row.followStatus ?? 0
+  statusVisible.value = true
+}
+
+/** 人工修改状态：成功后刷新列表，Tag 颜色随之变化 */
+async function submitStatus(): Promise<void> {
+  const target = statusTarget.value
+  if (!target) return
+
+  statusSubmitting.value = true
+  try {
+    const data = await updateLeadFollowStatus(target.leadId, statusForm.status)
+    syncFollowState(data)
+    statusVisible.value = false
+    ElMessage.success('状态已更新')
+    await loadList()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error))
+  } finally {
+    statusSubmitting.value = false
+  }
+}
+
 onMounted(() => {
   void loadList()
 })
@@ -633,5 +1012,55 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: #909399;
   line-height: 1.6;
+}
+
+.follow-drawer {
+  min-height: 200px;
+}
+
+.follow-summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  margin-bottom: 16px;
+  font-size: 13px;
+  background: #f5f7fa;
+  border-radius: 4px;
+}
+
+.follow-timeline {
+  max-height: 42vh;
+  overflow-y: auto;
+  padding-right: 6px;
+}
+
+.follow-log-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.follow-log-content {
+  font-size: 13px;
+  color: #303133;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.follow-log-next {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.follow-form {
+  margin-top: 8px;
+}
+
+.follow-select {
+  width: 100%;
 }
 </style>

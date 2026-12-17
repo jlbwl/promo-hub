@@ -4,6 +4,8 @@ import { notFoundError } from '../internal/errors.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { maskPhone } from '../utils/phone.js'
 import { decryptPhone, piiKeyConfigured } from '../internal/pii.js'
+import logger from '../utils/logger.js'
+import { listLeadFollowIds, listLeadFollowStates } from '../services/growthLeadClient.js'
 import { addDays } from './leadRoi.js'
 
 /**
@@ -31,6 +33,8 @@ export interface LeadSourceScope {
 export interface LeadSourceListParams extends LeadSourceScope {
   page?: number
   pageSize?: number
+  /** 0 待跟进 / 1 跟进中 / 2 已转化 / 3 已流失；不传表示全部 */
+  followStatus?: number
 }
 
 export interface LeadSourceListItem {
@@ -46,6 +50,13 @@ export interface LeadSourceListItem {
   firstOrder: boolean
   /** 是否仍留有可解密密文（注册成功后 phoneEnc 即清空，此时无法查看完整号码） */
   canReveal: boolean
+  /**
+   * growth 侧跟进状态：0 待跟进 / 1 跟进中 / 2 已转化 / 3 已流失。
+   * null 表示本次未取到（获客系统不可用时降级展示，不影响其余列）。
+   */
+  followStatus: number | null
+  /** 最近一次跟进时间（北京时间墙钟）；从未跟进为空串 */
+  lastFollowTime: string
   consentAt: string
   registeredAt: string
   createdAt: string
@@ -119,22 +130,68 @@ const FIRST_ORDER_EXISTS = `EXISTS (
               AND JSON_UNQUOTE(JSON_EXTRACT(eo.payload, '$.userId')) = ls.promoUserId
          )`
 
+const LIST_COLUMNS = `ls.leadId, ls.phoneTail, ls.phoneEnc, ls.channel, ls.campaignId, ls.status, ls.firstTouch,
+            CASE WHEN ls.promoUserId IS NOT NULL AND ls.promoUserId <> '' THEN 1 ELSE 0 END AS registered,
+            CASE WHEN ${FIRST_ORDER_EXISTS} THEN 1 ELSE 0 END AS firstOrder,
+            DATE_FORMAT(ls.consentAt, '%Y-%m-%d %H:%i:%s') AS consentAt,
+            DATE_FORMAT(ls.registeredAt, '%Y-%m-%d %H:%i:%s') AS registeredAt,
+            DATE_FORMAT(ls.createdAt, '%Y-%m-%d %H:%i:%s') AS createdAt,
+            u.phone AS userPhone`
+
+function toListItem(row: LeadSourceRow): LeadSourceListItem {
+  return {
+    leadId: String(row.leadId ?? ''),
+    phoneMasked: maskedPhoneOf(row),
+    channel: String(row.channel ?? ''),
+    campaignId: String(row.campaignId ?? ''),
+    status: String(row.status ?? ''),
+    firstTouch: toCount(row.firstTouch) === 1,
+    registered: toCount(row.registered) === 1,
+    firstOrder: toCount(row.firstOrder) === 1,
+    canReveal: Boolean(row.phoneEnc),
+    followStatus: null,
+    lastFollowTime: '',
+    consentAt: String(row.consentAt ?? ''),
+    registeredAt: String(row.registeredAt ?? ''),
+    createdAt: String(row.createdAt ?? ''),
+  }
+}
+
+/**
+ * 用 growth 的跟进状态回填当前页列表。
+ * 读失败时不阻断列表：followStatus=null、lastFollowTime 为空，前端显示「—」，
+ * 但筛选请求（需要精确总数）会直接失败，不会给出错误的分页结果。
+ */
+async function attachFollowStates(list: LeadSourceListItem[]): Promise<void> {
+  if (!list.length) return
+  try {
+    const { items } = await listLeadFollowStates(list.map((item) => item.leadId))
+    const byId = new Map(items.map((item) => [item.leadId, item]))
+    for (const row of list) {
+      const state = byId.get(row.leadId)
+      row.followStatus = state ? state.followStatus : null
+      row.lastFollowTime = state?.lastFollowTime || ''
+    }
+  } catch (error) {
+    logger.warn('[lead_source] 跟进状态回填失败，列表降级展示', {
+      error: (error as Error)?.message || 'unknown',
+      count: list.length,
+    })
+  }
+}
+
 export async function listLeadSources(
   params: LeadSourceListParams
 ): Promise<{ list: LeadSourceListItem[]; total: number }> {
+  if (params.followStatus !== undefined) return listLeadSourcesByFollowStatus(params)
+
   const { where, values } = buildWhere(params)
   const page = parsePage(params.page)
   const pageSize = parsePageSize(params.pageSize, 20)
   const offset = (page - 1) * pageSize
 
   const rows = (await query(
-    `SELECT ls.leadId, ls.phoneTail, ls.phoneEnc, ls.channel, ls.campaignId, ls.status, ls.firstTouch,
-            CASE WHEN ls.promoUserId IS NOT NULL AND ls.promoUserId <> '' THEN 1 ELSE 0 END AS registered,
-            CASE WHEN ${FIRST_ORDER_EXISTS} THEN 1 ELSE 0 END AS firstOrder,
-            DATE_FORMAT(ls.consentAt, '%Y-%m-%d %H:%i:%s') AS consentAt,
-            DATE_FORMAT(ls.registeredAt, '%Y-%m-%d %H:%i:%s') AS registeredAt,
-            DATE_FORMAT(ls.createdAt, '%Y-%m-%d %H:%i:%s') AS createdAt,
-            u.phone AS userPhone
+    `SELECT ${LIST_COLUMNS}
        FROM lead_source ls
        LEFT JOIN users u ON u.phoneHash = ls.phoneHash
        ${where}
@@ -147,23 +204,54 @@ export async function listLeadSources(
     | { count?: unknown }
     | null
 
-  return {
-    list: rows.map((row) => ({
-      leadId: String(row.leadId ?? ''),
-      phoneMasked: maskedPhoneOf(row),
-      channel: String(row.channel ?? ''),
-      campaignId: String(row.campaignId ?? ''),
-      status: String(row.status ?? ''),
-      firstTouch: toCount(row.firstTouch) === 1,
-      registered: toCount(row.registered) === 1,
-      firstOrder: toCount(row.firstOrder) === 1,
-      canReveal: Boolean(row.phoneEnc),
-      consentAt: String(row.consentAt ?? ''),
-      registeredAt: String(row.registeredAt ?? ''),
-      createdAt: String(row.createdAt ?? ''),
-    })),
-    total: toCount(countRow?.count),
+  const list = rows.map(toListItem)
+  await attachFollowStates(list)
+
+  return { list, total: toCount(countRow?.count) }
+}
+
+/**
+ * 按跟进状态筛选：先由 growth 给出符合状态的 leadId（含总数与分页），
+ * 再回 promo 取掩码号等展示字段，保证「总数 / 分页」以跟进状态为准而不是先分页后过滤。
+ */
+async function listLeadSourcesByFollowStatus(
+  params: LeadSourceListParams
+): Promise<{ list: LeadSourceListItem[]; total: number }> {
+  const page = parsePage(params.page)
+  const pageSize = parsePageSize(params.pageSize, 20)
+
+  const matched = await listLeadFollowIds({
+    from: params.from,
+    to: params.to,
+    followStatus: params.followStatus as number,
+    channel: params.channel,
+    page,
+    pageSize,
+  })
+  if (!matched.items.length) return { list: [], total: matched.total }
+
+  const placeholders = matched.items.map(() => '?').join(', ')
+  const rows = (await query(
+    `SELECT ${LIST_COLUMNS}
+       FROM lead_source ls
+       LEFT JOIN users u ON u.phoneHash = ls.phoneHash
+      WHERE ls.leadId IN (${placeholders})
+        AND ls.consentRevokedAt IS NULL`,
+    matched.items.map((item) => item.leadId)
+  )) as LeadSourceRow[]
+
+  // 保持 growth 的时间倒序；promo 侧缺失的行（极少见）直接跳过
+  const byId = new Map(rows.map((row) => [String(row.leadId ?? ''), row]))
+  const list: LeadSourceListItem[] = []
+  for (const item of matched.items) {
+    const row = byId.get(item.leadId)
+    if (!row) continue
+    const mapped = toListItem(row)
+    mapped.followStatus = item.followStatus
+    mapped.lastFollowTime = item.lastFollowTime || ''
+    list.push(mapped)
   }
+  return { list, total: matched.total }
 }
 
 export type RevealFailureReason =

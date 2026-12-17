@@ -16,7 +16,12 @@ import {
   writePiiAccessLog,
   type RevealFailureReason,
 } from '../data/leadSource.js'
-import { revokeLeadInGrowth } from '../services/growthLeadClient.js'
+import {
+  addLeadFollow,
+  listLeadFollowLogs,
+  revokeLeadInGrowth,
+  updateLeadFollowStatus,
+} from '../services/growthLeadClient.js'
 import { readLeadRoiScope } from './leadRoi.controller.js'
 
 /**
@@ -45,11 +50,13 @@ export async function listLeadSourceHandler(req: Request, res: Response): Promis
   const scope = readLeadRoiScope(req.query)
   const page = parsePage(req.query.page)
   const pageSize = parsePageSize(req.query.pageSize, 20)
+  const followStatus = readOptionalFollowStatus(req.query.followStatus)
 
   const { list, total } = await listLeadSources({
     from: scope.from,
     to: scope.to,
     channel: scope.channel,
+    followStatus,
     page,
     pageSize,
   })
@@ -236,4 +243,116 @@ export async function revokeLeadHandler(req: Request, res: Response): Promise<vo
   })
 
   sendSuccess(res, result, result.alreadyRevoked ? '该线索此前已撤回' : '已撤回并清除手机号')
+}
+
+/* ------------------------------------------------------------------ *
+ * 跟进闭环：状态与记录的事实源在 growth，这里只做校验与转发。
+ * 权限用 requireManager（列表本来 manager 可看），且**不**顺带放开解密。
+ * 响应只回跟进状态与记录正文，不含手机号明文 / 哈希 / 密文。
+ * ------------------------------------------------------------------ */
+
+/** 0 待跟进 / 1 跟进中 / 2 已转化 / 3 已流失（与 growth 枚举一致） */
+const FOLLOW_STATUSES = new Set([0, 1, 2, 3])
+const FOLLOW_TYPES = new Set(['电话', '微信', '其他'])
+const FOLLOW_CONTENT_MAX_LENGTH = 2000
+const NEXT_FOLLOW_TIME_PATTERN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
+
+function requireActor(req: Request): { id: string; role: string; nickname?: string } {
+  const actor = req.user
+  if (!actor?.id) {
+    throw new AppError('未登录或会话已过期', ErrorCode.UNAUTHORIZED, HttpStatus.UNAUTHORIZED)
+  }
+  return actor
+}
+
+function requireLeadId(req: Request): string {
+  const leadId = String(req.params.leadId ?? '').trim()
+  if (!leadId || leadId.length > LEAD_ID_MAX_LENGTH) throw badRequest('leadId 参数不合法')
+  return leadId
+}
+
+/** 列表筛选：不传 / 空串表示全部；传了必须是 0–3 */
+function readOptionalFollowStatus(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined
+  const status = Number(value)
+  if (!Number.isInteger(status) || !FOLLOW_STATUSES.has(status)) {
+    throw badRequest('跟进状态不合法')
+  }
+  return status
+}
+
+function readFollowPayload(body: unknown): {
+  followType: string
+  content: string
+  nextFollowTime?: string
+} {
+  const payload = (body ?? {}) as {
+    followType?: unknown
+    content?: unknown
+    nextFollowTime?: unknown
+  }
+
+  const followType = typeof payload.followType === 'string' ? payload.followType.trim() : ''
+  if (!FOLLOW_TYPES.has(followType)) throw badRequest('跟进方式不合法（电话 / 微信 / 其他）')
+
+  const content = typeof payload.content === 'string' ? payload.content.trim() : ''
+  if (!content) throw badRequest('请填写跟进内容')
+  if (content.length > FOLLOW_CONTENT_MAX_LENGTH) {
+    throw badRequest(`跟进内容超长（最多 ${FOLLOW_CONTENT_MAX_LENGTH} 字）`)
+  }
+
+  const nextRaw = typeof payload.nextFollowTime === 'string' ? payload.nextFollowTime.trim() : ''
+  if (nextRaw && !NEXT_FOLLOW_TIME_PATTERN.test(nextRaw)) {
+    throw badRequest('下次跟进时间格式应为 YYYY-MM-DD HH:mm:ss')
+  }
+
+  return { followType, content, nextFollowTime: nextRaw || undefined }
+}
+
+/** GET /admin/leads/:leadId/follow-logs —— 历史跟进（时间倒序） */
+export async function listLeadFollowLogsHandler(req: Request, res: Response): Promise<void> {
+  const leadId = requireLeadId(req)
+  requireActor(req)
+
+  const result = await listLeadFollowLogs(leadId)
+  sendSuccess(res, result, '获取成功')
+}
+
+/** POST /admin/leads/:leadId/follow —— 新增一条跟进（待跟进自动流转为跟进中） */
+export async function addLeadFollowHandler(req: Request, res: Response): Promise<void> {
+  const leadId = requireLeadId(req)
+  const actor = requireActor(req)
+  const { followType, content, nextFollowTime } = readFollowPayload(req.body)
+
+  const result = await addLeadFollow({
+    leadId,
+    followType,
+    content,
+    nextFollowTime,
+    operator: actor.nickname || actor.id,
+  })
+
+  logger.info('[lead_source] 新增跟进', {
+    leadId,
+    actorId: actor.id,
+    followStatus: result.followStatus,
+  })
+
+  sendSuccess(res, { ...result, leadId }, '已记录跟进')
+}
+
+/** PUT /admin/leads/:leadId/status —— 人工修改跟进状态（含标记已转化 / 已流失） */
+export async function updateLeadFollowStatusHandler(req: Request, res: Response): Promise<void> {
+  const leadId = requireLeadId(req)
+  const actor = requireActor(req)
+
+  const raw = (req.body ?? {}) as { followStatus?: unknown }
+  const status = readOptionalFollowStatus(raw.followStatus)
+  if (status === undefined) throw badRequest('请选择跟进状态')
+
+  const result = await updateLeadFollowStatus(leadId, status)
+
+  logger.info('[lead_source] 修改跟进状态', { leadId, actorId: actor.id, followStatus: status })
+
+  sendSuccess(res, { ...result, leadId }, '状态已更新')
 }

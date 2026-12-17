@@ -29,6 +29,14 @@ vi.mock('../../data/leadSource.js', () => ({
   countGlobalReveals: vi.fn(),
 }))
 
+// 跟进接口只做转发：把 growth 调用整体替换，验证权限与入参透传
+vi.mock('../../services/growthLeadClient.js', () => ({
+  revokeLeadInGrowth: vi.fn(),
+  listLeadFollowLogs: vi.fn(),
+  addLeadFollow: vi.fn(),
+  updateLeadFollowStatus: vi.fn(),
+}))
+
 vi.mock('../../utils/logger.js', () => ({
   default: {
     info: vi.fn(),
@@ -48,6 +56,11 @@ import {
   revealLeadPhone,
   writePiiAccessLog,
 } from '../../data/leadSource.js'
+import {
+  addLeadFollow,
+  listLeadFollowLogs,
+  updateLeadFollowStatus,
+} from '../../services/growthLeadClient.js'
 import leadSourceRoutes from '../leadSource.routes.js'
 import { errorHandler } from '../../utils/response.js'
 
@@ -71,11 +84,14 @@ interface HttpBody {
     phone?: string
     maskedPhone?: string
     visibleSeconds?: number
+    followStatus?: number
+    lastFollowTime?: string
+    logs?: Array<{ id: string; content: string }>
   } | null
 }
 
 function request(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PUT',
   path: string,
   token?: string,
   body?: unknown
@@ -160,6 +176,40 @@ beforeEach(() => {
   vi.mocked(writePiiAccessLog).mockResolvedValue(undefined)
   vi.mocked(countActorReveals).mockResolvedValue(0)
   vi.mocked(countGlobalReveals).mockResolvedValue(0)
+
+  const followState = {
+    leadId: 'lead_1',
+    followStatus: 1,
+    lastFollowTime: '2026-12-17 10:00:00',
+    revoked: false,
+  }
+  vi.mocked(listLeadFollowLogs).mockResolvedValue({
+    ...followState,
+    logs: [
+      {
+        id: 'fwl_1',
+        leadId: 'lead_1',
+        followType: '电话',
+        content: '已电话沟通',
+        nextFollowTime: '',
+        createdBy: '渠道经理',
+        createdAt: '2026-12-17 10:00:00',
+      },
+    ],
+  })
+  vi.mocked(addLeadFollow).mockResolvedValue({
+    ...followState,
+    log: {
+      id: 'fwl_2',
+      leadId: 'lead_1',
+      followType: '微信',
+      content: '已加微信',
+      nextFollowTime: '',
+      createdBy: '渠道经理',
+      createdAt: '2026-12-17 11:00:00',
+    },
+  })
+  vi.mocked(updateLeadFollowStatus).mockResolvedValue({ ...followState, followStatus: 3 })
 })
 
 describe('AI 获客线索明细 权限', () => {
@@ -329,5 +379,74 @@ describe('查看完整号码（仅 admin）', () => {
 
     expect(res.status).toBe(429)
     expect(writePiiAccessLog).not.toHaveBeenCalled()
+  })
+})
+
+describe('跟进接口权限（manager / admin，且不放开解密）', () => {
+  const followBody = { followType: '电话', content: '已电话沟通' }
+
+  it('未登录时三个跟进接口都返回 401', async () => {
+    const logs = await request('GET', '/api/admin/leads/lead_1/follow-logs')
+    const follow = await request('POST', '/api/admin/leads/lead_1/follow', undefined, followBody)
+    const status = await request('PUT', '/api/admin/leads/lead_1/status', undefined, {
+      followStatus: 3,
+    })
+
+    expect(logs.status).toBe(401)
+    expect(follow.status).toBe(401)
+    expect(status.status).toBe(401)
+    expect(listLeadFollowLogs).not.toHaveBeenCalled()
+    expect(addLeadFollow).not.toHaveBeenCalled()
+    expect(updateLeadFollowStatus).not.toHaveBeenCalled()
+  })
+
+  it('普通用户三个跟进接口都返回 403', async () => {
+    const logs = await request('GET', '/api/admin/leads/lead_1/follow-logs', USER_TOKEN())
+    const follow = await request('POST', '/api/admin/leads/lead_1/follow', USER_TOKEN(), followBody)
+    const status = await request('PUT', '/api/admin/leads/lead_1/status', USER_TOKEN(), {
+      followStatus: 3,
+    })
+
+    expect(logs.status).toBe(403)
+    expect(follow.status).toBe(403)
+    expect(status.status).toBe(403)
+    expect(addLeadFollow).not.toHaveBeenCalled()
+  })
+
+  it('manager 可读日志、提交跟进、修改状态', async () => {
+    const logs = await request('GET', '/api/admin/leads/lead_1/follow-logs', MANAGER_TOKEN())
+    const follow = await request(
+      'POST',
+      '/api/admin/leads/lead_1/follow',
+      MANAGER_TOKEN(),
+      followBody
+    )
+    const status = await request('PUT', '/api/admin/leads/lead_1/status', MANAGER_TOKEN(), {
+      followStatus: 3,
+    })
+
+    expect(logs.status).toBe(200)
+    expect(logs.body.data?.logs?.[0].content).toBe('已电话沟通')
+    expect(follow.status).toBe(200)
+    expect(follow.body.data?.followStatus).toBe(1)
+    expect(status.status).toBe(200)
+    expect(status.body.data?.followStatus).toBe(3)
+    expect(addLeadFollow).toHaveBeenCalledWith(
+      // Bearer 直连时 JWT 里没有昵称，操作人回落为账号 id（与解密审计同口径）
+      expect.objectContaining({ leadId: 'lead_1', operator: 'manager_1', followType: '电话' })
+    )
+    // 跟进权限不放宽解密：manager 仍然只能看掩码
+    const reveal = await request('POST', '/api/admin/leads/lead_1/reveal-phone', MANAGER_TOKEN(), REASON)
+    expect(reveal.status).toBe(403)
+    expect(revealLeadPhone).not.toHaveBeenCalled()
+  })
+
+  it('跟进响应不含手机号明文', async () => {
+    const logs = await request('GET', '/api/admin/leads/lead_1/follow-logs', MANAGER_TOKEN())
+
+    const serialized = JSON.stringify(logs.body)
+    for (const forbidden of ['13800004400', 'phoneEnc', 'phoneHash']) {
+      expect(serialized).not.toContain(forbidden)
+    }
   })
 })
