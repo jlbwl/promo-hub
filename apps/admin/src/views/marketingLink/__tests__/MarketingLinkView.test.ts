@@ -1,3 +1,4 @@
+/* eslint-disable vue/one-component-per-file -- 测试内联 Element Plus 桩组件，不是真实页面组件 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
