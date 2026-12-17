@@ -831,6 +831,11 @@ export async function getOrdersPaginated(params: {
         ? 'EXISTS (SELECT 1 FROM daily_order_receipts r WHERE r.orderId = orders.id)'
         : 'NOT EXISTS (SELECT 1 FROM daily_order_receipts r WHERE r.orderId = orders.id)'
     )
+    if (!params.received) {
+      // 待收单 = 已交单待平台收单：已驳回的单审核已结束，不再「等收单」，
+      // 与撤回守卫（只有未审核的待收单可撤回）同一口径，避免出现折不掉的待收单
+      whereConditions.push("status <> 'rejected'")
+    }
   }
 
   const whereClause = whereConditions.join(' AND ')
@@ -974,33 +979,9 @@ export async function markOrdersSubmitted(input: {
 }
 
 /**
- * 撤回交单：仅未收单（无 daily_order_receipts 记录）的已交单订单可撤回。
- * 已收单的订单已联动预付流水，撤回会造成账实不符，直接跳过并计数。
- * 幂等：未交单/不可撤回的单不报错，仅反映在两个计数里。
+ * 撤回交单（单条/批量）与「一键撤销」共用同一套落库入口 revokeSubmittedOrdersTx：
+ * 收单记录、审核痕迹、佣金/结算/资金流程任一命中都不撤销，避免两条通道口径分叉。
  */
-export async function markOrdersUnsubmitted(
-  userId: string,
-  orderIds: string[]
-): Promise<{ updated: number; skippedReceived: number }> {
-  if (orderIds.length === 0) return { updated: 0, skippedReceived: 0 }
-  const placeholders = orderIds.map(() => '?').join(', ')
-
-  const result = (await query(
-    `UPDATE orders o SET o.submitted = 0, o.submittedAt = NULL
-     WHERE o.userId = ? AND o.id IN (${placeholders}) AND o.submitted = 1 AND o.deleted = 0
-       AND NOT EXISTS (SELECT 1 FROM daily_order_receipts r WHERE r.orderId = o.id)`,
-    [userId, ...orderIds]
-  )) as { affectedRows?: number }
-
-  const receivedRows = (await query(
-    `SELECT o.id FROM orders o
-     WHERE o.userId = ? AND o.id IN (${placeholders}) AND o.submitted = 1 AND o.deleted = 0
-       AND EXISTS (SELECT 1 FROM daily_order_receipts r WHERE r.orderId = o.id)`,
-    [userId, ...orderIds]
-  )) as Array<{ id: string }>
-
-  return { updated: Number(result?.affectedRows) || 0, skippedReceived: receivedRows.length }
-}
 
 // ============ 交单中心「一键撤销」：待收单整页回退到待交单 ============
 
@@ -1115,7 +1096,7 @@ export async function readSubmissionSummary(
   const row = (await queryOne(
     `SELECT
        SUM(CASE WHEN o.status = 'pending' AND o.submitted = 0 THEN 1 ELSE 0 END) AS unsubmitted,
-       SUM(CASE WHEN o.submitted = 1 AND r.orderId IS NULL THEN 1 ELSE 0 END) AS pendingReceipt,
+       SUM(CASE WHEN o.submitted = 1 AND o.status <> 'rejected' AND r.orderId IS NULL THEN 1 ELSE 0 END) AS pendingReceipt,
        SUM(CASE WHEN r.orderId IS NOT NULL THEN 1 ELSE 0 END) AS received
      FROM orders o
      LEFT JOIN daily_order_receipts r ON r.orderId = o.id
@@ -1161,6 +1142,7 @@ export async function readSubmissionCalendarCounts(params: {
          FROM orders o
          WHERE o.deleted = 0 AND o.status <> 'merged' AND o.userId = ?
            AND o.submitted = 1
+           AND o.status <> 'rejected'
            AND o.submittedAt >= ? AND o.submittedAt < DATE_ADD(?, INTERVAL 1 DAY)
            AND NOT EXISTS (SELECT 1 FROM daily_order_receipts r WHERE r.orderId = o.id)
          GROUP BY date

@@ -329,9 +329,11 @@ export async function getOrdersPaginated(params: {
     orders = orders.filter((o) => Boolean(o.submitted) === params.submitted)
   }
   // received 筛选：内存模式没有收单标记表（收单为 DB 模式能力），
-  // received=true 必然为空集；received=false 不额外过滤
+  // received=true 必然为空集；received=false 与 SQL 分支同口径排除已驳回单
   if (params.received === true) {
     orders = []
+  } else if (params.received === false) {
+    orders = orders.filter((o) => o.status !== 'rejected')
   }
 
   if (params.orderBy === 'userName') {

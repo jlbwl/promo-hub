@@ -32,7 +32,6 @@ vi.mock('../../data/index.js', () => ({
   rejectOrderSettlementTx: vi.fn(),
   readMergedOrders: vi.fn(),
   markOrdersSubmitted: vi.fn(),
-  markOrdersUnsubmitted: vi.fn(),
   softDeleteStaleUnsubmittedOrders: vi.fn(),
   readSubmissionSummary: vi.fn(),
   saveUserOrderRemark: vi.fn(),
@@ -45,7 +44,6 @@ vi.mock('../../db.js', () => ({
 
 import {
   markOrdersSubmitted,
-  markOrdersUnsubmitted,
   softDeleteStaleUnsubmittedOrders,
   readSubmissionSummary,
   saveUserOrderRemark,
@@ -129,19 +127,50 @@ describe('OrderService 用户端交单', () => {
     })
   })
 
-  describe('unsubmitOrders 撤回交单', () => {
-    it('透传数据层结果（含已收单跳过计数）', async () => {
-      vi.mocked(markOrdersUnsubmitted).mockResolvedValue({ updated: 2, skippedReceived: 1 })
+  describe('unsubmitOrders 撤回交单（复用一键撤销守卫）', () => {
+    it('透传一键撤销的撤销数与跳过明细，并单独给出已收单条数', async () => {
+      const spy = vi.spyOn(orderService, 'revokeAllSubmittedOrders').mockResolvedValue({
+        revoked: 1,
+        skipped: 2,
+        skippedReasons: [
+          { reason: '已收单，不可撤销', count: 1, orderIds: ['o_2'] },
+          { reason: '已审核驳回', count: 1, orderIds: ['o_3'] },
+        ],
+      })
 
       const result = await orderService.unsubmitOrders('u_1', ['o_1', 'o_2', 'o_3'])
 
-      expect(vi.mocked(markOrdersUnsubmitted)).toHaveBeenCalledWith('u_1', ['o_1', 'o_2', 'o_3'])
-      expect(result).toEqual({ updated: 2, skippedReceived: 1 })
+      // 与一键撤销同一次判定，不存在第二条独立 SQL
+      expect(spy).toHaveBeenCalledWith('u_1', ['o_1', 'o_2', 'o_3'])
+      expect(result).toEqual({
+        updated: 1,
+        skippedReceived: 1,
+        skipped: 2,
+        skippedReasons: [
+          { reason: '已收单，不可撤销', count: 1, orderIds: ['o_2'] },
+          { reason: '已审核驳回', count: 1, orderIds: ['o_3'] },
+        ],
+      })
+      spy.mockRestore()
     })
 
-    it('空 ID 列表直接拒绝', async () => {
+    it('无跳过时不产生 skippedReasons 噪音', async () => {
+      const spy = vi
+        .spyOn(orderService, 'revokeAllSubmittedOrders')
+        .mockResolvedValue({ revoked: 2, skipped: 0, skippedReasons: [] })
+
+      const result = await orderService.unsubmitOrders('u_1', ['o_1', 'o_2'])
+
+      expect(result).toEqual({ updated: 2, skippedReceived: 0, skipped: 0, skippedReasons: [] })
+      spy.mockRestore()
+    })
+
+    it('空 ID 列表直接拒绝，不触达撤销判定', async () => {
+      const spy = vi.spyOn(orderService, 'revokeAllSubmittedOrders')
+
       await expect(orderService.unsubmitOrders('u_1', [])).rejects.toThrow('请选择要撤回的订单')
-      expect(vi.mocked(markOrdersUnsubmitted)).not.toHaveBeenCalled()
+      expect(spy).not.toHaveBeenCalled()
+      spy.mockRestore()
     })
   })
 

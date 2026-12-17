@@ -443,7 +443,7 @@ export function useSubmission() {
     }
   }
 
-  /** 撤回交单：收单前可用；已收单的单服务端会跳过并在提示中说明 */
+  /** 撤回交单：与一键撤销同一守卫，已收单/已审核/已进资金流程的单服务端会跳过并在提示中说明 */
   const unsubmitOrder = async (order: Order): Promise<void> => {
     try {
       await showConfirmDialog({
@@ -457,7 +457,7 @@ export function useSubmission() {
     }
 
     try {
-      const res = await post<{ updated: number; skippedReceived: number }>(
+      const res = await post<{ updated: number; skippedReceived: number; skipped: number }>(
         '/user/orders/unsubmit',
         { orderIds: [order.id] }
       )

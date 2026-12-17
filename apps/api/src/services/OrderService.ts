@@ -35,7 +35,6 @@ import {
   completeOrderTx,
   rejectOrderSettlementTx,
   markOrdersSubmitted,
-  markOrdersUnsubmitted,
   softDeleteStaleUnsubmittedOrders,
   readSubmissionSummary,
   readSubmissionCalendarCounts,
@@ -261,6 +260,17 @@ export interface RevokeSubmissionResult {
 }
 
 /**
+ * 撤回交单结果：与一键撤销同一守卫，只是入口与动词不同。
+ * updated 为实际撤回条数；skippedReceived 单独给出「已收单不可撤回」的条数（接口提示在用）。
+ */
+export interface UnsubmitResult {
+  updated: number
+  skippedReceived: number
+  skipped: number
+  skippedReasons: RevokeSkippedReason[]
+}
+
+/**
  * 资金/审核类阻断标签 → 面向用户的跳过原因。
  * 标签来自删单守卫（DeletionGuardService），同类合并，不把表名直接抛给用户。
  */
@@ -353,8 +363,11 @@ export interface OrderService {
   /** 用户保存订单备注（交单中心复合码逐单备注）：仅本人待审核且未交单的订单可改 */
   updateUserOrderRemark(userId: string, orderId: string, remark: string): Promise<boolean>
 
-  /** 撤回交单：已收单的单跳过并计数（skippedReceived），幂等 */
-  unsubmitOrders(userId: string, orderIds: string[]): Promise<{ updated: number; skippedReceived: number }>
+  /**
+   * 撤回交单（单条/批量）：与一键撤销走同一套守卫——已收单、已审核驳回、
+   * 已进佣金/结算/资金流程的单一律不撤回，逐单归类跳过原因。
+   */
+  unsubmitOrders(userId: string, orderIds: string[]): Promise<UnsubmitResult>
 
   /**
    * 一键撤销（待收单整页回退待交单）：只撤销已交单且未收单的订单，
@@ -946,15 +959,28 @@ export class OrderServiceImpl implements OrderService {
     return saveUserOrderRemark(userId, orderId, remark)
   }
 
-  /** 撤回交单：已收单的单跳过并计数；未交单的单幂等忽略 */
+  /**
+   * 撤回交单（单条/批量）：直接复用一键撤销的判定与落库，
+   * 两条通道的守卫不允许分叉（收单记录 / 审核痕迹 / 佣金结算资金流程）。
+   */
   async unsubmitOrders(
     userId: string,
     orderIds: string[]
-  ): Promise<{ updated: number; skippedReceived: number }> {
+  ): Promise<UnsubmitResult> {
     if (orderIds.length === 0) {
       throwBadRequest('请选择要撤回的订单')
     }
-    return markOrdersUnsubmitted(userId, orderIds)
+    const result = await this.revokeAllSubmittedOrders(userId, orderIds)
+    const receivedReason = FLOW_SKIP_REASON['收单记录']
+    const skippedReceived = result.skippedReasons
+      .filter((item) => item.reason === receivedReason)
+      .reduce((sum, item) => sum + item.count, 0)
+    return {
+      updated: result.revoked,
+      skippedReceived,
+      skipped: result.skipped,
+      skippedReasons: result.skippedReasons,
+    }
   }
 
   /**

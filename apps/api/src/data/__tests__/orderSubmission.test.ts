@@ -10,7 +10,6 @@ vi.mock('../../db.js', () => ({
 import { query, queryOne, withTransaction } from '../../db.js'
 import {
   markOrdersSubmitted,
-  markOrdersUnsubmitted,
   revokeSubmittedOrdersTx,
   readOrdersForRevoke,
   softDeleteStaleUnsubmittedOrders,
@@ -174,28 +173,6 @@ describe('data/order.ts 用户端交单', () => {
     })
   })
 
-  describe('markOrdersUnsubmitted 撤回交单', () => {
-    it('UPDATE 排除已收单（NOT EXISTS receipts），返回更新与跳过计数', async () => {
-      mockQuery
-        .mockResolvedValueOnce({ affectedRows: 2 })
-        .mockResolvedValueOnce([{ id: 'o_3' }])
-
-      const result = await markOrdersUnsubmitted('u_1', ['o_1', 'o_2', 'o_3'])
-
-      const updateSql = String(mockQuery.mock.calls[0][0])
-      expect(updateSql).toContain('submitted = 0')
-      expect(updateSql).toContain('NOT EXISTS (SELECT 1 FROM daily_order_receipts')
-      expect(result).toEqual({ updated: 2, skippedReceived: 1 })
-    })
-
-    it('空 ID 列表直接返回零计数，不触碰数据库', async () => {
-      const result = await markOrdersUnsubmitted('u_1', [])
-
-      expect(result).toEqual({ updated: 0, skippedReceived: 0 })
-      expect(mockQuery).not.toHaveBeenCalled()
-    })
-  })
-
   describe('revokeSubmittedOrdersTx 一键撤销', () => {
     /** UPDATE 场景：mysql2 返回 [ResultSetHeader]，按真实结构构造连接 */
     const setupUpdateConn = (affectedRows: number) => {
@@ -295,6 +272,8 @@ describe('data/order.ts 用户端交单', () => {
       const sql = String(mockQueryOne.mock.calls[0][0])
       expect(sql).toContain('daily_order_receipts')
       expect(sql).toContain("o.status <> 'merged'")
+      // 待收单计数与页签、撤回守卫同口径：已驳回的单不算待收单
+      expect(sql).toContain("o.status <> 'rejected'")
     })
 
     it('空结果返回全零', async () => {
@@ -345,6 +324,22 @@ describe('data/order.ts 用户端交单', () => {
 
       const listSql = String(mockQuery.mock.calls[0][0])
       expect(listSql).toContain(expected)
+    })
+
+    it('待收单页签（received=false）排除已驳回单，已收单页签不加该条件', async () => {
+      mockQueryOne.mockResolvedValueOnce({ total: 0 })
+      await getOrdersPaginated({ received: false, pageSize: 10 })
+      const pendingSql = String(mockQueryOne.mock.calls.at(-1)?.[0])
+      expect(pendingSql).toContain('NOT EXISTS (SELECT 1 FROM daily_order_receipts')
+      // 已驳回的单审核已结束，不该再出现在待收单页签（也撤不掉）
+      expect(pendingSql).toContain("status <> 'rejected'")
+
+      mockQueryOne.mockResolvedValueOnce({ total: 0 })
+      await getOrdersPaginated({ received: true, pageSize: 10 })
+      const receivedSql = String(mockQueryOne.mock.calls.at(-1)?.[0])
+      expect(receivedSql).toContain('EXISTS (SELECT 1 FROM daily_order_receipts')
+      // 已收单页签是只读对账，口径不变
+      expect(receivedSql).not.toContain("status <> 'rejected'")
     })
 
     it('keyword 同时覆盖产品、客户与订单号', async () => {
@@ -401,6 +396,8 @@ describe('data/order.ts 用户端交单', () => {
       expect(sql).toContain('o.submitted = 1')
       expect(sql).toContain('NOT EXISTS')
       expect(sql).toContain('o.userId = ?')
+      // 日期角标与页签同口径：已驳回的单不计入待收单天数
+      expect(sql).toContain("o.status <> 'rejected'")
       expect(mockQuery.mock.calls[0][1]).toEqual([
         'u_1',
         '2026-12-01 00:00:00',

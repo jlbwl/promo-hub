@@ -723,7 +723,8 @@ export const saveMyOrderRemark = async (req: Request, res: Response): Promise<vo
 
 /**
  * POST /user/orders/unsubmit 撤回交单
- * 已收单的单服务端跳过并在 skippedReceived 中计数（已联动预付流水，不可撤回）。
+ * 与一键撤销同一守卫：已收单、已审核驳回、已进佣金/结算/资金流程的单逐单跳过，
+ * 并在 skippedReasons 中说明原因（已收单条数同时在 skippedReceived 里给出）。
  */
 export const unsubmitMyOrders = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -739,13 +740,7 @@ export const unsubmitMyOrders = async (req: Request, res: Response): Promise<voi
 
     const result = await orderService.unsubmitOrders(userId, parsed)
 
-    sendSuccess(
-      res,
-      result,
-      result.skippedReceived > 0
-        ? `已撤回 ${result.updated} 单，${result.skippedReceived} 单已收单不可撤回`
-        : `已撤回 ${result.updated} 单`
-    )
+    sendSuccess(res, result, buildSubmissionMessage({ ...result, count: result.updated }, '撤回'))
   } catch (error) {
     sendServerError(res, error, '撤回交单失败')
   }
@@ -758,15 +753,18 @@ const describeSkippedReasons = (reasons: RevokeSubmissionResult['skippedReasons'
     .map((item) => `${item.reason} ${item.count} 单`)
     .join('、')
 
-/** 一键撤销结果文案：成功数 + 跳过数（带原因），无成功单时说明全部跳过原因 */
-function buildRevokeMessage(result: RevokeSubmissionResult): string {
+/** 撤回/撤销共用文案：成功数 + 跳过数（带原因），无成功单时说明全部跳过原因 */
+function buildSubmissionMessage(
+  result: { count: number; skipped: number; skippedReasons: RevokeSubmissionResult['skippedReasons'] },
+  verb: '撤回' | '撤销'
+): string {
   const detail = describeSkippedReasons(result.skippedReasons)
-  if (result.revoked > 0) {
+  if (result.count > 0) {
     return detail
-      ? `已撤销 ${result.revoked} 单，跳过 ${result.skipped} 单（${detail}）`
-      : `已撤销 ${result.revoked} 单`
+      ? `已${verb} ${result.count} 单，跳过 ${result.skipped} 单（${detail}）`
+      : `已${verb} ${result.count} 单`
   }
-  return detail ? `没有可撤销的订单（${detail}）` : '没有可撤销的订单'
+  return detail ? `没有可${verb}的订单（${detail}）` : `没有可${verb}的订单`
 }
 
 /**
@@ -788,7 +786,7 @@ export const revokeMyOrders = async (req: Request, res: Response): Promise<void>
     }
 
     const result = await orderService.revokeAllSubmittedOrders(userId, parsed)
-    sendSuccess(res, result, buildRevokeMessage(result))
+    sendSuccess(res, result, buildSubmissionMessage({ ...result, count: result.revoked }, '撤销'))
   } catch (error) {
     sendServerError(res, error, '撤销交单失败')
   }

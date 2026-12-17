@@ -33,7 +33,6 @@ vi.mock('../../data/index.js', () => ({
   rejectOrderSettlementTx: vi.fn(),
   readMergedOrders: vi.fn(),
   markOrdersSubmitted: vi.fn(),
-  markOrdersUnsubmitted: vi.fn(),
   softDeleteStaleUnsubmittedOrders: vi.fn(),
   readSubmissionSummary: vi.fn(),
   saveUserOrderRemark: vi.fn(),
@@ -196,5 +195,59 @@ describe('OrderService 一键撤销交单', () => {
     await orderService.revokeAllSubmittedOrders('u_1', ['o_1', 'o_1'])
 
     expect(mockRevokeTx).toHaveBeenCalledWith('u_1', ['o_1'])
+  })
+})
+
+describe('单条撤回与一键撤销同一守卫', () => {
+  it('同一批订单两条通道结果一致：撤销数、跳过数与原因完全相同', async () => {
+    mockReadCandidates.mockResolvedValue([candidate('o_1'), candidate('o_2'), candidate('o_3')])
+    mockReceipts.mockResolvedValue(
+      new Map([['o_2', { orderId: 'o_2', markedBy: 'a', markedByName: '管理员', markedAt: '' }]])
+    )
+    mockBlockers.mockResolvedValue(new Map([['o_3', [{ label: '已审核驳回', count: 0 }]]]))
+    mockRevokeTx.mockResolvedValue(1)
+
+    const revoked = await orderService.revokeAllSubmittedOrders('u_1', ['o_1', 'o_2', 'o_3'])
+    const unsubmitted = await orderService.unsubmitOrders('u_1', ['o_1', 'o_2', 'o_3'])
+
+    expect(unsubmitted.updated).toBe(revoked.revoked)
+    expect(unsubmitted.skipped).toBe(revoked.skipped)
+    expect(unsubmitted.skippedReasons).toEqual(revoked.skippedReasons)
+    expect(unsubmitted.skippedReceived).toBe(1)
+    // 只有未收单、未审核的 o_1 能撤回，两条通道都只交这一单进事务
+    expect(mockRevokeTx).toHaveBeenLastCalledWith('u_1', ['o_1'])
+  })
+
+  it('已审核驳回的单在单条撤回通道同样被拦截，不再出现折不掉的待收单', async () => {
+    mockReadCandidates.mockResolvedValue([
+      candidate('o_1', { reviewedAt: '2026-12-16 10:00:00', rejectReason: '推广无效' }),
+    ])
+    mockBlockers.mockResolvedValue(new Map([['o_1', [{ label: '已审核驳回', count: 0 }]]]))
+
+    const result = await orderService.unsubmitOrders('u_1', ['o_1'])
+
+    expect(mockRevokeTx).toHaveBeenCalledWith('u_1', [])
+    expect(result.updated).toBe(0)
+    expect(result.skippedReceived).toBe(0)
+    expect(result.skippedReasons).toEqual([
+      { reason: '已审核驳回', count: 1, orderIds: ['o_1'] },
+    ])
+  })
+
+  it('已收单的单两条通道都按「已收单，不可撤销」跳过，不写库', async () => {
+    mockReadCandidates.mockResolvedValue([candidate('o_1')])
+    mockReceipts.mockResolvedValue(
+      new Map([['o_1', { orderId: 'o_1', markedBy: 'a', markedByName: '管理员', markedAt: '' }]])
+    )
+
+    const result = await orderService.unsubmitOrders('u_1', ['o_1'])
+
+    // 空批次交给事务层自然返回 0 行，不落任何更新
+    expect(mockRevokeTx).toHaveBeenCalledWith('u_1', [])
+    expect(result.updated).toBe(0)
+    expect(result.skippedReceived).toBe(1)
+    expect(result.skippedReasons).toEqual([
+      { reason: '已收单，不可撤销', count: 1, orderIds: ['o_1'] },
+    ])
   })
 })
