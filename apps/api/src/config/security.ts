@@ -19,6 +19,18 @@ const readPositiveInt = (name: string, fallback: number): number => {
  * - 来源维度：挡住批量遍历手机号的探测/成本消耗
  * - 分钟 + 日两个窗口：分钟窗口抑制高频重试，日窗口封顶单日成本
  */
+/**
+ * 内部佣金/结算查询限流（growth → promo）。
+ *
+ * 只查本人，但仍是"按人读资金数据"的接口，需要防脚本遍历 userId：
+ * - keyId 维度：限制单个内部密钥的整体查询量；
+ * - 目标用户维度：限制单个账号被查的频率（正常用户不会一分钟查几十次）。
+ */
+export const aiCommissionQueryRateLimitConfig = {
+  perKeyPerMinute: readPositiveInt('AI_COMMISSION_QUERY_KEY_PER_MINUTE', 60),
+  perUserPerHour: readPositiveInt('AI_COMMISSION_QUERY_USER_PER_HOUR', 30),
+}
+
 export const smsRateLimitConfig = {
   /** 同一号码每分钟最多发送次数 */
   phonePerMinute: readPositiveInt('SMS_RATE_PHONE_PER_MINUTE', 1),

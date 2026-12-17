@@ -5,6 +5,7 @@ import { internalAuth, parseRawJson } from '../auth/hmac.js'
 import { upsertLead, lookupIdentity, revokeConsent } from '../services/leads.js'
 import { readEvents } from '../services/events.js'
 import { sendInternalSmsCode, verifyInternalSmsCode } from '../services/smsGateway.js'
+import { getCommissionSummary } from '../services/commissionSummary.js'
 
 /**
  * /internal/v1 路由（growth → promo 服务间接口）。
@@ -80,6 +81,22 @@ router.post(
   })
 )
 
+router.get(
+  '/commission/summary',
+  asyncHandler(async (req, res) => {
+    const auth = (req as Request & { internalAuth?: { keyId: string } }).internalAuth
+    const data = await getCommissionSummary({
+      userId: req.query.userId,
+      limit: req.query.limit,
+      channel: req.query.channel,
+      channelUserId: req.query.channelUserId,
+      keyId: auth?.keyId ?? '',
+      ip: req.ip ?? '',
+    })
+    sendSuccess(res, data, 'ok')
+  })
+)
+
 router.post(
   '/sms/send',
   asyncHandler(async (req, res) => {
@@ -88,7 +105,9 @@ router.post(
       phone: body.phone,
       scene: body.scene,
       requestId: body.requestId,
-      sourceIp: req.ip,
+      // growth 从回环地址调用，req.ip 恒为 127.0.0.1；由调用方传"渠道用户"维度，
+      // 否则所有用户共用同一个来源额度（20/天），验证链路会被整体限死。
+      sourceIp: body.sourceIp || req.ip,
     })
     sendSuccess(res, data, 'ok')
   })

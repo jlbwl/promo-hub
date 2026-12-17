@@ -207,6 +207,40 @@ export async function getUserOrderStats(userId: string): Promise<OrderStats> {
   }
 }
 
+/** 内部佣金摘要用：本人最近几单，只暴露安全字段（无手机号/资金号/备注）。 */
+export interface UserOrderBrief {
+  id: string
+  productName: string
+  amount: number
+  status: string
+  createdDate: string
+}
+
+export async function readRecentOrdersForUser(
+  userId: string,
+  limit = 3
+): Promise<UserOrderBrief[]> {
+  const safeLimit = Math.min(5, Math.max(1, Math.trunc(limit) || 3))
+  // 日期在 SQL 里按 +08:00 会话时区格式化，避免 mysql2 转 Date 后跨时区错一天
+  const rows = (await query(
+    `SELECT id, productName, productPrice, productPriceCents, status,
+            DATE_FORMAT(createdAt, '%Y-%m-%d') AS createdDate
+     FROM orders
+     WHERE deleted = 0 AND status <> 'merged' AND userId = ?
+     ORDER BY createdAt DESC, id DESC
+     LIMIT ?`,
+    [userId, safeLimit]
+  )) as Array<OrderDbRow & { createdDate?: string | null }>
+
+  return rows.map((row) => ({
+    id: String(row.id || ''),
+    productName: String(row.productName || ''),
+    amount: readYuan(row.productPriceCents, row.productPrice),
+    status: String(row.status || ''),
+    createdDate: String(row.createdDate || ''),
+  }))
+}
+
 export async function readDeletedOrders(userId?: string): Promise<OrderRow[]> {
   const params: string[] = []
   let sql = `${ORDER_SELECT} WHERE deleted = 1 ORDER BY deletedAt DESC`

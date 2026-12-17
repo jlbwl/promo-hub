@@ -16,14 +16,19 @@ import logger from '../../utils/logger.js'
  *   不会出现"登录码拿来验线索"；
  * - Redis key 用 phoneHash 而不是明文手机号：Redis 的 key 会出现在 MONITOR/慢日志里，
  *   用哈希避免明文外溢；
- * - 频控复用现有口径（同号 1/分、5/天；同 IP 20/天），计数在 promo 侧；
- * - 验证码通过**不构成同意**（同意只来自留资页勾选），这里只把线索状态升为 verified。
+ * - 频控复用现有口径（同号 1/分、5/天；同来源 20/天），计数在 promo 侧；
+ *   来源 IP 由 growth 传入"渠道用户"维度（kf/站内各自一个桶），不能用回环地址，
+ *   否则所有调用共用 127.0.0.1 的 20/天额度；
+ * - 验证码通过**不构成同意**（同意只来自留资页勾选）；只有 lead_* 场景会提升线索
+ *   verified，identity_verify 只返回该号码是否已注册及其 userId。
  */
 
 const CODE_TTL_SECONDS = 300
 const RESEND_AFTER_SECONDS = 60
 const REQUEST_ID_TTL_SECONDS = 60
-const SCENES = new Set(['lead_verify', 'lead_callback'])
+// identity_verify：AI 客服里"先验证手机号，再查本人佣金/结算"的场景。
+// 与 lead_* 共用同一套发送/校验与频控，但 Redis 命名空间按 scene 隔离。
+const SCENES = new Set(['lead_verify', 'lead_callback', 'identity_verify'])
 
 export interface SmsSendResult {
   expiresIn: number
@@ -33,7 +38,9 @@ export interface SmsSendResult {
 export interface SmsVerifyResult {
   verified: boolean
   phoneHash: string
+  /** 该号码在 promo 是否已注册；未注册时 userId 为 null，growth 不建立绑定 */
   registered: boolean
+  userId: string | null
 }
 
 interface SmsSendInput {
@@ -127,10 +134,19 @@ export async function verifyInternalSmsCode(input: {
 
   // 一次性：校验通过即删除
   await cache.delete(codeKey(scene, phoneHash))
-  await markLeadsVerified(phoneHash)
+  // 只有留资场景才回写线索"已验证"；身份验证不应改 lead_source 的状态
+  if (scene.startsWith('lead_')) {
+    await markLeadsVerified(phoneHash)
+  }
 
   const { queryOne } = await import('../../db.js')
   const user = await queryOne<{ id: string }>('SELECT id FROM users WHERE phoneHash = ? LIMIT 1', [phoneHash])
 
-  return { verified: true, phoneHash, registered: Boolean(user) }
+  return {
+    verified: true,
+    phoneHash,
+    registered: Boolean(user),
+    // 只回 userId（不回声明的手机号/昵称）；growth 侧仅存这个值与验证结果
+    userId: user?.id ?? null,
+  }
 }
