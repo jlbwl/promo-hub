@@ -46,7 +46,7 @@
       </div>
       <div class="hint">
         手机号默认掩码显示；「查看完整号码」需选择理由并二次确认，服务端解密后写入访问审计（操作人 / 线索 / 理由 / 时间 / 来源 IP），仅管理员可用。
-        <span class="muted">已撤回同意的线索不展示，也不提供导出。</span>
+        <span class="muted">「撤回/删除」会同时清除获客系统与 promo 两边的号码并可留审计，不可恢复；已撤回线索不再展示，也不提供导出。</span>
       </div>
     </el-card>
 
@@ -130,7 +130,7 @@
         />
         <el-table-column
           label="操作"
-          width="140"
+          width="210"
           fixed="right"
         >
           <template #default="{ row }">
@@ -143,6 +143,14 @@
               @click="handleReveal(row)"
             >
               查看完整号码
+            </el-button>
+            <el-button
+              link
+              type="danger"
+              :loading="revokingId === row.leadId"
+              @click="handleRevoke(row)"
+            >
+              撤回/删除
             </el-button>
           </template>
         </el-table-column>
@@ -243,6 +251,69 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="revokeVisible"
+      title="撤回 / 删除线索"
+      width="460px"
+      :close-on-click-modal="false"
+    >
+      <div class="reason-tip">
+        该操作会先让获客系统写入撤回标记并清除号码、IP 等个人数据，再清除本系统记录；
+        两侧都会留下审计，<strong>不可恢复</strong>。
+      </div>
+      <el-form
+        label-width="84px"
+        class="reason-form"
+      >
+        <el-form-item
+          label="撤回原因"
+          required
+        >
+          <el-select
+            v-model="revokeForm.reason"
+            class="reason-select"
+            placeholder="请选择"
+          >
+            <el-option
+              v-for="item in REVOKE_REASON_OPTIONS"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item
+          v-if="revokeForm.reason === 'other'"
+          label="补充说明"
+          required
+        >
+          <el-input
+            v-model="revokeForm.reasonNote"
+            type="textarea"
+            :rows="2"
+            maxlength="255"
+            show-word-limit
+            placeholder="请说明撤回原因，如「客户电话要求删除」"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button
+          :disabled="revokingId !== ''"
+          @click="revokeVisible = false"
+        >
+          取消
+        </el-button>
+        <el-button
+          type="danger"
+          :loading="revokingId !== ''"
+          @click="submitRevoke"
+        >
+          确认撤回并删除
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -250,13 +321,21 @@
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { fetchLeadSources, revealLeadPhone, type LeadSourceItem } from './api'
+import { fetchLeadSources, revealLeadPhone, revokeLead, type LeadSourceItem } from './api'
 
 /** 查看理由枚举，与服务端 lead_pii_access_log.reason 口径一致 */
 const REASON_OPTIONS = [
   { value: '回访', label: '回访' },
   { value: '客诉', label: '客诉' },
   { value: '对账', label: '对账' },
+  { value: 'other', label: '其他' },
+]
+
+/** 撤回原因枚举，与服务端 REVOKE_REASONS 一致 */
+const REVOKE_REASON_OPTIONS = [
+  { value: '用户要求删除', label: '用户要求删除' },
+  { value: '用户撤回同意', label: '用户撤回同意' },
+  { value: '误留资', label: '误留资（测试/错误号码）' },
   { value: 'other', label: '其他' },
 ]
 
@@ -307,6 +386,11 @@ const revealVisible = ref(false)
 const revealPhone = ref('')
 const revealRemaining = ref(0)
 let revealTimer: ReturnType<typeof setInterval> | null = null
+
+const revokingId = ref('')
+const revokeVisible = ref(false)
+const revokeTarget = ref<LeadSourceItem | null>(null)
+const revokeForm = reactive({ reason: '', reasonNote: '' })
 
 function channelLabel(value: string): string {
   return CHANNEL_LABELS[value] || value || '—'
@@ -426,6 +510,45 @@ async function submitReveal(): Promise<void> {
     ElMessage.error(getErrorMessage(error))
   } finally {
     revealingId.value = ''
+  }
+}
+
+/** 打开撤回弹窗（原因必填，other 需补充说明） */
+function handleRevoke(row: LeadSourceItem): void {
+  revokeTarget.value = row
+  revokeForm.reason = ''
+  revokeForm.reasonNote = ''
+  revokeVisible.value = true
+}
+
+/** 撤回/删除：服务端先撤 growth 再撤 promo；成功后该线索从列表消失 */
+async function submitRevoke(): Promise<void> {
+  const target = revokeTarget.value
+  if (!target) return
+
+  if (!revokeForm.reason) {
+    ElMessage.warning('请选择撤回原因')
+    return
+  }
+  const note = revokeForm.reasonNote.trim()
+  if (revokeForm.reason === 'other' && !note) {
+    ElMessage.warning('选择「其他」时必须填写补充说明')
+    return
+  }
+
+  revokingId.value = target.leadId
+  try {
+    const data = await revokeLead(target.leadId, {
+      reason: revokeForm.reason,
+      reasonNote: note || undefined,
+    })
+    revokeVisible.value = false
+    ElMessage.success(data.alreadyRevoked ? '该线索此前已撤回' : '已撤回并清除手机号')
+    await loadList()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error))
+  } finally {
+    revokingId.value = ''
   }
 }
 

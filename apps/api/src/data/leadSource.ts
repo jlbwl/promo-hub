@@ -1,4 +1,6 @@
-import { query, queryOne } from '../db.js'
+import type { RowDataPacket } from 'mysql2'
+import { query, queryOne, withTransaction } from '../db.js'
+import { notFoundError } from '../internal/errors.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { maskPhone } from '../utils/phone.js'
 import { decryptPhone, piiKeyConfigured } from '../internal/pii.js'
@@ -262,4 +264,118 @@ export async function countGlobalReveals(since: string): Promise<number> {
     [since]
   )) as { count?: unknown } | null
   return toCount(row?.count)
+}
+
+/** 撤回前读取必要信息：phoneHash 用于同步 growth 与清 users 渠道归因 */
+export interface RevokeLeadTarget {
+  leadId: string
+  phoneHash: string | null
+  alreadyRevoked: boolean
+}
+
+export async function findLeadForRevoke(leadId: string): Promise<RevokeLeadTarget | null> {
+  const row = await queryOne<{
+    leadId: string
+    phoneHash: string | null
+    consentRevokedAt: string | null
+  }>(
+    'SELECT leadId, phoneHash, consentRevokedAt FROM lead_source WHERE leadId = ? LIMIT 1',
+    [leadId]
+  )
+  if (!row) return null
+  return {
+    leadId: String(row.leadId),
+    phoneHash: row.phoneHash ? String(row.phoneHash) : null,
+    alreadyRevoked: Boolean(row.consentRevokedAt),
+  }
+}
+
+export interface RevokeLeadSourceInput {
+  leadId: string
+  actorId: string
+  actorRole: string
+  reason: string
+  reasonNote?: string
+  ip?: string
+  userAgent?: string
+}
+
+export interface RevokeLeadSourceResult {
+  leadId: string
+  revoked: boolean
+  alreadyRevoked: boolean
+  clearedFields: string[]
+}
+
+/** 撤回时清空的 PII 列（与 growth 侧 revocation.PII_FIELDS 对齐） */
+const REVOKED_FIELDS = [
+  'phoneEnc',
+  'phoneHash',
+  'phoneTail',
+  'consentIp',
+  'consentUserAgent',
+  'promoUserId',
+]
+
+/**
+ * 管理端撤回/删除：墓碑 + 清 PII + 审计，同一事务。
+ *
+ * 与 `internal/services/leads.revokeConsent` 的区别：那条是 growth 发起、按 phoneHash
+ * 定位、操作人固定为 growth-service；本函数由 promo 管理端发起，按 leadId 定位并
+ * 写入真实操作人。两条路径的清理字段与「不得复活」口径必须保持一致。
+ */
+export async function revokeLeadSource(
+  input: RevokeLeadSourceInput
+): Promise<RevokeLeadSourceResult> {
+  return withTransaction(async (conn) => {
+    const [rows] = await conn.execute<
+      Array<RowDataPacket & { leadId: string; phoneHash: string | null; revokedAt: string | null }>
+    >('SELECT leadId, phoneHash, consentRevokedAt AS revokedAt FROM lead_source WHERE leadId = ? FOR UPDATE', [
+      input.leadId,
+    ])
+    const row = rows[0]
+    if (!row) throw notFoundError('线索不存在')
+
+    const alreadyRevoked = Boolean(row.revokedAt)
+    if (!alreadyRevoked) {
+      await conn.execute(
+        `UPDATE lead_source
+            SET consentRevokedAt = NOW(), status = 'revoked', phoneEnc = NULL, phoneHash = NULL,
+                phoneTail = '', consentIp = '', consentUserAgent = '', promoUserId = NULL,
+                updatedAt = NOW(3)
+          WHERE leadId = ? AND consentRevokedAt IS NULL`,
+        [input.leadId]
+      )
+      if (row.phoneHash) {
+        // 只解除渠道归因，不动 users.phone 等账号数据
+        await conn.execute(
+          "UPDATE users SET acquiredChannel = '', acquiredCampaignId = '' WHERE phoneHash = ?",
+          [row.phoneHash]
+        )
+      }
+    }
+
+    // 审计：幂等命中也要留一条，便于事后核对"谁在什么时候点过撤回"
+    await conn.execute(
+      `INSERT INTO lead_pii_access_log (leadId, actorId, actorRole, action, reason, reasonNote, ip, userAgent)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      [
+        input.leadId,
+        input.actorId,
+        input.actorRole,
+        'revoke_consent',
+        (input.reason ?? '').slice(0, 32),
+        (input.reasonNote ?? '').slice(0, 255),
+        (input.ip ?? '').slice(0, 64),
+        (input.userAgent ?? '').slice(0, 512),
+      ]
+    )
+
+    return {
+      leadId: input.leadId,
+      revoked: !alreadyRevoked,
+      alreadyRevoked,
+      clearedFields: alreadyRevoked ? [] : [...REVOKED_FIELDS],
+    }
+  })
 }

@@ -564,3 +564,48 @@ growth 侧只认 HMAC 密钥，不解析 promo 的用户身份。字段级定义
 纯新增：新路径、新表、新枚举（`ai_traces.kb_version` 带默认空串），
 不改任何既有接口字段与语义；未配置 `GROWTH_INTERNAL_KEYS` 时知识库维护页不可用，
 但不影响留资、事件拉取与线上答疑（继续用最近已发布版本）。
+
+## 14. 线索撤回/删除（promo 管理端 → growth）
+
+入口：promo 管理端「AI 获客线索」明细页「撤回/删除」（仅 `admin`）。由 promo 发起，
+先调 growth，再清 promo 自己的 `lead_source`；growth 明确 404（它没有这条线索）时
+继续本地撤回，其他失败一律中止、两侧都不动。
+
+`POST /internal/v1/leads/revoke`（HMAC 与 `/internal/v1/kb/*` 完全一致，仅回环可达）
+
+```json
+{
+  "leadId": "lead_xxx",
+  "phoneHash": "64 位 hex（可选，leadId 对不上时兜底匹配）",
+  "source": "promo_admin",
+  "operator": "管理员昵称或 ID",
+  "reason": "用户要求删除 / 用户撤回同意 / 误留资 / other"
+}
+```
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "leadId": "lead_xxx",
+    "revoked": true,
+    "alreadyRevoked": false,
+    "piiCleared": true,
+    "clearedFields": ["phone_hash", "promo_user_id", "phone_tail", "consent_ip", "consent_user_agent"],
+    "auditId": "rev_xxx",
+    "revokedAt": "2026-12-17T18:31:57"
+  }
+}
+```
+
+语义：
+
+- **先标记、后清理**：墓碑（`consent_revoked_at` + `lead_status=revoked`）与
+  `lead_revocations(status=marked)` 同事务先提交；随后清 PII，完成回写
+  `pii_cleared_at` 与字段名。清理失败返回 500 + 6500，墓碑保留，可重试补清；
+- 幂等：重复调用返回 `alreadyRevoked=true`，并补做未完成的清理；
+- 线索不存在：`404 + 6404`（promo 视为"growth 无此线索"，继续本地撤回）；
+- 审计只存字段名与动作，不存号码/哈希/IP 值；
+- 不改 promo `users.phone`，不改订单状态机与资金链路。
+

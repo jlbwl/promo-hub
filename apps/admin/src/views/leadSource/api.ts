@@ -46,6 +46,21 @@ export interface RevealPhonePayload {
   reasonNote?: string
 }
 
+export interface RevokeLeadPayload {
+  /** 必填：用户要求删除 / 用户撤回同意 / 误留资 / other */
+  reason: string
+  /** reason=other 时必填 */
+  reasonNote?: string
+}
+
+export interface RevokeLeadResult {
+  leadId: string
+  revoked: boolean
+  alreadyRevoked: boolean
+  /** 本次实际清空的字段名（不含字段值） */
+  clearedFields: string[]
+}
+
 export async function fetchLeadSources(
   params: LeadSourceQuery & { page: number; pageSize: number }
 ): Promise<PaginatedResponse<LeadSourceItem>> {
@@ -59,6 +74,21 @@ export async function revealLeadPhone(
 ): Promise<RevealPhoneResult> {
   const res = await post<RevealPhoneResult>(
     `/admin/leads/${encodeURIComponent(leadId)}/reveal-phone`,
+    payload
+  )
+  return res.data
+}
+
+/**
+ * 撤回/删除：服务端先让获客系统落墓碑并清 PII，再清 promo 侧记录；不可恢复。
+ * 明文与哈希都不会出现在响应里，只返回实际清空的字段名。
+ */
+export async function revokeLead(
+  leadId: string,
+  payload: RevokeLeadPayload
+): Promise<RevokeLeadResult> {
+  const res = await post<RevokeLeadResult>(
+    `/admin/leads/${encodeURIComponent(leadId)}/revoke`,
     payload
   )
   return res.data
