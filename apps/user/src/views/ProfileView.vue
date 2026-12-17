@@ -76,6 +76,9 @@
       ref="passwordDialogRef"
       :phone="userInfo.phone"
     />
+
+    <!-- 联系客服弹窗（微信内直接跳转企业微信客服） -->
+    <ContactServiceDialog ref="contactServiceRef" />
   </div>
 </template>
 
@@ -90,6 +93,7 @@ import { resetPriceVisibility } from '../composables/usePriceVisibility'
 import { resetSubmissionSummary } from '../composables/useSubmissionSummary'
 import UserHeader from './profile/components/UserHeader.vue'
 import PasswordDialog from './profile/components/PasswordDialog.vue'
+import ContactServiceDialog from './profile/components/ContactServiceDialog.vue'
 import { useUserInfo } from './profile/composables/useUserInfo'
 
 // 路由实例
@@ -103,6 +107,7 @@ const refreshing = ref(false)
 
 // 弹窗引用
 const passwordDialogRef = ref<{ open: () => void } | null>(null)
+const contactServiceRef = ref<{ open: () => void } | null>(null)
 
 onMounted(() => {
   loadUserInfo()
@@ -136,13 +141,9 @@ const handleAbout = () => {
   })
 }
 
-// 联系客服
+// 联系客服：微信内直接进入企业微信客服，非微信展示客服二维码
 const handleContactService = () => {
-  showDialog({
-    title: '联系客服',
-    message: '客服微信：jlyc415\n工作时间：周一至周五 9:00-18:00',
-    confirmButtonText: '知道了'
-  })
+  contactServiceRef.value?.open()
 }
 
 // 退出登录弹窗

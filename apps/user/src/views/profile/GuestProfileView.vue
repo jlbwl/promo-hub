@@ -46,14 +46,22 @@
         @click="handleContactService"
       />
     </van-cell-group>
+
+    <!-- 联系客服弹窗（与已登录「我的」共用同一份实现） -->
+    <ContactServiceDialog ref="contactServiceRef" />
   </div>
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { showDialog } from 'vant'
+import ContactServiceDialog from './components/ContactServiceDialog.vue'
 
 const router = useRouter()
+
+// 联系客服弹窗引用
+const contactServiceRef = ref<{ open: () => void } | null>(null)
 
 // 跳登录并带上回跳地址，登录成功后回到「我的」
 const goLogin = () => {
@@ -69,13 +77,9 @@ const handleAbout = () => {
   })
 }
 
-// 联系客服（与已登录页面保持同一份联系方式）
+// 联系客服：微信内直接进入企业微信客服，非微信展示客服二维码
 const handleContactService = () => {
-  showDialog({
-    title: '联系客服',
-    message: '客服微信：jlyc415\n工作时间：周一至周五 9:00-18:00',
-    confirmButtonText: '知道了'
-  })
+  contactServiceRef.value?.open()
 }
 </script>
 
