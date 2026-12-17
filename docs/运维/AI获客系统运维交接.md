@@ -17,7 +17,7 @@
 **数据归属**
 
 - **promo 是用户、订单、资金、结算、分佣的唯一事实源**，这些表只存在于 promo 库。
-- growth 持有：渠道归因与同意凭证（`leads`）、会话与问答（`conversations`/`messages`/`ai_traces`/`human_tasks`）、从 promo 拉来的事件事实（`inbound_events`）、游标（`pull_cursors`）、待推队列（`outbox_events`）。
+- growth 持有：渠道归因与同意凭证（`leads`）、会话与问答（`conversations`/`messages`/`ai_traces`/`human_tasks`）、AI 答疑知识库（`kb_entries`/`kb_versions`/`kb_version_entries`）、从 promo 拉来的事件事实（`inbound_events`）、游标（`pull_cursors`）、待推队列（`outbox_events`）。
 - growth **不持有**用户账号、订单、金额、佣金、手机号明文，也**不持有手机号哈希密钥**（哈希由 promo 算好随响应回传）。
 - `lead_source` 只归"渠道/活动"，`orders.sharerId` 只归"人"（分佣域），两者互不写入。
 
@@ -27,7 +27,7 @@
 |---|---|
 | 同一台 ECS、同一个 Nginx 443、同一域名 | 库与库账号（`promo_hub` vs `growth_db`） |
 | 同一 RDS 实例（不同库、不同账号） | 进程与发布流水线 |
-| `/internal/v1/*` 契约与 `INTERNAL_KEYS` 配对密钥 | 其余密钥（JWT/PII/短信 AK/DashScope 均单侧持有） |
+| `/internal/v1/*` 契约与双向配对密钥（`INTERNAL_KEYS` / `GROWTH_INTERNAL_KEYS`，互不复用） | 其余密钥（JWT/PII/短信 AK/DashScope 均单侧持有） |
 | `normalizePhone` 口径与哈希算法 | 日志（PM2 日志 vs journald） |
 
 ```mermaid
@@ -102,6 +102,8 @@ location ^~ /api/internal/ { return 404; }
 location ^~ /internal/     { return 404; }
 
 # growth：剥掉 /growth-api 前缀（proxy_pass 结尾的 / 是关键）
+# 纵深防御：growth 的 internal 也绝不公网可达（promo 直连 127.0.0.1:3100）
+location ^~ /growth-api/internal/ { return 404; }
 location /growth-api/ {
     client_max_body_size 2m;
     proxy_pass http://127.0.0.1:3100/;
@@ -140,12 +142,16 @@ location /api/ { proxy_pass http://127.0.0.1:3000/; ... }
 | `ALIBABA_CLOUD_SMS_SIGN_NAME` / `_TEMPLATE_CODE` | 短信签名/模板 | 配错 → 发送失败（6201） |
 | `REDIS_PASSWORD` | 本机 Redis | 改错 → 静默降级进程内存（见 §9.4） |
 | `DB_PASSWORD` | RDS promo 库 | 改错 → `/api/health` 503，站点全挂 |
+| `GROWTH_INTERNAL_KEYS` | `{"promo-2026a":"..."}`，promo → growth 知识库维护 | 与 growth 侧不同步 → 管理端知识库页 503；不影响留资/答疑 |
+| `GROWTH_INTERNAL_BASE_URL` | growth 内部地址（默认 `http://127.0.0.1:3100`） | 改了必须重启 promo-api；不能写公网域名 |
 ### 3.2 growth：`/www/wwwroot/ai-growth/shared/.env`（600 root:root，release 内为软链）
 
 | 变量 | 用途 | 轮换影响 |
 |---|---|---|
 | `PROMO_INTERNAL_KEYS` | `{"growth-2026a":"..."}`，须与 promo 有交集 | 不同步则留资 503、事件拉取持续失败、游标卡住 |
 | `PROMO_INTERNAL_KEY_ID` | 指定 keyId（当前为空 = 取第一个） | 多 key 期间建议显式指定 |
+| `GROWTH_INTERNAL_KEYS` | `{"promo-2026a":"..."}`，校验 promo → growth 的入站调用 | 与 promo 侧不同步 → 管理端保存/发布 503；答疑继续用旧版本，不影响留资 |
+| `GROWTH_INTERNAL_API_ENABLED` / `GROWTH_INTERNAL_LOOPBACK_ONLY` | 入站开关 / 回环守卫（默认 true） | 关掉即知识库维护入口不可用；回环守卫不建议关 |
 | `LEAD_PARAM_SIGNING_KEY` | 留资链接 `ch` 签名 | 轮换后历史链接 `sig` 全失效：`warn` 下仅记 `invalid`；`enforce` 下渠道降级 `unknown`，**归因丢失** |
 | `DASHSCOPE_API_KEY` | 通义千问 | 缺失 → AI 演示模式；泄露 → 费用风险 |
 | `GROWTH_DB_URL` | growth 库连接串（含密码） | 改错 → `/growth-api/health` 503 |
@@ -186,6 +192,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://www.jlbtg.cn/api/health        
 curl -s -o /dev/null -w '%{http_code}\n' https://www.jlbtg.cn/growth-api/health   # 期望 200
 curl -s -o /dev/null -w '%{http_code}\n' https://www.jlbtg.cn/api/internal/v1/events  # 期望 404
 curl -s -o /dev/null -w '%{http_code}\n' https://www.jlbtg.cn/internal/v1/events      # 期望 404
+curl -s -o /dev/null -w '%{http_code}\n' https://www.jlbtg.cn/growth-api/internal/v1/kb/entries  # 期望 404
+curl -s http://127.0.0.1:3100/health | python3 -m json.tool | grep -A4 '"ai"'         # kbVersion 应为最新发布版
 ```
 ### 4.3 事件拉取与游标
 
@@ -201,7 +209,7 @@ venv/bin/python -m scripts.pull_events --reset-cursor 0 --once   # 慎用，见 
 ### 4.4 迁移与备份
 
 ```bash
-# growth 迁移（URL 取自 GROWTH_DB_URL，与运行时同库；当前 head=0006_ai_qa）
+# growth 迁移（URL 取自 GROWTH_DB_URL，与运行时同库；当前 head=0007_kb_store）
 cd /www/wwwroot/ai-growth/current
 venv/bin/alembic current
 venv/bin/alembic upgrade head
@@ -283,8 +291,8 @@ nginx -t
 curl -s -o /dev/null -w '%{http_code}\n' https://www.jlbtg.cn/api/internal/v1/events
 ```
 
-**原因**：新增了会剥前缀的 `/api/` 代理却没加 `^~ /api/internal/` 挡板；或给 internal 注册了 `/api/internal` 别名。
-**处置**：恢复两条 `^~` 404 location（位于正则 location 之前）→ `nginx -t && nginx -s reload`。应用层还有 `loopbackOnly` + HMAC，三层都要在，不可只依赖 Nginx。
+**原因**：新增了会剥前缀的 `/api/` 或 `/growth-api/` 代理却没加 `^~ /api/internal/`、`^~ /growth-api/internal/` 挡板；或给 internal 注册了别名。
+**处置**：恢复三条 `^~` 404 location（位于正则 location 之前）→ `nginx -t && nginx -s reload`。应用层还有 promo `loopbackOnly` / growth 回环守卫 + HMAC，多层都要在，不可只依赖 Nginx。
 ### 5.7 留资报「系统繁忙，请稍后重试」（503 / 6504）
 
 ```bash
@@ -335,7 +343,59 @@ journalctl -u ai-growth -n 100 --no-pager | grep '\[ai\]' | tail -20
 ```
 
 **判定**：`input:commission`（佣金/费用/到账等）拦截是**设计行为**，绝不承诺收益；`output_invalid` 多为知识库缺数字依据或模型越界；`llm_error` 才是上游问题。
-**处置**：越界改知识库 `app/knowledge/kb_v1.json`（改完重启），不要放宽 `ai_guard` 黑名单；`llm_error` 查 DashScope 配额与网络。
+**处置**：越界处理先看 `blocked_reason`。知识库口径走 promo 管理端「营销与拉新 → AI 答疑知识库」修改并点发布（见 §5.11），**不要**放宽 `ai_guard` 黑名单；`llm_error` 查 DashScope 配额与网络。
+
+### 5.11 知识库维护（管理端改一条 → 发布 → 答疑立即生效）
+
+**入口**：`https://www.jlbtg.cn/admin/` → 营销与拉新 → **AI 答疑知识库**（仅 admin 可见/可操作）。
+页面三件事：编辑条目（保存只改草稿）、启用/停用、点「发布当前草稿」；版本历史可查看每个快照。
+
+**发布后的验证**：
+
+```bash
+# 1) 版本已切换（kbVersion = 刚发布的版本）
+curl -s http://127.0.0.1:3100/health | python3 -m json.tool | grep -A4 '"ai"'
+
+# 2) 库里能看到版本与快照
+set -a; . /www/wwwroot/ai-growth/shared/.env; set +a
+cd /www/wwwroot/ai-growth/current && venv/bin/python - <<'PY'
+from sqlalchemy import text
+from app.db.session import get_session_factory
+s = get_session_factory()()
+print(s.execute(text("select version, entry_count, published_by, published_at from kb_versions order by published_at desc limit 3")).fetchall())
+print(s.execute(text("select version, entry_id, enabled, left(body,40) from kb_version_entries where version=(select version from kb_versions order by published_at desc limit 1) limit 5")).fetchall())
+s.close()
+PY
+
+# 3) 落地页对话按新内容回答：问一条刚改过的问题，检查 ai_traces.kb_version
+curl -s -X POST https://www.jlbtg.cn/growth-api/api/chat/messages \
+  -H 'Content-Type: application/json' -d '{"message":"怎么交单"}' | python3 -m json.tool
+```
+
+**追溯某天的回答基于哪一版**：
+
+```sql
+-- 某天每条回答的版本分布
+SELECT DATE(created_at) d, kb_version, COUNT(*) c
+  FROM ai_traces WHERE created_at >= '2026-12-17'
+ GROUP BY d, kb_version ORDER BY d, c DESC;
+-- 某版本的全量口径（不可变快照）
+SELECT entry_id, enabled, title, body FROM kb_version_entries
+ WHERE version='kb-2026-12-17.2' ORDER BY position;
+```
+
+**规则与边界**：
+
+- 保存**不影响**线上；只有「发布」才生效，发布后**无需重启、无需发版**。
+- 佣金/分成/单价、结算周期/到账时效、产能与收益承诺、金额比例、费用垫资、拉人返利、
+  外部链接与联系方式，以及「交单前可随时撤回」「收单前可随时撤回」这类错误口径，保存/发布都会被 **400 硬拦**
+  （`data.errors` 给逐条原因）；不要试图改 `ai_guard` 绕过。
+- 版本快照**只增不改**：要回退口径就再发布一版，不能改历史版本；`kb_v1.json` 只是初始种子，
+  线上答疑不再读它。
+- 密钥：promo `GROWTH_INTERNAL_KEYS` 与 growth `GROWTH_INTERNAL_KEYS` 必须一致且
+  **不复用** `INTERNAL_KEYS`；两侧不同步时管理端 503，但答疑继续用旧版本，不影响留资。
+- 公网必须 404：`curl -o /dev/null -w '%{http_code}' https://www.jlbtg.cn/growth-api/internal/v1/kb/entries`
+  期望 `404`。
 
 ## 6. 回滚
 ### 6.1 promo
@@ -457,7 +517,7 @@ SELECT runDate, scanned, encryptedCleared, rowsDeleted, status, errorSample, sta
 | 端点 | 关键字段 |
 |---|---|
 | `/api/health` | `ready`（DB 可用且会话时区 +08:00，否则 503）、`degraded`（Redis/服务器时区软失败仍 200）、`checks.db.{ok,latencyMs}`、`checks.redis.{ok,latencyMs}`（false = 已降级进程内存）、`checks.timezone.*`（`clockAligned=false` 立即查） |
-| `/growth-api/health` | `ready`/`degraded`（DB 不可用 `code=6503`）、`checks.db.ok`、`checks.wecom.{configured,mode}`（当前 false/none）、`checks.promo.configured`、`checks.ai.{mode,enabled,model,kbVersion,kbEntries}`（当前 live / qwen-plus / kb-2026-12-16.1 / 26） |
+| `/growth-api/health` | `ready`/`degraded`（DB 不可用 `code=6503`）、`checks.db.ok`、`checks.wecom.{configured,mode}`（当前 false/none）、`checks.promo.configured`、`checks.ai.{mode,enabled,model,kbVersion,kbEntries}`（`kbVersion` = 最新**已发布**版本，随管理端发布变化；`kbEntries` 为启用条目数） |
 
 两个 `/health/live` 只证明进程能响应、**不碰数据库**，适合做存活探针。
 ### 8.2 应关注的指标
@@ -469,6 +529,7 @@ SELECT runDate, scanned, encryptedCleared, rowsDeleted, status, errorSample, sta
 | 留资成功率 | `lead_source` 行数 vs growth `leads` 行数 | 长期为 0 或比例突变 |
 | 线索匹配率 | `select count(*) from leads where registered_at is not null` | 长期 0 → §5.3 |
 | AI 拦截率 | `ai_traces.guard_stage in ('input_blocked','output_invalid')` 占比 | 突然接近 100% → 规则/知识库误伤 |
+| 知识库版本 | `/growth-api/health` 的 `checks.ai.kbVersion`；`kb_versions` 最近一行 | 发布后未变化 → 看 growth 日志 `[kb]` / 管理端是否 503 |
 | 转人工率 | `ai_traces.handoff`、`human_tasks.status='pending'` 积压 | 积压持续增长 = 无人接手 |
 | 转化率 | `GET /api/admin/lead-roi/summary`（admin/manager） | 与 `promoUserId` 计数交叉验证 |
 | 可用性 | 两个 health 的状态码 | 502/503 告警 |

@@ -1,6 +1,6 @@
-# AI 获客系统 ↔ 放单系统 · 内部接口契约说明（v1.1）
+# AI 获客系统 ↔ 放单系统 · 内部接口契约说明（v1.3）
 
-> **版本：1.2.0（2026-12-16）**。相对 v1.1.0 的变更：①补漏——事件 payload 缺关联键（`user.registered` 增 `phoneHash`/`phoneHashKeyId`，`order.first_approved` 增 `userId`）。相对 v1.0.0 的变更：①短信验证码 Redis 键改用 `phoneHash`；②补 `MatchStatus.revoked` 语义（枚举值 v1.0 已有）；③事件拉取补 3 秒安全延迟；④新增第 12 节「尚未实现的能力」。**只增不删**，未改任何字段名与必填性。
+> **版本：1.3.0（2026-12-17）**。相对 v1.2.1 的变更：①新增反向调用——promo 管理端 → growth 的 AI 答疑知识库维护接口 `/internal/v1/kb/*`（仅 admin）；②知识库由静态文件改为数据库存储（草稿 + 不可变发布快照），版本号沿用 `kb-YYYY-MM-DD.N`；③入站方向使用独立密钥 `GROWTH_INTERNAL_KEYS`，不复用 `INTERNAL_KEYS`；④编辑/发布增加输入侧硬校验，输出侧数字白名单不变；⑤`ai_traces` 增加 `kbVersion` 供追溯。**只增不删**，未改任何既有字段名与必填性。
 
 配套文件：`openapi.internal.v1.yaml`（字段级接口契约）。
 
@@ -44,6 +44,18 @@ signature = lowercase_hex( HMAC_SHA256(secret, signingString) )
 
 密钥轮换：`INTERNAL_KEYS` 支持同时配置 2 个（旧 key 保留 14 天后下线），轮换不需要双方停机。
 
+### 1.1 方向与密钥（v1.3 起双向）
+
+| 方向 | 调用方配置 | 被调方校验 | keyId 示例 | 用途 |
+|---|---|---|---|---|
+| growth → promo | `PROMO_INTERNAL_KEYS` | `INTERNAL_KEYS` | `growth-2026a` | 线索、事件、短信、同意撤回 |
+| promo → growth | `GROWTH_INTERNAL_KEYS` | `GROWTH_INTERNAL_KEYS` | `promo-2026a` | AI 答疑知识库维护（仅 admin） |
+
+- **两个方向必须使用不同密钥**：任一方向泄露不影响另一个方向；禁止把 `INTERNAL_KEYS` 同时用于入站。
+- 双方都只接受**本机回环直连**：调用方直连 `127.0.0.1`，请求不得带 `X-Forwarded-For` / `X-Real-IP`；
+  Nginx 对两侧的 `/internal/` 都必须返回 404（应用内还有回环守卫 + HMAC 两层）。
+- 签名串、四个头、时间窗与 nonce 规则对两个方向完全相同，见上文。
+
 ---
 
 ## 2. 错误码
@@ -80,6 +92,7 @@ signature = lowercase_hex( HMAC_SHA256(secret, signingString) )
 | `identities.lookup` | keyId | 300/min | 同上 |
 | `events` | keyId | 60/min | 同上 |
 | `consent/revoke` | keyId | 30/min | 同上 |
+| `kb/*`（promo → growth） | keyId | 60/min | growth 侧固定窗口（管理端低频人工操作） |
 | `sms/send` | 单号码 | **1/min、5/天**（沿用 `SMS_RATE_PHONE_*`） | promo `smsSendLimiter` |
 | `sms/send` | 来源 IP | **20/天**（沿用 `SMS_RATE_IP_PER_DAY`） | 同上 |
 | `sms/send` | keyId | 60/min | 新增 |
@@ -428,6 +441,8 @@ piiPurgedAt = now(), consentRevokedAt = now()
 - `sms` 的 `scene` 命名空间与频控口径
 - `phoneEnc` 归属（只存 promo）、AAD 规则、加密格式前缀、解密闸门（同意版本 + admin + 理由）
 - 保留阶梯（180 天单一时钟 / 注册即清密文 / 撤回同批清空）
+- （v1.3）`/internal/v1/kb` 路径前缀、`kb-YYYY-MM-DD.N` 版本号语义、发布快照只增不改、
+  入站密钥 `GROWTH_INTERNAL_KEYS` 与回环守卫
 
 ### 10.2 可后续追加（不破坏兼容）
 
@@ -472,3 +487,80 @@ piiPurgedAt = now(), consentRevokedAt = now()
 - 每次调用写 `lead_pii_access_log`；明文只显示 30 秒、不落前端存储、不提供导出；
 - 限流与告警：单 admin 20 次/时、100 次/天，全站 200 次/天，超限 429 + 告警；
 - 同意版本闸门：`consentVersion` 早于"含回访用途"的版本直接拒绝解密。
+
+---
+
+## 13. AI 答疑知识库内部接口（promo → growth，v1.3 新增）
+
+### 13.1 为什么需要这组接口
+
+知识库原先硬编码在 growth 的 `app/knowledge/kb_v1.json`：改一条口径等于改代码发版。
+现改为数据库存储，管理端（promo `/admin/`）维护，**点发布即生效，不重启、不发代码**。
+
+隔离约束不变：promo **不直连** growth 的库，所有读写经 growth 的
+`/internal/v1/kb/*`（HMAC + 回环），与现有 `growth → promo` 的隔离原则对称。
+
+### 13.2 数据模型（growth 侧）
+
+| 对象 | 语义 |
+|---|---|
+| `kb_entries` | **草稿**（管理端编辑）；保存只改这里，不影响线上 |
+| `kb_versions` | 已发布版本元信息（`version` 主键、条目数、发布人、说明、发布时间） |
+| `kb_version_entries` | 版本快照（不可变，含 `enabled`；历史版本可完整回看） |
+| `internal_nonces` | 入站 HMAC 的 nonce 去重（600s），等价于 promo 的 Redis SETNX |
+| `ai_traces.kb_version` | 本次回答依据的版本号，追溯"某天的回答基于哪一版" |
+
+首次启动时若三张 KB 表为空，growth 用 `kb_v1.json` 灌一次种子，并按文件里的版本号
+（例如 `kb-2026-12-17.1`）发布首个快照；之后不再读文件。
+
+### 13.3 接口清单（仅 admin）
+
+| 方法 | 路径 | operationId | 说明 |
+|---|---|---|---|
+| GET | `/internal/v1/kb/entries` | `listKbEntries` | 草稿列表 + 线上版本元信息 + `dirty` |
+| PUT | `/internal/v1/kb/entries/{entryId}` | `updateKbEntry` | 部分更新草稿 / 启用停用 |
+| POST | `/internal/v1/kb/publish` | `publishKb` | 发布草稿，生成 `kb-YYYY-MM-DD.N` 快照 |
+| GET | `/internal/v1/kb/versions` | `listKbVersions` | 版本历史（倒序，`limit` 1–100） |
+| GET | `/internal/v1/kb/versions/{version}` | `getKbVersion` | 某版本全部条目（含停用） |
+
+promo 管理端对应路由为 `/admin/kb/*`，用 `requireAdmin`（**仅 admin**，manager 不可）；
+growth 侧只认 HMAC 密钥，不解析 promo 的用户身份。字段级定义见
+`openapi.internal.v1.yaml` 的 `Kb*` schema。
+
+### 13.4 版本号与发布
+
+- 版本号格式 `kb-YYYY-MM-DD.N`，日期取**东八区自然日**，N 为当天第 N 次发布（从 1 开始）；
+- 版本号**只能由 growth 生成**，调用方不能指定；时钟回拨时顺延到未占用序号，不覆盖历史；
+- 发布成功后 growth 立刻失效本地缓存，下一次答疑即用新版本（无需重启）；
+- 快照只增不改：任何"改回旧内容"都必须产生新版本，历史版本永远可查。
+
+### 13.5 输入侧硬校验（编辑与发布都拦）
+
+以下内容命中即 **400 + 6006**，`data.errors` 返回逐条原因，整单拒绝、不落半条脏数据：
+
+- 佣金/提成/返点/抽佣/分成/分红/返利/单价；
+- 结算周期、到账/打款时效、`T+N`、日结/周结/月结；
+- 收益/通过率承诺（包赚、稳赚、保底、保证通过、100% 等）与区域/团队产能承诺；
+- 金额、比例、`元/单`；保证金/培训费/加盟费/押金/垫资/服务费；
+- 拉人/裂变/返利/分销；外部链接、二维码、微信号/QQ；
+- 错误撤回口径（`交单前可随时撤回`、`提交后不可撤回`、`收单前可随时撤回` 等带「随时」的变体）。
+
+发布时对**所有启用条目**重新跑一遍规则，并拒绝"没有任何启用条目"的空库发布。
+输出侧防线不变：模型答案里的数字仍必须在命中条目中出现过（数字白名单）。
+
+### 13.6 错误码与失败表现
+
+| 场景 | growth 返回 | promo 管理端表现 |
+|---|---|---|
+| 未签名 / 时间窗 / nonce 重放 / 密钥错 | 401 + 6001（统一不回显原因） | 503 + 提示核对 `GROWTH_INTERNAL_KEYS` |
+| 功能未开启（未配置密钥/开关关闭） | 403 + 6005 | 403 + "知识库服务未配置" |
+| 参数或内容校验失败 | 400 + 6006（`data.errors`） | 400 + 逐条原因（前端提示） |
+| 条目/版本不存在 | 404 + 6009 | 404 |
+| 并发发布冲突 | 409 + 6008 | 409，可重试 |
+| growth 不可达/超时/5xx | — | 502/503 + "知识库服务暂时不可用" |
+
+### 13.7 兼容性
+
+纯新增：新路径、新表、新枚举（`ai_traces.kb_version` 带默认空串），
+不改任何既有接口字段与语义；未配置 `GROWTH_INTERNAL_KEYS` 时知识库维护页不可用，
+但不影响留资、事件拉取与线上答疑（继续用最近已发布版本）。

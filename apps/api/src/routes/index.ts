@@ -16,6 +16,7 @@ import commissionSettlementRoutes from './commissionSettlement.routes.js'
 import promoRoutes from './promo.routes.js'
 import feedbackRoutes from './feedback.routes.js'
 import leadRoiRoutes from './leadRoi.routes.js'
+import kbAdminRoutes from './kbAdmin.routes.js'
 
 const router: Router = Router()
 
@@ -41,5 +42,7 @@ router.use(promoRoutes)
 router.use(feedbackRoutes)
 // AI 获客渠道 ROI 只读看板（manager / admin）
 router.use(leadRoiRoutes)
+// AI 答疑知识库维护（仅 admin，转发 growth /internal/v1/kb）
+router.use(kbAdminRoutes)
 
 export default router

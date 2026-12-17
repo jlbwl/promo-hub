@@ -1,15 +1,20 @@
 openapi: 3.1.0
 info:
   title: AI 获客系统（ai-growth-service）↔ 放单系统（promo-hub）内部接口契约
-  version: 1.2.1
+  version: 1.3.0
   description: |
-    P0 契约定稿（v1）· 仅服务间调用（growth → promo），不对外暴露。
+    P0 契约定稿（v1）· 仅服务间调用，不对外暴露。
 
-    调用方式：growth 直连 http://127.0.0.1:3000/internal/v1/...，不经 Nginx。
-    promo 的 Nginx 不为 /internal/ 建任何 location，因此公网访问自然 404（纵深防御第一层）。
+    调用方向（v1.3 起明确为双向，仍全部走回环）：
+    - growth → promo：http://127.0.0.1:3000/internal/v1/...（线索、事件、短信、同意撤回）
+    - promo → growth：http://127.0.0.1:3100/internal/v1/kb/...（AI 答疑知识库维护，仅 admin）
+
+    Nginx 不为任一侧的 /internal/ 建可用 location，因此公网访问自然 404（纵深防御第一层）；
+    应用层另有回环守卫 + HMAC 验签。
 
     三条硬约定：
-    1. 方向固定：本契约只有「growth 调 promo」，promo 不主动回调 growth。
+    1. 方向与密钥成对：每个方向使用独立密钥变量，禁止互相复用；promo 不主动回调 growth
+       的业务链路，仅 admin 手动维护知识库时调用 growth。
     2. 不含金额：本契约任何字段都不得出现佣金/单价/结算金额，避免被误当作结算口径。
     3. 契约只加不改：见 x-evolution 段与《P0 契约设计说明》第 10 节。
 
@@ -38,6 +43,8 @@ tags:
     description: 同意撤回与数据删除
   - name: sms
     description: 短信验证码代发/代校验（growth 不持有短信密钥）
+  - name: kb
+    description: AI 答疑知识库维护（promo → growth，仅 admin；草稿 + 发布快照）
 security:
   - InternalHmac: []
 paths:
@@ -388,6 +395,198 @@ paths:
       x-rate-limit:
         perPhoneMinute: 10
         perKeyMinute: 300
+
+  # ---------- promo → growth：AI 答疑知识库维护（v1.3 新增，方向相反） ----------
+  /internal/v1/kb/entries:
+    get:
+      tags: [kb]
+      operationId: listKbEntries
+      summary: 读取知识库草稿、线上版本与是否有未发布修改
+      description: |
+        调用方向：promo 管理端 → growth（与本契约其余接口相反）。
+        鉴权头与签名串完全一致，但密钥独立：promo 用 GROWTH_INTERNAL_KEYS，
+        growth 用同名变量校验；不得复用 INTERNAL_KEYS。
+
+        只返回知识库内容与版本元信息，不含任何用户/订单/金额字段。
+      responses:
+        '200':
+          description: 草稿与线上版本
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/KbEntriesResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 功能未开启（GROWTH_INTERNAL_API_ENABLED=false 或未配置密钥）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /internal/v1/kb/entries/{entryId}:
+    put:
+      tags: [kb]
+      operationId: updateKbEntry
+      summary: 编辑草稿条目 / 启用停用（保存不生效，发布才生效）
+      description: |
+        输入侧硬校验：佣金/分成/单价、结算周期/到账时效、产能与收益承诺、金额比例、
+        费用垫资、拉人返利、外部链接与联系方式、以及「交单前可随时撤回」等错误口径，
+        一律 400 + 6006 整单拒绝，不落半条脏数据。
+
+        `enabled=false` 表示该条目在当前草稿中停用；发布后线上不再召回它，
+        但版本快照里仍保留（含 enabled=false），历史可回看。
+      parameters:
+        - name: entryId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9][a-z0-9-]{1,47}$'
+          example: kb-submit-01
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KbEntryPatch'
+      responses:
+        '200':
+          description: 已保存草稿
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/KbEntry'
+        '400':
+          description: 校验未通过（6006，data.errors 给出逐条原因）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: 条目不存在（6009）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /internal/v1/kb/publish:
+    post:
+      tags: [kb]
+      operationId: publishKb
+      summary: 发布当前草稿（生成 kb-YYYY-MM-DD.N 不可变快照，线上立即生效）
+      description: |
+        发布前对全部**启用**条目做与编辑相同的硬校验；任何一条不合规整单拒绝（6006）。
+        版本号由 growth 生成，调用方不能指定；同一天按 .N 递增，时钟回拨时顺延到未占用序号。
+        发布成功后无需重启、无需发代码：答疑下次请求即用新版本。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KbPublishRequest'
+      responses:
+        '200':
+          description: 发布成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/KbVersionMeta'
+        '400':
+          description: 发布校验未通过（6006，data.errors 给出逐条原因）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 并发发布冲突（6008），可重试
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /internal/v1/kb/versions:
+    get:
+      tags: [kb]
+      operationId: listKbVersions
+      summary: 版本历史（倒序）
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 版本列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          versions:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/KbVersionMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/v1/kb/versions/{version}:
+    get:
+      tags: [kb]
+      operationId: getKbVersion
+      summary: 某个版本快照的全部条目（含停用条目，历史可回看）
+      parameters:
+        - name: version
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^kb-\d{4}-\d{2}-\d{2}\.\d+$'
+          example: kb-2026-12-17.2
+      responses:
+        '200':
+          description: 版本详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/KbVersionDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: 版本不存在（6009）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
 
 components:
   securitySchemes:
@@ -1062,7 +1261,139 @@ components:
         runLogTable: lead_pii_cleanup_run
         alert: 连续 2 次失败或最近成功时间 >26h
 
+    # ---------- 知识库（promo → growth） ----------
+    KbEntry:
+      type: object
+      required: [id, title, body, domains, keywords, source, enabled]
+      properties:
+        id:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]{1,47}$'
+          example: kb-submit-01
+        title:
+          type: string
+          maxLength: 80
+        body:
+          type: string
+          maxLength: 300
+          description: 只允许流程事实；金额/比例/佣金/结算周期/产能承诺等由服务端硬拦
+        domains:
+          type: array
+          maxItems: 8
+          items:
+            type: string
+            maxLength: 24
+        keywords:
+          type: array
+          maxItems: 16
+          items:
+            type: string
+            maxLength: 24
+        source:
+          type: string
+          maxLength: 200
+        enabled:
+          type: boolean
+          description: 草稿是否启用；发布后线上只召回 enabled=true 的条目
+        updatedBy:
+          type: string
+          description: 最近一次编辑人（管理端操作人标识，不含手机号）
+        updatedAt:
+          type: string
+          description: 东八区墙钟时间（无时区后缀）
+    KbEntryPatch:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 80
+        body:
+          type: string
+          maxLength: 300
+        domains:
+          type: array
+          items:
+            type: string
+            maxLength: 24
+        keywords:
+          type: array
+          items:
+            type: string
+            maxLength: 24
+        source:
+          type: string
+          maxLength: 200
+        enabled:
+          type: boolean
+        operator:
+          type: string
+          maxLength: 64
+          description: 管理端操作人标识（管理员 id/昵称），用于留痕
+    KbVersionMeta:
+      type: object
+      required: [version, entryCount, publishedAt]
+      properties:
+        version:
+          type: string
+          pattern: '^kb-\d{4}-\d{2}-\d{2}\.\d+$'
+          example: kb-2026-12-17.2
+        entryCount:
+          type: integer
+          description: 该快照包含的条目数（含已停用）
+        note:
+          type: string
+          maxLength: 255
+        publishedBy:
+          type: string
+        publishedAt:
+          type: string
+          description: 东八区墙钟时间（无时区后缀）
+    KbEntriesResult:
+      type: object
+      required: [entries, dirty]
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/KbEntry'
+        published:
+          oneOf:
+            - $ref: '#/components/schemas/KbVersionMeta'
+            - type: 'null'
+          description: 当前线上版本；空库首次启动会先灌种子，正常不为 null
+        dirty:
+          type: boolean
+          description: 草稿与最新已发布快照是否存在差异
+    KbPublishRequest:
+      type: object
+      properties:
+        note:
+          type: string
+          maxLength: 255
+        operator:
+          type: string
+          maxLength: 64
+    KbVersionDetail:
+      allOf:
+        - $ref: '#/components/schemas/KbVersionMeta'
+        - type: object
+          required: [entries]
+          properties:
+            entries:
+              type: array
+              items:
+                $ref: '#/components/schemas/KbEntry'
+
 x-changelog:
+  - version: 1.3.0
+    date: 2026-12-17
+    changes:
+      - 新增反向调用：promo 管理端 → growth 的 AI 答疑知识库维护接口（/internal/v1/kb/*），仅 admin
+      - 知识库从静态文件改为数据库存储（草稿 + 不可变发布快照），版本号沿用 kb-YYYY-MM-DD.N
+      - 入站方向独立密钥：promo 侧 GROWTH_INTERNAL_KEYS、growth 侧同名变量校验，禁止复用 INTERNAL_KEYS
+      - 编辑/发布增加输入侧硬校验（佣金、结算周期、产能承诺、金额比例、外部链接等整单拒绝）；输出侧数字白名单不变
+      - ai_traces 增加 kbVersion，可追溯某天回答基于哪一版
+    compatibility: 纯新增接口与字段；未改任何既有字段名、类型与必填性，未升 breaking
   - version: 1.2.1
     date: 2026-12-16
     changes:

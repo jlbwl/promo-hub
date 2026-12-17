@@ -90,6 +90,9 @@
             <el-menu-item index="/lead-roi">
               获客渠道 ROI
             </el-menu-item>
+            <el-menu-item index="/kb">
+              AI 答疑知识库
+            </el-menu-item>
           </el-sub-menu>
           <el-menu-item index="/feedback">
             <el-icon><ChatDotRound /></el-icon>

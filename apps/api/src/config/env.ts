@@ -21,6 +21,13 @@ export interface EnvConfig {
     password?: string
     db: number
   }
+  /** promo → growth 知识库内部接口（HMAC，密钥与 INTERNAL_KEYS 分开） */
+  growth: {
+    baseUrl: string
+    keys: Record<string, string>
+    keyId: string
+    timeoutMs: number
+  }
 }
 
 export interface EnvParseResult {
@@ -90,6 +97,25 @@ export function parseEnv(source: Record<string, string | undefined> = process.en
   const redisPort = parseIntInRange('REDIS_PORT', source.REDIS_PORT, 6379, 1, 65535, issues)
   const redisDb = parseIntInRange('REDIS_DB', source.REDIS_DB, 0, 0, 15, issues)
 
+  // promo → growth 知识库维护：未配置密钥时接口返回「功能未开启」，
+  // 不影响现有登录/订单/结算链路，因此这里只解析不报错。
+  const growthKeys = parseGrowthKeys(source.GROWTH_INTERNAL_KEYS)
+  const growthKeyId = (source.GROWTH_INTERNAL_KEY_ID || '').trim()
+  if (growthKeyId && !growthKeys[growthKeyId]) {
+    warnings.push(`GROWTH_INTERNAL_KEY_ID=${growthKeyId} 在 GROWTH_INTERNAL_KEYS 中不存在`)
+  }
+  if (Object.keys(growthKeys).length === 0) {
+    warnings.push('GROWTH_INTERNAL_KEYS 未配置：AI 知识库维护页将不可用（6005）')
+  }
+  const growthTimeout = parseIntInRange(
+    'GROWTH_INTERNAL_TIMEOUT_MS',
+    source.GROWTH_INTERNAL_TIMEOUT_MS,
+    5000,
+    100,
+    60000,
+    issues
+  )
+
   if (issues.length > 0) {
     throw new Error(`环境变量校验失败：\n - ${issues.join('\n - ')}`)
   }
@@ -108,8 +134,31 @@ export function parseEnv(source: Record<string, string | undefined> = process.en
         password: source.REDIS_PASSWORD || undefined,
         db: redisDb,
       },
+      growth: {
+        baseUrl: (source.GROWTH_INTERNAL_BASE_URL || 'http://127.0.0.1:3100').trim().replace(/\/+$/, ''),
+        keys: growthKeys,
+        keyId: growthKeyId,
+        timeoutMs: growthTimeout,
+      },
     },
     warnings,
+  }
+}
+
+/** 解析 {"keyId":"secret"}；容忍外层引号与非法 JSON（返回空对象） */
+function parseGrowthKeys(raw: string | undefined): Record<string, string> {
+  const trimmed = (raw || '').trim().replace(/^['"]|['"]$/g, '')
+  if (!trimmed) return {}
+  try {
+    const parsed = JSON.parse(trimmed) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: Record<string, string> = {}
+    for (const [keyId, secret] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof secret === 'string' && secret.length > 0) out[keyId] = secret
+    }
+    return out
+  } catch {
+    return {}
   }
 }
 
