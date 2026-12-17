@@ -923,9 +923,10 @@ const onRefresh = async () => {
   color: var(--faint);
 }
 
+// 移动端（<769px）：固定 3 列；卡片宽度随屏宽缩放，封面在 ProductCard 内按原比例等比缩放
 .product-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 9px;
 }
 

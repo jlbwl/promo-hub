@@ -303,8 +303,15 @@ const handleToggleFavorite = () => {
 
 .product-image {
   position: relative;
-  height: 100px;
+  // 移动端 3 列下卡片宽度随屏宽缩放，封面按 2 列时的 63:40 比例等比缩放，
+  // 不用固定高度，避免卡片变窄后把封面压扁走形
+  aspect-ratio: 63 / 40;
   overflow: hidden;
+
+  // van-image 的 height 属性会写死 100px，这里改为跟随等比容器
+  :deep(.van-image) {
+    height: 100% !important;
+  }
 
   // 长按图片禁止系统「保存图片/查看大图」菜单与悬浮预览；
   // pointer-events: none 让触摸穿透命中父级卡片，:active 流光照常触发
@@ -319,7 +326,7 @@ const handleToggleFavorite = () => {
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 100px;
+    height: 100%;
     background-color: var(--surface-2);
     color: var(--faint);
   }
