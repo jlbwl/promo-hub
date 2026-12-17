@@ -109,7 +109,7 @@ export const addTextToQrCode = async (qrCodeDataUrl: string, topText: string, ce
 }
 
 // 派单表列名：表格导出与图片导出同源同构（含「更新状态」）
-export const DISPATCH_SHEET_HEADERS = ['产品分类', '产品名称', '推广费', '更新状态', '产品描述'] as const
+export const DISPATCH_SHEET_HEADERS = ['产品分类', '产品名称', '推广', '更新状态', '产品描述'] as const
 
 // 表格导出统一使用 Arial：Windows 与 macOS 均自带，中文由系统按脚本自动回退渲染；
 // 不要使用 Microsoft YaHei / Calibri 等仅 Windows（或需装 Office）才有的字体，否则 Numbers 打开会提示替换字体
@@ -355,7 +355,7 @@ export const createDispatchWorkbook = async (
   })
 
   // 「更新备注」列在产品数据模型中没有来源（Product 无备注字段），已移除；
-  // 本次在「推广费」与「产品描述」之间插入「更新状态」列（图片导出仍用 4 列常量）
+  // 本次在「推广」与「产品描述」之间插入「更新状态」列（图片导出仍用 4 列常量）
   const headers = DISPATCH_SHEET_HEADERS
 
   const declaration = DISPATCH_DECLARATION
@@ -376,7 +376,7 @@ export const createDispatchWorkbook = async (
   declarationRow.height = 46
 
   // 标题日期取用户选定值（今天/明天），其余版式文字保持不变
-  const titleRow = worksheet.addRow([`金卢比网络派单表（${dateStr}）`])
+  const titleRow = worksheet.addRow([`金卢比网络产品表（${dateStr}）`])
   worksheet.mergeCells('A2:E2')
   titleRow.eachCell((cell) => {
     cell.font = {
@@ -745,7 +745,7 @@ export const createDispatchImageDataUrl = async (
   const COLUMN_WIDTHS: Record<(typeof DISPATCH_SHEET_HEADERS)[number], number> = {
     产品分类: 130,
     产品名称: 260,
-    推广费: 130,
+    推广: 130,
     更新状态: 140,
     产品描述: 460,
   }
@@ -874,7 +874,7 @@ export const createDispatchImageDataUrl = async (
   ctx.font = TITLE_FONT
   ctx.textAlign = 'center'
   ctx.fillText(
-    `金卢比网络派单表（${dateStr}）`,
+    `金卢比网络产品表（${dateStr}）`,
     WIDTH / 2,
     PADDING + declarationHeight + TITLE_HEIGHT / 2
   )

@@ -40,8 +40,8 @@ const fillArgb = (cell: { fill?: unknown }): string | undefined =>
   (cell.fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb
 
 describe('派单表更新状态 - 列定义', () => {
-  it('表格与图片共用同一份 5 列定义，「更新状态」插在推广费与产品描述之间', () => {
-    expect(DISPATCH_SHEET_HEADERS).toEqual(['产品分类', '产品名称', '推广费', '更新状态', '产品描述'])
+  it('表格与图片共用同一份 5 列定义，「更新状态」插在推广与产品描述之间', () => {
+    expect(DISPATCH_SHEET_HEADERS).toEqual(['产品分类', '产品名称', '推广', '更新状态', '产品描述'])
   })
 })
 
@@ -219,11 +219,11 @@ describe('createDispatchWorkbook - 5 列版式', () => {
     const workbook = await createDispatchWorkbook([makeProduct('p1', { price: 10.5 })], categories, diff, '2026-11-21')
     const worksheet = workbook.getWorksheet('派单表')!
 
-    expect(worksheet.getRow(2).getCell(1).value).toBe('金卢比网络派单表（2026-11-21）')
+    expect(worksheet.getRow(2).getCell(1).value).toBe('金卢比网络产品表（2026-11-21）')
 
     const headerRow = worksheet.getRow(3)
     expect([1, 2, 3, 4, 5].map(col => headerRow.getCell(col).value))
-      .toEqual(['产品分类', '产品名称', '推广费', '更新状态', '产品描述'])
+      .toEqual(['产品分类', '产品名称', '推广', '更新状态', '产品描述'])
 
     const firstDataRow = worksheet.getRow(4)
     expect(firstDataRow.getCell(3).numFmt).toBe('¥#,##0.00')
