@@ -143,8 +143,11 @@ describe('SubmissionView 日期筛选', () => {
     expect(params).toEqual(
       expect.objectContaining({
         page: 1,
-        pageSize: 10,
+        // 已收单按天折叠：pageSize 语义是「每页天数」7 天，且显式按收单时间排序
+        pageSize: 7,
         received: 1,
+        groupBy: 'receivedDay',
+        orderBy: 'receivedAt',
         receivedStartDate: '2026-12-05',
         receivedEndDate: '2026-12-05',
       }),

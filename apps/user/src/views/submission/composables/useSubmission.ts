@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
 import { get, post, put, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { formatDate } from '@promo/shared/utils/helpers'
 import type { Order } from '@promo/shared/types'
 import { useSubmissionSummary } from '../../../composables/useSubmissionSummary'
 import { getUserId } from '../../commission/utils'
@@ -48,8 +49,8 @@ const FULL_LOAD_PAGE_SIZE = 100
 const UNSUBMITTED_MAX_PAGES = 10
 /** 待收单全量拉取的安全上限：20 页 × 100 条；超出时提示按交单日期缩小范围 */
 const PENDING_RECEIPT_MAX_PAGES = 20
-/** 已收单保留服务端分页 */
-const LIST_PAGE_SIZE = 10
+/** 已收单保留服务端分页：分页单位是「天」，一页展示 7 个自然日（服务端 groupBy=receivedDay） */
+const RECEIVED_DAYS_PER_PAGE = 7
 /** 已收单搜索防抖，避免每次输入都打接口 */
 const RECEIVED_SEARCH_DEBOUNCE_MS = 300
 
@@ -131,6 +132,56 @@ const buildGroups = (
       return textCompare(a.title, b.title) || textCompare(a.phone || '', b.phone || '')
     }
     return textCompare(a.title, b.title)
+  })
+  return groups
+}
+
+/**
+ * 已收单按自然日折叠的分组：
+ * date 为收单日（北京时间 YYYY-MM-DD，与交单中心日历角标同源），
+ * count / amount 为该日全量单量与金额合计，orders 为该日明细（服务端单日超量时只给最近若干条）。
+ */
+export interface ReceivedDayGroup {
+  date: string
+  count: number
+  amount: number
+  orders: Order[]
+  hasMore: boolean
+}
+
+/**
+ * 兜底分组：服务端未下发 days 时（老版本接口 / 测试桩）按收单时间自行归日。
+ * 注意这只是降级路径：count/amount 仅覆盖当前已加载的订单，不代表当天全量。
+ */
+export const buildReceivedDayGroups = (orders: Order[]): ReceivedDayGroup[] => {
+  const map = new Map<string, ReceivedDayGroup>()
+  for (const order of orders) {
+    // 归日必须走 formatDate（固定 +08:00）：本地 getDate 在西半球时区会整体错一天
+    const date = order.receivedAt ? formatDate(order.receivedAt, 'YYYY-MM-DD') : ''
+    const price = Number(order.productPrice) || 0
+    const existing = map.get(date)
+    if (existing) {
+      existing.orders.push(order)
+      existing.count += 1
+      existing.amount += price
+      continue
+    }
+    map.set(date, { date, count: 1, amount: price, orders: [order], hasMore: false })
+  }
+
+  const groups = [...map.values()]
+  for (const group of groups) {
+    group.orders.sort((a, b) => {
+      // 组内按收单时间倒序（与服务端 ORDER BY markedAt DESC, id DESC 一致）
+      const byTime = (b.receivedAt || '').localeCompare(a.receivedAt || '')
+      return byTime !== 0 ? byTime : b.id.localeCompare(a.id)
+    })
+    group.amount = Math.round(group.amount * 100) / 100
+  }
+  groups.sort((a, b) => {
+    // 收单时间缺失的历史单固定排最后，不参与日期倒序
+    if (!a.date || !b.date) return a.date ? -1 : b.date ? 1 : 0
+    return b.date.localeCompare(a.date)
   })
   return groups
 }
@@ -298,16 +349,28 @@ export function useSubmission() {
     }
   }
 
-  // ============ 待收单（全量分组） / 已收单（分页 + 模糊搜索） ============
+  // ============ 待收单（全量分组） / 已收单（按天折叠 + 天数分页 + 模糊搜索） ============
   interface ListState {
     list: Order[]
-    page: number
+    /** 已收单按天折叠的分组（服务端 groupBy=receivedDay 下发） */
+    days: ReceivedDayGroup[]
     total: number
+    /** 已收单命中的自然日总数：分页单位是天 */
+    totalDays: number
+    page: number
     loading: boolean
     error: boolean
   }
 
-  const newListState = (): ListState => ({ list: [], page: 1, total: 0, loading: false, error: false })
+  const newListState = (): ListState => ({
+    list: [],
+    days: [],
+    total: 0,
+    totalDays: 0,
+    page: 1,
+    loading: false,
+    error: false,
+  })
   const pendingReceiptState = reactive<ListState>(newListState())
   const receivedState = reactive<ListState>(newListState())
   /** 待收单是否因全量拉取上限被截断（提示用户用日期筛选缩小范围） */
@@ -354,7 +417,10 @@ export function useSubmission() {
   const receivedKeyword = ref('')
   let searchTimer: ReturnType<typeof setTimeout> | null = null
 
-  /** 已收单：保留服务端分页，日期 + 关键词一起下发 */
+  /**
+   * 已收单：按收单自然日折叠，服务端以「天」为分页单位返回，
+   * 同一天不会被页边界切开；日期 + 关键词一起下发。
+   */
   const loadReceived = async (targetPage = 1): Promise<boolean> => {
     receivedState.loading = true
     try {
@@ -362,17 +428,28 @@ export function useSubmission() {
         'received',
         submittedDate.value,
         targetPage,
-        LIST_PAGE_SIZE,
+        RECEIVED_DAYS_PER_PAGE,
         receivedKeyword.value
       )
-      const res = await get<{ list: Order[]; total: number }>('/orders', params)
-      receivedState.list = res.data?.list || []
+      const res = await get<{
+        list: Order[]
+        total: number
+        days?: ReceivedDayGroup[]
+        totalDays?: number
+      }>('/orders', { ...params, groupBy: 'receivedDay' })
+      const list = res.data?.list || []
+      const days = res.data?.days && res.data.days.length > 0
+        ? res.data.days
+        : buildReceivedDayGroups(list)
+      receivedState.list = list
+      receivedState.days = days
       receivedState.total = res.data?.total || 0
+      receivedState.totalDays = res.data?.totalDays ?? days.length
       receivedState.page = targetPage
       receivedState.error = false
       // 当前页因数据变化被清空：回退上一页
-      if (receivedState.list.length === 0 && targetPage > 1) {
-        return loadReceived(targetPage - 1)
+      if (days.length === 0 && targetPage > 1) {
+        return await loadReceived(targetPage - 1)
       }
       return true
     } catch (error) {
@@ -387,8 +464,9 @@ export function useSubmission() {
   const loadList = (tab: 'pendingReceipt' | 'received', targetPage = 1): Promise<boolean> =>
     tab === 'pendingReceipt' ? loadPendingReceipt() : loadReceived(targetPage)
 
+  /** 已收单分页单位是天：页数 = 命中天数 / 每页天数 */
   const listPageCount = (state: ListState): number =>
-    Math.max(1, Math.ceil(state.total / LIST_PAGE_SIZE))
+    Math.max(1, Math.ceil(state.totalDays / RECEIVED_DAYS_PER_PAGE))
 
   const changeListPage = (tab: 'pendingReceipt' | 'received', target: number): void => {
     // 待收单已取消分页，仅已收单保留翻页
@@ -397,9 +475,34 @@ export function useSubmission() {
     void loadReceived(target)
   }
 
+  // ============ 已收单按天折叠（仅会话内记忆，默认全部展开） ============
+  /** 只记录被收起的日期：默认展开，收起态集中管理，天页切换后仍可精确判断 */
+  const collapsedReceivedDays = ref<string[]>([])
+
+  const isReceivedDayExpanded = (date: string): boolean =>
+    !collapsedReceivedDays.value.includes(date)
+
+  const toggleReceivedDay = (date: string): void => {
+    collapsedReceivedDays.value = isReceivedDayExpanded(date)
+      ? [...collapsedReceivedDays.value, date]
+      : collapsedReceivedDays.value.filter((item) => item !== date)
+  }
+
+  /** 重新取数（切页签 / 改日期 / 改关键词）后回到默认全部展开，避免筛出的单全被折叠看不到 */
+  const resetReceivedDayCollapse = (): void => {
+    collapsedReceivedDays.value = []
+  }
+
+  /** 当前页所有天都被收起：用于提示「数据还在，只是被折叠了」 */
+  const receivedAllCollapsed = computed<boolean>(() =>
+    receivedState.days.length > 0 &&
+    receivedState.days.every((day) => !isReceivedDayExpanded(day.date))
+  )
+
   /** 已收单模糊搜索：输入防抖后回到第 1 页，从服务端全量检索 */
   const setReceivedKeyword = (value: string): void => {
     receivedKeyword.value = value
+    resetReceivedDayCollapse()
     if (searchTimer) clearTimeout(searchTimer)
     searchTimer = setTimeout(() => {
       if (activeTab.value === 'received') void loadReceived(1)
@@ -415,6 +518,7 @@ export function useSubmission() {
     const next = DATE_PATTERN.test(date) ? date : ''
     if (next === submittedDate.value) return
     submittedDate.value = next
+    resetReceivedDayCollapse()
     if (activeTab.value !== 'unsubmitted') {
       void loadList(activeTab.value, 1)
     }
@@ -611,6 +715,23 @@ export function useSubmission() {
       }
       if (receivedState.list.some((item) => item.id === order.id)) {
         receivedState.total = Math.max(0, receivedState.total - 1)
+        // 天分组同步：删除后当天若已无单，整组移除，不留「共 0 单」的空组头
+        let removedDays = 0
+        receivedState.days = receivedState.days.reduce<ReceivedDayGroup[]>((days, day) => {
+          if (!day.orders.some((item) => item.id === order.id)) {
+            days.push(day)
+            return days
+          }
+          const orders = day.orders.filter((item) => item.id !== order.id)
+          if (orders.length === 0) {
+            removedDays += 1
+            return days
+          }
+          const amount = Math.round((day.amount - (Number(order.productPrice) || 0)) * 100) / 100
+          days.push({ ...day, orders, count: Math.max(0, day.count - 1), amount: Math.max(0, amount) })
+          return days
+        }, [])
+        receivedState.totalDays = Math.max(0, receivedState.totalDays - removedDays)
       }
       unsubmittedOrders.value = unsubmittedOrders.value.filter((item) => item.id !== order.id)
       pendingReceiptState.list = pendingReceiptState.list.filter((item) => item.id !== order.id)
@@ -636,6 +757,7 @@ export function useSubmission() {
     // 避免与下面的加载造成重复拉取。
     submittedDate.value = ''
     receivedKeyword.value = ''
+    resetReceivedDayCollapse()
     if (tab === 'unsubmitted') {
       void loadUnsubmitted()
     } else {
@@ -704,6 +826,11 @@ export function useSubmission() {
     receivedState,
     receivedKeyword,
     setReceivedKeyword,
+    // 已收单：按天折叠（天数分页 + 折叠状态，仅会话内记忆）
+    RECEIVED_DAYS_PER_PAGE,
+    isReceivedDayExpanded,
+    toggleReceivedDay,
+    receivedAllCollapsed,
     submittedDate,
     setSubmittedDate,
     exporting,

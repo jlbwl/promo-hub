@@ -40,6 +40,9 @@ export function buildSubmissionListParams(
     params.received = 0
   } else {
     params.received = 1
+    // 已收单的展示与导出都按收单时间倒序，与按天折叠的归日口径一致，
+    // 避免同一页内收单时间来回跳（页面上按天分组，导出顺序也跟随该排序）
+    params.orderBy = 'receivedAt'
   }
   if (submittedDate) {
     // 待收单按交单时间归日；已收单按收单时间归日，与日历角标同一口径

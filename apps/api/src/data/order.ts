@@ -4,7 +4,7 @@ import { getErrorMessage, throwBadRequest } from '@promo/shared'
 import type { OrderStats } from '@promo/shared'
 import { query, queryOne, withTransaction } from '../db.js'
 import { likeContains } from '../utils/like.js'
-import { readYuan, toCents } from '../utils/moneyDualWrite.js'
+import { readYuan, toCents, toYuan } from '../utils/moneyDualWrite.js'
 import type { OrderRow } from '../data-memory.js'
 
 type TxConn = Parameters<Parameters<typeof withTransaction>[0]>[0]
@@ -721,6 +721,139 @@ export async function saveUserOrderRemark(
   return true
 }
 
+/** 已收单按天折叠：单日明细返回上限；超出时由 hasMore 提示改用收单日期查看当天全部 */
+const RECEIVED_DAY_ORDER_LIMIT = 200
+
+/** 已收单按自然日折叠的分组（收单时间口径，与交单中心日历角标同源） */
+export interface OrderDayGroup {
+  /** 收单自然日 YYYY-MM-DD（daily_order_receipts.markedAt 的北京墙钟日期） */
+  date: string
+  /** 当天单量（服务端全量统计，可能大于 orders.length） */
+  count: number
+  /** 当天金额合计（元，两位小数） */
+  amount: number
+  orders: OrderRow[]
+  /** 当天单量超过单日上限时 true，orders 只含该日最近 RECEIVED_DAY_ORDER_LIMIT 条 */
+  hasMore: boolean
+}
+
+export interface OrderPageResult {
+  list: OrderRow[]
+  total: number
+  /** 仅 groupBy=receivedDay 时返回：按收单日倒序的天分组 */
+  days?: OrderDayGroup[]
+  /** 仅 groupBy=receivedDay 时返回：命中的自然日总数（此时 page/pageSize 以「天」为单位） */
+  totalDays?: number
+}
+
+/** 批量补 teamName 并归一金额/布尔列：普通分页与按天分组共用同一口径 */
+async function normalizeOrderRows(orders: OrderRow[]): Promise<OrderRow[]> {
+  const userIds = Array.from(new Set(orders.map(o => o.userId).filter(Boolean)))
+  const usersMap = new Map<string, string | null | undefined>()
+  if (userIds.length > 0) {
+    try {
+      const users = (await query(
+        `SELECT id, teamName FROM users WHERE id IN (${userIds.map(() => '?').join(',')})`,
+        userIds
+      )) as { id: string; teamName?: string | null }[]
+      users.forEach(user => {
+        usersMap.set(user.id, user.teamName)
+      })
+    } catch (e) {
+      logger.warn('[订单查询] 获取用户信息失败', { error: e instanceof Error ? e.message : String(e) })
+    }
+  }
+
+  return orders.map(order => ({
+    ...order,
+    productPrice: readYuan((order as OrderDbRow).productPriceCents, order.productPrice),
+    submitted: (order as { submitted?: unknown }).submitted === 1 || (order as { submitted?: unknown }).submitted === true,
+    // MySQL 返回 1/0，统一收敛为布尔，前端按 isCompoundCode === true 判定复合码单
+    isCompoundCode: (order as { isCompoundCode?: unknown }).isCompoundCode === 1 || (order as { isCompoundCode?: unknown }).isCompoundCode === true,
+    teamName: order.teamName || usersMap.get(order.userId) || '',
+  }))
+}
+
+/**
+ * 已收单按天分组分页（交单中心「已收单」折叠）：
+ * - 分页单位是「自然日」而不是订单条数，同一天的订单天然落在同一页，不会被页边界切开；
+ * - 天摘要（单量 + 金额合计）由服务端聚合，前端组头数字是全天真实值；
+ * - 天内明细按收单时间倒序，超过单日上限时截断并置 hasMore。
+ */
+async function readReceivedDayPage(params: {
+  whereClause: string
+  values: unknown[]
+  total: number
+  page: number
+  pageSize: number
+  offset: number
+}): Promise<OrderPageResult> {
+  const daysCountResult = (await queryOne(
+    `SELECT COUNT(DISTINCT DATE(rc.markedAt)) AS totalDays
+     FROM orders
+     JOIN daily_order_receipts rc ON rc.orderId = orders.id
+     WHERE ${params.whereClause}`,
+    params.values
+  )) as { totalDays?: number | string } | null
+  const totalDays = Number(daysCountResult?.totalDays) || 0
+  if (totalDays === 0) return { list: [], total: params.total, days: [], totalDays: 0 }
+
+  const summaryRows = (await query(
+    `SELECT DATE_FORMAT(rc.markedAt, '%Y-%m-%d') AS date,
+            COUNT(1) AS count,
+            SUM(COALESCE(orders.productPriceCents, ROUND(orders.productPrice * 100))) AS amountCents
+     FROM orders
+     JOIN daily_order_receipts rc ON rc.orderId = orders.id
+     WHERE ${params.whereClause}
+     GROUP BY date
+     ORDER BY date DESC
+     LIMIT ? OFFSET ?`,
+    [...params.values, params.pageSize, params.offset]
+  )) as Array<{ date?: string | null; count?: number | string | null; amountCents?: number | string | null }>
+
+  const dayRows: Array<Omit<OrderDayGroup, 'orders'> & { orders: OrderRow[] }> = []
+  for (const row of summaryRows) {
+    const date = String(row.date || '')
+    if (!date) continue
+    const count = Number(row.count) || 0
+    // 天数分页后每页天数有限，逐日取明细可沿用同一套 where 条件，避免一次拉回多天大结果集
+    const rows = (await query(
+      `SELECT ${ORDER_COLUMNS}
+       FROM orders
+       JOIN daily_order_receipts rc ON rc.orderId = orders.id
+       WHERE ${params.whereClause}
+         AND rc.markedAt >= ? AND rc.markedAt < DATE_ADD(?, INTERVAL 1 DAY)
+       ORDER BY rc.markedAt DESC, id DESC
+       LIMIT ?`,
+      [...params.values, `${date} 00:00:00`, `${date} 00:00:00`, RECEIVED_DAY_ORDER_LIMIT]
+    )) as OrderRow[]
+    dayRows.push({
+      date,
+      count,
+      amount: toYuan(row.amountCents) ?? 0,
+      orders: rows,
+      hasMore: count > rows.length,
+    })
+  }
+
+  const normalized = await normalizeOrderRows(dayRows.flatMap((day) => day.orders))
+  const byId = new Map(normalized.map((order) => [order.id, order]))
+  return {
+    list: normalized,
+    total: params.total,
+    days: dayRows.map((day) => ({
+      date: day.date,
+      count: day.count,
+      amount: day.amount,
+      hasMore: day.hasMore,
+      orders: day.orders
+        .map((order) => byId.get(order.id))
+        .filter((order): order is OrderRow => !!order),
+    })),
+    totalDays,
+  }
+}
+
 export async function getOrdersPaginated(params: {
   userId?: string
   managerId?: string
@@ -749,14 +882,20 @@ export async function getOrdersPaginated(params: {
   receivedEndDate?: string
   /**
    * 列表排序字段（白名单）：createdAt=做单时间倒序（默认），submittedAt=交单时间倒序，
+   * receivedAt=收单时间倒序（已收单页签/导出），
    * userName=按客户姓名排序（姓名 + 脱敏前手机号 + id 组合，保证同客户行聚在一起且翻页稳定）
    */
-  orderBy?: 'createdAt' | 'submittedAt' | 'userName'
+  orderBy?: 'createdAt' | 'submittedAt' | 'receivedAt' | 'userName'
   /** 仅 orderBy=userName 时生效：升序（默认）/降序 */
   sortOrder?: 'asc' | 'desc'
+  /**
+   * 分组维度：receivedDay=按收单自然日折叠（仅 received=true 生效）。
+   * 该模式下 page/pageSize 以「天」为单位，响应追加 days/totalDays
+   */
+  groupBy?: 'receivedDay'
   page?: number
   pageSize?: number
-}): Promise<{ list: OrderRow[]; total: number }> {
+}): Promise<OrderPageResult> {
   const whereConditions: string[] = ['deleted = 0', "status <> 'merged'"]
   const values: unknown[] = []
 
@@ -875,6 +1014,7 @@ export async function getOrdersPaginated(params: {
   const whereClause = whereConditions.join(' AND ')
 
   const page = Math.max(1, parseInt(String(params.page || 1), 10))
+  // groupBy=receivedDay 时 pageSize 语义为「每页天数」，其余场景仍是每页条数
   const pageSize = Math.min(100, Math.max(1, parseInt(String(params.pageSize || 20), 10)))
   const offset = (page - 1) * pageSize
 
@@ -885,49 +1025,33 @@ export async function getOrdersPaginated(params: {
     )) as { total?: number | string } | null
     const total = Number(countResult?.total) || 0
 
+    // 已收单按天折叠：分页单位改为自然日，响应追加 days/totalDays（list/total 保持兼容）
+    if (params.groupBy === 'receivedDay' && params.received === true) {
+      return await readReceivedDayPage({ whereClause, values, total, page, pageSize, offset })
+    }
+
     let orders: OrderRow[] = []
     if (total > 0) {
-      // 排序字段白名单：只允许按做单时间（默认）、交单时间或客户姓名排序，禁止外部拼接。
+      // 排序字段白名单：只允许按做单时间（默认）、交单时间、收单时间或客户姓名排序，禁止外部拼接。
       // 姓名排序用「姓名 + 手机号（库中原值）+ id」组合键：同姓名同手机号的行聚在一起，
       // 末位唯一键保证 OFFSET 翻页时不会重复或漏行。
       const nameDirection = params.sortOrder === 'desc' ? 'DESC' : 'ASC'
       const orderByClause =
         params.orderBy === 'userName'
           ? `userName ${nameDirection}, userPhone ${nameDirection}, id ${nameDirection}`
-          : params.orderBy === 'submittedAt'
-            ? 'submittedAt DESC, id DESC'
-            : 'createdAt DESC'
+          : params.orderBy === 'receivedAt'
+            // 收单时间在 daily_order_receipts：按单取值排序，与已收单页签的归日口径一致
+            ? '(SELECT r.markedAt FROM daily_order_receipts r WHERE r.orderId = orders.id) DESC, id DESC'
+            : params.orderBy === 'submittedAt'
+              ? 'submittedAt DESC, id DESC'
+              : 'createdAt DESC'
       orders = (await query(
         `${ORDER_SELECT} WHERE ${whereClause} ORDER BY ${orderByClause} LIMIT ? OFFSET ?`,
         [...values, pageSize, offset]
       )) as OrderRow[]
     }
 
-    const userIds = Array.from(new Set(orders.map(o => o.userId).filter(Boolean)))
-    const usersMap = new Map<string, string | null | undefined>()
-    if (userIds.length > 0) {
-      try {
-        const users = (await query(
-          `SELECT id, teamName FROM users WHERE id IN (${userIds.map(() => '?').join(',')})`,
-          userIds
-        )) as { id: string; teamName?: string | null }[]
-        users.forEach(user => {
-          usersMap.set(user.id, user.teamName)
-        })
-      } catch (e) {
-        logger.warn('[订单查询] 获取用户信息失败', { error: e instanceof Error ? e.message : String(e) })
-      }
-    }
-
-    const normalized = orders.map(order => ({
-      ...order,
-      productPrice: readYuan((order as OrderDbRow).productPriceCents, order.productPrice),
-      submitted: (order as { submitted?: unknown }).submitted === 1 || (order as { submitted?: unknown }).submitted === true,
-      // MySQL 返回 1/0，统一收敛为布尔，前端按 isCompoundCode === true 判定复合码单
-      isCompoundCode: (order as { isCompoundCode?: unknown }).isCompoundCode === 1 || (order as { isCompoundCode?: unknown }).isCompoundCode === true,
-      teamName: order.teamName || usersMap.get(order.userId) || '',
-    }))
-
+    const normalized = await normalizeOrderRows(orders)
     return { list: normalized, total }
   } catch (error) {
     logger.error('[订单查询] 数据库错误:', { error: getErrorMessage(error) })

@@ -138,7 +138,8 @@ describe('useSubmission 交单日期筛选', () => {
     expect(params).toEqual(expect.objectContaining({ received: 1, page: 1 }))
     expect(params).not.toHaveProperty('submittedStartDate')
     expect(params).not.toHaveProperty('submittedEndDate')
-    expect(params).not.toHaveProperty('orderBy')
+    // 已收单固定按收单时间倒序（与按天折叠口径一致），清日期不影响排序参数
+    expect(params).toEqual(expect.objectContaining({ orderBy: 'receivedAt', groupBy: 'receivedDay' }))
   })
 })
 

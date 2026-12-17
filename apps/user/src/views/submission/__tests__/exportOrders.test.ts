@@ -52,6 +52,8 @@ describe('buildSubmissionListParams', () => {
       page: 2,
       pageSize: 100,
       received: 1,
+      // 导出顺序与已收单页签一致：按收单时间倒序（与按天折叠的归日口径同源）
+      orderBy: 'receivedAt',
     })
   })
 
@@ -60,6 +62,7 @@ describe('buildSubmissionListParams', () => {
       page: 1,
       pageSize: 10,
       received: 1,
+      orderBy: 'receivedAt',
       receivedStartDate: '2026-12-05',
       receivedEndDate: '2026-12-05',
     })

@@ -591,6 +591,101 @@ describe('order.controller', () => {
     })
   })
 
+  describe('getOrders 已收单按天折叠（groupBy=receivedDay）', () => {
+    it('received=1 时透传 groupBy，响应追加 days/totalDays 并按天计算总页数', async () => {
+      vi.mocked(orderService.getOrders).mockResolvedValue({
+        list: [{ id: 'o_1' } as OrderRow],
+        total: 12,
+        totalDays: 6,
+        days: [
+          {
+            date: '2026-12-18',
+            count: 8,
+            amount: 800,
+            orders: [{ id: 'o_1' } as OrderRow],
+            hasMore: true,
+          },
+        ],
+      })
+      vi.mocked(readOrderReceiptsByOrderIds).mockResolvedValue(
+        new Map([
+          ['o_1', { orderId: 'o_1', markedBy: 'a_1', markedByName: '管理员甲', markedAt: '2026-12-18 10:00:00' }],
+        ])
+      )
+      const res = makeRes()
+
+      await getOrders(
+        makeReq({
+          query: { received: '1', groupBy: 'receivedDay', page: '1', pageSize: '7' },
+          user: { id: 'u_1', role: 'user' },
+        }),
+        res
+      )
+
+      expect(orderService.getOrders).toHaveBeenCalledWith(
+        expect.objectContaining({ received: true, groupBy: 'receivedDay', page: 1, pageSize: 7 })
+      )
+      const data = jsonPayload(res).data as {
+        list: Array<Record<string, unknown>>
+        days: Array<{ orders: Array<Record<string, unknown>> }>
+        total: number
+        totalDays: number
+        totalPages: number
+        pageSize: number
+      }
+      expect(data.total).toBe(12)
+      expect(data.totalDays).toBe(6)
+      expect(data.pageSize).toBe(7)
+      expect(data.totalPages).toBe(1)
+      // 天摘要与扁平列表同一份脱敏/收单标记口径
+      expect(data.days[0].orders[0]).toMatchObject({ received: true, receivedAt: '2026-12-18 10:00:00' })
+      expect(data.list[0]).toMatchObject({ received: true })
+    })
+
+    it('未带 received=1 时忽略 groupBy，仍按普通分页返回', async () => {
+      vi.mocked(orderService.getOrders).mockResolvedValue({
+        list: [{ id: 'o_1' } as OrderRow],
+        total: 1,
+      })
+      const res = makeRes()
+
+      await getOrders(
+        makeReq({
+          query: { groupBy: 'receivedDay', page: '1' },
+          user: { id: 'u_1', role: 'user' },
+        }),
+        res
+      )
+
+      expect(orderService.getOrders).toHaveBeenCalledWith(
+        expect.objectContaining({ received: undefined })
+      )
+      const payload = vi.mocked(orderService.getOrders).mock.calls.at(-1)?.[0] as Record<string, unknown>
+      expect(payload).not.toHaveProperty('groupBy')
+      const data = jsonPayload(res).data as Record<string, unknown>
+      expect('days' in data).toBe(false)
+    })
+
+    it('orderBy=receivedAt 进入白名单并透传', async () => {
+      vi.mocked(orderService.getOrders).mockResolvedValue({
+        list: [{ id: 'o_1' } as OrderRow],
+        total: 1,
+      })
+
+      await getOrders(
+        makeReq({
+          query: { received: '1', orderBy: 'receivedAt' },
+          user: { id: 'u_1', role: 'user' },
+        }),
+        makeRes()
+      )
+
+      expect(orderService.getOrders).toHaveBeenCalledWith(
+        expect.objectContaining({ orderBy: 'receivedAt' })
+      )
+    })
+  })
+
   describe('adminDeleteOrder 管理端删除', () => {
     it('成功删除并按会话身份记录可定位的操作日志', async () => {
       vi.mocked(orderService.adminDeleteOrder).mockResolvedValue({

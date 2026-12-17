@@ -2,6 +2,7 @@ import type { OrderStats, User } from '@promo/shared'
 import { readFileData, writeFileData } from './_shared.js'
 import { readCommissions } from './commissions.js'
 import type { OrderRow } from './types.js'
+import type { OrderDayGroup } from '../data/order.js'
 
 // ============ Orders ============
 
@@ -232,12 +233,14 @@ export async function getOrdersPaginated(params: {
   receivedStartDate?: string
   receivedEndDate?: string
   /** 列表排序字段（白名单）：createdAt=做单时间倒序（默认），submittedAt=交单时间倒序，userName=按客户姓名排序 */
-  orderBy?: 'createdAt' | 'submittedAt' | 'userName'
+  orderBy?: 'createdAt' | 'submittedAt' | 'receivedAt' | 'userName'
   /** 仅 orderBy=userName 时生效：升序（默认）/降序 */
   sortOrder?: 'asc' | 'desc'
+  /** 分组维度：receivedDay=按收单日折叠（内存模式无收单标记表，恒为空分组） */
+  groupBy?: 'receivedDay'
   page?: number
   pageSize?: number
-}): Promise<{ list: OrderRow[]; total: number }> {
+}): Promise<{ list: OrderRow[]; total: number; days?: OrderDayGroup[]; totalDays?: number }> {
   let orders = await readOrders()
 
   if (params.userId) {
@@ -334,6 +337,11 @@ export async function getOrdersPaginated(params: {
     orders = []
   } else if (params.received === false) {
     orders = orders.filter((o) => o.status !== 'rejected')
+  }
+
+  // 已收单按天折叠：收单标记是 DB 模式能力，内存模式没有收单时间可用，天数恒为 0
+  if (params.groupBy === 'receivedDay' && params.received === true) {
+    return { list: [], total: 0, days: [] as OrderDayGroup[], totalDays: 0 }
   }
 
   if (params.orderBy === 'userName') {

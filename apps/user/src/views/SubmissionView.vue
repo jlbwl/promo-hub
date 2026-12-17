@@ -525,7 +525,7 @@
         </div>
       </div>
 
-      <!-- ============ 已收单：只读对账 ============ -->
+      <!-- ============ 已收单：按收单自然日折叠的只读对账 ============ -->
       <div
         v-else
         class="tab-panel"
@@ -533,7 +533,7 @@
         @touchstart.capture="handleEdgeTouchCapture"
       >
         <van-loading
-          v-if="receivedState.loading && receivedState.list.length === 0"
+          v-if="receivedState.loading && receivedState.days.length === 0"
           class="panel-loading"
           size="20"
           vertical
@@ -542,7 +542,7 @@
         </van-loading>
 
         <van-empty
-          v-else-if="receivedState.error && receivedState.list.length === 0"
+          v-else-if="receivedState.error && receivedState.days.length === 0"
           description="加载失败"
         >
           <van-button
@@ -556,121 +556,171 @@
         </van-empty>
 
         <van-empty
-          v-else-if="receivedState.list.length === 0"
+          v-else-if="receivedState.days.length === 0"
           :description="receivedKeyword ? '未找到匹配的已收单记录' : '暂无已收单的订单'"
         />
 
         <template v-else>
-          <div
-            v-for="order in receivedState.list"
-            :key="order.id"
-            class="receipt-swipe"
+          <!-- 全部天数都被收起时明确提示数据仍在，避免误判为空 -->
+          <p
+            v-if="receivedAllCollapsed"
+            class="limit-hint collapsed-hint"
           >
-            <van-swipe-cell
-              :ref="el => onCellRef(order.id, el)"
-              v-bind="swipeRowAttrs(`${order.productName || '已收单记录'} 左滑操作`, !hasRowActions(order))"
-              :right-width="getSwipeWidth(order)"
-              :threshold="swipeThreshold"
-              class="press-flow receipt-swipe__cell"
-              :class="{ 'is-swipe-active': isSwipeActive(order.id), 'is-swipe-dragging': isRowDragging(order.id) }"
-              @keydown="handleRowKeydown(order.id, $event)"
-              @open="handleSwipeOpen(order.id)"
-              @close="handleSwipeClose(order.id)"
-              @touchstart.passive="handleSwipeTouchStart(order.id, $event)"
-              @touchmove.passive="handleSwipeTouchMove($event)"
-              @touchend="handleSwipeTouchEnd"
-              @touchcancel="handleSwipeTouchEnd"
+            共 {{ receivedState.total }} 单，已按日期全部收起，点击日期可展开
+          </p>
+
+          <div
+            ref="receivedListEl"
+            class="day-list"
+          >
+            <section
+              v-for="day in receivedState.days"
+              :key="day.date || 'unknown'"
+              class="day-group"
+              :data-day="day.date"
             >
-              <!-- 已收单只读：没有任何可用操作时不渲染隐藏展开控件，避免读屏播报空菜单 -->
               <button
-                v-if="hasRowActions(order)"
-                v-bind="swipeToggleAttrs(order.id)"
-                class="swipe-a11y-toggle"
-                @click.stop="toggleRow(order.id)"
-              />
-              <article
-                class="order-card"
-                :class="{ 'order-card--inline-actions': isDesktopPointer }"
+                type="button"
+                class="day-header"
+                :aria-expanded="isReceivedDayExpanded(day.date)"
+                :aria-controls="receivedDayPanelId(day.date)"
+                @click="onToggleReceivedDay(day)"
               >
-                <div class="card-main">
-                  <h4 class="card-title">
-                    {{ order.productName || '-' }}
-                    <van-tag
-                      v-if="order.optionLabel"
-                      type="primary"
-                      plain
-                      size="medium"
-                    >
-                      {{ order.optionLabel }}
-                    </van-tag>
-                  </h4>
-                  <span class="card-time">收单时间：{{ formatTime(order.receivedAt || '') }}</span>
-                  <span class="card-time">交单时间：{{ formatTime(order.submittedAt) || '交单时间未知' }}</span>
-                  <span class="card-customer">
-                    {{ order.userName || '-' }}
-                    <span v-if="order.userPhone">{{ maskPhone(order.userPhone) }}</span>
-                  </span>
-                  <OrderMetaTags :order="order" />
-                </div>
-                <div class="card-side">
-                  <span class="card-price">{{ formatMoney(Number(order.productPrice) || 0) }}</span>
-                  <van-tag
-                    :type="statusType(order.status)"
-                    size="medium"
-                    round
-                  >
-                    {{ statusLabel(order.status) }}
-                  </van-tag>
-                </div>
-                <!-- 桌面端宽屏：左滑不可用，把同一组操作直接放到卡片内（无可用操作时不渲染） -->
-                <div
-                  v-if="isDesktopPointer && hasRowActions(order)"
-                  class="row-actions-desktop"
-                  @click.stop
-                  @touchstart.stop
-                >
-                  <OrderSwipeActions
-                    variant="inline"
-                    :order="order"
-                    :actions="swipeActionsFor(order)"
-                    :phase="actionPhase(order)"
-                    :submitting-fund="submittingFundIds.includes(order.id)"
-                    :saving-remark="savingRemarkIds.includes(order.id)"
-                    @open-remark="openRemarkInput(order)"
-                    @open-fund="openFundInput(order)"
-                    @open-delete="openDeleteConfirm(order)"
-                    @confirm-delete="confirmDelete(order)"
-                    @submit-fund="value => onSubmitFund(order, value)"
-                    @save-remark="value => onSaveRemark(order, value)"
+                <span class="day-title">{{ receivedDayTitle(day.date) }}</span>
+                <span class="day-meta">
+                  <span class="day-count">共 {{ day.count }} 单</span>
+                  <span class="day-amount">合计 {{ formatMoney(day.amount) }}</span>
+                  <van-icon
+                    :name="isReceivedDayExpanded(day.date) ? 'arrow-up' : 'arrow-down'"
+                    class="day-arrow"
                   />
+                </span>
+              </button>
+
+              <div
+                v-if="isReceivedDayExpanded(day.date)"
+                :id="receivedDayPanelId(day.date)"
+                class="day-detail"
+              >
+                <p
+                  v-if="day.hasMore"
+                  class="limit-hint day-limit-hint"
+                >
+                  当天共 {{ day.count }} 单，仅展示最近 {{ day.orders.length }} 单，可用收单日期查看当天全部
+                </p>
+                <div
+                  v-for="order in day.orders"
+                  :key="order.id"
+                  class="receipt-swipe"
+                >
+                  <van-swipe-cell
+                    :ref="el => onCellRef(order.id, el)"
+                    v-bind="swipeRowAttrs(`${order.productName || '已收单记录'} 左滑操作`, !hasRowActions(order))"
+                    :right-width="getSwipeWidth(order)"
+                    :threshold="swipeThreshold"
+                    class="press-flow receipt-swipe__cell"
+                    :class="{ 'is-swipe-active': isSwipeActive(order.id), 'is-swipe-dragging': isRowDragging(order.id) }"
+                    @keydown="handleRowKeydown(order.id, $event)"
+                    @open="handleSwipeOpen(order.id)"
+                    @close="handleSwipeClose(order.id)"
+                    @touchstart.passive="handleSwipeTouchStart(order.id, $event)"
+                    @touchmove.passive="handleSwipeTouchMove($event)"
+                    @touchend="handleSwipeTouchEnd"
+                    @touchcancel="handleSwipeTouchEnd"
+                  >
+                    <!-- 已收单只读：没有任何可用操作时不渲染隐藏展开控件，避免读屏播报空菜单 -->
+                    <button
+                      v-if="hasRowActions(order)"
+                      v-bind="swipeToggleAttrs(order.id)"
+                      class="swipe-a11y-toggle"
+                      @click.stop="toggleRow(order.id)"
+                    />
+                    <article
+                      class="order-card"
+                      :class="{ 'order-card--inline-actions': isDesktopPointer }"
+                    >
+                      <div class="card-main">
+                        <h4 class="card-title">
+                          {{ order.productName || '-' }}
+                          <van-tag
+                            v-if="order.optionLabel"
+                            type="primary"
+                            plain
+                            size="medium"
+                          >
+                            {{ order.optionLabel }}
+                          </van-tag>
+                        </h4>
+                        <span class="card-time">收单时间：{{ formatTime(order.receivedAt || '') }}</span>
+                        <span class="card-time">交单时间：{{ formatTime(order.submittedAt) || '交单时间未知' }}</span>
+                        <span class="card-customer">
+                          {{ order.userName || '-' }}
+                          <span v-if="order.userPhone">{{ maskPhone(order.userPhone) }}</span>
+                        </span>
+                        <OrderMetaTags :order="order" />
+                      </div>
+                      <div class="card-side">
+                        <span class="card-price">{{ formatMoney(Number(order.productPrice) || 0) }}</span>
+                        <van-tag
+                          :type="statusType(order.status)"
+                          size="medium"
+                          round
+                        >
+                          {{ statusLabel(order.status) }}
+                        </van-tag>
+                      </div>
+                      <!-- 桌面端宽屏：左滑不可用，把同一组操作直接放到卡片内（无可用操作时不渲染） -->
+                      <div
+                        v-if="isDesktopPointer && hasRowActions(order)"
+                        class="row-actions-desktop"
+                        @click.stop
+                        @touchstart.stop
+                      >
+                        <OrderSwipeActions
+                          variant="inline"
+                          :order="order"
+                          :actions="swipeActionsFor(order)"
+                          :phase="actionPhase(order)"
+                          :submitting-fund="submittingFundIds.includes(order.id)"
+                          :saving-remark="savingRemarkIds.includes(order.id)"
+                          @open-remark="openRemarkInput(order)"
+                          @open-fund="openFundInput(order)"
+                          @open-delete="openDeleteConfirm(order)"
+                          @confirm-delete="confirmDelete(order)"
+                          @submit-fund="value => onSubmitFund(order, value)"
+                          @save-remark="value => onSaveRemark(order, value)"
+                        />
+                      </div>
+                    </article>
+                    <template #right>
+                      <OrderSwipeActions
+                        v-if="hasRowActions(order)"
+                        :order="order"
+                        :actions="swipeActionsFor(order)"
+                        :phase="actionPhase(order)"
+                        :submitting-fund="submittingFundIds.includes(order.id)"
+                        :saving-remark="savingRemarkIds.includes(order.id)"
+                        :actions-attrs="swipeActionsAttrs(order.id)"
+                        :actions-ref="getActionsRef(order.id)"
+                        @open-remark="openRemarkInput(order)"
+                        @open-fund="openFundInput(order)"
+                        @open-delete="openDeleteConfirm(order)"
+                        @confirm-delete="confirmDelete(order)"
+                        @submit-fund="value => onSubmitFund(order, value)"
+                        @save-remark="value => onSaveRemark(order, value)"
+                      />
+                    </template>
+                  </van-swipe-cell>
                 </div>
-              </article>
-              <template #right>
-                <OrderSwipeActions
-                  v-if="hasRowActions(order)"
-                  :order="order"
-                  :actions="swipeActionsFor(order)"
-                  :phase="actionPhase(order)"
-                  :submitting-fund="submittingFundIds.includes(order.id)"
-                  :saving-remark="savingRemarkIds.includes(order.id)"
-                  :actions-attrs="swipeActionsAttrs(order.id)"
-                  :actions-ref="getActionsRef(order.id)"
-                  @open-remark="openRemarkInput(order)"
-                  @open-fund="openFundInput(order)"
-                  @open-delete="openDeleteConfirm(order)"
-                  @confirm-delete="confirmDelete(order)"
-                  @submit-fund="value => onSubmitFund(order, value)"
-                  @save-remark="value => onSaveRemark(order, value)"
-                />
-              </template>
-            </van-swipe-cell>
+              </div>
+            </section>
           </div>
 
           <van-pagination
-            v-if="receivedState.total > 10"
+            v-if="listPageCount(receivedState) > 1"
             :model-value="receivedState.page"
-            :total-items="receivedState.total"
-            :items-per-page="10"
+            :total-items="Math.max(receivedState.totalDays, 1)"
+            :items-per-page="RECEIVED_DAYS_PER_PAGE"
             mode="simple"
             @change="changeListPage('received', $event)"
           />
@@ -739,12 +789,12 @@ import PageMast from '../components/PageMast.vue'
 import MastStats, { type MastStatItem } from '../components/MastStats.vue'
 import UsageGuideButton from '../components/UsageGuideButton.vue'
 import { SUBMISSION_USAGE_GUIDE } from '../components/usageGuides'
-import { useSubmission } from './submission/composables/useSubmission'
+import { useSubmission, type ReceivedDayGroup } from './submission/composables/useSubmission'
 import OrderSwipeActions, { type SwipeActionKey, type SwipeActionPhase } from './submission/components/OrderSwipeActions.vue'
 import OrderMetaTags from './submission/components/OrderMetaTags.vue'
 import { useSwipeActionWidth, useSwipeRow } from '../composables/useSwipeRow'
 import { canDeleteOrder, canSubmitFundAccount } from './commission/orderActions'
-import { formatMoney } from '@promo/shared/utils/helpers'
+import { formatDate, formatMoney } from '@promo/shared/utils/helpers'
 import { get } from '@promo/shared/utils/request'
 import { logger } from '@promo/shared/utils/logger'
 import { formatTime, maskPhone, statusType, statusLabel } from './commission/utils'
@@ -781,10 +831,16 @@ const {
   receivedState,
   receivedKeyword,
   setReceivedKeyword,
+  // 已收单：按天折叠（天数分页 + 折叠状态）
+  RECEIVED_DAYS_PER_PAGE,
+  isReceivedDayExpanded,
+  toggleReceivedDay,
+  receivedAllCollapsed,
   submittedDate,
   setSubmittedDate,
   exporting,
   exportFilteredOrders,
+  listPageCount,
   changeListPage,
   unsubmitOrder,
   revoking,
@@ -819,6 +875,67 @@ const onDateConfirm = (date: Date | Date[]): void => {
   if (!picked) return
   setSubmittedDate(formatLocalDate(picked))
   showDatePopup.value = false
+}
+
+// ============ 已收单：按收单自然日折叠 ============
+/** 天分组标题的比较基准：分组日期是北京时区自然日，今天/昨天也必须按北京时间取 */
+const receivedTodayStr = computed(() => formatDate(new Date(), 'YYYY-MM-DD'))
+const receivedYesterdayStr = computed(() =>
+  formatDate(new Date(Date.now() - 24 * 60 * 60 * 1000), 'YYYY-MM-DD')
+)
+
+/** 组头标题：今天 / 昨天 / 12月18日（跨年补年份），无收单时间的历史单单独成组 */
+const receivedDayTitle = (date: string): string => {
+  if (!date) return '收单时间未知'
+  if (date === receivedTodayStr.value) return '今天'
+  if (date === receivedYesterdayStr.value) return '昨天'
+  const label = `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`
+  // 只省略当年的年份，跨年仍带年份，避免「12月18日」指向哪一年产生歧义
+  return date.slice(0, 4) === receivedTodayStr.value.slice(0, 4) ? label : `${date.slice(0, 4)}年${label}`
+}
+
+/** 天分组明细区的 id：承载 aria-controls，收起时不渲染 */
+const receivedDayPanelId = (date: string): string => `received-day-${date || 'unknown'}`
+
+/** 已收单天分组列表容器：折叠时用它找滚动父级与相邻参照元素 */
+const receivedListEl = ref<HTMLElement | null>(null)
+
+/** 最近的纵向滚动容器（此页是 .tabbar-content 内部滚动，不能直接改 window.scrollTop） */
+const findScrollParent = (el: HTMLElement | null): HTMLElement | null => {
+  let node = el?.parentElement || null
+  while (node) {
+    const overflowY = getComputedStyle(node).overflowY
+    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') return node
+    node = node.parentElement
+  }
+  return null
+}
+
+/**
+ * 折叠 / 展开某一天：
+ * - 折叠前先收起该组内的左滑菜单，避免行被卸载后残留半开状态；
+ * - 组头已滚到视口上方时，用下一个分组的位移做滚动补偿，防止正在看的内容整体上跳；
+ * - 组头可见时不做补偿：此时下方内容本来就该往上收。
+ */
+const onToggleReceivedDay = async (day: ReceivedDayGroup): Promise<void> => {
+  if (isReceivedDayExpanded(day.date)) {
+    day.orders.forEach((order) => cellRefs[order.id]?.close?.('right'))
+  }
+  const groupEl = receivedListEl.value?.querySelector<HTMLElement>(`[data-day="${day.date}"]`) || null
+  const anchor = (groupEl?.nextElementSibling as HTMLElement | null) || null
+  const scroller = findScrollParent(groupEl)
+  const headerTop = groupEl?.getBoundingClientRect().top ?? 0
+  const before = anchor?.getBoundingClientRect().top ?? 0
+
+  toggleReceivedDay(day.date)
+  await nextTick()
+  measureCurrentRows()
+
+  const after = anchor?.getBoundingClientRect().top ?? 0
+  const delta = after - before
+  if (scroller && anchor && delta !== 0 && headerTop < 0) {
+    scroller.scrollTop += delta
+  }
 }
 
 // ============ 日历按天单量：按月窗口按需拉取（服务端聚合，前端不拉明细） ============
@@ -1571,8 +1688,81 @@ watch(activeTab, () => {
   }
 }
 
-// Vant 把收起动画时长写死在内联样式上，覆写为三端共用的 SWIPE 时长与曲线；
-// 拖拽期豁免覆写，Vant 内联的 0s 才能保证逐帧跟手
+// ============ 已收单：按收单自然日折叠 ============
+.day-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.day-group {
+  border-radius: var(--swipe-radius);
+}
+
+.day-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--swipe-radius);
+  background: var(--mast-chip-bg);
+  cursor: pointer;
+
+  .day-title {
+    flex: 0 0 auto;
+    font-size: 13.5px;
+    font-weight: 650;
+    color: var(--mast-ink);
+    white-space: nowrap;
+  }
+
+  .day-meta {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    min-width: 0;
+    font-size: 11.5px;
+    color: var(--muted);
+    white-space: nowrap;
+
+    .day-count {
+      color: var(--brand-deep);
+      font-weight: 600;
+    }
+
+    .day-arrow {
+      flex: 0 0 auto;
+      color: var(--muted);
+    }
+  }
+}
+
+.day-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+
+  // 卡片自带的下间距交给 .day-detail 的 gap 统一控制，避免组内间距翻倍
+  .receipt-swipe {
+    margin-bottom: 0;
+  }
+
+  .day-limit-hint {
+    margin: 0;
+  }
+}
+
+.collapsed-hint {
+  margin-bottom: 10px;
+}
+
+// Vant 把收起动画时长写死在内联样式上，覆写为三端共用的 SWIPE 时长与曲线；// 拖拽期豁免覆写，Vant 内联的 0s 才能保证逐帧跟手
 :deep(.van-swipe-cell:not(.is-swipe-dragging) .van-swipe-cell__wrapper) {
   transition-duration: var(--swipe-duration) !important;
   transition-timing-function: var(--swipe-easing) !important;

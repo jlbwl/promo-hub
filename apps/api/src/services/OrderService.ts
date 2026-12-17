@@ -206,9 +206,11 @@ export interface OrderListParams {
   receivedStartDate?: string
   receivedEndDate?: string
   /** 列表排序字段（白名单）：默认 createdAt 倒序，交单日期场景用 submittedAt 倒序，userName 按客户姓名排序 */
-  orderBy?: 'createdAt' | 'submittedAt' | 'userName'
+  orderBy?: 'createdAt' | 'submittedAt' | 'receivedAt' | 'userName'
   /** 仅 orderBy=userName 时生效的排序方向 */
   sortOrder?: 'asc' | 'desc'
+  /** 分组维度：receivedDay=已收单按收单自然日折叠（仅 received=true 生效，page/pageSize 以天为单位） */
+  groupBy?: 'receivedDay'
 }
 
 export interface OrderCreateData {
@@ -502,7 +504,7 @@ function assertTransitionAllowed(
 @injectable()
 export class OrderServiceImpl implements OrderService {
   async getOrders(params: OrderListParams) {
-    const { page = 1, pageSize = 20, userId, managerId, status, userPhone, teamName, keyword, managedBy, onlyDuplicate, submitted, received, reviewedStartDate, reviewedEndDate, createdStartDate, createdEndDate, submittedStartDate, submittedEndDate, receivedStartDate, receivedEndDate, orderBy, sortOrder } = params
+    const { page = 1, pageSize = 20, userId, managerId, status, userPhone, teamName, keyword, managedBy, onlyDuplicate, submitted, received, reviewedStartDate, reviewedEndDate, createdStartDate, createdEndDate, submittedStartDate, submittedEndDate, receivedStartDate, receivedEndDate, orderBy, sortOrder, groupBy } = params
     const result = await getOrdersPaginated({
       page, pageSize, userId, managerId, status, userPhone, teamName, keyword, managedBy,
       // 仅在开启筛选时传参，保持既有调用方断言对象不变
@@ -516,17 +518,21 @@ export class OrderServiceImpl implements OrderService {
       ...(receivedEndDate ? { receivedEndDate } : {}),
       ...(orderBy ? { orderBy } : {}),
       ...(orderBy === 'userName' && sortOrder ? { sortOrder } : {}),
+      ...(groupBy ? { groupBy } : {}),
       ...(onlyDuplicate ? { onlyDuplicate: true } : {}),
       ...(submitted !== undefined ? { submitted } : {}),
       ...(received !== undefined ? { received } : {}),
     })
     // B5：列表默认脱敏，完整号码只在订单详情按角色提供
+    const maskRow = <T extends { userPhone?: string }>(row: T): T => ({
+      ...row,
+      userPhone: row.userPhone ? maskPhone(row.userPhone) : row.userPhone,
+    })
     return {
       ...result,
-      list: result.list.map((row) => ({
-        ...row,
-        userPhone: row.userPhone ? maskPhone(row.userPhone) : row.userPhone,
-      })),
+      list: result.list.map(maskRow),
+      // 按天折叠时天内明细与 list 同一份数据，脱敏口径必须一致
+      ...(result.days ? { days: result.days.map((day) => ({ ...day, orders: day.orders.map(maskRow) })) } : {}),
     }
   }
 

@@ -8,6 +8,7 @@ import type { OrderViewer, RevokeSubmissionResult } from '../services/OrderServi
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
 import { readUser, readOrderReceiptsByOrderIds } from '../data/index.js'
+import type { OrderDayGroup } from '../data/order.js'
 import type { OrderRow } from '../data-memory.js'
 
 // 订单列表可筛选的状态白名单：支持逗号分隔传入多个
@@ -15,6 +16,9 @@ const ORDER_FILTER_STATUSES = ['pending', 'approved', 'rejected', 'pending_payme
 
 /** 交单中心日历：单次统计最大跨度（天），按月查看；超出要求前端缩小范围，避免整段历史扫描 */
 const SUBMISSION_CALENDAR_MAX_DAYS = 92
+
+/** 已收单按天折叠：单页最多返回的天数（pageSize 在该模式下语义为「每页天数」） */
+const ORDER_GROUP_MAX_DAYS_PER_PAGE = 30
 
 /** 解析 YYYY-MM-DD 查询参数：非法或不存在（如 02-30）返回 undefined */
 function parseYmdQuery(value: unknown): string | undefined {
@@ -268,11 +272,16 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
     // 收单日期（已收单页签）：按收单时间归日，单日查看时起止同值
     const receivedStart = parseYmdQuery(receivedStartDate)
     const receivedEnd = parseYmdQuery(receivedEndDate)
-    // 排序白名单：默认做单时间倒序；交单中心按交单日期筛选时可显式改为交单时间倒序；
-    // 佣金管理「用户姓名」列按姓名排序，方向由 sortOrder 控制（缺省升序）
-    const ORDER_BY_WHITELIST = ['createdAt', 'submittedAt', 'userName'] as const
+    // 排序白名单：默认做单时间倒序；交单中心按交单日期筛选时可显式改为交单时间倒序，
+    // 已收单页签/导出按收单时间倒序；佣金管理「用户姓名」列按姓名排序，方向由 sortOrder 控制（缺省升序）
+    const ORDER_BY_WHITELIST = ['createdAt', 'submittedAt', 'receivedAt', 'userName'] as const
     const normalizedOrderBy = ORDER_BY_WHITELIST.find((item) => item === orderBy)
     const normalizedSortOrder = sortOrder === 'asc' || sortOrder === 'desc' ? sortOrder : undefined
+    // 已收单按天折叠：仅接受 receivedDay，且只在 received=1 时生效（其余场景按普通分页返回）
+    const normalizedGroupBy = req.query.groupBy === 'receivedDay' ? ('receivedDay' as const) : undefined
+    const applyGroupBy = normalizedGroupBy === 'receivedDay' && receivedFilter === true
+      ? normalizedGroupBy
+      : undefined
 
     const pageNum = parseInt(page as string, 10)
     const pageSizeNum = parseInt(pageSize as string, 10)
@@ -285,6 +294,10 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
     }
     // 单页条数收敛到上限，避免导出/列表类请求放大内存
     const clampedPageSize = Math.min(pageSizeNum, MAX_PAGE_SIZE)
+    // 按天折叠时分页单位是天：单页天数再收敛一次，避免一次返回过多天的明细
+    const effectivePageSize = applyGroupBy
+      ? Math.min(clampedPageSize, ORDER_GROUP_MAX_DAYS_PER_PAGE)
+      : clampedPageSize
     // O7：页码收敛到上限，避免深分页 OFFSET 过大
     const clampedPage = Math.min(pageNum, MAX_PAGE)
 
@@ -325,7 +338,12 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       return sendError(res, '不支持的用户角色', 403)
     }
 
-    let result: { list: OrderRow[]; total: number }
+    let result: {
+      list: OrderRow[]
+      total: number
+      days?: OrderDayGroup[]
+      totalDays?: number
+    }
     try {
       result = await orderService.getOrders({
         userId: queryUserId,
@@ -348,8 +366,9 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         receivedEndDate: receivedEnd,
         orderBy: normalizedOrderBy,
         sortOrder: normalizedOrderBy === 'userName' ? normalizedSortOrder : undefined,
+        ...(applyGroupBy ? { groupBy: applyGroupBy } : {}),
         page: clampedPage,
-        pageSize: clampedPageSize,
+        pageSize: effectivePageSize,
       })
     } catch (dbError) {
       const failureContext = {
@@ -389,8 +408,9 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
         receivedEndDate: receivedEnd,
         orderBy: normalizedOrderBy,
         sortOrder: normalizedOrderBy === 'userName' ? normalizedSortOrder : undefined,
+        ...(applyGroupBy ? { groupBy: applyGroupBy } : {}),
         page: clampedPage,
-        pageSize: clampedPageSize,
+        pageSize: effectivePageSize,
       })
     }
 
@@ -429,6 +449,30 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       } catch (commissionError) {
         logger.warn('[获取订单] 读取佣金阶段失败:', { error: getErrorMessage(commissionError) })
       }
+    }
+
+    // 按天折叠时天内明细与 list 是同一批订单：以上两步补充的字段要同步回去，
+    // 否则组内卡片会缺「已收单时间 / 佣金进度」，与扁平列表不一致
+    if (result.days && result.days.length > 0) {
+      const enriched = new Map(result.list.map((order) => [order.id, order]))
+      result.days = result.days.map((day) => ({
+        ...day,
+        orders: day.orders.map((order) => enriched.get(order.id) || order),
+      }))
+    }
+
+    // 按天折叠：分页单位是天，额外下发 days/totalDays；list/total 保持原有含义（扁平明细与总单数）
+    if (applyGroupBy) {
+      sendSuccess(res, {
+        list: result.list,
+        total: result.total,
+        page: clampedPage,
+        pageSize: effectivePageSize,
+        totalPages: Math.ceil((result.totalDays || 0) / effectivePageSize),
+        days: result.days || [],
+        totalDays: result.totalDays || 0,
+      }, '获取成功')
+      return
     }
 
     sendPagination(res, result.list, result.total, clampedPage, clampedPageSize)
