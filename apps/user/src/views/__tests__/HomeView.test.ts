@@ -20,6 +20,8 @@ vi.mock('@promo/shared/utils/request', () => ({
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
+  // 渲染 A/B 开关读取 query，测试默认无参数（走本次修复的默认样式）
+  useRoute: () => ({ query: {} }),
 }))
 
 vi.mock('vant', () => ({

@@ -244,10 +244,10 @@ watch(
 .tabbar-content {
   flex: 1;
   overflow-y: auto;
-  // 产品大厅 iOS Safari 滑动时卡片闪失，按真机反馈开启原生惯性滚动；
-  // Safari 13+ 该属性已无实际作用，仅老内核生效（独立惯性滚动容器可能影响子合成层裁剪，异常时优先回退这一行）
+  // 回退为 auto：iOS 下 -webkit-overflow-scrolling: touch 会生成独立惯性滚动容器，
+  // 内部图层的裁剪/光栅化交给滚动层异步处理，反而放大「首帧少画一层」的问题；
   // overscroll-behavior 阻止滚动链传递到 body，减少边缘回弹
-  -webkit-overflow-scrolling: touch;
+  -webkit-overflow-scrolling: auto;
   overscroll-behavior: contain;
   background: var(--paper);
 }
