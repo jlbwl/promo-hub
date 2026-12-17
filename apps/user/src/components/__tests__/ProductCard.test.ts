@@ -116,6 +116,21 @@ describe('ProductCard', () => {
     const w100 = mountCard({ product: { ...product, prepayRatio: 100 } })
     expect(w100.find('.prepay-ribbon').text()).toBe('预付 100%')
   })
+
+  it('maskPrepay=true 时只隐藏预付飘带，价格/名称/分类照常渲染', () => {
+    localStorage.setItem('user_token', 't')
+    const w = mountCard({
+      maskPrepay: true,
+      categoryName: '美妆',
+      product: { ...product, prepayRatio: 30 },
+    })
+
+    expect(w.find('.prepay-ribbon-clip').exists()).toBe(false)
+    expect(w.find('.prepay-ribbon').exists()).toBe(false)
+    expect(w.find('.product-title').text()).toBe('测试产品')
+    expect(w.find('.product-price').text()).toBe('¥99')
+    expect(w.find('.category-tag').text()).toBe('美妆')
+  })
 })
 
 describe('ProductCard 派单变更水印', () => {

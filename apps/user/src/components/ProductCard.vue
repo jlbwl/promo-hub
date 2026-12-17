@@ -29,9 +29,9 @@
             </div>
           </template>
         </van-image>
-        <!-- 预付比例飘带：仅已开启预付（比例 > 0）时渲染 -->
+        <!-- 预付比例飘带：仅已开启预付（比例 > 0）且未被「隐藏预付」关闭时渲染 -->
         <div
-          v-if="prepayRatioText"
+          v-if="prepayRatioText && !maskPrepay"
           class="prepay-ribbon-clip"
         >
           <span class="prepay-ribbon">预付 {{ prepayRatioText }}</span>
@@ -137,6 +137,8 @@ interface ProductCardProps {
   showActions?: boolean
   /** 登录用户手动隐藏价格 */
   maskPrice?: boolean
+  /** 登录用户手动隐藏预付比例（只隐藏预付相关展示，不影响价格/名称/分类） */
+  maskPrepay?: boolean
 }
 
 /**
@@ -149,7 +151,8 @@ interface Emits {
 
 const props = withDefaults(defineProps<ProductCardProps>(), {
   showActions: true,
-  maskPrice: false
+  maskPrice: false,
+  maskPrepay: false
 })
 
 const emit = defineEmits<Emits>()

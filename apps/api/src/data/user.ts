@@ -250,6 +250,25 @@ export async function updateUserPriceHidden(id: string, hidden: boolean): Promis
 }
 
 /**
+ * 读取主账户的「隐藏预付」偏好。
+ * 与「隐藏价格」同构：独立窄查询，不并入 USER_COLUMNS；
+ * NULL（历史行/从未设置）按 false 处理，避免默认藏起产品大厅卡片上的预付比例。
+ */
+export async function readUserPrepayHidden(id: string): Promise<boolean> {
+  const row = await queryOne<{ prepayHidden: unknown }>('SELECT prepayHidden FROM users WHERE id = ?', [id])
+  return row?.prepayHidden === true || row?.prepayHidden === 1
+}
+
+/**
+ * 写入主账户的「隐藏预付」偏好。
+ * 同样不进 USER_MUTABLE_FIELDS、不更新 updatedAt：只允许
+ * /users/me/price-visibility 显式改写，与价格偏好各自独立入库。
+ */
+export async function updateUserPrepayHidden(id: string, hidden: boolean): Promise<void> {
+  await query('UPDATE users SET prepayHidden = ? WHERE id = ?', [hidden ? 1 : 0, id])
+}
+
+/**
  * 记录用户最近登录时间：仅登录成功后调用，时间由数据库 NOW() 统一生成。
  * 独立于 updateUser 白名单，避免外部输入伪造登录时间；不更新 updatedAt（登录不算资料变更）。
  */

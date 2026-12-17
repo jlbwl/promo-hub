@@ -244,6 +244,134 @@ describe('价格可见性', () => {
   })
 })
 
+describe('预付比例显隐', () => {
+  const HALL = [{ id: 'p1', title: '预付产品', prepayRatio: 30, price: 99 }]
+
+  /** 大厅 + 服务端偏好：两个开关各自独立的当前值 */
+  const mockHall = (preferences: { priceHidden?: boolean; prepayHidden?: boolean } = {}) => {
+    const server = { priceHidden: false, prepayHidden: false, ...preferences }
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/categories') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: [] } })
+      }
+      if (url === '/products') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: HALL, total: HALL.length } })
+      }
+      if (url === '/users/me/price-visibility') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { ...server, canToggle: true } })
+      }
+      return Promise.reject(new Error('network down'))
+    })
+    // 与真实后端一致：只改请求带上的字段，另一项按现值回显
+    mockPut.mockImplementation((_url: string, data: unknown) => {
+      const body = data as { hidden?: boolean; prepayHidden?: boolean }
+      if (typeof body.hidden === 'boolean') server.priceHidden = body.hidden
+      if (typeof body.prepayHidden === 'boolean') server.prepayHidden = body.prepayHidden
+      return Promise.resolve({ code: 0, message: 'ok', data: { ...server, canToggle: true } })
+    })
+  }
+
+  const login = () => {
+    localStorage.setItem('user_token', 't')
+    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
+  }
+
+  const cardProps = (wrapper: VueWrapper) =>
+    wrapper.findComponent({ name: 'ProductCard' }).props() as {
+      maskPrice?: boolean
+      maskPrepay?: boolean
+    }
+
+  beforeEach(() => {
+    login()
+  })
+
+  it('默认显示预付：按钮文案为「隐藏预付」，卡片不隐藏预付', async () => {
+    mockHall()
+    const wrapper = mountHome()
+    await flushPromises()
+
+    const toggle = wrapper.find('.prepay-toggle')
+    expect(toggle.text()).toBe('隐藏预付')
+    expect(toggle.attributes('aria-pressed')).toBe('false')
+    expect(cardProps(wrapper).maskPrepay).toBe(false)
+  })
+
+  it('切换后卡片隐藏预付，价格与其它信息不受影响', async () => {
+    mockHall()
+    const wrapper = mountHome()
+    await flushPromises()
+
+    await wrapper.find('.prepay-toggle').trigger('click')
+    await flushPromises()
+
+    expect(mockPut).toHaveBeenCalledWith('/users/me/price-visibility', { prepayHidden: true })
+    expect(wrapper.find('.prepay-toggle').text()).toBe('显示预付')
+    expect(wrapper.find('.prepay-toggle').attributes('aria-pressed')).toBe('true')
+    expect(cardProps(wrapper).maskPrepay).toBe(true)
+    // 价格保持原样，不被预付开关连带隐藏
+    expect(cardProps(wrapper).maskPrice).toBe(false)
+    expect(wrapper.find('.list-count').text()).toBe('共 1 件')
+  })
+
+  it('重新进入页面按服务端返回值呈现预付隐藏态', async () => {
+    mockHall({ prepayHidden: true })
+    const wrapper = mountHome()
+    await flushPromises()
+
+    expect(wrapper.find('.prepay-toggle').text()).toBe('显示预付')
+    expect(wrapper.find('.prepay-toggle').attributes('aria-pressed')).toBe('true')
+    expect(cardProps(wrapper).maskPrepay).toBe(true)
+    expect(cardProps(wrapper).maskPrice).toBe(false)
+  })
+
+  it('与价格开关互不影响：各自只改自己的呈现', async () => {
+    mockHall()
+    const wrapper = mountHome()
+    await flushPromises()
+
+    await wrapper.find('.price-toggle').trigger('click')
+    await flushPromises()
+
+    expect(mockPut).toHaveBeenLastCalledWith('/users/me/price-visibility', { hidden: true })
+    expect(cardProps(wrapper).maskPrice).toBe(true)
+    expect(cardProps(wrapper).maskPrepay).toBe(false)
+    expect(wrapper.find('.prepay-toggle').text()).toBe('隐藏预付')
+
+    await wrapper.find('.prepay-toggle').trigger('click')
+    await flushPromises()
+
+    expect(mockPut).toHaveBeenLastCalledWith('/users/me/price-visibility', { prepayHidden: true })
+    expect(cardProps(wrapper).maskPrice).toBe(true)
+    expect(cardProps(wrapper).maskPrepay).toBe(true)
+    expect(wrapper.find('.price-toggle').text()).toBe('显示价格')
+  })
+
+  it('预付切换失败时按钮与卡片呈现都不变', async () => {
+    mockHall()
+    mockPut.mockRejectedValueOnce(new Error('network down'))
+    const wrapper = mountHome()
+    await flushPromises()
+
+    await wrapper.find('.prepay-toggle').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.prepay-toggle').text()).toBe('隐藏预付')
+    expect(wrapper.find('.prepay-toggle').attributes('aria-pressed')).toBe('false')
+    expect(cardProps(wrapper).maskPrepay).toBe(false)
+  })
+
+  it('访客不显示预付开关', async () => {
+    localStorage.clear()
+    mockHall()
+    const wrapper = mountHome()
+    await flushPromises()
+
+    expect(wrapper.find('.prepay-toggle').exists()).toBe(false)
+    expect(cardProps(wrapper).maskPrepay).toBe(false)
+  })
+})
+
 describe('产品列表加载失败', () => {
   it('失败时展示错误态与重试入口而非「没有更多了」', async () => {
     const wrapper = mountHome()

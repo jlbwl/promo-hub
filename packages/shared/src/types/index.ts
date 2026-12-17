@@ -78,12 +78,14 @@ export type PublicProduct = Omit<Product, 'price' | 'originalPrice'> & {
 export type DispatchChangeTag = 'new' | 'price_up' | 'price_down' | 'file'
 
 /**
- * 价格可见性偏好的服务端视图（按账号持久化，跨设备一致）。
- * - priceHidden：当前用户应呈现的效果，取本人值。
+ * 用户端大厅展示偏好的服务端视图（按账号持久化，跨设备一致）。
+ * - priceHidden：产品价格是否遮挡，取本人值。
+ * - prepayHidden：产品大厅卡片上的预付比例是否隐藏，取本人值；与价格偏好各自独立。
  * - canToggle：该身份是否允许改写。仅用户本人为 true。
  */
 export interface PriceVisibility {
   priceHidden: boolean
+  prepayHidden: boolean
   canToggle: boolean
 }
 

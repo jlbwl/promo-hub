@@ -157,6 +157,15 @@
               >
                 {{ priceHidden ? '显示价格' : '隐藏价格' }}
               </button>
+              <button
+                v-if="canToggle"
+                type="button"
+                class="prepay-toggle"
+                :aria-pressed="prepayHidden"
+                @click="handleTogglePrepay"
+              >
+                {{ prepayHidden ? '显示预付' : '隐藏预付' }}
+              </button>
             </div>
           </div>
           <!-- 收藏筛选后无结果：与「产品加载失败」区分，避免误以为产品丢了 -->
@@ -192,6 +201,7 @@
                 :product="product"
                 :category-name="getCategoryName(product.category, product.categoryNameSnapshot)"
                 :mask-price="priceHidden"
+                :mask-prepay="prepayHidden"
                 @click="goToDetail"
                 @toggle-favorite="toggleFavorite"
               />
@@ -400,9 +410,16 @@ const displayedCount = computed(() =>
 )
 
 /**
- * 手动隐藏价格：按账号存服务端，可切换
+ * 手动隐藏价格 / 预付比例：按账号存服务端，可各自独立切换
  */
-const { priceHidden, canToggle, setHidden, load: loadPriceVisibility } = usePriceVisibility()
+const {
+  priceHidden,
+  prepayHidden,
+  canToggle,
+  setHidden,
+  setPrepayHidden,
+  load: loadPriceVisibility,
+} = usePriceVisibility()
 
 /**
  * 访客脱敏：服务端已在响应中标记价格不可见
@@ -441,6 +458,21 @@ const handleTogglePrice = async () => {
     return
   }
   showToast(next ? '价格已隐藏，可在列表上方恢复' : '价格已显示')
+}
+
+/**
+ * 切换预付比例显隐：只影响产品大厅卡片上的预付比例（飘带），
+ * 价格、名称、分类等其它信息不受影响，详情页与收藏页也不跟随。
+ * 与价格开关共用一个偏好接口，成功后才提示，避免按钮状态与卡片不一致。
+ */
+const handleTogglePrepay = async () => {
+  const next = !prepayHidden.value
+  const saved = await setPrepayHidden(next)
+  if (!saved) {
+    showToast('设置失败，请稍后重试')
+    return
+  }
+  showToast(next ? '预付比例已隐藏，可在列表上方恢复' : '预付比例已显示')
 }
 
 /**
@@ -1035,8 +1067,9 @@ const onRefresh = async () => {
   font-variant-numeric: tabular-nums;
 }
 
-// 收藏筛选与价格开关共用同一套标签形态，只差一个语义化的类名
+// 收藏筛选、价格开关与预付开关共用同一套标签形态，只差一个语义化的类名
 .price-toggle,
+.prepay-toggle,
 .favorite-toggle {
   display: inline-flex;
   align-items: center;

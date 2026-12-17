@@ -1,5 +1,9 @@
 /**
- * 用户端「价格可见性」偏好接口。
+ * 用户端「产品大厅展示偏好」接口。
+ *
+ * 同一份按账号持久化的偏好里承载两个互相独立的开关：
+ * - priceHidden：产品价格是否遮挡（大厅、详情、收藏共用）。
+ * - prepayHidden：产品大厅卡片上的预付比例是否隐藏（只影响大厅列表卡片）。
  *
  * 权限边界（独立于收款信息接口）：
  * - GET：登录用户读本人偏好。
@@ -9,7 +13,12 @@
 import type { NextFunction, Request, Response } from 'express'
 import { ErrorCode, HttpStatus } from '@promo/shared'
 import type { PriceVisibility } from '@promo/shared/types'
-import { readUserPriceHidden, updateUserPriceHidden } from '../data/index.js'
+import {
+  readUserPrepayHidden,
+  readUserPriceHidden,
+  updateUserPrepayHidden,
+  updateUserPriceHidden,
+} from '../data/index.js'
 import { asyncHandler, sendError, sendSuccess } from '../utils/response.js'
 
 const FORBIDDEN_MESSAGE = '无权设置价格可见性'
@@ -41,9 +50,13 @@ export const getMyPriceVisibility = asyncHandler(
   async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
     const ownerId = resolveOwnerUserId(req, res)
     if (!ownerId) return
-    const priceHidden = await readUserPriceHidden(ownerId)
+    const [priceHidden, prepayHidden] = await Promise.all([
+      readUserPriceHidden(ownerId),
+      readUserPrepayHidden(ownerId),
+    ])
     const payload: PriceVisibility = {
       priceHidden,
+      prepayHidden,
       canToggle: req.user?.role === 'user'
     }
     sendSuccess(res, payload)
@@ -64,14 +77,38 @@ export const updateMyPriceVisibility = asyncHandler(
       return
     }
 
-    const hidden = (req.body || {}).hidden
-    if (typeof hidden !== 'boolean') {
+    const body = (req.body || {}) as { hidden?: unknown; prepayHidden?: unknown }
+    const { hidden, prepayHidden } = body
+    // 两个开关各自独立：只校验本次请求带上的字段，至少带一个
+    if (hidden === undefined && prepayHidden === undefined) {
+      sendError(res, 'hidden 或 prepayHidden 必须为布尔值', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
+      return
+    }
+    if (hidden !== undefined && typeof hidden !== 'boolean') {
       sendError(res, 'hidden 必须为布尔值', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
       return
     }
+    if (prepayHidden !== undefined && typeof prepayHidden !== 'boolean') {
+      sendError(res, 'prepayHidden 必须为布尔值', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
+      return
+    }
 
-    await updateUserPriceHidden(authUser.id, hidden)
-    const payload: PriceVisibility = { priceHidden: hidden, canToggle: true }
-    sendSuccess(res, payload, hidden ? '价格已隐藏' : '价格已显示')
+    if (typeof hidden === 'boolean') {
+      await updateUserPriceHidden(authUser.id, hidden)
+    }
+    if (typeof prepayHidden === 'boolean') {
+      await updateUserPrepayHidden(authUser.id, prepayHidden)
+    }
+
+    // 回显完整偏好：未提交的那一项按服务端现值返回，避免客户端拿半个状态覆盖本地
+    const payload: PriceVisibility = {
+      priceHidden: typeof hidden === 'boolean' ? hidden : await readUserPriceHidden(authUser.id),
+      prepayHidden: typeof prepayHidden === 'boolean' ? prepayHidden : await readUserPrepayHidden(authUser.id),
+      canToggle: true
+    }
+    const message = typeof hidden === 'boolean'
+      ? (hidden ? '价格已隐藏' : '价格已显示')
+      : (prepayHidden ? '预付已隐藏' : '预付已显示')
+    sendSuccess(res, payload, message)
   }
 )
