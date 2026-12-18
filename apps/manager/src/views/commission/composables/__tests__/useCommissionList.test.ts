@@ -3,7 +3,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { get } from '@promo/shared/utils/request'
+import { ElMessageBox } from 'element-plus'
+import { get, put } from '@promo/shared/utils/request'
 import { useCommissionList } from '../useCommissionList'
 
 vi.mock('@promo/shared/utils/request', () => ({
@@ -65,6 +66,43 @@ describe('useCommissionList 每页条数切换', () => {
 
     expect(api.pagination.page).toBe(1)
     expect(get).toHaveBeenCalledWith('/orders', expect.objectContaining({ page: 1, pageSize: 30 }))
+  })
+})
+
+describe('useCommissionList 复合码重单确认', () => {
+  it('提示里展示券商备注，确认后带 force 重发审核', async () => {
+    vi.mocked(get).mockResolvedValue(okResponse as never)
+    vi.mocked(ElMessageBox.confirm).mockResolvedValue('confirm' as never)
+    vi.mocked(put)
+      .mockRejectedValueOnce(
+        Object.assign(new Error('该客户已有同产品在流程中的订单，请确认是否重复'), {
+          code: 409,
+          data: {
+            conflict: {
+              id: 'o0',
+              userName: '柯紫钰',
+              productName: '中行三方-数据',
+              optionLabel: '中行三方一拖三数据单',
+              productPrice: 9,
+              status: 'approved',
+              createdAt: '2026-12-01 10:00:00',
+              remark: '国泰',
+            },
+          },
+        }) as never
+      )
+      .mockResolvedValueOnce({} as never)
+
+    const api = useCommissionList()
+    await api.handleApprove({ id: 'o1', productName: '中行三方-数据', productPrice: 9 } as never)
+
+    expect(ElMessageBox.confirm).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining('选项：中行三方一拖三数据单 / 券商备注：国泰'),
+      '同客户同产品提醒',
+      expect.objectContaining({ confirmButtonText: '仍要通过' })
+    )
+    expect(put).toHaveBeenNthCalledWith(2, '/orders/o1/review', { action: 'approve', force: true })
   })
 })
 

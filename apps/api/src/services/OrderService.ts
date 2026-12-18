@@ -1249,11 +1249,19 @@ export class OrderServiceImpl implements OrderService {
 
     // M1：同客户同产品若已有进入资金流程的订单，默认返回 409 交人工判断；
     // 同客户同产品多单属正常业务，不做唯一约束、不禁止重复做单。
-    // 复合码订单一次点击对应多个任务，同客户同产品多单是预期结果，豁免该提醒。
-    if (action === 'approve' && !params.force && !order.isCompoundCode && order.userPhone && order.productId) {
-      const conflict = await findDuplicateOrder(order.userPhone, order.productId, order.id)
+    // 同产品不同选项（如不同券商）是不同任务；复合码订单再按「券商备注」
+    // (orders.remark) 区分，只有产品、选项、备注都相同才算重复。
+    if (action === 'approve' && !params.force && order.userPhone && order.productId) {
+      const conflict = await findDuplicateOrder(order.userPhone, order.productId, order.id, {
+        optionLabel: order.optionLabel ?? '',
+        ...(order.isCompoundCode ? { remark: order.remark ?? '' } : {}),
+      })
       if (conflict) {
-        const error = new Error('该客户已有同产品在流程中的订单，请确认是否重复') as Error & {
+        const error = new Error(
+          order.isCompoundCode
+            ? '该客户已有同产品、同券商备注的订单在流程中，请确认是否重复'
+            : '该客户已有同产品在流程中的订单，请确认是否重复'
+        ) as Error & {
           code?: number
           data?: unknown
         }
@@ -1263,9 +1271,11 @@ export class OrderServiceImpl implements OrderService {
             id: conflict.id,
             userName: conflict.userName,
             productName: conflict.productName,
+            optionLabel: conflict.optionLabel ?? '',
             productPrice: conflict.productPrice,
             status: conflict.status,
             createdAt: conflict.createdAt,
+            remark: conflict.remark ?? '',
           },
         }
         throw error

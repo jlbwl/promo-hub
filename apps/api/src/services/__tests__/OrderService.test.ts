@@ -412,7 +412,7 @@ describe('OrderService', () => {
       expect(incrementOrderMergedCount).not.toHaveBeenCalled()
     })
 
-    it('复合码订单审核豁免同客户同产品重单提醒', async () => {
+    it('复合码订单按券商备注判重：不同券商备注不提示重复', async () => {
       vi.mocked(readOrder).mockResolvedValue({
         id: 'o1',
         managerId: 'm1',
@@ -420,12 +420,71 @@ describe('OrderService', () => {
         isCompoundCode: true,
         userPhone: '13507027621',
         productId: 'p1',
+        optionLabel: '中行三方一拖三数据单',
+        remark: '国泰',
       } as never)
+      vi.mocked(findDuplicateOrder).mockResolvedValue(null)
       vi.mocked(applyOrderReview).mockResolvedValue(true)
 
       await orderService.reviewOrder('o1', { action: 'approve', operator: { id: 'm1', role: 'manager' } })
 
-      expect(findDuplicateOrder).not.toHaveBeenCalled()
+      // 选项 + 券商备注一起参与判重：同产品不同备注不会再命中
+      expect(findDuplicateOrder).toHaveBeenCalledWith('13507027621', 'p1', 'o1', {
+        optionLabel: '中行三方一拖三数据单',
+        remark: '国泰',
+      })
+    })
+
+    it('复合码订单同产品同券商备注仍提示重复，并回传选项与备注', async () => {
+      vi.mocked(readOrder).mockResolvedValue({
+        id: 'o1',
+        managerId: 'm1',
+        status: 'pending',
+        isCompoundCode: true,
+        userPhone: '13507027621',
+        productId: 'p1',
+        optionLabel: '中行三方一拖三数据单',
+        remark: '国泰',
+      } as never)
+      vi.mocked(findDuplicateOrder).mockResolvedValue({
+        id: 'o0',
+        userName: '柯紫钰',
+        productName: '中行三方-数据',
+        optionLabel: '中行三方一拖三数据单',
+        productPrice: 9,
+        status: 'approved',
+        createdAt: '2026-12-01 10:00:00',
+        remark: '国泰',
+      } as never)
+
+      await expect(
+        orderService.reviewOrder('o1', { action: 'approve', operator: { id: 'm1', role: 'manager' } })
+      ).rejects.toMatchObject({
+        code: 409,
+        data: { conflict: { id: 'o0', optionLabel: '中行三方一拖三数据单', remark: '国泰' } },
+      })
+      expect(applyOrderReview).not.toHaveBeenCalled()
+    })
+
+    it('非复合码订单按产品 + 选项判重，不把备注纳入比较', async () => {
+      vi.mocked(readOrder).mockResolvedValue({
+        id: 'o1',
+        managerId: 'm1',
+        status: 'pending',
+        isCompoundCode: false,
+        userPhone: '13507027621',
+        productId: 'p1',
+        optionLabel: '光大证券',
+        remark: '收单备注',
+      } as never)
+      vi.mocked(findDuplicateOrder).mockResolvedValue(null)
+      vi.mocked(applyOrderReview).mockResolvedValue(true)
+
+      await orderService.reviewOrder('o1', { action: 'approve', operator: { id: 'm1', role: 'manager' } })
+
+      expect(findDuplicateOrder).toHaveBeenCalledWith('13507027621', 'p1', 'o1', {
+        optionLabel: '光大证券',
+      })
     })
   })
 

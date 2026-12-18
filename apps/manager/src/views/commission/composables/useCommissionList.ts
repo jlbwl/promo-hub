@@ -180,13 +180,19 @@ export function useCommissionList() {
       } catch (error) {
         const err = error as Error & {
           code?: number
-          data?: { conflict?: { id?: string; userName?: string; productName?: string; productPrice?: number; status?: string; createdAt?: string } }
+          data?: { conflict?: { id?: string; userName?: string; productName?: string; optionLabel?: string; productPrice?: number; status?: string; createdAt?: string; remark?: string } }
         }
         // M1：同客户同产品已有在流程订单时，由人工二次确认后强制通过
         if (err.code !== 409 || !err.data?.conflict) throw error
         const conflict = err.data.conflict
+        // 判重含选项与复合码券商备注：提示里带上，便于经理核对是哪条任务重复
+        const taskParts = [
+          conflict.optionLabel ? `选项：${conflict.optionLabel}` : '',
+          conflict.remark ? `券商备注：${conflict.remark}` : '',
+        ].filter(Boolean)
+        const taskText = taskParts.length ? `（${taskParts.join(' / ')}）` : ''
         await ElMessageBox.confirm(
-          `客户「${conflict.userName || '未知'}」已有同产品订单：${conflict.productName || ''} · ¥${conflict.productPrice || 0} · ${statusLabels[conflict.status || ''] || conflict.status || ''}${conflict.createdAt ? `（${conflict.createdAt}）` : ''}。是否仍要审核通过？`,
+          `客户「${conflict.userName || '未知'}」已有同产品订单${taskText}：${conflict.productName || ''} · ¥${conflict.productPrice || 0} · ${statusLabels[conflict.status || ''] || conflict.status || ''}${conflict.createdAt ? `（${conflict.createdAt}）` : ''}。是否仍要审核通过？`,
           '同客户同产品提醒',
           { confirmButtonText: '仍要通过', cancelButtonText: '取消', type: 'warning' }
         )

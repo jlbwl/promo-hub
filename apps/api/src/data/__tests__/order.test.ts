@@ -18,6 +18,7 @@ import {
   getOrderStats,
   getOrdersPaginated,
   findPendingOrderByDedupeKey,
+  findDuplicateOrder,
   findRecentOrderForCompoundWindow,
   incrementOrderMergedCount,
   applyOrderMerge,
@@ -53,6 +54,57 @@ describe('data/order.ts', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockQuery.mockResolvedValue({ affectedRows: 1 })
+  })
+
+  describe('findDuplicateOrder 按选项与券商备注判重', () => {
+    it('传入选项与券商备注时追加比较条件，首尾空白归一', async () => {
+      mockQueryOne.mockResolvedValue({
+        id: 'o0',
+        productPrice: 9,
+        productPriceCents: 900,
+        optionLabel: '光大证券',
+        remark: '国泰',
+      } as never)
+
+      const result = await findDuplicateOrder('13507027621', 'p1', 'o1', {
+        optionLabel: ' 光大证券 ',
+        remark: '  国泰 ',
+      })
+
+      const sql = String(mockQueryOne.mock.calls[0][0])
+      expect(sql).toContain("TRIM(COALESCE(optionLabel, '')) = ?")
+      expect(sql).toContain("TRIM(COALESCE(remark, '')) = ?")
+      expect(mockQueryOne.mock.calls[0][1]).toEqual([
+        'o1',
+        '13507027621',
+        'p1',
+        '光大证券',
+        '国泰',
+      ])
+      expect(result?.remark).toBe('国泰')
+    })
+
+    it('只传选项时不比较备注（非复合码订单）', async () => {
+      mockQueryOne.mockResolvedValue(null)
+
+      await findDuplicateOrder('13507027621', 'p1', 'o1', { optionLabel: '光大证券' })
+
+      const sql = String(mockQueryOne.mock.calls[0][0])
+      expect(sql).toContain("TRIM(COALESCE(optionLabel, '')) = ?")
+      expect(sql).not.toContain("TRIM(COALESCE(remark, '')) = ?")
+      expect(mockQueryOne.mock.calls[0][1]).toEqual(['o1', '13507027621', 'p1', '光大证券'])
+    })
+
+    it('不传任何条件时保持原口径', async () => {
+      mockQueryOne.mockResolvedValue(null)
+
+      await findDuplicateOrder('13507027621', 'p1', 'o1')
+
+      const sql = String(mockQueryOne.mock.calls[0][0])
+      expect(sql).not.toContain('optionLabel, \'\') = ?')
+      expect(sql).not.toContain("TRIM(COALESCE(remark, '')) = ?")
+      expect(mockQueryOne.mock.calls[0][1]).toEqual(['o1', '13507027621', 'p1'])
+    })
   })
 
   describe('updateOrder 动态 UPDATE', () => {

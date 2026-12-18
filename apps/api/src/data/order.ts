@@ -155,19 +155,42 @@ export async function getOrderStats(managerId?: string): Promise<OrderStats> {
 
 /**
  * M1：查询同客户同产品已进入资金流程的订单（排除当前订单）
+ *
+ * 同产品不同选项（如不同券商）属不同任务，不互相判重；
+ * 复合码订单再叠加券商备注（orders.remark）：只有备注相同才算重复，
+ * 避免同产品下的第 2 个子任务审核时被误判为重单。
  */
+export interface DuplicateOrderOptions {
+  /** 产品选项；传 undefined 表示不看选项 */
+  optionLabel?: string | null
+  /** 复合码券商备注；传 undefined 表示不看备注（非复合码订单） */
+  remark?: string | null
+}
+
 export async function findDuplicateOrder(
   userPhone: string,
   productId: string,
-  excludeOrderId: string
+  excludeOrderId: string,
+  options: DuplicateOrderOptions = {}
 ): Promise<OrderRow | null> {
+  const values: unknown[] = [excludeOrderId, userPhone, productId]
+  const conditions: string[] = []
+  if (options.optionLabel !== undefined) {
+    conditions.push("TRIM(COALESCE(optionLabel, '')) = ?")
+    values.push((options.optionLabel ?? '').trim())
+  }
+  if (options.remark !== undefined) {
+    conditions.push("TRIM(COALESCE(remark, '')) = ?")
+    values.push((options.remark ?? '').trim())
+  }
+  const extraWhere = conditions.length ? ` AND ${conditions.join(' AND ')}` : ''
   const row = await queryOne<OrderDbRow>(
-    `SELECT id, userName, productName, productPrice, productPriceCents, status, createdAt
+    `SELECT id, userName, productName, optionLabel, productPrice, productPriceCents, status, createdAt, remark
      FROM orders
      WHERE deleted = 0 AND id <> ? AND userPhone = ? AND productId = ?
-       AND status IN ('approved','pending_payment','settled')
+       AND status IN ('approved','pending_payment','settled')${extraWhere}
      ORDER BY createdAt DESC LIMIT 1`,
-    [excludeOrderId, userPhone, productId]
+    values
   )
   return row ? normalizeOrderRow(row) : null
 }
