@@ -21,7 +21,7 @@
             shape="round"
             clearable
             maxlength="50"
-            placeholder="搜索姓名 / 手机号 / 产品 / 订单号"
+            placeholder="搜索关键词"
             @update:model-value="setKeyword"
             @search="applyKeyword"
           />

@@ -120,6 +120,74 @@ describe('RecordList 空态', () => {
   })
 })
 
+describe('RecordList 检索结果条数', () => {
+  const mountSummary = (
+    overrides: Partial<{
+      records: Order[]
+      loading: boolean
+      error: boolean
+      total: number
+      filtered: boolean
+    }> = {},
+  ) =>
+    mount(RecordList, {
+      props: {
+        records: [createOrder('approved')],
+        loading: false,
+        page: 1,
+        total: 1,
+        pageSize: 10,
+        ...overrides,
+      },
+      global: {
+        stubs: {
+          'van-button': VanButtonStub,
+          'van-tag': VanTagStub,
+          'van-empty': VanEmptyStub,
+          'van-loading': true,
+          'van-pagination': true,
+        },
+      },
+    })
+
+  it('有检索条件时展示服务端 total，而不是当前页条数', () => {
+    const wrapper = mountSummary({ filtered: true, total: 12 })
+    const summary = wrapper.find('.record-summary')
+
+    expect(summary.exists()).toBe(true)
+    expect(summary.text()).toBe('共筛选出 12 条数据')
+    expect(summary.attributes('role')).toBe('status')
+    // 当前页只有 1 条，不能显示成 1
+    expect(summary.text()).not.toContain('1 条数据')
+  })
+
+  it('无检索条件时不展示结果条数', () => {
+    const wrapper = mountSummary({ filtered: false, total: 12 })
+
+    expect(wrapper.find('.record-summary').exists()).toBe(false)
+  })
+
+  it('加载中不展示，避免旧条数与加载态并存', () => {
+    const wrapper = mountSummary({ filtered: true, total: 12, loading: true })
+
+    expect(wrapper.find('.record-summary').exists()).toBe(false)
+  })
+
+  it('加载失败时不展示', () => {
+    const wrapper = mountSummary({ filtered: true, total: 12, error: true })
+
+    expect(wrapper.find('.record-summary').exists()).toBe(false)
+  })
+
+  it('有筛选但无结果时只保留空态文案，不出现「0 条数据」', () => {
+    const wrapper = mountSummary({ filtered: true, total: 0, records: [] })
+
+    expect(wrapper.find('.record-summary').exists()).toBe(false)
+    expect(wrapper.text()).toContain('没有找到符合条件的记录')
+    expect(wrapper.text()).not.toContain('0 条数据')
+  })
+})
+
 describe('RecordList 预付信息', () => {
   const paidCommission: Order['commission'] = {
     prepayRatio: 30,

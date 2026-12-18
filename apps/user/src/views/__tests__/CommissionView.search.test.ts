@@ -77,6 +77,21 @@ const OverviewCardStub = defineComponent({
   template: '<div class="overview-stub" />',
 })
 
+const RecordListStub = defineComponent({
+  name: 'RecordList',
+  props: {
+    records: { type: Array, default: () => [] },
+    loading: { type: Boolean, default: false },
+    error: { type: Boolean, default: false },
+    page: { type: Number, default: 1 },
+    total: { type: Number, default: 0 },
+    pageSize: { type: Number, default: 10 },
+    filtered: { type: Boolean, default: false },
+  },
+  emits: ['page-change', 'retry', 'show-merged', 'clear-filters'],
+  template: '<div class="record-list-stub" />',
+})
+
 const mountView = async (options: { total?: number } = {}) => {
   const total = options.total ?? 0
   mockGet.mockImplementation((url: string) => {
@@ -90,7 +105,7 @@ const mountView = async (options: { total?: number } = {}) => {
     global: {
       stubs: {
         OverviewCard: OverviewCardStub,
-        RecordList: true,
+        RecordList: RecordListStub,
         RecycleBinSheet: true,
         MergedOrdersSheet: true,
         CommissionFilterSheet: CommissionFilterSheetStub,
@@ -115,6 +130,9 @@ const sheet = (wrapper: Awaited<ReturnType<typeof mountView>>) =>
 
 const overviewCard = (wrapper: Awaited<ReturnType<typeof mountView>>) =>
   wrapper.findComponent({ name: 'OverviewCard' })
+
+const recordList = (wrapper: Awaited<ReturnType<typeof mountView>>) =>
+  wrapper.findComponent({ name: 'RecordList' })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -142,6 +160,13 @@ describe('佣金页检索区结构', () => {
     expect(wrapper.find('.active-filter-row').exists()).toBe(false)
     expect(wrapper.find('.filter-trigger__badge').exists()).toBe(false)
     expect(wrapper.find('.commission-page').classes()).not.toContain('has-active-filter')
+  })
+
+  it('搜索框占位文案为「搜索关键词」', async () => {
+    const wrapper = await mountView()
+
+    expect(wrapper.find('.search-stub').attributes('placeholder')).toBe('搜索关键词')
+    expect(wrapper.text()).not.toContain('搜索姓名')
   })
 
   it('筛选面板默认回显「全部」结算状态', async () => {
@@ -334,6 +359,30 @@ describe('概览统计项点击筛选', () => {
 
     expect(lastOrderParams()).toMatchObject({ page: 1, status: 'approved' })
     expect(overviewCard(wrapper).props('activeStatus')).toBe('approved')
+  })
+})
+
+describe('检索结果条数', () => {
+  it('列表与导出共用服务端 total 与当前筛选条件', async () => {
+    const wrapper = await mountView({ total: 12 })
+
+    sheet(wrapper).vm.$emit('apply', {
+      status: 'settled',
+      startDate: '',
+      endDate: '',
+      submitted: 'all',
+    })
+    await flushPromises()
+
+    expect(recordList(wrapper).props('total')).toBe(12)
+    expect(recordList(wrapper).props('filtered')).toBe(true)
+
+    mockExport.mockResolvedValue({ count: 12, fileName: '佣金信息.xlsx' })
+    await wrapper.find('.export-stub').trigger('click')
+    await flushPromises()
+
+    expect(mockExport.mock.calls[0][0]).toMatchObject({ status: 'settled' })
+    expect(showToast).toHaveBeenCalledWith('已导出 12 条记录')
   })
 })
 

@@ -1,6 +1,15 @@
 <template>
   <!-- 订单记录列表（每页 10 条，底部翻页）；资金号/删除/券商备注已迁移到交单中心左滑操作 -->
   <div class="record-list">
+    <!-- 检索结果条数：取服务端 total（全量匹配数），与分页、导出同一口径 -->
+    <p
+      v-if="showResultSummary"
+      class="record-summary"
+      role="status"
+      aria-live="polite"
+    >
+      共筛选出 <span class="record-summary__count">{{ total }}</span> 条数据
+    </p>
     <div class="record-items">
       <article
         v-for="record in records"
@@ -174,6 +183,7 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { formatMoney } from '@promo/shared/utils/helpers'
 import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constants'
 import { statusType, statusLabel, formatTime, maskPhone, prepayCardInfo } from '../utils'
@@ -202,6 +212,12 @@ const onPageChange = (target: number) => {
   if (target === props.page) return
   emit('page-change', target)
 }
+
+// 结果条数：仅有检索条件、加载完成、无错误且确有结果时展示，
+// 避免与「加载中」「加载失败」「没有找到符合条件的记录」互相矛盾
+const showResultSummary = computed(
+  () => props.filtered === true && !props.loading && !props.error && props.total > 0
+)
 </script>
 
 <style scoped lang="scss">
@@ -219,6 +235,23 @@ const onPageChange = (target: number) => {
 // 首屏加载中
 .record-loading {
   padding: 28px 0 12px;
+}
+
+// 检索结果条数：紧贴列表上方，窄屏下保持单行，数字不换行
+.record-summary {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+
+  &__count {
+    font-weight: 650;
+    color: var(--brand-deep);
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 // 分页条：左侧总数，右侧 Vant 分页器（与移动端列表惯用形态一致）
