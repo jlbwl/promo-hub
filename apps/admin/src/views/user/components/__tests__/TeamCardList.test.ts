@@ -54,15 +54,15 @@ const actionTexts = (data: UserItem[]): string[] =>
   mountList(data).findAll('.actions button').map((button) => button.text())
 
 describe('TeamCardList 左滑菜单', () => {
-  it('启用中的团队：收款方式、禁用、删除，顺序固定在最前', () => {
-    expect(actionTexts([makeUser({ status: 1 })])).toEqual(['收款方式', '禁用', '删除'])
+  it('启用中的团队：收款方式、禁用、停用账号，顺序固定在最前', () => {
+    expect(actionTexts([makeUser({ status: 1 })])).toEqual(['收款方式', '禁用', '停用账号'])
   })
 
-  it('禁用中的团队：收款方式、启用、删除，顺序固定在最前', () => {
-    expect(actionTexts([makeUser({ status: 0 })])).toEqual(['收款方式', '启用', '删除'])
+  it('禁用中的团队：收款方式、启用、停用账号，顺序固定在最前', () => {
+    expect(actionTexts([makeUser({ status: 0 })])).toEqual(['收款方式', '启用', '停用账号'])
   })
 
-  it('点击收款方式：只发出查看事件，不影响启停与删除逻辑', async () => {
+  it('点击收款方式：只发出查看事件，不影响启停与停用逻辑', async () => {
     const row = makeUser({ id: 'u9' })
     const wrapper = mountList([row])
 

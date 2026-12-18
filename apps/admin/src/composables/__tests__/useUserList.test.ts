@@ -150,12 +150,16 @@ describe('删除（短信确认）', () => {
     expect(del).not.toHaveBeenCalled()
   })
 
-  it('确认删除：打开短信验证弹窗', async () => {
+  it('确认停用：弹窗说明订单与佣金保留，并打开短信验证弹窗', async () => {
     boxConfirm.mockResolvedValue('confirm')
     const { handleDelete, deleteSmsDialogVisible } = useUserList()
 
     await handleDelete(makeUser({ id: 'u9' }))
 
+    const [message, title] = boxConfirm.mock.calls[0] as [string, string]
+    expect(title).toBe('停用账号')
+    expect(message).toContain('订单、佣金等资金记录会保留')
+    expect(message).not.toContain('数据不可找回')
     expect(deleteSmsDialogVisible.value).toBe(true)
   })
 
@@ -168,7 +172,7 @@ describe('删除（短信确认）', () => {
     expect(del).not.toHaveBeenCalled()
   })
 
-  it('验证码正确且删除成功：清空状态并刷新列表', async () => {
+  it('验证码正确且停用成功：提示已停用并保留资金记录，清空状态并刷新列表', async () => {
     get.mockResolvedValue(okPage([]))
     del.mockResolvedValue({ code: 0, message: 'ok', data: null })
     boxConfirm.mockResolvedValue('confirm')
@@ -180,7 +184,7 @@ describe('删除（短信确认）', () => {
 
     // 验证码走请求体，不进 URL（避免写入访问日志/浏览器历史）
     expect(del).toHaveBeenCalledWith('/users/u9', { smsCode: '123456' })
-    expect(msgSuccess).toHaveBeenCalledWith('删除成功')
+    expect(msgSuccess).toHaveBeenCalledWith('已停用该账号，订单与佣金记录已保留')
     expect(deleteSmsDialogVisible.value).toBe(false)
     expect(smsCode.value).toBe('')
     expect(get).toHaveBeenCalled()
@@ -200,7 +204,7 @@ describe('删除（短信确认）', () => {
   })
 
   it('服务端 400 拒绝删除：原样展示拒绝原因且弹窗保持打开', async () => {
-    const blockedReason = '团队「团队A」存在 5 条关联业务数据（有效订单 3 条、佣金记录 2 条），不允许删除；只能通过启用/禁用来管理'
+    const blockedReason = '团队「团队A」存在 5 条关联业务数据（有效订单 3 条、佣金记录 2 条），暂不支持停用账号；如需停用，请使用列表中的「禁用」，订单与佣金等资金记录会保留'
     // 请求层把 HTTP 400 的响应体 message 包成 Error 抛给调用方
     del.mockRejectedValue(new Error(blockedReason))
     boxConfirm.mockResolvedValue('confirm')

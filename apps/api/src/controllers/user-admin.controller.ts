@@ -27,6 +27,13 @@ import { managerService } from '../services/ManagerService.js'
 const statusLabel = (status?: string): string => (status === 'active' ? '启用' : status ? '禁用' : '-')
 
 /**
+ * 用户删除接口实际只停用账号（订单/佣金保留），
+ * 被拒原因沿用「停用」语义，避免管理员误以为该操作会真删数据。
+ */
+const DEACTIVATE_BLOCKED_TAIL =
+  '暂不支持停用账号；如需停用，请使用列表中的「禁用」，订单与佣金等资金记录会保留'
+
+/**
  * B5：状态白名单。仅接受明确语义的启用/禁用值，其余一律 400，
  * 避免 'inactive' / '0' 等字符串被 truthiness 反转成启用。
  */
@@ -84,7 +91,12 @@ export const getUsers = asyncHandler(
           ...item,
           deleteBlocked: related.length > 0,
           deleteBlockedReason: related.length > 0
-            ? formatDeletionBlockedMessage('团队', item.teamName || item.name || item.phone || item.id, related)
+            ? formatDeletionBlockedMessage(
+                '团队',
+                item.teamName || item.name || item.phone || item.id,
+                related,
+                DEACTIVATE_BLOCKED_TAIL
+              )
             : '',
         }
       }),
@@ -149,13 +161,6 @@ export const deleteUser = asyncHandler(
       throw new AppError('未登录', ErrorCode.UNAUTHORIZED, HttpStatus.UNAUTHORIZED)
     }
 
-    // 验证短信验证码（验证后自动失效，确保一次性使用）
-    const valid = await verifySmsCode('admin-delete', adminInfo.phone, smsCode)
-    if (!valid) {
-      throw new AppError('验证码错误、已过期或已被使用', ErrorCode.CODE_EXPIRED, HttpStatus.BAD_REQUEST)
-    }
-    // 注意：verifySmsCode 内部已自动删除验证码，无需再次调用 deleteSmsCode
-
     // 检查用户是否存在
     const userId = req.params.id as string
     const targetUser = await readUser(userId)
@@ -163,15 +168,28 @@ export const deleteUser = asyncHandler(
       throw new AppError('用户不存在', ErrorCode.USER_NOT_FOUND, HttpStatus.NOT_FOUND)
     }
 
-    // 只有没有任何有效业务数据时才允许删除，否则只能启用/禁用（服务端强制校验）
+    // 只有没有任何有效业务数据时才允许删除，否则只能启用/禁用（服务端强制校验）。
+    // 守卫前置于验证码核验：被拦下时不消费验证码，管理员可凭同一条验证码改用「禁用」。
     const related = (await getUserDeletionBlockers([userId])).get(userId) || []
     if (related.length > 0) {
       throw new AppError(
-        formatDeletionBlockedMessage('团队', targetUser.teamName || targetUser.nickname || targetUser.phone || userId, related),
+        formatDeletionBlockedMessage(
+          '团队',
+          targetUser.teamName || targetUser.nickname || targetUser.phone || userId,
+          related,
+          DEACTIVATE_BLOCKED_TAIL
+        ),
         ErrorCode.BAD_REQUEST,
         HttpStatus.BAD_REQUEST
       )
     }
+
+    // 验证短信验证码（验证后自动失效，确保一次性使用）
+    const valid = await verifySmsCode('admin-delete', adminInfo.phone, smsCode)
+    if (!valid) {
+      throw new AppError('验证码错误、已过期或已被使用', ErrorCode.CODE_EXPIRED, HttpStatus.BAD_REQUEST)
+    }
+    // 注意：verifySmsCode 内部已自动删除验证码，无需再次调用 deleteSmsCode
 
     await deleteUserById(userId)
     await logAdminOperation(req, {

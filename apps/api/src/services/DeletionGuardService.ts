@@ -222,12 +222,16 @@ export async function getOrderDeletionBlockers(
   return blockers
 }
 
-/** 生成可读的拒绝原因，例如：渠道「华南二区」存在 5 条关联业务数据（有效订单 3 条、佣金记录 2 条），不允许删除；只能通过启用/禁用来管理 */
+/**
+ * 生成可读的拒绝原因，例如：渠道「华南二区」存在 5 条关联业务数据（有效订单 3 条、佣金记录 2 条），不允许删除；只能通过启用/禁用来管理
+ * blockedTail 供「操作只是停用账号」的场景替换后半句，避免把停用说成删除；判定逻辑与调用时机不受影响。
+ */
 export function formatDeletionBlockedMessage(
   entityLabel: string,
   name: string,
   blockers: DeletionBlocker[],
+  blockedTail = '不允许删除；只能通过启用/禁用来管理',
 ): string {
   const total = blockers.reduce((sum, blocker) => sum + blocker.count, 0)
-  return `${entityLabel}「${name || '--'}」存在 ${total} 条关联业务数据（${formatDeletionBlockers(blockers)}），不允许删除；只能通过启用/禁用来管理`
+  return `${entityLabel}「${name || '--'}」存在 ${total} 条关联业务数据（${formatDeletionBlockers(blockers)}），${blockedTail}`
 }

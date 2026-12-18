@@ -83,6 +83,15 @@ vi.mock('../../utils/password.js', () => ({
   verifyPassword: vi.fn(),
 }))
 
+// 删除用户已改为「先查守卫、后核验验证码」，守卫查询需要隔离真实 DB
+vi.mock('../../services/DeletionGuardService.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/DeletionGuardService.js')>()
+  return {
+    ...actual,
+    getUserDeletionBlockers: vi.fn(async () => new Map()),
+  }
+})
+
 import {
   readUserByPhone,
   readUser,
@@ -554,12 +563,16 @@ describe('user.controller 认证流程', () => {
     })
 
     it('验证码错误应返回 400', async () => {
+      vi.mocked(readUser).mockResolvedValueOnce(
+        { id: 'u_1', nickname: '张三', phone: '13800000001', status: 'active' } as never
+      )
       vi.mocked(verifySmsCode).mockReturnValue(false)
       const next = makeNext()
 
       await deleteUser(
         makeReq({
           body: { smsCode: '000000' },
+          params: { id: 'u_1' },
           user: { phone: '13700000000' },
         } as unknown as Partial<Request>),
         makeRes(),

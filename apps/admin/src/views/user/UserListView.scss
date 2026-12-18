@@ -11,6 +11,12 @@
     margin-top: 16px;
   }
 
+  /* 被关联业务数据拦截的停用操作：按钮禁用，原因通过悬浮/聚焦提示展示 */
+  .blocked-deactivate {
+    display: inline-flex;
+    cursor: not-allowed;
+  }
+
   :deep(.el-table) {
     min-width: 768px;
   }

@@ -17,11 +17,22 @@ interface SmsConfirmOptions {
   deletePath: (id: string) => string
   /** 删除成功后的刷新回调 */
   onDeleted: () => void
+  /** 确认弹窗标题：不传则按删除语义展示 */
+  confirmTitle?: string
+  /** 确认弹窗说明：不传按删除语义生成；账号停用等与「真删数据」不符的动作须传入 */
+  confirmMessage?: (row: SmsConfirmTarget) => string
+  /** 确认按钮文字 */
+  confirmButtonText?: string
+  /** 操作成功提示 */
+  successMessage?: string
+  /** 操作失败提示 */
+  failedMessage?: string
 }
 
 /**
  * 管理员删除操作 + 短信二次验证
  * （用户管理、渠道管理共用：确认弹窗、验证码发送、60s 倒计时、删除请求）
+ * 文案默认按「删除」语义，实际只停用账号的业务需通过 options 覆写文案。
  */
 export function useSmsConfirm(options: SmsConfirmOptions) {
   const deleteRow = ref<SmsConfirmTarget | null>(null)
@@ -59,10 +70,12 @@ export function useSmsConfirm(options: SmsConfirmOptions) {
   const handleDelete = async (row: SmsConfirmTarget) => {
     try {
       await ElMessageBox.confirm(
-        `删除后将清空该${options.entityLabel}「${row.teamName}」的所有档案，且数据不可找回，确定要删除吗？`,
-        '危险操作',
+        options.confirmMessage
+          ? options.confirmMessage(row)
+          : `删除后将清空该${options.entityLabel}「${row.teamName}」的所有档案，且数据不可找回，确定要删除吗？`,
+        options.confirmTitle ?? '危险操作',
         {
-          confirmButtonText: '确定删除',
+          confirmButtonText: options.confirmButtonText ?? '确定删除',
           cancelButtonText: '取消',
           type: 'error',
           confirmButtonClass: 'el-button--danger'
@@ -112,7 +125,7 @@ export function useSmsConfirm(options: SmsConfirmOptions) {
     try {
       const res = await del(options.deletePath(deleteRow.value.id), { smsCode: smsCode.value })
       if (res.code === 0) {
-        ElMessage.success('删除成功')
+        ElMessage.success(options.successMessage ?? '删除成功')
         deleteSmsDialogVisible.value = false
         smsCode.value = ''
         deleteRow.value = null
@@ -120,10 +133,10 @@ export function useSmsConfirm(options: SmsConfirmOptions) {
         smsCooldown.value = 0
         options.onDeleted()
       } else {
-        ElMessage.error(res.message || '删除失败')
+        ElMessage.error(res.message || options.failedMessage || '删除失败')
       }
     } catch (error) {
-      ElMessage.error(getErrorMessage(error, '删除失败'))
+      ElMessage.error(getErrorMessage(error, options.failedMessage || '删除失败'))
     } finally {
       smsLoading.value = false
     }

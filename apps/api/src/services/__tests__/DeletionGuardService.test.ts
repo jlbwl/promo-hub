@@ -101,6 +101,20 @@ describe('拒绝删除的可读原因', () => {
     expect(message).toContain('不允许删除')
     expect(message).toContain('启用/禁用')
   })
+
+  it('传入 blockedTail 时按调用场景替换后半句（账号停用不说成删除）', () => {
+    const message = formatDeletionBlockedMessage(
+      '团队',
+      '华东一区',
+      [{ label: '有效订单', count: 2 }],
+      '暂不支持停用账号；如需停用，请使用列表中的「禁用」，订单与佣金等资金记录会保留',
+    )
+
+    expect(message).toContain('团队「华东一区」存在 2 条关联业务数据')
+    expect(message).toContain('暂不支持停用账号')
+    expect(message).toContain('订单与佣金等资金记录会保留')
+    expect(message).not.toContain('不允许删除')
+  })
 })
 
 describe('订单删除前的进度痕迹与资金引用', () => {

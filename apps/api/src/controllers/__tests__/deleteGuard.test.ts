@@ -103,7 +103,7 @@ beforeEach(() => {
 })
 
 describe('渠道/团队删除受「有效业务数据」约束', () => {
-  it('deleteUser：有有效业务数据时拒绝删除并给出可读原因', async () => {
+  it('deleteUser：有有效业务数据时拒绝停用并给出可读原因', async () => {
     vi.mocked(readUser).mockResolvedValueOnce(
       { id: 'u_1', nickname: '张三', phone: '13800138000', teamName: '华东一区', status: 'active' } as never
     )
@@ -119,11 +119,32 @@ describe('渠道/团队删除受「有效业务数据」约束', () => {
     expect(error.statusCode).toBe(400)
     expect(error.message).toContain('团队「华东一区」')
     expect(error.message).toContain('存在 3 条关联业务数据')
-    expect(error.message).toContain('不允许删除')
+    // 该接口实际只停用账号：提示按停用语义表述，不再说「不允许删除」
+    expect(error.message).toContain('暂不支持停用账号')
+    expect(error.message).toContain('订单与佣金等资金记录会保留')
+    expect(error.message).not.toContain('不允许删除')
+    // 守卫先于验证码核验：被拦下时不消费验证码
+    expect(verifySmsCode).not.toHaveBeenCalled()
     expect(withTransaction).not.toHaveBeenCalled()
   })
 
-  it('deleteUser：无关联数据时仍按原流程删除', async () => {
+  it('deleteUser：未命中守卫时先核验验证码，验证码错误仍按原样拒绝', async () => {
+    vi.mocked(readUser).mockResolvedValueOnce(
+      { id: 'u_1', nickname: '张三', phone: '13800138000', teamName: '华东一区', status: 'active' } as never
+    )
+    vi.mocked(verifySmsCode).mockReturnValueOnce(false)
+
+    const next = vi.fn()
+    await deleteUser(adminRequest('u_1'), makeRes(), next)
+
+    const error = next.mock.calls[0][0] as { statusCode?: number; message?: string }
+    expect(error.statusCode).toBe(400)
+    expect(error.message).toContain('验证码错误、已过期或已被使用')
+    expect(verifySmsCode).toHaveBeenCalledWith('admin-delete', '13900139000', '123456')
+    expect(userService.disableUserAndPurge).not.toHaveBeenCalled()
+  })
+
+  it('deleteUser：无关联数据时先核验验证码再停用', async () => {
     vi.mocked(readUser).mockResolvedValueOnce(
       { id: 'u_1', nickname: '张三', phone: '13800138000', teamName: '华东一区', status: 'active' } as never
     )
@@ -132,7 +153,11 @@ describe('渠道/团队删除受「有效业务数据」约束', () => {
     await deleteUser(adminRequest('u_1'), res, vi.fn())
 
     expect(bodyOf(res).code).toBe(0)
+    expect(verifySmsCode).toHaveBeenCalledWith('admin-delete', '13900139000', '123456')
     expect(userService.disableUserAndPurge).toHaveBeenCalledWith('u_1')
+    // 顺序：先查守卫，命中才核验验证码
+    expect(vi.mocked(getUserDeletionBlockers).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(verifySmsCode).mock.invocationCallOrder[0])
   })
 
   it('deleteManagerWithCascade：有有效业务数据时拒绝删除并给出可读原因', async () => {
@@ -203,6 +228,8 @@ describe('列表接口返回删除可用性', () => {
     const data = bodyOf(res).data as { list: Array<{ id: string; deleteBlocked: boolean; deleteBlockedReason: string }> }
     expect(data.list[0].deleteBlocked).toBe(true)
     expect(data.list[0].deleteBlockedReason).toContain('团队「华东一区」')
+    expect(data.list[0].deleteBlockedReason).toContain('暂不支持停用账号')
+    expect(data.list[0].deleteBlockedReason).not.toContain('不允许删除')
     expect(data.list[1].deleteBlocked).toBe(false)
     expect(data.list[1].deleteBlockedReason).toBe('')
   })

@@ -161,13 +161,35 @@
                 >
                   修改团队名称
                 </el-button>
+                <!-- 有有效业务数据时服务端会拒绝停用：桌面端与移动端一致，置灰并悬停说明原因 -->
+                <el-tooltip
+                  v-if="row.deleteBlocked"
+                  :content="row.deleteBlockedReason"
+                  placement="top"
+                >
+                  <span
+                    class="blocked-deactivate"
+                    tabindex="0"
+                    :aria-label="row.deleteBlockedReason"
+                  >
+                    <el-button
+                      type="danger"
+                      text
+                      size="small"
+                      disabled
+                    >
+                      停用账号
+                    </el-button>
+                  </span>
+                </el-tooltip>
                 <el-button
+                  v-else
                   type="danger"
                   text
                   size="small"
                   @click="handleDelete(row)"
                 >
-                  删除
+                  停用账号
                 </el-button>
               </template>
             </el-table-column>
@@ -257,10 +279,10 @@
       @retry="loadPaymentCard"
     />
 
-    <!-- 删除确认弹窗 -->
+    <!-- 停用账号确认弹窗 -->
     <el-dialog
       v-model="deleteSmsDialogVisible"
-      title="安全验证"
+      title="停用账号验证"
       width="400px"
       append-to-body
     >
@@ -281,7 +303,7 @@
         </el-form-item>
       </el-form>
       <p style="color: #999; font-size: 12px; margin-top: -10px; margin-bottom: 16px;">
-        请输入管理员手机收到的验证码
+        请输入管理员手机收到的验证码；验证通过后将停用该账号，订单与佣金记录不会被删除
       </p>
       <template #footer>
         <el-button @click="deleteSmsDialogVisible = false; smsCode = ''">
@@ -292,7 +314,7 @@
           :loading="smsLoading"
           @click="confirmDelete"
         >
-          确认删除
+          确认停用
         </el-button>
         <el-button
           type="success"

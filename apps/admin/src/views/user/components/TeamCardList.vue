@@ -1,5 +1,5 @@
 <template>
-  <!-- 移动端团队卡片：左滑菜单承载启用/禁用/删除 -->
+  <!-- 移动端团队卡片：左滑菜单承载启用/禁用/停用账号 -->
   <div
     v-loading="loading && data.length > 0"
     class="team-card-list"
@@ -86,7 +86,7 @@
             :title="row.deleteBlocked ? row.deleteBlockedReason : ''"
             @click="handleAction(row, 'delete')"
           >
-            删除
+            停用账号
           </button>
         </template>
       </SwipeActionCell>
@@ -134,9 +134,9 @@ const handleAction = (row: UserItem, action: 'payment' | 'enable' | 'disable' | 
     return
   }
   if (action === 'delete') {
-    // 有有效业务数据时服务端会拒绝删除，这里直接说明原因
+    // 有有效业务数据时服务端会拒绝停用，这里直接说明原因
     if (row.deleteBlocked) {
-      ElMessage.warning(row.deleteBlockedReason || '该团队存在关联业务数据，不允许删除')
+      ElMessage.warning(row.deleteBlockedReason || '该团队存在关联业务数据，暂不支持停用账号')
       return
     }
     emit('delete', row)

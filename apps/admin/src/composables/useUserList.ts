@@ -80,7 +80,7 @@ export function useUserList() {
     onSaved: () => { void loadData() }
   })
 
-  // 删除用户（短信二次确认）
+  // 停用账号（短信二次确认）：不改删除文案，接口实际只停用账号并清空购物车
   const {
     deleteSmsDialogVisible,
     smsCode,
@@ -92,7 +92,13 @@ export function useUserList() {
   } = useSmsConfirm({
     entityLabel: '用户',
     deletePath: id => `/users/${id}`,
-    onDeleted: () => { void loadData() }
+    onDeleted: () => { void loadData() },
+    confirmTitle: '停用账号',
+    confirmMessage: row =>
+      `停用后该团队「${row.teamName || '--'}」将无法登录，购物车会被清空；订单、佣金等资金记录会保留，不会被删除。确定要停用该账号吗？`,
+    confirmButtonText: '确定停用',
+    successMessage: '已停用该账号，订单与佣金记录已保留',
+    failedMessage: '停用失败'
   })
 
   // 切换用户状态
