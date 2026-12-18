@@ -6,13 +6,10 @@
     <!-- 概览与检索区置于下拉刷新之外：筛选条需要吸顶（下拉刷新容器自带 overflow: hidden 会破坏 sticky） -->
     <OverviewCard
       :overview="overview"
-      :exporting="exporting"
-      :export-disabled="!loading && total === 0"
       @open-recycle="openRecycleBin"
-      @export="exportFilteredOrders"
     />
 
-    <!-- 检索区：仅保留 关键字搜索 + 筛选按钮；结算状态/做单日期/交单状态都在筛选面板内 -->
+    <!-- 检索区：关键字搜索 + 导出 Excel + 筛选；结算状态/做单日期/交单状态都在筛选面板内 -->
     <div class="status-bar">
       <div class="status-inner">
         <div class="search-row">
@@ -25,6 +22,11 @@
             placeholder="搜索姓名 / 手机号 / 产品 / 订单号"
             @update:model-value="setKeyword"
             @search="applyKeyword"
+          />
+          <ExportExcelButton
+            :loading="exporting"
+            :disabled="exportDisabled"
+            @click="exportFilteredOrders"
           />
           <button
             type="button"
@@ -112,6 +114,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import ExportExcelButton from '../components/ExportExcelButton.vue'
 import OverviewCard from './commission/components/OverviewCard.vue'
 import RecordList from './commission/components/RecordList.vue'
 import RecycleBinSheet from './commission/components/RecycleBinSheet.vue'
@@ -191,6 +194,9 @@ const handleApplyFilters = (payload: {
 // 吸顶区条件摘要：结算状态、做单日期、交单状态、关键字按当前生效条件展示
 const activeFilterText = computed(() => describeActiveConditions(currentFilters()))
 
+// 导出按钮：当前检索无结果时禁用（导出内部仍会兜底提示）
+const exportDisabled = computed(() => !loading.value && total.value === 0)
+
 // 合并前原始记录弹层（只读，不做任何审核/删除/还原操作）
 const showMergedOrders = ref(false)
 const mergedOrder = ref<Order | null>(null)
@@ -229,7 +235,7 @@ const openMergedOrders = (record: Order) => {
   padding: 0;
 }
 
-// 关键字搜索行：输入框自适应剩余宽度，筛选按钮始终可见
+// 关键字搜索行：输入框自适应剩余宽度，导出与筛选按钮始终可见
 .search-row {
   display: flex;
   align-items: center;

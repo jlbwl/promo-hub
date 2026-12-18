@@ -4,10 +4,12 @@
  */
 /* eslint-disable vue/one-component-per-file */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { defineComponent } from 'vue'
+import { defineComponent, nextTick } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import CommissionView from '../CommissionView.vue'
 import { get } from '@promo/shared/utils/request'
+import { exportCommissionOrders } from '../commission/exportOrders'
+import { showToast } from 'vant'
 
 enableAutoUnmount(afterEach)
 
@@ -22,7 +24,13 @@ vi.mock('vant', () => ({
   showConfirmDialog: vi.fn(),
 }))
 
+// 导出落盘与 Excel 组装由 exportOrders 自身用例覆盖，这里只关心按钮与筛选口径
+vi.mock('../commission/exportOrders', () => ({
+  exportCommissionOrders: vi.fn(),
+}))
+
 const mockGet = vi.mocked(get)
+const mockExport = vi.mocked(exportCommissionOrders)
 
 const PassthroughStub = defineComponent({
   template: '<div><slot /></div>',
@@ -48,12 +56,24 @@ const CommissionFilterSheetStub = defineComponent({
   template: '<div class="filter-sheet-stub" />',
 })
 
-const mountView = async () => {
+const ExportExcelButtonStub = defineComponent({
+  name: 'ExportExcelButton',
+  props: {
+    loading: { type: Boolean, default: false },
+    disabled: { type: Boolean, default: false },
+  },
+  emits: ['click'],
+  template:
+    '<button class="export-stub" :disabled="disabled" @click="$emit(\'click\')">{{ loading ? "导出中" : "导出 Excel" }}</button>',
+})
+
+const mountView = async (options: { total?: number } = {}) => {
+  const total = options.total ?? 0
   mockGet.mockImplementation((url: string) => {
     if (url === '/orders/stats') {
       return Promise.resolve({ code: 0, message: 'ok', data: {} })
     }
-    return Promise.resolve({ code: 0, message: 'ok', data: { list: [], total: 0 } })
+    return Promise.resolve({ code: 0, message: 'ok', data: { list: [], total } })
   })
 
   const wrapper = mount(CommissionView, {
@@ -64,6 +84,7 @@ const mountView = async () => {
         RecycleBinSheet: true,
         MergedOrdersSheet: true,
         CommissionFilterSheet: CommissionFilterSheetStub,
+        ExportExcelButton: ExportExcelButtonStub,
         'van-pull-refresh': PassthroughStub,
         'van-search': VanSearchStub,
         'van-icon': true,
@@ -84,16 +105,22 @@ const sheet = (wrapper: Awaited<ReturnType<typeof mountView>>) =>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockExport.mockReset()
+  mockExport.mockResolvedValue({ count: 0, fileName: '' })
   localStorage.clear()
   localStorage.setItem('user_info', JSON.stringify({ id: 'u_1' }))
 })
 
 describe('佣金页检索区结构', () => {
-  it('只保留搜索框 + 筛选按钮，不再渲染结算状态胶囊行', async () => {
+  it('只保留搜索框 + 导出 Excel + 筛选按钮，不再渲染结算状态胶囊行', async () => {
     const wrapper = await mountView()
 
     expect(wrapper.find('.search-row').exists()).toBe(true)
     expect(wrapper.find('.filter-trigger').exists()).toBe(true)
+    // 导出按钮已从概览卡移到检索行，与筛选按钮同排
+    const searchRow = wrapper.find('.search-row')
+    expect(searchRow.findComponent({ name: 'ExportExcelButton' }).exists()).toBe(true)
+    expect(searchRow.text()).toContain('导出 Excel')
     // CategoryList（胶囊行）已从页面移除
     expect(wrapper.find('.category-scroll').exists()).toBe(false)
     expect(wrapper.find('.category-list').exists()).toBe(false)
@@ -175,6 +202,65 @@ describe('筛选面板设置结算状态', () => {
     expect(wrapper.find('.filter-trigger__badge').exists()).toBe(false)
     expect(wrapper.find('.commission-page').classes()).not.toContain('has-active-filter')
     expect(lastOrderParams()).not.toHaveProperty('status')
+  })
+})
+
+describe('检索行导出按钮', () => {
+  it('点击后按当前筛选条件导出（含结算状态/日期/交单状态）', async () => {
+    const wrapper = await mountView({ total: 8 })
+    mockExport.mockResolvedValue({ count: 8, fileName: '佣金信息.xlsx' })
+
+    sheet(wrapper).vm.$emit('apply', {
+      status: 'settled',
+      startDate: '2026-12-01',
+      endDate: '2026-12-18',
+      submitted: 'submitted',
+    })
+    await flushPromises()
+
+    await wrapper.find('.export-stub').trigger('click')
+    await flushPromises()
+
+    expect(mockExport).toHaveBeenCalledTimes(1)
+    expect(mockExport.mock.calls[0][0]).toEqual({
+      keyword: '',
+      status: 'settled',
+      createdStartDate: '2026-12-01',
+      createdEndDate: '2026-12-18',
+      submitted: 'submitted',
+    })
+    expect(showToast).toHaveBeenCalledWith('已导出 8 条记录')
+  })
+
+  it('导出中按钮进入加载态并阻止重复触发', async () => {
+    const wrapper = await mountView({ total: 3 })
+    let resolveExport: ((value: { count: number; fileName: string }) => void) | undefined
+    mockExport.mockImplementation(
+      () => new Promise<{ count: number; fileName: string }>((resolve) => {
+        resolveExport = resolve
+      }),
+    )
+
+    const button = wrapper.findComponent({ name: 'ExportExcelButton' })
+    await wrapper.find('.export-stub').trigger('click')
+    await nextTick()
+
+    expect(button.props('loading')).toBe(true)
+    expect(wrapper.find('.export-stub').text()).toBe('导出中')
+
+    // 加载中再次点击不会再发起导出
+    await wrapper.find('.export-stub').trigger('click')
+    expect(mockExport).toHaveBeenCalledTimes(1)
+
+    resolveExport?.({ count: 3, fileName: '佣金信息.xlsx' })
+    await flushPromises()
+    expect(button.props('loading')).toBe(false)
+  })
+
+  it('当前筛选无结果时导出按钮禁用', async () => {
+    const wrapper = await mountView()
+
+    expect(wrapper.findComponent({ name: 'ExportExcelButton' }).props('disabled')).toBe(true)
   })
 })
 

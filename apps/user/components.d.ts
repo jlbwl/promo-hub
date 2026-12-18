@@ -13,6 +13,7 @@ declare module 'vue' {
   export interface GlobalComponents {
     CartItem: typeof import('./src/components/CartItem.vue')['default']
     CategoryList: typeof import('./src/components/CategoryList.vue')['default']
+    ExportExcelButton: typeof import('./src/components/ExportExcelButton.vue')['default']
     MastStats: typeof import('./src/components/MastStats.vue')['default']
     PageMast: typeof import('./src/components/PageMast.vue')['default']
     ProductCard: typeof import('./src/components/ProductCard.vue')['default']

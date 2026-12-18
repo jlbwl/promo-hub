@@ -148,18 +148,11 @@
             暂无数据
           </template>
         </span>
-        <van-button
-          class="filter-summary-export"
-          size="mini"
-          plain
-          type="primary"
-          icon="down"
+        <ExportExcelButton
           :loading="exporting"
           :disabled="filterSummary.total === 0"
           @click="exportFilteredOrders"
-        >
-          导出 Excel
-        </van-button>
+        />
       </div>
 
       <!-- ============ 待交单：分组汇总 + 排除式勾选 ============ -->
@@ -785,6 +778,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { showConfirmDialog, showToast } from 'vant'
 import CategoryList from '../components/CategoryList.vue'
+import ExportExcelButton from '../components/ExportExcelButton.vue'
 import PageMast from '../components/PageMast.vue'
 import MastStats, { type MastStatItem } from '../components/MastStats.vue'
 import UsageGuideButton from '../components/UsageGuideButton.vue'
@@ -1553,10 +1547,6 @@ watch(activeTab, () => {
   .filter-summary-count {
     font-weight: 650;
     color: var(--brand-deep);
-  }
-
-  .filter-summary-export {
-    flex-shrink: 0;
   }
 }
 

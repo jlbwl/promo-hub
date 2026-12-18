@@ -3,15 +3,6 @@
   <PageMast>
     <template #actions>
       <UsageGuideButton v-bind="COMMISSION_USAGE_GUIDE" />
-      <button
-        type="button"
-        class="mast-action"
-        :disabled="props.exporting || props.exportDisabled"
-        :title="props.exportDisabled ? '当前筛选下没有可导出的记录' : '导出当前检索结果'"
-        @click="emit('export')"
-      >
-        {{ props.exporting ? '导出中' : '导出' }}
-      </button>
       <span
         class="recycle-link"
         @click="emit('open-recycle')"
@@ -48,18 +39,13 @@ const props = defineProps<{
     settledAmount: number
     rejected: number
   }
-  /** 导出进行中：按钮置灰文案切换，避免重复触发 */
-  exporting?: boolean
-  /** 当前检索结果为空：直接禁用导出 */
-  exportDisabled?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'open-recycle'): void
-  (e: 'export'): void
 }>()
 
-// 四个状态计数与下方状态胶囊一一对应，保持只读（筛选由胶囊承担）
+// 四个状态计数为只读概览，不参与筛选（筛选统一收在检索区面板内）
 const stats = computed<MastStatItem[]>(() => [
   { key: 'pending', label: '待审核', value: props.overview.pending },
   { key: 'approved', label: '已通过', value: props.overview.approved },
@@ -76,22 +62,7 @@ const stats = computed<MastStatItem[]>(() => [
   cursor: pointer;
 }
 
-// 工具条文字按钮：与「回收站」同一视觉层级，禁用时降低存在感
-.mast-action {
-  padding: 0;
-  border: none;
-  background: transparent;
-  font-size: 12px;
-  line-height: 1;
-  color: var(--mast-accent);
-  cursor: pointer;
-
-  &:disabled {
-    color: var(--faint);
-    cursor: not-allowed;
-  }
-}
-
+// 累计佣金主数字：金额为概览卡唯一强调项
 .total-commission {
   text-align: center;
   margin-bottom: 16px;
