@@ -67,6 +67,16 @@ const ExportExcelButtonStub = defineComponent({
     '<button class="export-stub" :disabled="disabled" @click="$emit(\'click\')">{{ loading ? "导出中" : "导出 Excel" }}</button>',
 })
 
+const OverviewCardStub = defineComponent({
+  name: 'OverviewCard',
+  props: {
+    overview: { type: Object, default: () => ({}) },
+    activeStatus: { type: String, default: 'all' },
+  },
+  emits: ['open-recycle', 'select-status'],
+  template: '<div class="overview-stub" />',
+})
+
 const mountView = async (options: { total?: number } = {}) => {
   const total = options.total ?? 0
   mockGet.mockImplementation((url: string) => {
@@ -79,7 +89,7 @@ const mountView = async (options: { total?: number } = {}) => {
   const wrapper = mount(CommissionView, {
     global: {
       stubs: {
-        OverviewCard: true,
+        OverviewCard: OverviewCardStub,
         RecordList: true,
         RecycleBinSheet: true,
         MergedOrdersSheet: true,
@@ -102,6 +112,9 @@ const lastOrderParams = () => {
 }
 const sheet = (wrapper: Awaited<ReturnType<typeof mountView>>) =>
   wrapper.findComponent({ name: 'CommissionFilterSheet' })
+
+const overviewCard = (wrapper: Awaited<ReturnType<typeof mountView>>) =>
+  wrapper.findComponent({ name: 'OverviewCard' })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -261,6 +274,66 @@ describe('检索行导出按钮', () => {
     const wrapper = await mountView()
 
     expect(wrapper.findComponent({ name: 'ExportExcelButton' }).props('disabled')).toBe(true)
+  })
+})
+
+describe('概览统计项点击筛选', () => {
+  it('点击「已发放」按结算状态筛选，摘要/角标/面板/概览高亮保持同步', async () => {
+    const wrapper = await mountView()
+    const before = orderCallCount()
+
+    overviewCard(wrapper).vm.$emit('select-status', 'settled')
+    await flushPromises()
+
+    expect(orderCallCount()).toBe(before + 1)
+    expect(lastOrderParams()).toMatchObject({ page: 1, status: 'settled' })
+    expect(wrapper.find('.active-filter-row').text()).toContain('结算状态 已发放')
+    expect(wrapper.find('.filter-trigger__badge').text()).toBe('1')
+    expect(sheet(wrapper).props('status')).toBe('settled')
+    // 概览卡拿到的选中态与筛选条件同源
+    expect(overviewCard(wrapper).props('activeStatus')).toBe('settled')
+    // 吸顶区仍只有一条检索条，摘要行展开由 has-active-filter 驱动
+    expect(wrapper.findAll('.status-bar')).toHaveLength(1)
+    expect(wrapper.find('.commission-page').classes()).toContain('has-active-filter')
+  })
+
+  it('取消已选统计项只复位结算状态，日期与交单状态保留', async () => {
+    const wrapper = await mountView()
+
+    sheet(wrapper).vm.$emit('apply', {
+      status: 'settled',
+      startDate: '2026-12-01',
+      endDate: '2026-12-18',
+      submitted: 'submitted',
+    })
+    await flushPromises()
+
+    overviewCard(wrapper).vm.$emit('select-status', 'all')
+    await flushPromises()
+
+    expect(lastOrderParams()).toMatchObject({
+      page: 1,
+      createdStartDate: '2026-12-01',
+      createdEndDate: '2026-12-18',
+      submitted: 1,
+    })
+    expect(lastOrderParams()).not.toHaveProperty('status')
+    const summary = wrapper.find('.active-filter-row').text()
+    expect(summary).not.toContain('结算状态')
+    expect(summary).toContain('做单日期')
+    expect(summary).toContain('已交单')
+    expect(sheet(wrapper).props('status')).toBe('all')
+    expect(wrapper.find('.filter-trigger__badge').text()).toBe('2')
+  })
+
+  it('统计无数据时点击仍能筛选且不报错', async () => {
+    const wrapper = await mountView()
+
+    overviewCard(wrapper).vm.$emit('select-status', 'approved')
+    await flushPromises()
+
+    expect(lastOrderParams()).toMatchObject({ page: 1, status: 'approved' })
+    expect(overviewCard(wrapper).props('activeStatus')).toBe('approved')
   })
 })
 

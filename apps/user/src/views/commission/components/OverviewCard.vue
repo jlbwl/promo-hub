@@ -17,7 +17,12 @@
       </div>
     </template>
     <template #stats>
-      <MastStats :items="stats" />
+      <MastStats
+        :items="stats"
+        :active="activeKey"
+        interactive
+        @select="handleSelect"
+      />
     </template>
   </PageMast>
 </template>
@@ -28,6 +33,7 @@ import PageMast from '../../../components/PageMast.vue'
 import MastStats, { type MastStatItem } from '../../../components/MastStats.vue'
 import UsageGuideButton from '../../../components/UsageGuideButton.vue'
 import { COMMISSION_USAGE_GUIDE } from '../../../components/usageGuides'
+import type { CommissionStatusFilter } from '../query'
 
 const props = defineProps<{
   overview: {
@@ -39,19 +45,42 @@ const props = defineProps<{
     settledAmount: number
     rejected: number
   }
+  /** 当前结算状态：用于统计项选中态回显（与筛选面板、摘要同一份数据） */
+  activeStatus?: CommissionStatusFilter
 }>()
 
 const emit = defineEmits<{
   (e: 'open-recycle'): void
+  (e: 'select-status', status: CommissionStatusFilter): void
 }>()
 
-// 四个状态计数为只读概览，不参与筛选（筛选统一收在检索区面板内）
+// 统计项 key → 订单结算状态；数值始终来自统计接口，不受筛选影响
+const STAT_STATUS: Record<string, Exclude<CommissionStatusFilter, 'all' | 'rejected'>> = {
+  pending: 'pending',
+  approved: 'approved',
+  pendingPayment: 'pending_payment',
+  settled: 'settled',
+}
+
 const stats = computed<MastStatItem[]>(() => [
   { key: 'pending', label: '待审核', value: props.overview.pending },
   { key: 'approved', label: '已通过', value: props.overview.approved },
   { key: 'pendingPayment', label: '待发放', value: props.overview.pendingPayment },
   { key: 'settled', label: '已发放', value: props.overview.settled },
 ])
+
+// 当前状态对应的统计项；已驳回/全部没有对应格子，不显示选中态
+const activeKey = computed(() => {
+  const entry = Object.entries(STAT_STATUS).find(([, status]) => status === props.activeStatus)
+  return entry?.[0] ?? ''
+})
+
+// 点击统计项即切换结算状态；再次点击已选中项回到「全部」，其余检索条件保持不变
+const handleSelect = (key: string): void => {
+  const status = STAT_STATUS[key]
+  if (!status) return
+  emit('select-status', props.activeStatus === status ? 'all' : status)
+}
 </script>
 
 <style scoped lang="scss">

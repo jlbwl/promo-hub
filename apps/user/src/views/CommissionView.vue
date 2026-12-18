@@ -6,7 +6,9 @@
     <!-- 概览与检索区置于下拉刷新之外：筛选条需要吸顶（下拉刷新容器自带 overflow: hidden 会破坏 sticky） -->
     <OverviewCard
       :overview="overview"
+      :active-status="statusFilter"
       @open-recycle="openRecycleBin"
+      @select-status="handleSelectStatus"
     />
 
     <!-- 检索区：关键字搜索 + 导出 Excel + 筛选；结算状态/做单日期/交单状态都在筛选面板内 -->
@@ -189,6 +191,11 @@ const handleApplyFilters = (payload: {
     createdEndDate: payload.endDate,
     submitted: payload.submitted,
   })
+}
+
+// 概览卡统计项：点击即切换结算状态（再次点击已选项由卡片侧转为「全部」）
+const handleSelectStatus = (status: CommissionStatusFilter) => {
+  applyFilters({ status })
 }
 
 // 吸顶区条件摘要：结算状态、做单日期、交单状态、关键字按当前生效条件展示

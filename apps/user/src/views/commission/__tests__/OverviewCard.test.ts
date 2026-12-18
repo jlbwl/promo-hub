@@ -1,7 +1,6 @@
 /**
- * 概览卡工具条：导出已移到检索行，这里只保留回收站，且统计数字保持只读。
+ * 概览卡：工具条只保留回收站；四个统计项为可点击按钮，点击/再次点击联动结算状态。
  */
-/* eslint-disable vue/one-component-per-file */
 import { describe, it, expect } from 'vitest'
 import { defineComponent } from 'vue'
 import { mount } from '@vue/test-utils'
@@ -18,11 +17,15 @@ const PageMastStub = defineComponent({
   `,
 })
 
-const MastStatsStub = defineComponent({
-  name: 'MastStats',
-  props: { items: { type: Array, default: () => [] } },
-  template: '<div class="stats-stub" />',
-})
+const emptyOverview = {
+  total: 0,
+  pending: 0,
+  approved: 0,
+  pendingPayment: 0,
+  settled: 0,
+  settledAmount: 0,
+  rejected: 0,
+}
 
 const overview = {
   total: 49,
@@ -34,17 +37,18 @@ const overview = {
   rejected: 3,
 }
 
-const mountCard = () =>
+const mountCard = (props: Record<string, unknown> = {}) =>
   mount(OverviewCard, {
-    props: { overview },
+    props: { overview, ...props },
     global: {
       stubs: {
         PageMast: PageMastStub,
-        MastStats: MastStatsStub,
         UsageGuideButton: true,
       },
     },
   })
+
+const statButtons = (wrapper: ReturnType<typeof mountCard>) => wrapper.findAll('.mast-stats__item')
 
 describe('佣金概览卡工具条', () => {
   it('只保留回收站，不再渲染导出按钮', () => {
@@ -62,16 +66,68 @@ describe('佣金概览卡工具条', () => {
 
     expect(wrapper.emitted('open-recycle')).toHaveLength(1)
   })
+})
 
-  it('四个状态统计数字保持只读展示', () => {
+describe('概览统计项点击筛选', () => {
+  it('四个统计项均渲染为原生按钮，数值来自统计接口', () => {
     const wrapper = mountCard()
-    const items = wrapper.findComponent({ name: 'MastStats' }).props('items') as Array<{
-      label: string
-      value: number
-    }>
+    const buttons = statButtons(wrapper)
 
-    expect(items.map((item) => item.label)).toEqual(['待审核', '已通过', '待发放', '已发放'])
-    expect(items.map((item) => item.value)).toEqual([0, 0, 0, 49])
-    expect(wrapper.find('.stats-stub').attributes('interactive')).toBeUndefined()
+    expect(buttons).toHaveLength(4)
+    buttons.forEach((button) => {
+      expect(button.element.tagName).toBe('BUTTON')
+      expect(button.attributes('type')).toBe('button')
+      expect(button.attributes('aria-pressed')).toBe('false')
+    })
+    expect(buttons.map((button) => button.find('.mast-stats__value').text())).toEqual([
+      '0',
+      '0',
+      '0',
+      '49',
+    ])
+    expect(buttons.map((button) => button.find('.mast-stats__label').text())).toEqual([
+      '待审核',
+      '已通过',
+      '待发放',
+      '已发放',
+    ])
+  })
+
+  it('再次点击已选中的「已发放」回到全部', async () => {
+    const wrapper = mountCard({ activeStatus: 'settled' })
+    const buttons = statButtons(wrapper)
+
+    expect(buttons[3].classes()).toContain('is-active')
+    expect(buttons[3].attributes('aria-pressed')).toBe('true')
+
+    await buttons[3].trigger('click')
+
+    expect(wrapper.emitted('select-status')).toEqual([['all']])
+  })
+
+  it('点击未选中项切换到该结算状态', async () => {
+    const wrapper = mountCard({ activeStatus: 'all' })
+
+    await statButtons(wrapper)[2].trigger('click')
+
+    expect(wrapper.emitted('select-status')).toEqual([['pending_payment']])
+  })
+
+  it('结算状态为已驳回时没有统计项高亮，点击仍可切换', async () => {
+    const wrapper = mountCard({ activeStatus: 'rejected' })
+
+    expect(wrapper.findAll('.mast-stats__item.is-active')).toHaveLength(0)
+
+    await statButtons(wrapper)[0].trigger('click')
+
+    expect(wrapper.emitted('select-status')).toEqual([['pending']])
+  })
+
+  it('统计全为 0 时仍可点击且不报错', async () => {
+    const wrapper = mountCard({ overview: emptyOverview })
+
+    await statButtons(wrapper)[1].trigger('click')
+
+    expect(wrapper.emitted('select-status')).toEqual([['approved']])
   })
 })
