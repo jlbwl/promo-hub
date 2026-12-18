@@ -1665,7 +1665,14 @@ async function readItemsTx(
   return (rows as Array<Record<string, unknown>>).map(mapItemRow)
 }
 
-/** 同一订单不能出现在两张已确认/已打款的团队结算单里 */
+/**
+ * 同一订单不能出现在两张「会产生付款」的团队结算单里。
+ *
+ * 只对 kind='qualified' 或 netCents > 0 的明细判冲突：
+ * 驳回 0 元明细（kind='rejected'，netCents 恒 <= 0）从未产生打款，
+ * 复审合格后走补充结算批次时不能再被历史单挡住；
+ * 反之，合格单（含已付尾款被扣减、netCents 归零的）仍必须拦截，防重复发放。
+ */
 async function findOrderConflictsTx(
   conn: TxConn,
   orderIds: string[],
@@ -1680,6 +1687,7 @@ async function findOrderConflictsTx(
        JOIN team_tail_settlements h ON h.id = i.teamSettlementId
       WHERE i.orderId IN (${placeholders})
         AND h.id <> ?
+        AND (i.kind = 'qualified' OR i.netCents > 0)
         AND h.status IN ('confirmed', 'paid', 'no_payment')
       ORDER BY i.orderId ASC
       LIMIT 50`,

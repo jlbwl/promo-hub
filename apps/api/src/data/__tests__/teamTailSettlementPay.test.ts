@@ -202,7 +202,13 @@ function makeState(overrides: Partial<FakeState> = {}): FakeState {
       return [{ affectedRows: 1 }]
     }
     if (text.includes('FROM team_tail_settlement_items i JOIN team_tail_settlements h')) {
-      return [state.otherTeamItems]
+      // 模拟 SQL 的「只对会产生付款的明细判冲突」谓词
+      const payableOnly = text.includes("i.kind = 'qualified' OR i.netCents > 0")
+      return [
+        state.otherTeamItems.filter(
+          (row) => !payableOnly || row.kind === 'qualified' || Number(row.netCents) > 0
+        ),
+      ]
     }
     if (text.startsWith('SELECT * FROM team_tail_settlement_items')) {
       return [state.items]
@@ -567,6 +573,8 @@ describe('团队尾款确认', () => {
           teamSettlementId: 'tts2',
           settlementNo: 'TTS20261123002',
           status: 'confirmed',
+          kind: 'qualified',
+          netCents: 800,
         },
       ],
     })
@@ -588,6 +596,71 @@ describe('团队尾款确认', () => {
           teamSettlementId: 'tts2',
           settlementNo: 'TTS20261123002',
           status: 'confirmed',
+        },
+      ],
+    })
+    expect(state.header.status).toBe('draft')
+  })
+
+  it('历史单中的驳回 0 元明细不阻塞新的补充结算单确认', async () => {
+    const state = makeState({
+      otherTeamItems: [
+        {
+          orderId: 'o1',
+          teamSettlementId: 'tts2',
+          settlementNo: 'TTS20261123002',
+          status: 'paid',
+          kind: 'rejected',
+          netCents: 0,
+        },
+      ],
+    })
+    install(state)
+
+    const result = await confirmTeamTailSettlement({
+      id: 'tts1',
+      remark: '复审合格补充结算',
+      carryoverMemo: '',
+      operator: ADMIN,
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.settlement.status).toBe('confirmed')
+    expect(state.header.status).toBe('confirmed')
+  })
+
+  it('已付款的合格明细仍阻塞，即使净额被已付尾款扣减为 0', async () => {
+    const state = makeState({
+      otherTeamItems: [
+        {
+          orderId: 'o1',
+          teamSettlementId: 'tts2',
+          settlementNo: 'TTS20261123002',
+          status: 'paid',
+          kind: 'qualified',
+          netCents: 0,
+        },
+      ],
+    })
+    install(state)
+
+    const result = await confirmTeamTailSettlement({
+      id: 'tts1',
+      remark: '',
+      carryoverMemo: '',
+      operator: ADMIN,
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      reason: 'ORDER_CONFLICT',
+      conflicts: [
+        {
+          orderId: 'o1',
+          teamSettlementId: 'tts2',
+          settlementNo: 'TTS20261123002',
+          status: 'paid',
         },
       ],
     })
