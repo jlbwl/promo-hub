@@ -292,7 +292,7 @@ const handleSendSms = async () => {
   if (!PHONE_PATTERN.test(smsForm.phone)) return ElMessage.warning('请输入正确的手机号')
 
   try {
-    await post('/managers/sms/send', { phone: smsForm.phone })
+    await post('/managers/sms/send', { phone: smsForm.phone, scene: 'manager-login' })
     ElMessage.success('验证码已发送')
     smsCooldown.value = 60
     smsTimer = setInterval(() => {

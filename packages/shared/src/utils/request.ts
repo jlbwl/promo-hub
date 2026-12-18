@@ -280,13 +280,14 @@ function createRequest(): AxiosInstance {
     })
   }
 
-  // 请求拦截器 — 自动携带 token（跳过登录相关接口）
+  // 请求拦截器 — 自动携带 token（只跳过真正的未登录接口）
   instance.interceptors.request.use(
     (config) => {
+      // /sms/send 不能跳过：管理端删除二次验证的发码接口不带手机号参数，
+      // 服务端需要从 Bearer 会话解析手机号（attachUser）；跳过会导致 req.user 为空而被判为手机号非法。
       const isLoginOrRegister =
         config.url?.includes('/login') ||
         config.url?.includes('/register') ||
-        config.url?.includes('/sms/send') ||
         config.url?.includes('/auth/refresh')
 
       if (!isLoginOrRegister) {

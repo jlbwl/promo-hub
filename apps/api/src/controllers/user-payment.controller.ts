@@ -207,12 +207,12 @@ export const sendMyPaymentSmsCode = asyncHandler(
     }
 
     const code = generateSmsCode()
-    await saveSmsCode(phone, code, 300)
+    await saveSmsCode('user-payment', phone, code, 300)
 
     const result = await sendSmsCode(phone, code)
     if (!result.success) {
       logger.error('SMS code send failed', { phone: maskPhone(phone), reason: result.message })
-      await deleteSmsCode(phone)
+      await deleteSmsCode('user-payment', phone)
       // 短信通道未配置必须明确报出，不能静默放行
       const message = result.message.includes('未配置')
         ? '短信服务未配置，暂时无法验证提交，请联系管理员'
@@ -247,7 +247,7 @@ export const verifyMyPaymentSmsCode = asyncHandler(
       return
     }
 
-    if (!(await consumeSmsCode(phone, code))) {
+    if (!(await consumeSmsCode('user-payment', phone, code))) {
       sendError(
         res,
         '验证码错误或已过期',

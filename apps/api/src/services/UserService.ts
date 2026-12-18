@@ -244,7 +244,7 @@ export const userService: UserService = {
     code: string,
     teamName?: string
   ) {
-    const valid = await verifySmsCode(phone, code)
+    const valid = await verifySmsCode('user-login', phone, code)
     if (!valid) {
       throwBadRequest('验证码错误或已过期', ErrorCode.CODE_EXPIRED)
     }

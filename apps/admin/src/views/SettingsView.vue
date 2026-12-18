@@ -165,7 +165,7 @@ const handleSendPhoneCode = async () => {
   if (!PHONE_PATTERN.test(currentPhone.value)) return ElMessage.warning('当前手机号格式不正确')
 
   try {
-    await post('/admin/sms/send', { phone: currentPhone.value })
+    await post('/admin/sms/send', { phone: currentPhone.value, scene: 'admin-password' })
     ElMessage.success('验证码已发送')
     phoneCooldown.value = 60
     phoneTimer = setInterval(() => {

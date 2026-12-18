@@ -15,6 +15,7 @@ import {
 import { generateTokens, revokeAllRefreshTokens } from '../middleware/auth.js'
 import { sendSmsCode } from '../utils/sms.js'
 import { generateSmsCode, saveSmsCode, verifySmsCode, deleteSmsCode } from '../utils/sms.js'
+import { resolveSmsSendScene } from '../utils/smsScene.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
 import {
@@ -190,7 +191,7 @@ export const deleteManagerWithCascade = async (req: Request, res: Response): Pro
     return sendError(res, '未登录', 401)
   }
   
-  if (!smsCode || !(await verifySmsCode(adminInfo.phone, smsCode))) {
+  if (!smsCode || !(await verifySmsCode('admin-delete', adminInfo.phone, smsCode))) {
     return sendError(res, '验证码错误或已过期', 400)
   }
   
@@ -566,6 +567,7 @@ export const sendManagerSmsCode = async (req: Request, res: Response): Promise<v
     return sendError(res, '请输入正确的手机号', 400)
   }
 
+  const scene = resolveSmsSendScene(req)
   const manager = await readManagerByPhone(phone)
   if (!manager || manager.status !== 'active') {
     // 防枚举：号码是否属于经理不可区分。内部静默丢弃，不向该号码发送短信
@@ -574,12 +576,12 @@ export const sendManagerSmsCode = async (req: Request, res: Response): Promise<v
   }
 
   const code = generateSmsCode()
-  await saveSmsCode(phone, code)
+  await saveSmsCode(scene, phone, code)
 
   const result = await sendSmsCode(phone, code)
   if (!result.success) {
-    logger.error('Manager SMS code send failed', { phone: maskPhone(phone), reason: result.message })
-    await deleteSmsCode(phone)
+    logger.error('Manager SMS code send failed', { scene, phone: maskPhone(phone), reason: result.message })
+    await deleteSmsCode(scene, phone)
     return sendError(res, '验证码发送失败，请稍后重试', 500)
   }
   sendSuccess(res, null, '验证码已发送')
@@ -594,7 +596,7 @@ export const managerSmsLogin = async (req: Request, res: Response): Promise<void
     return sendError(res, '手机号和验证码不能为空', 400)
   }
 
-  const valid = await verifySmsCode(phone, code)
+  const valid = await verifySmsCode('manager-login', phone, code)
   if (!valid) {
     return sendError(res, '验证码错误或已过期', 400)
   }
@@ -638,7 +640,7 @@ export const setManagerPassword = async (req: Request, res: Response): Promise<v
     return sendError(res, '密码长度至少6位', 400)
   }
 
-  const valid = await verifySmsCode(phone, code)
+  const valid = await verifySmsCode('manager-password', phone, code)
   if (!valid) {
     return sendError(res, '验证码错误或已过期', 400)
   }

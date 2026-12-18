@@ -125,6 +125,20 @@ describe('request module', () => {
       expect(result.headers.Authorization).toBeUndefined()
     })
 
+    it('should attach Authorization for sms send so the server can resolve the session phone', async () => {
+      vi.mocked(localStorage.getItem).mockReturnValue('test-token')
+      const result = await requestInterceptor({ method: 'post', url: '/admin/sms/send', headers: {} })
+
+      expect(result.headers.Authorization).toBe('Bearer test-token')
+    })
+
+    it('should keep skipping Authorization for login endpoints', async () => {
+      vi.mocked(localStorage.getItem).mockReturnValue('test-token')
+      const result = await requestInterceptor({ method: 'post', url: '/admin/login', headers: {} })
+
+      expect(result.headers.Authorization).toBeUndefined()
+    })
+
     it('should preserve existing config', async () => {
       const mockConfig = { headers: { 'X-Custom': 'value' } }
 

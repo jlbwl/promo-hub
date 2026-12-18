@@ -513,7 +513,7 @@ const handleSendSms = async () => {
   if (!PHONE_PATTERN.test(managerInfo.phone)) return ElMessage.error('手机号格式不正确')
 
   try {
-    await post('/managers/sms/send', { phone: managerInfo.phone })
+    await post('/managers/sms/send', { phone: managerInfo.phone, scene: 'manager-password' })
     ElMessage.success('验证码已发送')
     smsCooldown.value = 60
     smsTimer = setInterval(() => {

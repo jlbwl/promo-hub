@@ -256,7 +256,7 @@ describe('发送短信验证码', () => {
     await sendSmsCode()
 
     // 手机号由服务端从会话读取，前端不再随请求体传递
-    expect(post).toHaveBeenCalledWith('/admin/sms/send')
+    expect(post).toHaveBeenCalledWith('/admin/sms/send', { scene: 'admin-delete' })
     expect(msgSuccess).toHaveBeenCalledWith('验证码已发送')
     expect(smsCooldown.value).toBe(60)
 

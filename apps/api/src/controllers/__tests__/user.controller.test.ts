@@ -323,7 +323,7 @@ describe('user.controller 认证流程', () => {
         makeNext()
       )
 
-      expect(saveSmsCode).toHaveBeenCalledWith('13800000001', '123456', 300)
+      expect(saveSmsCode).toHaveBeenCalledWith('user-login', '13800000001', '123456', 300)
       const payload = vi.mocked(res.json).mock.calls[0][0] as { data: { expiresIn: number } }
       expect(payload.data.expiresIn).toBe(300)
     })
@@ -342,7 +342,7 @@ describe('user.controller 认证流程', () => {
         next
       )
 
-      expect(deleteSmsCode).toHaveBeenCalledWith('13800000001')
+      expect(deleteSmsCode).toHaveBeenCalledWith('user-login', '13800000001')
       const err = vi.mocked(next).mock.calls[0][0] as AppError
       expect(err.statusCode).toBe(500)
       expect(err.message).toBe('验证码发送失败，请稍后重试')

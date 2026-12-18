@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express'
 import { sendError } from '../utils/response.js'
 import { smsRateLimitConfig } from '../config/security.js'
 import { getCacheService } from '../services/cache/index.js'
+import { resolveSmsSendScene } from '../utils/smsScene.js'
 
 /**
  * 短信验证码发送限流（按手机号 + 按来源）
@@ -33,11 +34,13 @@ export const smsSendLimiter = async (req: Request, res: Response, next: NextFunc
     return
   }
 
+  // 按场景隔离号码维度配额：登录、改密、收款验证各自独立，避免同号账号互相挤占
+  const scene = resolveSmsSendScene(req)
   const ip = req.ip || req.socket?.remoteAddress || 'unknown'
 
   const targets: Target[] = [
-    { key: `sms:rl:phone:1m:${phone}`, ttlSeconds: MINUTE_SECONDS, limit: smsRateLimitConfig.phonePerMinute },
-    { key: `sms:rl:phone:1d:${phone}`, ttlSeconds: DAY_SECONDS, limit: smsRateLimitConfig.phonePerDay },
+    { key: `sms:rl:phone:1m:${scene}:${phone}`, ttlSeconds: MINUTE_SECONDS, limit: smsRateLimitConfig.phonePerMinute },
+    { key: `sms:rl:phone:1d:${scene}:${phone}`, ttlSeconds: DAY_SECONDS, limit: smsRateLimitConfig.phonePerDay },
     { key: `sms:rl:ip:1d:${ip}`, ttlSeconds: DAY_SECONDS, limit: smsRateLimitConfig.ipPerDay },
   ]
 

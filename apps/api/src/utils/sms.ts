@@ -16,9 +16,33 @@ interface SmsCodeRecord {
   failedAttempts?: number // 失败尝试次数（H9）
 }
 
+/**
+ * 验证码场景：不同端、不同用途使用独立命名空间。
+ *
+ * 同一个手机号可能既是管理员又是用户端账号，若只按手机号存验证码，
+ * 两端的码会互相覆盖、共享失败次数与一次性消费，甚至让「用户登录」的码通过「管理端删除」校验。
+ */
+export const SMS_SCENES = [
+  'user-login',
+  'user-password',
+  'user-payment',
+  'manager-login',
+  'manager-password',
+  'admin-login',
+  'admin-password',
+  'admin-delete',
+] as const
+
+export type SmsScene = (typeof SMS_SCENES)[number]
+
 const CODE_KEY_PREFIX = 'sms:code:'
 const USED_KEY_PREFIX = 'sms:used:'
 const LOCK_KEY_PREFIX = 'sms:lock:'
+
+const codeKey = (scene: SmsScene, phone: string): string => `${CODE_KEY_PREFIX}${scene}:${phone}`
+const usedKey = (scene: SmsScene, phone: string, code: string): string =>
+  `${USED_KEY_PREFIX}${scene}:${phone}:${code}`
+const lockKey = (scene: SmsScene, phone: string): string => `${LOCK_KEY_PREFIX}${scene}:${phone}`
 const USED_CODE_TTL_SECONDS = 10 * 60
 /** 消费验证码的跨进程互斥锁 TTL（秒），仅覆盖一次读取+校验+写入的耗时 */
 const CONSUME_LOCK_TTL_SECONDS = 5
@@ -44,9 +68,14 @@ export const generateSmsCode = (): string => {
 /**
  * 保存验证码
  */
-export const saveSmsCode = async (phone: string, code: string, expiresInSeconds = 300): Promise<void> => {
+export const saveSmsCode = async (
+  scene: SmsScene,
+  phone: string,
+  code: string,
+  expiresInSeconds = 300
+): Promise<void> => {
   await cache().set(
-    `${CODE_KEY_PREFIX}${phone}`,
+    codeKey(scene, phone),
     { code, expiresAt: Date.now() + expiresInSeconds * 1000, failedAttempts: 0 } satisfies SmsCodeRecord,
     Math.max(1, expiresInSeconds)
   )
@@ -56,28 +85,31 @@ export const saveSmsCode = async (phone: string, code: string, expiresInSeconds 
  * 验证并消费验证码（原子操作，确保只能用一次）
  * @returns 验证是否通过，验证后验证码自动失效
  */
-export const consumeSmsCode = async (phone: string, code: string): Promise<boolean> => {
-  const lockKey = `${LOCK_KEY_PREFIX}${phone}`
+export const consumeSmsCode = async (scene: SmsScene, phone: string, code: string): Promise<boolean> => {
+  const currentLockKey = lockKey(scene, phone)
   let acquired = false
   for (let i = 0; i <= CONSUME_LOCK_RETRIES; i++) {
-    acquired = await cache().setIfAbsent(lockKey, 1, CONSUME_LOCK_TTL_SECONDS)
+    acquired = await cache().setIfAbsent(currentLockKey, 1, CONSUME_LOCK_TTL_SECONDS)
     if (acquired) break
     if (i < CONSUME_LOCK_RETRIES) await sleep(CONSUME_LOCK_RETRY_MS)
   }
   if (!acquired) {
-    logger.warn('[SMS] 验证码消费锁获取失败', { phone: phone.slice(0, 3) + '****' + phone.slice(-4) })
+    logger.warn('[SMS] 验证码消费锁获取失败', {
+      scene,
+      phone: phone.slice(0, 3) + '****' + phone.slice(-4),
+    })
     return false
   }
 
   try {
-    const record = await cache().get<SmsCodeRecord>(`${CODE_KEY_PREFIX}${phone}`)
+    const record = await cache().get<SmsCodeRecord>(codeKey(scene, phone))
 
     if (!record) {
       return false
     }
 
     if (Date.now() > record.expiresAt) {
-      await cache().delete(`${CODE_KEY_PREFIX}${phone}`)
+      await cache().delete(codeKey(scene, phone))
       return false
     }
 
@@ -85,10 +117,10 @@ export const consumeSmsCode = async (phone: string, code: string): Promise<boole
       // H9：同一验证码连续失败 5 次立即作废，阻断无限试错
       const failedAttempts = (record.failedAttempts || 0) + 1
       if (failedAttempts >= 5) {
-        await cache().delete(`${CODE_KEY_PREFIX}${phone}`)
+        await cache().delete(codeKey(scene, phone))
       } else {
         await cache().set(
-          `${CODE_KEY_PREFIX}${phone}`,
+          codeKey(scene, phone),
           { ...record, failedAttempts },
           remainingTtlSeconds(record.expiresAt)
         )
@@ -97,11 +129,11 @@ export const consumeSmsCode = async (phone: string, code: string): Promise<boole
     }
 
     // 先记录已使用（保留 10 分钟用于检测重放），再删除验证码
-    await cache().set(`${USED_KEY_PREFIX}${phone}:${code}`, true, USED_CODE_TTL_SECONDS)
-    await cache().delete(`${CODE_KEY_PREFIX}${phone}`)
+    await cache().set(usedKey(scene, phone, code), true, USED_CODE_TTL_SECONDS)
+    await cache().delete(codeKey(scene, phone))
     return true
   } finally {
-    await cache().delete(lockKey)
+    await cache().delete(currentLockKey)
   }
 }
 
@@ -109,22 +141,22 @@ export const consumeSmsCode = async (phone: string, code: string): Promise<boole
  * 验证验证码（旧方法，保留兼容性）
  * @returns 验证是否通过
  */
-export const verifySmsCode = async (phone: string, code: string): Promise<boolean> => {
-  return consumeSmsCode(phone, code)
+export const verifySmsCode = async (scene: SmsScene, phone: string, code: string): Promise<boolean> => {
+  return consumeSmsCode(scene, phone, code)
 }
 
 /**
  * 删除验证码
  */
-export const deleteSmsCode = async (phone: string): Promise<void> => {
-  await cache().delete(`${CODE_KEY_PREFIX}${phone}`)
+export const deleteSmsCode = async (scene: SmsScene, phone: string): Promise<void> => {
+  await cache().delete(codeKey(scene, phone))
 }
 
 /**
  * 检查验证码是否已使用
  */
-export const isSmsCodeUsed = async (phone: string, code: string): Promise<boolean> => {
-  return (await cache().get<boolean>(`${USED_KEY_PREFIX}${phone}:${code}`)) === true
+export const isSmsCodeUsed = async (scene: SmsScene, phone: string, code: string): Promise<boolean> => {
+  return (await cache().get<boolean>(usedKey(scene, phone, code))) === true
 }
 
 const SMS_CONFIG = {

@@ -305,7 +305,7 @@ const handleSendSms = async () => {
 
   sendingSms.value = true
   try {
-    await post('/users/sms/send', { phone: smsForm.phone })
+    await post('/users/sms/send', { phone: smsForm.phone, scene: 'user-login' })
     showToast('验证码已发送')
     smsCooldown.value = 60
     smsTimer = setInterval(() => {

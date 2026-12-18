@@ -102,7 +102,7 @@ describe('删除操作的一次性验证码改由请求体传递', () => {
     await deleteUser(req, res, next)
 
     expect(next).not.toHaveBeenCalled()
-    expect(verifySmsCode).toHaveBeenCalledWith('13900139000', '123456')
+    expect(verifySmsCode).toHaveBeenCalledWith('admin-delete', '13900139000', '123456')
     expect(bodyOf(res).code).toBe(0)
   })
 
@@ -139,7 +139,7 @@ describe('删除操作的一次性验证码改由请求体传递', () => {
 
     await deleteManagerWithCascade(req, res)
 
-    expect(verifySmsCode).toHaveBeenCalledWith('13900139000', '654321')
+    expect(verifySmsCode).toHaveBeenCalledWith('admin-delete', '13900139000', '654321')
     expect(bodyOf(res).code).toBe(0)
   })
 

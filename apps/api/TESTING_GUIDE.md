@@ -109,11 +109,11 @@ describe('sms code', () => {
   it('should reject expired code', () => {
     const now = Date.now()
     vi.setSystemTime(now)
-    saveSmsCode(phone, code, 0)
+    saveSmsCode('user-login', phone, code, 0)
     
     // 时间向前推进
     vi.setSystemTime(now + 1000)
-    expect(verifySmsCode(phone, code)).toBe(false)
+    expect(verifySmsCode('user-login', phone, code)).toBe(false)
     
     vi.useRealTimers()
   })

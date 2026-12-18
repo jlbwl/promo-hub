@@ -115,7 +115,7 @@ const handleSendPasswordSms = async () => {
   if (!PHONE_PATTERN.test(props.phone)) return showToast('手机号格式不正确')
 
   try {
-    await post('/users/sms/send', { phone: props.phone })
+    await post('/users/sms/send', { phone: props.phone, scene: 'user-password' })
     showToast('验证码已发送')
     smsCooldown.value = 60
     smsTimer = setInterval(() => {

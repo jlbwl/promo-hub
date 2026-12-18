@@ -151,7 +151,7 @@ describe('user-payment 控制器：短信验证强制校验', () => {
     const res = makeRes()
     await verifyMyPaymentSmsCode(makeReq({ body: { code: '123456' } }), res, vi.fn())
 
-    expect(mockConsumeSms).toHaveBeenCalledWith('15903634400', '123456')
+    expect(mockConsumeSms).toHaveBeenCalledWith('user-payment', '15903634400', '123456')
     expect(mockIssueTicket).toHaveBeenCalledWith('u1')
     expect((bodyOf(res).data as { verifyToken: string }).verifyToken).toBe('issued_token')
   })

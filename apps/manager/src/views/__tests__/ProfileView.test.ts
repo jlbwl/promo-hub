@@ -114,7 +114,7 @@ describe('个人中心经理信息', () => {
 
     await clickButton(wrapper, '获取验证码')
 
-    expect(post).toHaveBeenCalledWith('/managers/sms/send', { phone: '13900000000' })
+    expect(post).toHaveBeenCalledWith('/managers/sms/send', { phone: '13900000000', scene: 'manager-password' })
 
     wrapper.unmount()
   })

@@ -3,6 +3,7 @@ import { sendSuccess, AppError, ErrorCode, HttpStatus, asyncHandler } from '../u
 import logger from '../utils/logger.js'
 import { maskPhone } from '../utils/phone.js'
 import { sendSmsCode, generateSmsCode, saveSmsCode, deleteSmsCode } from '../utils/sms.js'
+import { resolveSmsSendScene } from '../utils/smsScene.js'
 
 /**
  * 发送短信验证码
@@ -18,13 +19,15 @@ export const sendUserSmsCode = asyncHandler(
       throw new AppError('手机号格式不正确', ErrorCode.INVALID_PHONE, HttpStatus.BAD_REQUEST)
     }
 
+    // 登录与已登录改密用不同场景命名空间，避免同号账号的验证码互相覆盖
+    const scene = resolveSmsSendScene(req)
     const code = generateSmsCode()
-    await saveSmsCode(phone, code, 300)
+    await saveSmsCode(scene, phone, code, 300)
 
     const result = await sendSmsCode(phone, code)
     if (!result.success) {
-      logger.error('SMS code send failed', { phone: maskPhone(phone), reason: result.message })
-      await deleteSmsCode(phone)
+      logger.error('SMS code send failed', { scene, phone: maskPhone(phone), reason: result.message })
+      await deleteSmsCode(scene, phone)
       throw new AppError('验证码发送失败，请稍后重试', ErrorCode.INTERNAL_SERVER_ERROR, HttpStatus.INTERNAL_SERVER_ERROR)
     }
     sendSuccess(res, { expiresIn: 300 }, '验证码已发送')
