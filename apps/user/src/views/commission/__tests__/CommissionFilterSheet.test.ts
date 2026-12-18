@@ -40,6 +40,7 @@ const mountSheet = (props: Record<string, unknown> = {}) =>
   mount(CommissionFilterSheet, {
     props: {
       show: true,
+      status: 'all',
       startDate: '',
       endDate: '',
       submitted: 'all',
@@ -61,6 +62,29 @@ const buttonByText = (wrapper: ReturnType<typeof mountSheet>, text: string) => {
   return button
 }
 
+describe('结算状态选项', () => {
+  it('提供全部 / 待审核 / 已通过 / 待发放 / 已发放 / 已驳回', () => {
+    const wrapper = mountSheet()
+
+    ;['待审核', '已通过', '待发放', '已发放', '已驳回'].forEach((label) => {
+      expect(wrapper.text()).toContain(label)
+    })
+    expect(wrapper.findAll('.filter-chips button').length).toBeGreaterThanOrEqual(6)
+  })
+
+  it('选择已发放后点确定，按 status 枚举提交并关闭面板', async () => {
+    const wrapper = mountSheet()
+
+    await buttonByText(wrapper, '已发放').trigger('click')
+    await buttonByText(wrapper, '确定').trigger('click')
+
+    expect(wrapper.emitted('apply')?.[0]).toEqual([
+      { status: 'settled', startDate: '', endDate: '', submitted: 'all' },
+    ])
+    expect(wrapper.emitted('update:show')?.[0]).toEqual([false])
+  })
+})
+
 describe('交单状态选项', () => {
   it('提供全部 / 已交单 / 未交单三个可选项', () => {
     const wrapper = mountSheet()
@@ -77,7 +101,7 @@ describe('交单状态选项', () => {
     await buttonByText(wrapper, '确定').trigger('click')
 
     expect(wrapper.emitted('apply')?.[0]).toEqual([
-      { startDate: '', endDate: '', submitted: 'submitted' },
+      { status: 'all', startDate: '', endDate: '', submitted: 'submitted' },
     ])
     expect(wrapper.emitted('update:show')?.[0]).toEqual([false])
   })
@@ -93,13 +117,14 @@ describe('做单日期范围', () => {
     await buttonByText(wrapper, '确定').trigger('click')
 
     expect(wrapper.emitted('apply')?.[0]).toEqual([
-      { startDate: '2026-12-01', endDate: '2026-12-18', submitted: 'all' },
+      { status: 'all', startDate: '2026-12-01', endDate: '2026-12-18', submitted: 'all' },
     ])
   })
 
-  it('重新打开面板时回显已生效的日期与交单状态', async () => {
+  it('重新打开面板时回显已生效的结算状态、日期与交单状态', async () => {
     const wrapper = mountSheet({
       show: false,
+      status: 'settled',
       startDate: '2026-12-01',
       endDate: '2026-12-05',
       submitted: 'unsubmitted',
@@ -110,7 +135,12 @@ describe('做单日期范围', () => {
     await buttonByText(wrapper, '确定').trigger('click')
 
     expect(wrapper.emitted('apply')?.[0]).toEqual([
-      { startDate: '2026-12-01', endDate: '2026-12-05', submitted: 'unsubmitted' },
+      {
+        status: 'settled',
+        startDate: '2026-12-01',
+        endDate: '2026-12-05',
+        submitted: 'unsubmitted',
+      },
     ])
   })
 
@@ -126,7 +156,7 @@ describe('做单日期范围', () => {
     await buttonByText(wrapper, '确定').trigger('click')
 
     expect(wrapper.emitted('apply')?.[0]).toEqual([
-      { startDate: '', endDate: '', submitted: 'all' },
+      { status: 'all', startDate: '', endDate: '', submitted: 'all' },
     ])
   })
 })

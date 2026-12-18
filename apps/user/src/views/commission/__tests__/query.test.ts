@@ -5,7 +5,9 @@ import { describe, it, expect } from 'vitest'
 import {
   COMMISSION_STATUS_OPTIONS,
   buildCommissionListParams,
+  countActiveFilters,
   createEmptyCommissionFilters,
+  describeActiveConditions,
   describeCommissionFilters,
   formatDateRange,
   hasActiveCommissionFilters,
@@ -152,6 +154,45 @@ describe('日期范围与条件判断', () => {
       'settled',
       'rejected',
     ])
+  })
+})
+
+describe('筛选角标与条件摘要', () => {
+  it('角标统计结算状态、做单日期、交单状态，关键字不计（搜索框已可见）', () => {
+    const defaults = createEmptyCommissionFilters()
+    expect(countActiveFilters(defaults)).toBe(0)
+    expect(countActiveFilters({ ...defaults, status: 'settled' })).toBe(1)
+    expect(
+      countActiveFilters({
+        ...defaults,
+        status: 'settled',
+        createdStartDate: '2026-12-01',
+        createdEndDate: '2026-12-18',
+        submitted: 'submitted',
+      })
+    ).toBe(3)
+    expect(countActiveFilters({ ...defaults, keyword: '张三' })).toBe(0)
+  })
+
+  it('摘要包含已选结算状态，多条件按固定顺序拼接', () => {
+    expect(
+      describeActiveConditions({
+        keyword: ' 张三 ',
+        status: 'settled',
+        createdStartDate: '2026-12-01',
+        createdEndDate: '2026-12-18',
+        submitted: 'submitted',
+      })
+    ).toBe(
+      '结算状态 已发放 · 做单日期 2026-12-01 至 2026-12-18 · 已交单 · 关键字「张三」'
+    )
+  })
+
+  it('仅选中结算状态时摘要展示状态，无条件时为空串', () => {
+    expect(
+      describeActiveConditions({ ...createEmptyCommissionFilters(), status: 'pending_payment' })
+    ).toBe('结算状态 待发放')
+    expect(describeActiveConditions(createEmptyCommissionFilters())).toBe('')
   })
 })
 

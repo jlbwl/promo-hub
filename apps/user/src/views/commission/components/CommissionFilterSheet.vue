@@ -1,5 +1,5 @@
 <template>
-  <!-- 佣金检索面板：做单日期范围 + 交单状态；结算状态与关键字在页面吸顶区直接操作 -->
+  <!-- 佣金检索面板：结算状态 + 做单日期范围 + 交单状态；关键字在页面吸顶搜索框直接操作 -->
   <van-popup
     :show="show"
     position="bottom"
@@ -13,6 +13,23 @@
     </div>
 
     <div class="filter-body">
+      <section class="filter-section">
+        <h4 class="filter-title">
+          结算状态
+        </h4>
+        <div class="filter-chips">
+          <button
+            v-for="option in COMMISSION_STATUS_OPTIONS"
+            :key="option.value"
+            type="button"
+            :class="{ active: draftStatus === option.value }"
+            @click="draftStatus = option.value"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+      </section>
+
       <section class="filter-section">
         <h4 class="filter-title">
           做单日期
@@ -98,13 +115,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import {
+  COMMISSION_STATUS_OPTIONS,
   SUBMITTED_OPTIONS,
   formatDateRange,
+  type CommissionStatusFilter,
   type SubmittedFilter,
 } from '../query'
 
 const props = defineProps<{
   show: boolean
+  /** 结算状态：沿用订单状态白名单，all 表示不限 */
+  status: CommissionStatusFilter
   startDate: string
   endDate: string
   submitted: SubmittedFilter
@@ -113,6 +134,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:show', value: boolean): void
   (e: 'apply', value: {
+    status: CommissionStatusFilter
     startDate: string
     endDate: string
     submitted: SubmittedFilter
@@ -121,6 +143,7 @@ const emit = defineEmits<{
 }>()
 
 // 草稿状态：面板内改动先落草稿，点「确定」才真正应用
+const draftStatus = ref<CommissionStatusFilter>('all')
 const draftStartDate = ref('')
 const draftEndDate = ref('')
 const draftSubmitted = ref<SubmittedFilter>('all')
@@ -130,6 +153,7 @@ watch(
   () => props.show,
   (visible) => {
     if (!visible) return
+    draftStatus.value = props.status
     draftStartDate.value = props.startDate
     draftEndDate.value = props.endDate
     draftSubmitted.value = props.submitted
@@ -171,6 +195,7 @@ const clearDraftDate = (): void => {
 
 const onConfirm = (): void => {
   emit('apply', {
+    status: draftStatus.value,
     startDate: draftStartDate.value,
     endDate: draftEndDate.value,
     submitted: draftSubmitted.value,
@@ -179,6 +204,7 @@ const onConfirm = (): void => {
 }
 
 const onClear = (): void => {
+  draftStatus.value = 'all'
   draftStartDate.value = ''
   draftEndDate.value = ''
   draftSubmitted.value = 'all'

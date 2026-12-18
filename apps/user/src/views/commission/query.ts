@@ -81,7 +81,7 @@ export function formatDateRange(start: string, end: string): string {
   return `${start} 至 ${end}`
 }
 
-/** 是否存在除结算状态外的检索条件（结算状态由吸顶胶囊承担，单独展示） */
+/** 是否存在除结算状态外的检索条件 */
 export const hasExtraCommissionFilters = (filters: CommissionFilters): boolean =>
   !!filters.keyword.trim() ||
   !!filters.createdStartDate ||
@@ -91,6 +91,34 @@ export const hasExtraCommissionFilters = (filters: CommissionFilters): boolean =
 /** 是否存在任何检索条件（含结算状态） */
 export const hasActiveCommissionFilters = (filters: CommissionFilters): boolean =>
   filters.status !== 'all' || hasExtraCommissionFilters(filters)
+
+/**
+ * 「筛选」按钮角标：统计面板内可设置的条件数量（结算状态 / 做单日期 / 交单状态）。
+ * 关键字在搜索框内直接可见，不重复计数。
+ */
+export const countActiveFilters = (filters: CommissionFilters): number =>
+  (filters.status !== 'all' ? 1 : 0) +
+  (filters.createdStartDate ? 1 : 0) +
+  (filters.submitted !== 'all' ? 1 : 0)
+
+/**
+ * 吸顶区条件摘要：只列出已生效的条件，结算状态移入面板后也在这里体现。
+ * 无条件时返回空串，摘要行随之隐藏。
+ */
+export function describeActiveConditions(filters: CommissionFilters): string {
+  const parts: string[] = []
+  if (filters.status !== 'all') {
+    parts.push(`结算状态 ${statusOptionLabel(filters.status)}`)
+  }
+  const dateText = formatDateRange(filters.createdStartDate, filters.createdEndDate)
+  if (dateText) parts.push(`做单日期 ${dateText}`)
+  if (filters.submitted !== 'all') {
+    parts.push(submittedOptionLabel(filters.submitted))
+  }
+  const keyword = filters.keyword.trim()
+  if (keyword) parts.push(`关键字「${keyword}」`)
+  return parts.join(' · ')
+}
 
 /**
  * 列表 / 导出共用的查询参数：

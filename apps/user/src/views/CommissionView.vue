@@ -12,7 +12,7 @@
       @export="exportFilteredOrders"
     />
 
-    <!-- 检索区：关键字 + 结算状态胶囊；做单日期与交单状态收进「筛选」面板 -->
+    <!-- 检索区：仅保留 关键字搜索 + 筛选按钮；结算状态/做单日期/交单状态都在筛选面板内 -->
     <div class="status-bar">
       <div class="status-inner">
         <div class="search-row">
@@ -42,14 +42,7 @@
           </button>
         </div>
 
-        <!-- 结算状态：沿用后端订单状态枚举，与产品大厅分类胶囊同一形态 -->
-        <CategoryList
-          :categories="statusCategories"
-          :active-category="activeTab"
-          @select="selectStatus"
-        />
-
-        <!-- 生效中的非状态条件：常驻展示当前检索口径，并提供一键清空 -->
+        <!-- 生效中的条件：常驻展示当前检索口径（含结算状态），并提供一键清空 -->
         <div
           v-if="activeFilterText"
           class="active-filter-row"
@@ -88,9 +81,10 @@
       />
     </van-pull-refresh>
 
-    <!-- 做单日期 / 交单状态筛选面板 -->
+    <!-- 结算状态 / 做单日期 / 交单状态筛选面板 -->
     <CommissionFilterSheet
       v-model:show="showFilterSheet"
+      :status="statusFilter"
       :start-date="createdStartDate"
       :end-date="createdEndDate"
       :submitted="submittedFilter"
@@ -118,7 +112,6 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import CategoryList from '../components/CategoryList.vue'
 import OverviewCard from './commission/components/OverviewCard.vue'
 import RecordList from './commission/components/RecordList.vue'
 import RecycleBinSheet from './commission/components/RecycleBinSheet.vue'
@@ -126,9 +119,8 @@ import MergedOrdersSheet from './commission/components/MergedOrdersSheet.vue'
 import CommissionFilterSheet from './commission/components/CommissionFilterSheet.vue'
 import { useCommission } from './commission/composables/useCommission'
 import {
-  COMMISSION_STATUS_OPTIONS,
-  formatDateRange,
-  submittedOptionLabel,
+  describeActiveConditions,
+  type CommissionStatusFilter,
   type SubmittedFilter,
 } from './commission/query'
 import type { Order } from '@promo/shared/types'
@@ -149,7 +141,6 @@ const {
   changePage,
   retryLoad,
   refreshData,
-  onTabChange,
   openRecycleBin,
   handleRestore,
   handlePurge,
@@ -160,6 +151,7 @@ const {
   submittedFilter,
   hasActiveFilters,
   filterCount,
+  currentFilters,
   setKeyword,
   applyKeyword,
   applyFilters,
@@ -171,19 +163,8 @@ const {
 // 列表容器引用：翻页后回到列表顶部，避免停留在上一页底部
 const recordListRef = ref<{ $el: HTMLElement } | null>(null)
 
-// 结算状态筛选项：与产品大厅分类胶囊共用同一组件与样式，仅数据源不同
-const statusCategories = COMMISSION_STATUS_OPTIONS.map((option) => ({
-  id: option.value,
-  name: option.label,
-  value: option.value,
-}))
-
-// 切换结算状态：保留其余检索条件，重置到第一页重新查询
-const selectStatus = (status: string) => {
-  if (status === activeTab.value) return
-  activeTab.value = status
-  onTabChange()
-}
+// 结算状态即当前激活状态值（由筛选面板写入），传给面板用于回显
+const statusFilter = computed(() => activeTab.value as CommissionStatusFilter)
 
 // 切换页码：拉取目标页后回到列表顶部
 const handlePageChange = async (target: number) => {
@@ -191,30 +172,24 @@ const handlePageChange = async (target: number) => {
   recordListRef.value?.$el?.scrollIntoView({ block: 'start', behavior: 'smooth' })
 }
 
-// 筛选面板：做单日期范围 + 交单状态一次性应用（只发一次请求）
+// 筛选面板：结算状态 + 做单日期范围 + 交单状态一次性应用（只发一次请求）
 const showFilterSheet = ref(false)
 const handleApplyFilters = (payload: {
+  status: CommissionStatusFilter
   startDate: string
   endDate: string
   submitted: SubmittedFilter
 }) => {
   applyFilters({
+    status: payload.status,
     createdStartDate: payload.startDate,
     createdEndDate: payload.endDate,
     submitted: payload.submitted,
   })
 }
 
-// 吸顶区常驻展示的非状态条件摘要（结算状态由胶囊本身表达）
-const activeFilterText = computed(() => {
-  const parts: string[] = []
-  const dateText = formatDateRange(createdStartDate.value, createdEndDate.value)
-  if (dateText) parts.push(`做单日期 ${dateText}`)
-  if (submittedFilter.value !== 'all') parts.push(submittedOptionLabel(submittedFilter.value))
-  const trimmedKeyword = keyword.value.trim()
-  if (trimmedKeyword) parts.push(`关键字「${trimmedKeyword}」`)
-  return parts.join(' · ')
-})
+// 吸顶区条件摘要：结算状态、做单日期、交单状态、关键字按当前生效条件展示
+const activeFilterText = computed(() => describeActiveConditions(currentFilters()))
 
 // 合并前原始记录弹层（只读，不做任何审核/删除/还原操作）
 const showMergedOrders = ref(false)
@@ -231,16 +206,16 @@ const openMergedOrders = (record: Order) => {
   background-color: var(--paper);
 }
 
-// 翻页回到列表顶部时避开吸顶检索区（条件摘要行展开时再让出 30px）
+// 翻页回到列表顶部时避开吸顶检索区（现在只有搜索行；摘要行展开时再让出 30px）
 .commission-page :deep(.record-list) {
-  scroll-margin-top: 92px;
+  scroll-margin-top: 56px;
 }
 
 .commission-page.has-active-filter :deep(.record-list) {
-  scroll-margin-top: 122px;
+  scroll-margin-top: 86px;
 }
 
-// 检索条：延续原 Tab 的吸顶与分隔线，关键词行 + 胶囊行 + 条件摘要行
+// 检索条：吸顶的搜索行 + 条件摘要行（结算状态等条件已收进筛选面板）
 .status-bar {
   position: sticky;
   top: 0;

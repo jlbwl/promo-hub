@@ -6,6 +6,7 @@ import { getErrorMessage } from '@promo/shared/utils/errors'
 import { getUserId } from '../utils'
 import {
   buildCommissionListParams,
+  countActiveFilters,
   hasActiveCommissionFilters,
   normalizeDateRange,
   type CommissionFilters,
@@ -63,10 +64,10 @@ export function useCommission() {
   // 关键字输入防抖定时器
   let keywordTimer: ReturnType<typeof setTimeout> | null = null
 
-  /** 当前生效的检索条件快照：导出时按同一份条件取数 */
+  /** 当前生效的检索条件快照：列表、摘要与导出共用同一份条件 */
   const currentFilters = (): CommissionFilters => ({
     keyword: keyword.value,
-    // activeTab 由状态胶囊写入，取值始终来自 COMMISSION_STATUS_OPTIONS
+    // activeTab 即结算状态（由筛选面板写入），取值始终来自 COMMISSION_STATUS_OPTIONS
     status: activeTab.value as CommissionFilters['status'],
     createdStartDate: createdStartDate.value,
     createdEndDate: createdEndDate.value,
@@ -75,12 +76,8 @@ export function useCommission() {
 
   // 含结算状态的完整条件：用于空态文案判断
   const hasActiveFilters = computed(() => hasActiveCommissionFilters(currentFilters()))
-  // 除结算状态外的条件数量：用于「筛选」按钮角标
-  const filterCount = computed(
-    () =>
-      (createdStartDate.value ? 1 : 0) +
-      (submittedFilter.value !== 'all' ? 1 : 0)
-  )
+  // 面板内可设置的条件数量：用于「筛选」按钮角标（结算状态也计入）
+  const filterCount = computed(() => countActiveFilters(currentFilters()))
 
   // 请求序号：切换 Tab/下拉刷新/重新初始化时自增，用于丢弃过期响应
   let querySeq = 0
@@ -372,26 +369,30 @@ export function useCommission() {
   }
 
   /**
-   * 应用筛选面板的条件（做单日期范围 + 交单状态）：
-   * 面板一次提交多个条件，合并后只发一次请求，避免连续两次翻页查询。
+   * 应用筛选面板的条件（结算状态 + 做单日期范围 + 交单状态）：
+   * 面板一次提交多个条件，合并后只发一次请求，避免连续多次翻页查询。
    */
   const applyFilters = (patch: {
+    status?: CommissionFilters['status']
     createdStartDate?: string
     createdEndDate?: string
     submitted?: SubmittedFilter
   }): void => {
+    const nextStatus = patch.status ?? (activeTab.value as CommissionFilters['status'])
     const [start, end] = normalizeDateRange(
       patch.createdStartDate ?? createdStartDate.value,
       patch.createdEndDate ?? createdEndDate.value
     )
     const nextSubmitted = patch.submitted ?? submittedFilter.value
     if (
+      nextStatus === activeTab.value &&
       start === createdStartDate.value &&
       end === createdEndDate.value &&
       nextSubmitted === submittedFilter.value
     ) {
       return
     }
+    activeTab.value = nextStatus
     createdStartDate.value = start
     createdEndDate.value = end
     submittedFilter.value = nextSubmitted
@@ -427,11 +428,6 @@ export function useCommission() {
     } finally {
       exporting.value = false
     }
-  }
-
-  // Tab 切换（结算状态）：保留其余检索条件，回到第一页重新查询
-  const onTabChange = () => {
-    restartQuery()
   }
 
   // 初始化加载
@@ -495,7 +491,6 @@ export function useCommission() {
     changePage,
     retryLoad,
     refreshData,
-    onTabChange,
     openRecycleBin,
     handleRestore,
     // 检索与导出
@@ -505,6 +500,7 @@ export function useCommission() {
     submittedFilter,
     hasActiveFilters,
     filterCount,
+    currentFilters,
     setKeyword,
     applyKeyword,
     applyFilters,

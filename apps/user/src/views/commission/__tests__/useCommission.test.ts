@@ -200,11 +200,10 @@ describe('检索条件', () => {
     mountHost()
     await flushPromises()
 
-    api.activeTab.value = 'settled'
-    api.onTabChange()
     api.setKeyword('1380000')
     api.applyKeyword()
     api.applyFilters({
+      status: 'settled',
       createdStartDate: '2026-12-01',
       createdEndDate: '2026-12-18',
       submitted: 'unsubmitted',
@@ -221,10 +220,10 @@ describe('检索条件', () => {
         submitted: 0,
       })
     )
-    expect(api.filterCount.value).toBe(2)
+    expect(api.filterCount.value).toBe(3)
   })
 
-  it('切换结算状态保留其余条件并回到第 1 页', async () => {
+  it('面板切换结算状态保留其余条件并回到第 1 页', async () => {
     mockOrders()
 
     mountHost()
@@ -235,8 +234,7 @@ describe('检索条件', () => {
     api.applyFilters({ createdStartDate: '2026-12-01', createdEndDate: '2026-12-01' })
     await flushPromises()
 
-    api.activeTab.value = 'rejected'
-    api.onTabChange()
+    api.applyFilters({ status: 'rejected' })
     await flushPromises()
 
     expect(lastOrderParams()).toEqual(
@@ -249,23 +247,41 @@ describe('检索条件', () => {
     )
   })
 
+  it('结算状态可选回「全部」，角标与参数同步复位', async () => {
+    mockOrders()
+
+    mountHost()
+    await flushPromises()
+
+    api.applyFilters({ status: 'settled' })
+    await flushPromises()
+    expect(lastOrderParams()).toMatchObject({ status: 'settled' })
+    expect(api.filterCount.value).toBe(1)
+
+    api.applyFilters({ status: 'all' })
+    await flushPromises()
+    expect(lastOrderParams()).not.toHaveProperty('status')
+    expect(api.filterCount.value).toBe(0)
+    expect(api.hasActiveFilters.value).toBe(false)
+  })
+
   it('一键清空复位全部条件并重新查询第 1 页', async () => {
     mockOrders()
 
     mountHost()
     await flushPromises()
 
-    api.activeTab.value = 'settled'
-    api.onTabChange()
     api.setKeyword('张三')
     api.applyKeyword()
     api.applyFilters({
+      status: 'settled',
       createdStartDate: '2026-12-01',
       createdEndDate: '2026-12-18',
       submitted: 'submitted',
     })
     await flushPromises()
     expect(api.hasActiveFilters.value).toBe(true)
+    expect(api.filterCount.value).toBe(3)
 
     api.clearFilters()
     await flushPromises()
@@ -325,11 +341,10 @@ describe('检索结果导出', () => {
     mountHost()
     await flushPromises()
 
-    api.activeTab.value = 'approved'
-    api.onTabChange()
     api.setKeyword(' 张三 ')
     api.applyKeyword()
     api.applyFilters({
+      status: 'approved',
       createdStartDate: '2026-12-01',
       createdEndDate: '2026-12-18',
       submitted: 'unsubmitted',
