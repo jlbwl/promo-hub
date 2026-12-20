@@ -189,7 +189,7 @@ const doLogout = async () => {
     resetPriceVisibility()
     // 复位交单汇总：角标与页签共用的计数不得带到下一个账号
     resetSubmissionSummary()
-    // 复位未读通知：消息角标不得把上一个账号的未读数带给下一个账号
+    // 复位未读结算批次：结算角标不得把上一个账号的未读数带给下一个账号
     resetNotificationState()
     // 统一清除本地认证信息（token、refresh token、login_type 等）
     clearAuthStorage()

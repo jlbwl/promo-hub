@@ -8,7 +8,7 @@ import type { Request, Response } from 'express'
 
 const dataMocks = vi.hoisted(() => ({
   readNotifications: vi.fn(),
-  countUnreadNotifications: vi.fn(),
+  countUnreadNotificationBatches: vi.fn(),
   readNotificationOwnership: vi.fn(),
   markNotificationRead: vi.fn(),
 }))
@@ -51,18 +51,18 @@ const user = { id: 'u1', role: 'user' }
 beforeEach(() => {
   vi.clearAllMocks()
   dataMocks.readNotifications.mockResolvedValue({ list: [], total: 0 })
-  dataMocks.countUnreadNotifications.mockResolvedValue(0)
+  dataMocks.countUnreadNotificationBatches.mockResolvedValue(0)
   dataMocks.readNotificationOwnership.mockResolvedValue(null)
   dataMocks.markNotificationRead.mockResolvedValue(undefined)
 })
 
 describe('GET /users/me/notifications', () => {
-  it('按登录用户分页读取，并返回同口径未读数', async () => {
+  it('按登录用户分页读取，并返回同口径未读批次数', async () => {
     dataMocks.readNotifications.mockResolvedValue({
       list: [{ id: 'ntf_1', type: 'prepayment', title: '预付款已打款', content: '', isRead: false, createdAt: '' }],
       total: 21,
     })
-    dataMocks.countUnreadNotifications.mockResolvedValue(4)
+    dataMocks.countUnreadNotificationBatches.mockResolvedValue(4)
     const res = createRes()
 
     await listMyNotifications(
@@ -99,7 +99,7 @@ describe('GET /users/me/notifications', () => {
 
 describe('GET /users/me/notifications/unread-count', () => {
   it('返回本人未读数', async () => {
-    dataMocks.countUnreadNotifications.mockResolvedValue(7)
+    dataMocks.countUnreadNotificationBatches.mockResolvedValue(7)
     const res = createRes()
     await getMyUnreadNotificationCount({ user } as unknown as Request, res)
     expect(bodyOf(res).data).toEqual({ unreadCount: 7 })

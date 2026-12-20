@@ -40,6 +40,8 @@ function buildNotification(target: SettlementNotifyTarget): CreateNotificationIn
     type: target.settleStage === 'tail' ? 'settlement' : 'prepayment',
     title: TITLE_BY_STAGE[target.settleStage],
     content,
+    // 批次号用于用户端「未读批次数」角标；无批次订单写 NULL，计数时折叠为一个虚拟批次
+    batchNo: target.batchNo || null,
   }
 }
 

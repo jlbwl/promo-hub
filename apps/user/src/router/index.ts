@@ -54,8 +54,8 @@ export const routes: RouteRecordRaw[] = [
         path: 'notifications',
         name: 'Notifications',
         component: () => import('../views/NotificationsView.vue'),
-        // 资金状态变更通知（预付款 / 结算款已打款），仅登录用户可查看本人消息
-        meta: { title: '消息通知', requiresAuth: true }
+        // 资金状态变更通知（预付款 / 结算款已打款），仅登录用户可查看本人结算通知
+        meta: { title: '结算中心', requiresAuth: true }
       },
       {
         path: 'cart',

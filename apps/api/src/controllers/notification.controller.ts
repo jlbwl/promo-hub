@@ -9,7 +9,7 @@ import type { Request, Response } from 'express'
 import { ErrorCode, HttpStatus } from '@promo/shared'
 import type { NotificationListResult, NotificationUnreadCount } from '@promo/shared/types'
 import {
-  countUnreadNotifications,
+  countUnreadNotificationBatches,
   markNotificationRead,
   readNotificationOwnership,
   readNotifications,
@@ -43,7 +43,7 @@ export const listMyNotifications = asyncHandler(
     const pageSize = parsePageSize(req.query.pageSize, DEFAULT_PAGE_SIZE)
     const [{ list, total }, unreadCount] = await Promise.all([
       readNotifications(ownerId, { limit: pageSize, offset: (page - 1) * pageSize }),
-      countUnreadNotifications(ownerId),
+      countUnreadNotificationBatches(ownerId),
     ])
 
     const payload: NotificationListResult = {
@@ -58,13 +58,13 @@ export const listMyNotifications = asyncHandler(
   }
 )
 
-/** GET /users/me/notifications/unread-count：底部导航未读角标 */
+/** GET /users/me/notifications/unread-count：底部导航未读批次角标 */
 export const getMyUnreadNotificationCount = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
     const ownerId = resolveOwnerId(req, res)
     if (!ownerId) return
     const payload: NotificationUnreadCount = {
-      unreadCount: await countUnreadNotifications(ownerId),
+      unreadCount: await countUnreadNotificationBatches(ownerId),
     }
     sendSuccess(res, payload, '获取成功')
   }

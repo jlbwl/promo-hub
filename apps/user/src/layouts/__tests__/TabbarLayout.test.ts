@@ -65,13 +65,13 @@ describe('底部导航 · 佣金入口', () => {
     routerState.push.mockClear()
   })
 
-  it('登录后底部为产品大厅 / 交单 / 消息 / 我的，不再有收藏与佣金', () => {
+  it('登录后底部为产品大厅 / 交单 / 结算 / 我的，不再有收藏与佣金', () => {
     const wrapper = mountLayout('/home', true)
     const labels = tabLabels(wrapper)
     expect(labels).toHaveLength(4)
     expect(labels.join('')).toContain('产品大厅')
     expect(labels.join('')).toContain('交单')
-    expect(labels.join('')).toContain('消息')
+    expect(labels.join('')).toContain('结算')
     expect(labels.join('')).toContain('我的')
     expect(labels.join('')).not.toContain('收藏')
     expect(labels.join('')).not.toContain('佣金')

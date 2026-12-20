@@ -20,7 +20,7 @@ describe('AppSidebar', () => {
   it('登录后渲染 4 个一级入口 + 3 个二级入口，分组标题齐全', () => {
     const wrapper = mountSidebar({ isLoggedIn: true, activeName: 'home' })
     const labels = wrapper.findAll('.app-sidebar__item').map(node => node.text())
-    expect(labels).toEqual(['产品大厅', '交单', '消息', '我的', '我的收藏', '收款信息', '佣金信息'])
+    expect(labels).toEqual(['产品大厅', '交单', '结算', '我的', '我的收藏', '收款信息', '佣金信息'])
 
     const titles = wrapper.findAll('.app-sidebar__group-title').map(node => node.text())
     expect(titles).toEqual(['选品', '我的业务', '账户'])
@@ -66,7 +66,7 @@ describe('AppSidebar', () => {
     const many = mountSidebar({ isLoggedIn: true, activeName: 'home', badges: { favorite: 3, submission: 128 } })
     expect(many.findAll('.app-sidebar__badge').map(node => node.text())).toEqual(['99+', '3'])
 
-    // 未读消息角标同样走这一份渲染逻辑
+    // 未读结算批次角标同样走这一份渲染逻辑
     const unread = mountSidebar({ isLoggedIn: true, activeName: 'notifications', badges: { notifications: 5 } })
     expect(unread.findAll('.app-sidebar__badge').map(node => node.text())).toEqual(['5'])
   })

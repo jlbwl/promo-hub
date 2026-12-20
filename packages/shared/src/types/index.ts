@@ -528,11 +528,12 @@ export interface NotificationItem {
 }
 
 export interface NotificationListResult extends PaginatedResponse<NotificationItem> {
-  /** 当前用户未读条数（与角标同口径） */
+  /** 当前用户未读批次数（与底部角标同口径：同批次多条只算 1，无批次未读折叠为 1） */
   unreadCount: number
 }
 
 export interface NotificationUnreadCount {
+  /** 未读批次数（不是未读条数） */
   unreadCount: number
 }
 

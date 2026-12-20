@@ -26,6 +26,7 @@ const prepayTarget = {
   productName: '产品A',
   userName: '张三',
   userPhone: '13800138000',
+  batchNo: 'ST20261220103000123',
 }
 
 beforeEach(() => {
@@ -45,8 +46,19 @@ describe('NotificationService 文案与降级', () => {
         type: 'prepayment',
         title: '预付款已打款',
         content: '张三（138****8000）的订单「产品A」的预付款¥30.00 已打款到账，请注意查收。',
+        batchNo: 'ST20261220103000123',
       },
     ])
+  })
+
+  it('无批次订单写入 batchNo=null，供角标折叠为虚拟批次', async () => {
+    dataMocks.readSettlementNotifyTargets.mockResolvedValue([
+      { ...prepayTarget, batchNo: '' },
+    ])
+    await createSettlementPaidNotifications(['cs_1'])
+
+    const rows = dataMocks.insertNotifications.mock.calls[0][0] as Array<{ batchNo?: string | null }>
+    expect(rows[0]?.batchNo).toBeNull()
   })
 
   it('正文包含姓名与脱敏手机号，且不含完整手机号', async () => {

@@ -3,12 +3,12 @@
     <PageMast>
       <template #title>
         <h1 class="notifications-title">
-          消息通知
+          结算中心
         </h1>
       </template>
       <template #subtitle>
         <p class="notifications-subtitle">
-          <span v-if="unreadCount > 0">未读 {{ unreadCount }} 条 · </span>
+          <span v-if="unreadCount > 0">有 {{ unreadCount }} 个批次未读 · </span>
           预付款与结算款打款结果会在这里提醒
         </p>
       </template>
@@ -47,7 +47,7 @@
 
         <van-empty
           v-else-if="notifications.length === 0"
-          description="暂无消息"
+          description="暂无结算通知"
         />
 
         <ul
@@ -108,7 +108,10 @@ import PageMast from '../components/PageMast.vue'
 import {
   loadUnreadNotificationCount,
   setUnreadNotificationCount,
+  useNotifications,
 } from '../composables/useNotifications'
+
+const { notificationState } = useNotifications()
 
 /** 每页条数：与后端 pageSize 默认口径保持一致 */
 const pageSize = 20
@@ -145,8 +148,8 @@ const loadNotifications = async (): Promise<void> => {
       setUnreadNotificationCount(res.data.unreadCount)
     }
   } catch (error) {
-    loadError.value = getErrorMessage(error) || '加载消息失败，请稍后重试'
-    logger.error('加载消息通知失败:', { error: getErrorMessage(error) })
+    loadError.value = getErrorMessage(error) || '加载结算通知失败，请稍后重试'
+    logger.error('加载结算通知失败:', { error: getErrorMessage(error) })
   } finally {
     loading.value = false
   }
@@ -165,22 +168,20 @@ const handlePageChange = (next: number): void => {
 }
 
 /**
- * 点击消息：未读先置为已读（乐观更新，失败回滚并提示）。
- * 已读消息只做展示，不重复请求。
+ * 点击消息：未读先置为已读（失败回滚并提示）。
+ * 角标按「未读批次数」统计，单条已读不代表该批次已读，因此成功后回服务端重取，
+ * 不在本地做 -1，避免同批次还有其他未读时角标被错误清零。
  */
 const openNotification = async (item: NotificationItem): Promise<void> => {
   if (item.isRead) return
   item.isRead = true
-  unreadCount.value = Math.max(0, unreadCount.value - 1)
-  setUnreadNotificationCount(unreadCount.value)
   try {
     await put(`/users/me/notifications/${encodeURIComponent(item.id)}/read`)
-    // 通知底部角标重新拉取服务端口径，避免本地计数与服务端漂移
+    await loadUnreadNotificationCount()
+    unreadCount.value = notificationState.unread
     window.dispatchEvent(new Event('notifications-changed'))
   } catch (error) {
     item.isRead = false
-    unreadCount.value += 1
-    setUnreadNotificationCount(unreadCount.value)
     showToast(getErrorMessage(error) || '标记已读失败，请稍后重试')
     logger.error('标记通知已读失败:', { notificationId: item.id, error: getErrorMessage(error) })
   }

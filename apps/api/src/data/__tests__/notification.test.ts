@@ -8,7 +8,7 @@ const dbMocks = vi.hoisted(() => ({
 vi.mock('../../db.js', () => dbMocks)
 
 import {
-  countUnreadNotifications,
+  countUnreadNotificationBatches,
   insertNotifications,
   markNotificationRead,
   readNotificationOwnership,
@@ -53,13 +53,22 @@ describe('notifications 数据层', () => {
     })
   })
 
-  it('未读计数只扫本人未读行', async () => {
-    dbMocks.queryOne.mockResolvedValue({ count: 3 })
-    await expect(countUnreadNotifications('u1')).resolves.toBe(3)
+  it('未读角标按批次数统计：同批次多条只算 1，已读不计入', async () => {
+    dbMocks.queryOne.mockResolvedValue({ count: 2 })
+    await expect(countUnreadNotificationBatches('u1')).resolves.toBe(2)
     const [sql, params] = dbMocks.queryOne.mock.calls[0] as unknown as Call
+    expect(sql).toContain('COUNT(DISTINCT')
+    expect(sql).toContain('batchNo')
     expect(sql).toContain('userId = ?')
     expect(sql).toContain('isRead = 0')
     expect(params).toEqual(['u1'])
+  })
+
+  it('无批次未读折叠为稳定虚拟批次，不随条数变化', async () => {
+    dbMocks.queryOne.mockResolvedValue({ count: 1 })
+    await countUnreadNotificationBatches('u1')
+    const [sql] = dbMocks.queryOne.mock.calls[0] as unknown as Call
+    expect(sql).toContain("COALESCE(NULLIF(batchNo, ''), '__NO_BATCH__')")
   })
 
   it('标记已读的 UPDATE 同样带 userId，防止跨账号改写', async () => {
@@ -98,7 +107,8 @@ describe('notifications 数据层', () => {
     expect(calls()).toHaveLength(1)
     const [sql, params] = calls()[0]
     expect(sql).toContain('INSERT INTO notifications')
-    expect(sql.match(/\(\?, \?, \?, \?, \?, 0, NOW\(\)\)/g)).toHaveLength(2)
+    expect(sql).toContain('batchNo')
+    expect(sql.match(/\(\?, \?, \?, \?, \?, 0, \?, NOW\(\)\)/g)).toHaveLength(2)
     expect(params).not.toContain('')
   })
 
@@ -113,6 +123,7 @@ describe('notifications 数据层', () => {
         userId: 'u1',
         userName: '张三',
         userPhone: '13800138000',
+        batchNo: 'ST20261220103000123',
       },
     ])
 
@@ -121,6 +132,8 @@ describe('notifications 数据层', () => {
     const [sql, params] = calls()[0]
     expect(sql).toContain('commission_settlements')
     expect(sql).toContain('o.userName, o.userPhone')
+    expect(sql).toContain('LEFT JOIN settlement_batches b ON b.id = o.payoutBatchId')
+    expect(sql).toContain('b.batchNo')
     expect(sql).toContain('EXISTS (SELECT 1 FROM users u WHERE u.id = o.userId)')
     expect(sql).toContain('o.deleted = 0')
     // 去重后只查一条
@@ -134,6 +147,7 @@ describe('notifications 数据层', () => {
       productName: '产品A',
       userName: '张三',
       userPhone: '13800138000',
+      batchNo: 'ST20261220103000123',
     })
   })
 

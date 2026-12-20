@@ -41,7 +41,7 @@ export const buildNavGroups = (isLoggedIn: boolean): NavGroup[] => {
       items: [
         { name: 'submission', label: '交单', icon: 'todo-list-o', path: '/submission', badge: 'submission' },
         // 资金状态变更通知（预付款 / 结算款已打款），未读数由布局层注入
-        { name: 'notifications', label: '消息', icon: 'bell', path: '/notifications', badge: 'notifications' }
+        { name: 'notifications', label: '结算', icon: 'bell', path: '/notifications', badge: 'notifications' }
       ]
     })
   }

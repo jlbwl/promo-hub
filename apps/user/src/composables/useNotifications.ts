@@ -5,8 +5,9 @@ import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { NotificationUnreadCount } from '@promo/shared/types'
 
 /**
- * 消息通知未读数：底部「消息」角标、侧边菜单与消息页共用同一份模块级状态。
+ * 结算未读批次数：底部「结算」角标、侧边菜单与结算中心页共用同一份模块级状态。
  *
+ * - 服务端口径为未读批次数（同批次多条只算 1，无批次未读折叠为 1）；
  * - 轮询与列表页刷新都写这里，任何一处更新后角标立即同步；
  * - 失败保留上一次计数，不清零闪烁；
  * - 请求代次防止并发/乱序返回时旧值覆盖新值。

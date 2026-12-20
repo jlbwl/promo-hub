@@ -17,6 +17,8 @@ export interface CreateNotificationInput {
   type: NotificationType
   title: string
   content: string
+  /** 订单所属结算批次号；无批次（历史线下结算/未入批）为 null */
+  batchNo?: string | null
 }
 
 /** 对外返回的通知视图（时间统一转 ISO 8601 瞬时字符串） */
@@ -47,6 +49,7 @@ interface SettlementNotifyRow {
   userId?: string
   userName?: string | null
   userPhone?: string | null
+  batchNo?: string | null
 }
 
 /** 单条 INSERT 的批量上限：避免 SQL 过长触及 max_allowed_packet */
@@ -84,6 +87,8 @@ export interface SettlementNotifyTarget {
   userName: string
   /** 订单客户手机号（通知展示前必须脱敏） */
   userPhone: string
+  /** 订单所属结算批次号；无批次为空字符串 */
+  batchNo: string
 }
 
 function toSettlementNotifyTargets(rows: SettlementNotifyRow[]): SettlementNotifyTarget[] {
@@ -98,6 +103,7 @@ function toSettlementNotifyTargets(rows: SettlementNotifyRow[]): SettlementNotif
       productName: String(row.productNameSnapshot || ''),
       userName: String(row.userName || ''),
       userPhone: String(row.userPhone || ''),
+      batchNo: String(row.batchNo || ''),
     }))
 }
 
@@ -112,7 +118,7 @@ export async function insertNotifications(rows: CreateNotificationInput[]): Prom
   let inserted = 0
   for (let start = 0; start < valid.length; start += INSERT_CHUNK_SIZE) {
     const chunk = valid.slice(start, start + INSERT_CHUNK_SIZE)
-    const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, 0, NOW())').join(', ')
+    const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, 0, ?, NOW())').join(', ')
     const values: unknown[] = []
     for (const row of chunk) {
       values.push(
@@ -120,11 +126,12 @@ export async function insertNotifications(rows: CreateNotificationInput[]): Prom
         row.userId,
         row.type,
         row.title.slice(0, 200),
-        row.content.slice(0, 1000)
+        row.content.slice(0, 1000),
+        row.batchNo ? row.batchNo.slice(0, 64) : null
       )
     }
     await query(
-      `INSERT INTO notifications (id, userId, type, title, content, isRead, createdAt)
+      `INSERT INTO notifications (id, userId, type, title, content, isRead, batchNo, createdAt)
        VALUES ${placeholders}`,
       values
     )
@@ -158,10 +165,21 @@ export async function readNotifications(
   }
 }
 
-/** 未读条数（角标数据源，命中 (userId, isRead) 索引） */
-export async function countUnreadNotifications(userId: string): Promise<number> {
+/**
+ * 未读批次数（底部角标数据源）。
+ *
+ * 口径：
+ * - 同一结算批次内多条未读只算 1 个批次；
+ * - 无批次（batchNo 为 NULL/空串）的未读统一折叠为 1 个虚拟批次 '__NO_BATCH__'，
+ *   不按条数累加，避免角标随消息条数忽大忽小；
+ * - 已读不计入。
+ * 命中 (userId, isRead, batchNo) 覆盖索引，只扫本人未读行。
+ */
+export async function countUnreadNotificationBatches(userId: string): Promise<number> {
   const row = await queryOne<{ count: number | string }>(
-    'SELECT COUNT(1) AS count FROM notifications WHERE userId = ? AND isRead = 0',
+    `SELECT COUNT(DISTINCT COALESCE(NULLIF(batchNo, ''), '__NO_BATCH__')) AS count
+       FROM notifications
+      WHERE userId = ? AND isRead = 0`,
     [userId]
   )
   return Number(row?.count) || 0
@@ -201,9 +219,10 @@ export async function readSettlementNotifyTargets(
   const placeholders = ids.map(() => '?').join(', ')
   const rows = (await query(
     `SELECT s.id AS settlementId, s.orderId, s.settleStage, s.amountCents,
-            s.productNameSnapshot, o.userId, o.userName, o.userPhone
+            s.productNameSnapshot, o.userId, o.userName, o.userPhone, b.batchNo
        FROM commission_settlements s
        INNER JOIN orders o ON o.id = s.orderId
+       LEFT JOIN settlement_batches b ON b.id = o.payoutBatchId
       WHERE s.id IN (${placeholders})
         AND o.deleted = 0
         AND EXISTS (SELECT 1 FROM users u WHERE u.id = o.userId)`,
@@ -224,10 +243,11 @@ export async function readTeamTailNotifyTargets(
 ): Promise<SettlementNotifyTarget[]> {
   const rows = (await query(
     `SELECT s.id AS settlementId, i.orderId, s.settleStage, s.amountCents,
-            s.productNameSnapshot, o.userId, o.userName, o.userPhone
+            s.productNameSnapshot, o.userId, o.userName, o.userPhone, b.batchNo
        FROM team_tail_settlement_items i
        INNER JOIN commission_settlements s ON s.id = i.commissionSettlementId
        INNER JOIN orders o ON o.id = i.orderId
+       LEFT JOIN settlement_batches b ON b.id = o.payoutBatchId
       WHERE i.teamSettlementId = ?
         AND i.commissionSettlementId <> ''
         AND o.deleted = 0

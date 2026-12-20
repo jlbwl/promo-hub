@@ -20,7 +20,7 @@ describe('userNav · 入口清单', () => {
     const items = buildNavItems(true)
     expect(items.map(item => item.name)).toEqual(['home', 'submission', 'notifications', 'profile'])
     const labels = items.map(item => item.label)
-    expect(labels).toContain('消息')
+    expect(labels).toContain('结算')
     expect(labels).not.toContain('佣金')
     expect(labels).not.toContain('收藏')
   })
@@ -55,7 +55,7 @@ describe('userNav · 入口清单', () => {
     expect(bottomNames).not.toContain('commissions')
   })
 
-  it('角标数据源：交单与消息在底部，收藏在「我的」二级入口', () => {
+  it('角标数据源：交单与结算在底部，收藏在「我的」二级入口', () => {
     const bottomBadges = buildNavItems(true)
       .filter(item => item.badge)
       .map(item => item.badge)
@@ -81,7 +81,7 @@ describe('userNav · 路由高亮', () => {
     expect(resolveActiveNav('/profile/')).toBe('profile')
   })
 
-  it('消息通知页点亮「消息」一级入口，无父级', () => {
+  it('结算中心页点亮「结算」一级入口，无父级', () => {
     expect(resolveActiveNav('/notifications')).toBe('notifications')
     const groups = buildNavGroups(true)
     expect(resolveActiveParent(groups, 'notifications')).toBe('')

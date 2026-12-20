@@ -75,7 +75,7 @@
       >
         交单
       </van-tabbar-item>
-      <!-- 消息（仅登录用户可见；角标 = 未读资金通知数，预付款/结算款打款后出现） -->
+      <!-- 结算（仅登录用户可见；角标 = 未读结算批次数，预付款/结算款打款后出现） -->
       <van-tabbar-item
         v-if="isLoggedIn"
         to="/notifications"
@@ -83,7 +83,7 @@
         name="notifications"
         :badge="notificationBadge"
       >
-        消息
+        结算
       </van-tabbar-item>
       <!-- 我的（收藏 / 收款信息 / 佣金信息都在这里） -->
       <van-tabbar-item
@@ -123,7 +123,7 @@ const favoriteCount = ref(0)
 // 待交单数量（交单菜单角标）：与交单中心页签共用同一份模块级状态，数字恒等
 const { summary: submissionSummary, loadSummary: loadSubmissionSummary } = useSubmissionSummary()
 
-// 未读通知数（消息菜单角标）：与消息页共用同一份模块级状态
+// 未读结算批次数（结算菜单角标）：与结算中心页共用同一份模块级状态
 const { notificationState, loadUnreadCount: loadUnreadNotifications } = useNotifications()
 
 // 角标超过 99 收敛为 99+，与侧边菜单口径一致
@@ -232,7 +232,7 @@ const onBeforeTabChange = (name: string | number) => {
 const navItems = computed(() => buildNavItems(isLoggedIn.value))
 const navGroups = computed(() => buildNavGroups(isLoggedIn.value))
 
-// 桌面顶部导航角标：沿用原口径只给收藏，新增消息未读；交单角标仍在底栏/侧边菜单
+// 桌面顶部导航角标：沿用原口径只给收藏，新增结算未读批次；交单角标仍在底栏/侧边菜单
 const desktopBadgeCount = (item: NavItem): number => {
   if (item.name === 'cart') return favoriteCount.value
   if (item.name === 'notifications') return notificationState.unread
