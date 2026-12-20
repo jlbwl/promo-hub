@@ -216,4 +216,74 @@ describe('结算中心页', () => {
     expect(wrapper.findAll('.notification-item')[0].classes()).toContain('notification-item--unread')
     expect(notificationState.unread).toBe(1)
   })
+
+  it('批次默认全部展开，批次头为 button 且 aria-controls 指向明细列表', async () => {
+    const wrapper = mount(NotificationsView, { global: { stubs } })
+    await flushPromises()
+
+    const toggle = wrapper.find('.batch-card__toggle')
+    expect(toggle.element.tagName).toBe('BUTTON')
+    expect(toggle.attributes('type')).toBe('button')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+
+    const controls = toggle.attributes('aria-controls')
+    expect(controls).toBeTruthy()
+    const items = wrapper.find(`#${controls}`)
+    expect(items.exists()).toBe(true)
+    expect(items.attributes('style') || '').not.toContain('display: none')
+    expect(wrapper.findAll('.notification-item')).toHaveLength(2)
+  })
+
+  it('点击批次头收起/展开明细，aria-expanded 同步变化', async () => {
+    const wrapper = mount(NotificationsView, { global: { stubs } })
+    await flushPromises()
+
+    const toggle = wrapper.find('.batch-card__toggle')
+    const controls = toggle.attributes('aria-controls') as string
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find(`#${controls}`).attributes('style') || '').toContain('display: none')
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find(`#${controls}`).attributes('style') || '').not.toContain('display: none')
+  })
+
+  it('折叠批次不改变未读数与角标口径', async () => {
+    const wrapper = mount(NotificationsView, { global: { stubs } })
+    await flushPromises()
+
+    await wrapper.find('.batch-card__toggle').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('1 条未读')
+    expect(wrapper.text()).toContain('有 1 个批次未读')
+    expect(notificationState.unread).toBe(1)
+    expect(wrapper.find('.batch-card').classes()).toContain('batch-card--unread')
+  })
+
+  it('收起后再展开，点击明细仍能标记已读', async () => {
+    const wrapper = mount(NotificationsView, { global: { stubs } })
+    await flushPromises()
+
+    const toggle = wrapper.find('.batch-card__toggle')
+    await toggle.trigger('click')
+    await toggle.trigger('click')
+    await wrapper.findAll('.notification-item')[0].trigger('click')
+    await flushPromises()
+
+    expect(mockPut).toHaveBeenCalledWith('/users/me/notifications/ntf_1/read')
+  })
+
+  it('切换页签后批次恢复默认展开', async () => {
+    const wrapper = mount(NotificationsView, { global: { stubs } })
+    await flushPromises()
+
+    await wrapper.find('.batch-card__toggle').trigger('click')
+    await wrapper.findAll('.batch-tabs__item')[1].trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.batch-card__toggle').attributes('aria-expanded')).toBe('true')
+  })
 })

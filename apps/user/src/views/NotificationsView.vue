@@ -74,7 +74,7 @@
           class="batch-list"
         >
           <li
-            v-for="batch in batches"
+            v-for="(batch, batchIndex) in batches"
             :key="`${batch.batchType}|${batch.batchNo}`"
           >
             <article
@@ -82,10 +82,32 @@
               :class="{ 'batch-card--unread': batch.unreadCount > 0 }"
             >
               <header class="batch-card__head">
-                <div class="batch-card__title">
-                  <span class="batch-card__kind">{{ batchKindLabel(batch.batchType) }}</span>
-                  <span class="batch-card__no">{{ batch.batchNo || '历史补记' }}</span>
-                </div>
+                <button
+                  type="button"
+                  class="batch-card__toggle"
+                  :aria-expanded="isExpanded(batch)"
+                  :aria-controls="batchItemsId(batchIndex)"
+                  @click="toggleBatch(batch)"
+                >
+                  <span class="batch-card__title">
+                    <span class="batch-card__kind">{{ batchKindLabel(batch.batchType) }}</span>
+                    <span class="batch-card__no">{{ batch.batchNo || '历史补记' }}</span>
+                    <span
+                      class="batch-card__caret"
+                      :class="{ 'batch-card__caret--collapsed': !isExpanded(batch) }"
+                      aria-hidden="true"
+                    />
+                  </span>
+                  <span class="batch-card__meta">
+                    <span>{{ formatTime(batch.latestAt) }}</span>
+                    <span>{{ batch.count }} 条</span>
+                    <span v-if="batch.amountCents > 0">合计 ¥{{ formatAmount(batch.amountCents) }}</span>
+                    <span
+                      v-if="batch.unreadCount > 0"
+                      class="batch-card__unread"
+                    >{{ batch.unreadCount }} 条未读</span>
+                  </span>
+                </button>
                 <button
                   v-if="batch.unreadCount > 0"
                   type="button"
@@ -96,17 +118,11 @@
                 </button>
               </header>
 
-              <p class="batch-card__meta">
-                <span>{{ formatTime(batch.latestAt) }}</span>
-                <span>{{ batch.count }} 条</span>
-                <span v-if="batch.amountCents > 0">合计 ¥{{ formatAmount(batch.amountCents) }}</span>
-                <span
-                  v-if="batch.unreadCount > 0"
-                  class="batch-card__unread"
-                >{{ batch.unreadCount }} 条未读</span>
-              </p>
-
-              <ul class="batch-card__items">
+              <ul
+                v-show="isExpanded(batch)"
+                :id="batchItemsId(batchIndex)"
+                class="batch-card__items"
+              >
                 <li
                   v-for="item in batch.list"
                   :key="item.id"
@@ -201,6 +217,21 @@ const emptyText = (): string =>
       ? '暂无尾款结算通知'
       : '暂无其他通知'
 
+/** 折叠状态：按批次号记录「已收起」，默认全部展开（不落盘、不跨会话记忆） */
+const collapsedBatches = ref<Record<string, boolean>>({})
+
+const batchKey = (target: NotificationBatch): string => `${target.batchType}|${target.batchNo || ''}`
+
+const isExpanded = (target: NotificationBatch): boolean => !collapsedBatches.value[batchKey(target)]
+
+const toggleBatch = (target: NotificationBatch): void => {
+  const key = batchKey(target)
+  collapsedBatches.value = { ...collapsedBatches.value, [key]: !collapsedBatches.value[key] }
+}
+
+/** 明细列表 id：与批次头 aria-controls 对应，保证读屏能定位被折叠区域 */
+const batchItemsId = (index: number): string => `notification-batch-items-${index}`
+
 const batchKindLabel = (type: NotificationBatchType): string => {
   if (type === 'settlement') return '结算批次'
   if (type === 'system') return '系统通知'
@@ -246,6 +277,8 @@ const switchTab = (next: TabValue): void => {
   activeTab.value = next
   page.value = 1
   batches.value = []
+  // 换页签回到默认展开，避免新页签沿用上一组批次的折叠态
+  collapsedBatches.value = {}
   void loadBatches()
 }
 
@@ -398,6 +431,10 @@ onMounted(() => {
   list-style: none;
 }
 
+.batch-card__items {
+  margin-top: 8px;
+}
+
 .batch-card {
   padding: 12px;
   border: 1px solid var(--line);
@@ -416,11 +453,47 @@ onMounted(() => {
   gap: 10px;
 }
 
+// 批次头即折叠开关：保留原有排版，整行可点且原生 button 自带键盘可达/回车触发
+.batch-card__toggle {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+}
+
 .batch-card__title {
   display: flex;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
+}
+
+.batch-card__caret {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform 0.2s ease;
+
+  &--collapsed {
+    transform: rotate(-45deg);
+  }
 }
 
 .batch-card__kind {
@@ -458,7 +531,7 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin: 6px 0 8px;
+  margin: 0;
   color: var(--faint);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
