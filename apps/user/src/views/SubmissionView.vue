@@ -72,21 +72,51 @@
         </div>
       </div>
 
-      <!-- 已收单：服务端模糊搜索（姓名/手机号/产品/订单号），覆盖全部已收单而非当前页 -->
+      <!-- 已收单工具行：搜索（保持原有实现）+ 筛选（筛选能力来自原「佣金信息」页） -->
       <div
         v-if="activeTab === 'received'"
         class="search-inner"
       >
         <van-search
+          class="received-search"
           :model-value="receivedKeyword"
           shape="round"
           clearable
           placeholder="搜索姓名 / 手机号 / 产品 / 订单号"
           @update:model-value="setReceivedKeyword"
         />
+        <button
+          type="button"
+          class="filter-trigger"
+          :class="{ 'is-active': filterCount > 0 }"
+          aria-label="打开筛选面板"
+          @click="showFilterSheet = true"
+        >
+          <van-icon name="filter-o" />
+          <span>筛选</span>
+          <span
+            v-if="filterCount > 0"
+            class="filter-trigger__badge"
+          >{{ filterCount }}</span>
+        </button>
       </div>
 
-      <!-- 筛选区：交单日期（弱化样式），仅待收单 / 已收单可用，待交单没有交单时间 -->
+      <!-- 已收单：生效中的筛选条件摘要 + 一键清空（只清面板条件，不动搜索词与收单日期） -->
+      <div
+        v-if="activeTab === 'received' && filterText"
+        class="active-filter-row"
+      >
+        <span class="active-filter-text">{{ filterText }}</span>
+        <button
+          type="button"
+          class="active-filter-clear"
+          @click="clearFilters"
+        >
+          清空
+        </button>
+      </div>
+
+      <!-- 日期筛选：唯一的日期维度（待收单=交单日期、已收单=收单日期），支持全部 / 今天 / 昨天 / 自定义区间 -->
       <div
         v-if="activeTab !== 'unsubmitted'"
         class="date-inner"
@@ -94,11 +124,11 @@
         <button
           type="button"
           class="date-trigger"
-          :aria-label="`选择${dateFilterLabel}`"
+          :aria-label="`选择${dateFilterLabel}范围`"
           @click="showDatePopup = true"
         >
           <van-icon name="calendar-o" />
-          <span class="date-trigger-text">{{ submittedDate || '全部日期' }}</span>
+          <span class="date-trigger-text">{{ dateRangeText }}</span>
           <van-icon
             name="arrow-down"
             class="date-trigger-arrow"
@@ -108,21 +138,21 @@
         <div class="filter-chips">
           <button
             type="button"
-            :class="{ active: !submittedDate }"
+            :class="{ active: !submittedStartDate }"
             @click="setSubmittedDate('')"
           >
             全部
           </button>
           <button
             type="button"
-            :class="{ active: submittedDate === todayStr }"
+            :class="{ active: submittedStartDate === todayStr && submittedEndDate === todayStr }"
             @click="setSubmittedDate(todayStr)"
           >
             今天
           </button>
           <button
             type="button"
-            :class="{ active: submittedDate === yesterdayStr }"
+            :class="{ active: submittedStartDate === yesterdayStr && submittedEndDate === yesterdayStr }"
             @click="setSubmittedDate(yesterdayStr)"
           >
             昨天
@@ -155,13 +185,26 @@
         />
       </div>
 
-      <!-- ============ 待交单：分组汇总 + 排除式勾选 ============ -->
+      <!-- ============ 待交单：分组汇总 + 排除式勾选 + 回收站入口 ============ -->
       <div
         v-if="activeTab === 'unsubmitted'"
         class="tab-panel"
         :style="swipeVars"
         @touchstart.capture="handleEdgeTouchCapture"
       >
+        <!-- 待交单工具行：回收站（被删除的订单在这里恢复 / 永久删除） -->
+        <div class="panel-toolbar">
+          <button
+            type="button"
+            class="recycle-trigger"
+            aria-label="打开回收站"
+            @click="openRecycleBin"
+          >
+            <van-icon name="trash-o" />
+            <span>回收站</span>
+          </button>
+        </div>
+
         <van-loading
           v-if="unsubmittedLoading && unsubmittedOrders.length === 0"
           class="panel-loading"
@@ -550,7 +593,9 @@
 
         <van-empty
           v-else-if="receivedState.days.length === 0"
-          :description="receivedKeyword ? '未找到匹配的已收单记录' : '暂无已收单的订单'"
+          :description="receivedKeyword
+            ? '未找到匹配的已收单记录'
+            : hasActiveFilters ? '没有符合筛选条件的记录' : '暂无已收单的订单'"
         />
 
         <template v-else>
@@ -582,7 +627,6 @@
                 <span class="day-title">{{ receivedDayTitle(day.date) }}</span>
                 <span class="day-meta">
                   <span class="day-count">共 {{ day.count }} 单</span>
-                  <span class="day-amount">合计 {{ formatMoney(day.amount) }}</span>
                   <van-icon
                     :name="isReceivedDayExpanded(day.date) ? 'arrow-up' : 'arrow-down'"
                     class="day-arrow"
@@ -651,6 +695,12 @@
                           <span v-if="order.userPhone">{{ maskPhone(order.userPhone) }}</span>
                         </span>
                         <OrderMetaTags :order="order" />
+                        <p
+                          v-if="rejectReasonText(order)"
+                          class="card-reject-reason"
+                        >
+                          驳回原因：{{ rejectReasonText(order) }}
+                        </p>
                       </div>
                       <div class="card-side">
                         <span class="card-price">{{ formatMoney(Number(order.productPrice) || 0) }}</span>
@@ -721,10 +771,12 @@
       </div>
     </van-pull-refresh>
 
-    <!-- 交单日期日历：直接使用 Calendar 自带的弹出层（poppable），
-         不能再套 van-popup，否则 Calendar 自身 show=false 会导致弹层内容为空 -->
+    <!-- 日期日历（唯一的日期筛选）：区间选择，单日点两下同一天即可；
+         Calendar 自带弹出层（poppable），不能再套 van-popup，否则自身 show=false 会渲染为空 -->
     <van-calendar
       v-model:show="showDatePopup"
+      type="range"
+      allow-same-day
       :default-date="calendarDefaultDate"
       :min-date="calendarMinDate"
       :max-date="calendarMaxDate"
@@ -733,6 +785,26 @@
       teleport="body"
       @month-show="onCalendarMonthShow"
       @confirm="onDateConfirm"
+    />
+
+    <!-- 已收单筛选面板：结算状态 / 交单状态（日期由上方日期入口统一承担），与「佣金信息」页共用同一组件 -->
+    <CommissionFilterSheet
+      v-model:show="showFilterSheet"
+      :status="filterStatus"
+      :submitted="filterSubmitted"
+      :show-date="false"
+      @apply="onApplyFilter"
+      @clear="clearFilters"
+    />
+
+    <!-- 回收站：已删除订单的查看 / 恢复 / 永久删除，与「佣金信息」页共用同一组件 -->
+    <RecycleBinSheet
+      v-model:show="showRecycleBin"
+      :orders="deletedOrders"
+      :batch-purging="batchPurging"
+      @restore="handleRestore"
+      @purge="handlePurge"
+      @batch-purge="handleBatchPurge"
     />
 
     <!-- 待交单底部操作栏：已选计数 + 一键交单（安全区适配） -->
@@ -786,8 +858,11 @@ import { SUBMISSION_USAGE_GUIDE } from '../components/usageGuides'
 import { useSubmission, type ReceivedDayGroup } from './submission/composables/useSubmission'
 import OrderSwipeActions, { type SwipeActionKey, type SwipeActionPhase } from './submission/components/OrderSwipeActions.vue'
 import OrderMetaTags from './submission/components/OrderMetaTags.vue'
+import CommissionFilterSheet from './commission/components/CommissionFilterSheet.vue'
+import RecycleBinSheet from './commission/components/RecycleBinSheet.vue'
 import { useSwipeActionWidth, useSwipeRow } from '../composables/useSwipeRow'
 import { canDeleteOrder, canSubmitFundAccount } from './commission/orderActions'
+import type { CommissionStatusFilter, SubmittedFilter } from './commission/query'
 import { formatDate, formatMoney } from '@promo/shared/utils/helpers'
 import { get } from '@promo/shared/utils/request'
 import { logger } from '@promo/shared/utils/logger'
@@ -830,8 +905,27 @@ const {
   isReceivedDayExpanded,
   toggleReceivedDay,
   receivedAllCollapsed,
-  submittedDate,
+  // 唯一的日期筛选：待收单=交单日期，已收单=收单日期，支持单日与区间
+  submittedStartDate,
+  submittedEndDate,
+  dateRangeText,
   setSubmittedDate,
+  setSubmittedRange,
+  // 已收单筛选（结算状态 / 交单状态）与回收站（入口在待交单）
+  filterStatus,
+  filterSubmitted,
+  filterCount,
+  filterText,
+  hasActiveFilters,
+  applyFilters,
+  clearFilters,
+  showRecycleBin,
+  deletedOrders,
+  batchPurging,
+  openRecycleBin,
+  handleRestore,
+  handlePurge,
+  handleBatchPurge,
   exporting,
   exportFilteredOrders,
   listPageCount,
@@ -844,7 +938,7 @@ const {
   retryCurrent,
 } = useSubmission()
 
-// ============ 交单日期筛选 ============
+// ============ 日期筛选（唯一日期维度，支持单日与自定义区间） ============
 const showDatePopup = ref(false)
 
 /** 本地日历日期串（YYYY-MM-DD）：不能用 toISOString，避免 UTC 偏移导致日期前后错一天 */
@@ -857,18 +951,36 @@ const yesterdayStr = computed(() => {
   date.setDate(date.getDate() - 1)
   return formatLocalDate(date)
 })
-const calendarDefaultDate = computed(() =>
-  submittedDate.value ? new Date(`${submittedDate.value}T00:00:00`) : new Date()
-)
+
+/** 区间日历的默认定位：已选区间优先，未选时落在今天 */
+const calendarDefaultDate = computed<Date[] | undefined>(() => {
+  if (!submittedStartDate.value) return undefined
+  const start = new Date(`${submittedStartDate.value}T00:00:00`)
+  const end = new Date(`${submittedEndDate.value || submittedStartDate.value}T00:00:00`)
+  return [start, end]
+})
 // 交单中心上线时间在 2026 年，留足两年历史区间；未来日期不可选
 const calendarMinDate = computed(() => new Date(new Date().getFullYear() - 2, 0, 1))
 const calendarMaxDate = computed(() => new Date())
 
+/** 区间日历确认：单日选择起止相同，区间按起止自然日闭区间下发 */
 const onDateConfirm = (date: Date | Date[]): void => {
-  const picked = Array.isArray(date) ? date[0] : date
-  if (!picked) return
-  setSubmittedDate(formatLocalDate(picked))
+  const dates = Array.isArray(date) ? date : [date]
+  if (dates.length === 0) return
+  const start = formatLocalDate(dates[0])
+  const end = dates[1] ? formatLocalDate(dates[1]) : start
+  setSubmittedRange(start, end)
   showDatePopup.value = false
+}
+
+// ============ 已收单筛选面板（复用「佣金信息」页的组件与条件口径） ============
+const showFilterSheet = ref(false)
+
+const onApplyFilter = (payload: {
+  status: CommissionStatusFilter
+  submitted: SubmittedFilter
+}): void => {
+  applyFilters({ status: payload.status, submitted: payload.submitted })
 }
 
 // ============ 已收单：按收单自然日折叠 ============
@@ -890,6 +1002,10 @@ const receivedDayTitle = (date: string): string => {
 
 /** 天分组明细区的 id：承载 aria-controls，收起时不渲染 */
 const receivedDayPanelId = (date: string): string => `received-day-${date || 'unknown'}`
+
+/** 已驳回订单的驳回原因：仅驳回状态且确有内容时返回，空值与空白串不占位 */
+const rejectReasonText = (order: Order): string =>
+  order.status === 'rejected' ? (order.rejectReason || '').trim() : ''
 
 /** 已收单天分组列表容器：折叠时用它找滚动父级与相邻参照元素 */
 const receivedListEl = ref<HTMLElement | null>(null)
@@ -977,12 +1093,12 @@ const loadCalendarMonth = async (date: Date): Promise<void> => {
   }
 }
 
-// 打开日历即重置并拉取默认月份（已选日期所在月或今天），保证角标是当前页签的最新数据
+// 打开日历即重置并拉取默认月份（已选区间起始日所在月或今天），保证角标是当前页签的最新数据
 watch(showDatePopup, (open) => {
   if (!open) return
   calendarCounts.value = {}
   calendarRequestedKeys.clear()
-  void loadCalendarMonth(calendarDefaultDate.value)
+  void loadCalendarMonth(calendarDefaultDate.value?.[0] ?? new Date())
 })
 
 /** 日历滚动到新的月份：按需补拉该月 */
@@ -1354,6 +1470,8 @@ const onSubmitAll = async (): Promise<void> => {
 // 切页签时复位左滑与提示状态，避免残留上一页签的展开行/红框
 watch(activeTab, () => {
   resetSwipeRows()
+  // 已收单筛选面板只在已收单页签有意义：切页签时收起，避免浮在其它页签上
+  showFilterSheet.value = false
   confirmingIds.value = []
   fundInputIds.value = []
   remarkInputIds.value = []
@@ -1485,9 +1603,17 @@ watch(activeTab, () => {
   }
 }
 
-// 已收单搜索行：占满整行，避免和日期胶囊挤在一起
+// 已收单工具行：搜索框占满剩余宽度，筛选按钮固定在右侧
 .search-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 8px 0 0;
+
+  .received-search {
+    flex: 1;
+    min-width: 0;
+  }
 
   :deep(.van-search) {
     padding: 0 8px;
@@ -1497,6 +1623,78 @@ watch(activeTab, () => {
   :deep(.van-search__content) {
     background: var(--mast-chip-bg);
   }
+}
+
+// 待交单工具行：回收站入口右对齐，与下方分组列表留出间距
+.panel-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
+// 筛选 / 回收站入口：轻量胶囊，与日期入口同一视觉层级
+.filter-trigger,
+.recycle-trigger {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.filter-trigger.is-active {
+  border-color: var(--brand);
+  color: var(--brand);
+  font-weight: 650;
+}
+
+.filter-trigger__badge {
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 9px;
+  line-height: 14px;
+  text-align: center;
+}
+
+// 生效条件摘要：紧贴工具行下方，过长时单行省略
+.active-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.active-filter-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.active-filter-clear {
+  flex: 0 0 auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--brand);
+  font-size: 11.5px;
+  cursor: pointer;
 }
 
 .filter-chips {
@@ -1920,6 +2118,15 @@ watch(activeTab, () => {
       font-size: 12px;
       color: var(--muted);
       line-height: 1.7;
+    }
+
+    // 驳回原因：跟在订单信息之后独占一行，宽度受限在卡片主区，不挤压右侧状态标签
+    .card-reject-reason {
+      margin: 4px 0 0;
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--danger);
+      word-break: break-all;
     }
   }
 

@@ -542,8 +542,8 @@ export interface NotificationItem {
 }
 
 export interface NotificationListResult extends PaginatedResponse<NotificationItem> {
-  /** 当前用户未读批次数（与底部角标同口径：同批次多条只算 1，无批次未读折叠为 1） */
-  unreadCount: number
+  /** 当前用户未对账批次数（与底部角标同口径：同批次多条只算 1，无批次折叠为 1） */
+  unreconciledCount: number
 }
 
 /** 结算中心按批次聚合后的一组通知 */
@@ -553,31 +553,48 @@ export interface NotificationBatch {
   batchNo: string
   /** 本批次通知条数 */
   count: number
-  /** 本批次未读条数 */
+  /** 本批次未读条数（只影响明细视觉，不影响角标） */
   unreadCount: number
   /** 本批次金额合计（分）；无金额的批次为 0 */
   amountCents: number
   /** 本批次最新一条通知时间（ISO 8601） */
   latestAt: string
+  /** 整批是否已对账；系统通知不参与对账，固定为 true */
+  reconciled: boolean
   /** 本批次内的通知（时间倒序） */
   list: NotificationItem[]
 }
 
 export interface NotificationBatchListResult extends PaginatedResponse<NotificationBatch> {
-  /** 当前用户未读批次数 */
-  unreadCount: number
+  /** 当前用户未对账批次数 */
+  unreconciledCount: number
 }
 
 export interface NotificationReadResult {
   /** 本次实际标记为已读的条数 */
   updated: number
-  /** 标记后的未读批次数 */
-  unreadCount: number
+  /** 标记后的未对账批次数（已读不改对账状态） */
+  unreconciledCount: number
 }
 
 export interface NotificationUnreadCount {
-  /** 未读批次数（不是未读条数） */
-  unreadCount: number
+  /** 未对账批次数（不是条数；系统通知不参与对账） */
+  unreconciledCount: number
+}
+
+/** 对账请求：type 只允许预付/结算两类，batchNo 为空表示该类型下全部未对账批次 */
+export interface NotificationReconcileInput {
+  type: 'prepay' | 'settlement'
+  batchNo?: string
+}
+
+export interface NotificationReconcileResult {
+  /** 本次确认的批次数 */
+  reconciledBatches: number
+  /** 本次确认的条数 */
+  reconciledRows: number
+  /** 对账后的未对账批次数（角标即时更新） */
+  unreconciledCount: number
 }
 
 // ============ 通用 ============

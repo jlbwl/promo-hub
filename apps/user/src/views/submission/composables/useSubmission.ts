@@ -8,9 +8,21 @@ import type { Order } from '@promo/shared/types'
 import { useSubmissionSummary } from '../../../composables/useSubmissionSummary'
 import { getUserId } from '../../commission/utils'
 import {
+  countActiveFilters,
+  describeActiveConditions,
+  normalizeDateRange,
+  type CommissionFilters,
+  type CommissionStatusFilter,
+  type SubmittedFilter,
+} from '../../commission/query'
+import { useOrderRecycleBin } from '../../commission/composables/useOrderRecycleBin'
+import {
   buildSubmissionListParams,
   exportSubmissionOrders,
+  formatSubmissionDateRange,
+  type SubmissionDateRange,
   type SubmissionExportTab,
+  type SubmissionListFilters,
 } from '../exportOrders'
 
 export interface SubmitResult {
@@ -375,9 +387,22 @@ export function useSubmission() {
   const receivedState = reactive<ListState>(newListState())
   /** 待收单是否因全量拉取上限被截断（提示用户用日期筛选缩小范围） */
   const pendingReceiptTruncated = ref(false)
-  /** 交单日期筛选（YYYY-MM-DD，北京时间自然日）；空串=全部日期 */
-  const submittedDate = ref('')
+  /**
+   * 日期筛选（北京时间自然日）：待收单按交单时间归日、已收单按收单时间归日，
+   * 与已收单按天折叠、日历角标同一口径。start 为空表示全部日期，end 与 start 相同即单日。
+   */
+  const submittedStartDate = ref('')
+  const submittedEndDate = ref('')
   const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+
+  /** 当前日期筛选：end 缺省时按单日处理，列表与导出共用这一份 */
+  const dateRange = (): SubmissionDateRange => ({
+    start: submittedStartDate.value,
+    end: submittedEndDate.value || submittedStartDate.value,
+  })
+
+  /** 页面展示文案：全部日期 / 单日 / 起 至 止 */
+  const dateRangeText = computed(() => formatSubmissionDateRange(dateRange()))
 
   /** 待收单：全量拉取后前端分组，取消分页 */
   const loadPendingReceipt = async (): Promise<boolean> => {
@@ -385,7 +410,7 @@ export function useSubmission() {
     try {
       const baseParams = buildSubmissionListParams(
         'pendingReceipt',
-        submittedDate.value,
+        dateRange(),
         1,
         FULL_LOAD_PAGE_SIZE
       )
@@ -417,6 +442,62 @@ export function useSubmission() {
   const receivedKeyword = ref('')
   let searchTimer: ReturnType<typeof setTimeout> | null = null
 
+  // ============ 已收单筛选（结算状态 / 交单状态） ============
+  // 条件与「佣金信息」页同源：取值来自 commission/query 的枚举白名单，
+  // 角标计数与条件摘要直接复用其实现；日期只保留上面那一个维度，不再重复做单日期。
+  const filterStatus = ref<CommissionStatusFilter>('all')
+  const filterSubmitted = ref<SubmittedFilter>('all')
+
+  /** 当前生效的筛选条件：列表、导出与摘要共用同一份 */
+  const receivedFilters = (): SubmissionListFilters => ({
+    status: filterStatus.value,
+    submitted: filterSubmitted.value,
+  })
+
+  /** 换算成佣金页的 CommissionFilters：关键字由已收单搜索框自己维护，日期由收单日期承担 */
+  const asCommissionFilters = (): CommissionFilters => ({
+    keyword: '',
+    status: filterStatus.value,
+    createdStartDate: '',
+    createdEndDate: '',
+    submitted: filterSubmitted.value,
+  })
+
+  /** 筛选按钮角标：与佣金页同一口径（结算状态 / 交单状态） */
+  const filterCount = computed(() => countActiveFilters(asCommissionFilters()))
+
+  /** 生效条件摘要：无条件时为空串，页面据此隐藏摘要行 */
+  const filterText = computed(() => describeActiveConditions(asCommissionFilters()))
+
+  /** 是否处于筛选状态：用于空态文案区分「没有数据」与「没有符合筛选条件的记录」 */
+  const hasActiveFilters = computed(() => filterCount.value > 0)
+
+  /**
+   * 应用面板条件（结算状态 / 交单状态）：
+   * 切页签不重置筛选，仅在已收单页签内即时生效。
+   */
+  const applyFilters = (patch: {
+    status: CommissionStatusFilter
+    submitted: SubmittedFilter
+  }): void => {
+    if (patch.status === filterStatus.value && patch.submitted === filterSubmitted.value) {
+      return
+    }
+    filterStatus.value = patch.status
+    filterSubmitted.value = patch.submitted
+    resetReceivedDayCollapse()
+    if (activeTab.value === 'received') void loadReceived(1)
+  }
+
+  /** 清空筛选条件：只复位面板内的条件，收单日期与搜索词保持不变 */
+  const clearFilters = (): void => {
+    if (filterCount.value === 0) return
+    filterStatus.value = 'all'
+    filterSubmitted.value = 'all'
+    resetReceivedDayCollapse()
+    if (activeTab.value === 'received') void loadReceived(1)
+  }
+
   /**
    * 已收单：按收单自然日折叠，服务端以「天」为分页单位返回，
    * 同一天不会被页边界切开；日期 + 关键词一起下发。
@@ -426,10 +507,11 @@ export function useSubmission() {
     try {
       const params = buildSubmissionListParams(
         'received',
-        submittedDate.value,
+        dateRange(),
         targetPage,
         RECEIVED_DAYS_PER_PAGE,
-        receivedKeyword.value
+        receivedKeyword.value,
+        receivedFilters()
       )
       const res = await get<{
         list: Order[]
@@ -513,27 +595,44 @@ export function useSubmission() {
     if (searchTimer) clearTimeout(searchTimer)
   })
 
-  /** 切换交单日期：空串表示全部日期；日期变化后回到第 1 页重新拉取 */
+  /** 单日切换（全部 / 今天 / 昨天 / 日历单选）：空串表示全部日期，起止同日 */
   const setSubmittedDate = (date: string): void => {
     const next = DATE_PATTERN.test(date) ? date : ''
-    if (next === submittedDate.value) return
-    submittedDate.value = next
+    if (next === submittedStartDate.value && next === submittedEndDate.value) return
+    submittedStartDate.value = next
+    submittedEndDate.value = next
     resetReceivedDayCollapse()
     if (activeTab.value !== 'unsubmitted') {
       void loadList(activeTab.value, 1)
     }
   }
 
-  /** 导出当前页签 + 交单日期下的全部匹配记录（分页循环拉全量后生成 Excel） */
+  /** 自定义区间：日期非法自动置空、起止颠倒自动交换，与列表/导出的区间口径一致 */
+  const setSubmittedRange = (start: string, end: string): void => {
+    const [safeStart, safeEnd] = normalizeDateRange(start, end)
+    // 只有结束日没有起始日时视为「全部」，避免出现半截区间
+    const nextStart = safeStart
+    const nextEnd = safeStart ? safeEnd : ''
+    if (nextStart === submittedStartDate.value && nextEnd === submittedEndDate.value) return
+    submittedStartDate.value = nextStart
+    submittedEndDate.value = nextEnd
+    resetReceivedDayCollapse()
+    if (activeTab.value !== 'unsubmitted') {
+      void loadList(activeTab.value, 1)
+    }
+  }
+
+  /** 导出当前页签 + 日期筛选下的全部匹配记录（分页循环拉全量后生成 Excel） */
   const exporting = ref(false)
   const exportFilteredOrders = async (): Promise<void> => {
     if (exporting.value || activeTab.value === 'unsubmitted') return
     exporting.value = true
     try {
       const tab: SubmissionExportTab = activeTab.value
-      // 已收单的搜索词一并带入导出，保证导出与列表口径一致
+      // 已收单的搜索词与筛选条件一并带入导出，保证导出与列表口径一致
       const keyword = tab === 'received' ? receivedKeyword.value : ''
-      const { count } = await exportSubmissionOrders(tab, submittedDate.value, new Date(), keyword)
+      const filters = tab === 'received' ? receivedFilters() : undefined
+      const { count } = await exportSubmissionOrders(tab, dateRange(), new Date(), keyword, filters)
       if (count === 0) {
         showToast('当前筛选下没有可导出的记录')
         return
@@ -752,10 +851,11 @@ export function useSubmission() {
   const selectTab = (tab: 'unsubmitted' | 'pendingReceipt' | 'received'): void => {
     if (tab === activeTab.value) return
     activeTab.value = tab
-    // 切换页签时恢复默认筛选（全部日期、空关键词）：待交单没有交单时间不参与筛选；
-    // 待收单 / 已收单重新进入时也从默认状态开始。直接赋值而非走 setter，
-    // 避免与下面的加载造成重复拉取。
-    submittedDate.value = ''
+    // 切换页签时日期与关键词恢复默认（待交单没有交单时间不参与日期筛选）；
+    // 直接赋值而非走 setter，避免与下面的加载造成重复拉取。
+    // 筛选面板条件（结算状态 / 交单状态）不重置，与佣金页一致：切回来仍是上次的条件。
+    submittedStartDate.value = ''
+    submittedEndDate.value = ''
     receivedKeyword.value = ''
     resetReceivedDayCollapse()
     if (tab === 'unsubmitted') {
@@ -784,6 +884,26 @@ export function useSubmission() {
       void loadList(activeTab.value)
     }
   }
+
+  // ============ 回收站（与「佣金信息」页共用 useOrderRecycleBin） ============
+  const {
+    showRecycleBin,
+    deletedOrders,
+    batchPurging,
+    openRecycleBin,
+    handleRestore,
+    handlePurge,
+    handleBatchPurge,
+  } = useOrderRecycleBin({
+    onRestored: async () => {
+      // 恢复后的订单可能落在任一页签：当前页签列表与角标计数一起刷新
+      await Promise.all([
+        activeTab.value === 'unsubmitted' ? loadUnsubmitted() : loadList(activeTab.value, 1),
+        loadSummary(),
+      ])
+      window.dispatchEvent(new Event('submission-changed'))
+    },
+  })
 
   onMounted(() => {
     void loadSummary()
@@ -831,8 +951,28 @@ export function useSubmission() {
     isReceivedDayExpanded,
     toggleReceivedDay,
     receivedAllCollapsed,
-    submittedDate,
+    // 日期筛选（唯一日期维度：待收单=交单日期，已收单=收单日期，支持单日与区间）
+    submittedStartDate,
+    submittedEndDate,
+    dateRangeText,
     setSubmittedDate,
+    setSubmittedRange,
+    // 已收单：筛选（结算状态 / 交单状态，与佣金信息同口径）
+    filterStatus,
+    filterSubmitted,
+    filterCount,
+    filterText,
+    hasActiveFilters,
+    applyFilters,
+    clearFilters,
+    // 已收单：回收站（查看 / 恢复 / 永久删除）
+    showRecycleBin,
+    deletedOrders,
+    batchPurging,
+    openRecycleBin,
+    handleRestore,
+    handlePurge,
+    handleBatchPurge,
     exporting,
     exportFilteredOrders,
     listPageCount,

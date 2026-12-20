@@ -22,6 +22,7 @@ export interface AdminOperationInfo {
     | 'settlement'
     | 'promo'
     | 'feedback'
+    | 'notification'
   targetId: string
   targetName: string
   reason?: string

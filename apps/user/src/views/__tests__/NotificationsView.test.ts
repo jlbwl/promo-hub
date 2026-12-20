@@ -1,5 +1,6 @@
 /**
- * 结算中心页：预付款/尾款结算按批次分组、未读视觉区分、单条与整批标记已读。
+ * 结算中心页：预付款/尾款结算按批次分组、未读视觉区分、单条与整批标记已读、
+ * 一键对账（角标按未对账批次数）。
  */
 /* eslint-disable vue/one-component-per-file */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,14 +9,17 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 
 vi.mock('@promo/shared/utils/request', () => ({
   get: vi.fn(),
+  post: vi.fn(),
   put: vi.fn(),
 }))
 
 vi.mock('vant', () => ({
   showToast: vi.fn(),
+  showConfirmDialog: vi.fn(),
 }))
 
-import { get, put } from '@promo/shared/utils/request'
+import { get, post, put } from '@promo/shared/utils/request'
+import { showConfirmDialog, showToast } from 'vant'
 import NotificationsView from '../NotificationsView.vue'
 import {
   resetNotificationState,
@@ -25,7 +29,10 @@ import {
 enableAutoUnmount(afterEach)
 
 const mockGet = vi.mocked(get)
+const mockPost = vi.mocked(post)
 const mockPut = vi.mocked(put)
+const mockConfirm = vi.mocked(showConfirmDialog)
+const mockToast = vi.mocked(showToast)
 const { notificationState } = useNotifications()
 
 const PassthroughStub = defineComponent({ template: '<div><slot /></div>' })
@@ -79,47 +86,62 @@ const batch = {
   unreadCount: 1,
   amountCents: 5000,
   latestAt: '2026-12-20T02:30:00.000Z',
+  reconciled: false,
   list: [unreadItem, readItem],
 }
+
+/** 服务端返回的批次列表：默认一条未对账的预付批次 */
+const batchListResponse = (overrides: Record<string, unknown> = {}) => ({
+  code: 0,
+  message: 'ok',
+  data: {
+    list: [batch],
+    total: 1,
+    page: 1,
+    pageSize: 10,
+    totalPages: 1,
+    unreconciledCount: 1,
+    ...overrides,
+  },
+})
 
 beforeEach(() => {
   vi.clearAllMocks()
   resetNotificationState()
-  // 有登录态才会真正请求未读接口（与线上行为一致）
+  // 有登录态才会真正请求未对账接口（与线上行为一致）
   localStorage.setItem('user_token', 'test-token')
   unreadItem.isRead = false
   readItem.isRead = true
   batch.unreadCount = 1
-  // 首次未读接口返回 1 个批次；标记已读后重取返回 0
-  let unreadCalls = 0
+  batch.reconciled = false
+  // 默认用户确认对账；取消场景在用例内单独覆盖
+  mockConfirm.mockResolvedValue(undefined as never)
+  // 未对账批次数由服务端给出：默认 1 个（标记已读不会改变它，只有对账才清零）
   mockGet.mockImplementation((url: string) => {
     if (url === '/users/me/notifications/unread-count') {
-      unreadCalls += 1
-      return Promise.resolve({ code: 0, message: 'ok', data: { unreadCount: unreadCalls > 1 ? 0 : 1 } })
+      return Promise.resolve({ code: 0, message: 'ok', data: { unreconciledCount: 1 } })
     }
-    return Promise.resolve({
-      code: 0,
-      message: 'ok',
-      data: {
-        list: [batch],
-        total: 1,
-        page: 1,
-        pageSize: 10,
-        totalPages: 1,
-        unreadCount: 1,
-      },
-    })
+    return Promise.resolve(batchListResponse())
+  })
+  mockPost.mockResolvedValue({
+    code: 0,
+    message: '对账成功',
+    data: { reconciledBatches: 1, reconciledRows: 2, unreconciledCount: 0 },
   })
   mockPut.mockImplementation((url: string) => {
     if (url === '/users/me/notifications/read') {
-      return Promise.resolve({ code: 0, message: '已标记为已读', data: { updated: 1, unreadCount: 0 } })
+      return Promise.resolve({
+        code: 0,
+        message: '已标记为已读',
+        data: { updated: 1, unreconciledCount: 1 },
+      })
     }
     return Promise.resolve({ code: 0, message: '已标记为已读', data: { id: 'ntf_1', isRead: true } })
   })
 })
 
 describe('结算中心页', () => {
-  it('按批次展示预付款/尾款结算分组，未读批次与未读消息有视觉区分', async () => {
+  it('按批次展示预付款/尾款结算分组，未读明细与未对账批次各有视觉区分', async () => {
     const wrapper = mount(NotificationsView, { global: { stubs } })
     await flushPromises()
 
@@ -127,15 +149,115 @@ describe('结算中心页', () => {
     expect(wrapper.text()).toContain('预付款')
     expect(wrapper.text()).toContain('尾款结算')
     expect(wrapper.find('.batch-card').classes()).toContain('batch-card--unread')
+    // 未对账批次：橙色竖条 + 「未对账」标识
+    expect(wrapper.find('.batch-card').classes()).toContain('batch-card--unreconciled')
+    expect(wrapper.find('.batch-card__reconcile').text()).toBe('未对账')
     expect(wrapper.text()).toContain('PAY20261220-BABCDEF')
     expect(wrapper.text()).toContain('2 条')
     expect(wrapper.text()).toContain('合计 ¥50.00')
     expect(wrapper.text()).toContain('1 条未读')
-    // 页头与角标都按「未读批次数」展示
-    expect(wrapper.text()).toContain('有 1 个批次未读')
-    expect(notificationState.unread).toBe(1)
+    // 页头与角标都按「未对账批次数」展示
+    expect(wrapper.text()).toContain('有 1 个批次未对账')
+    expect(notificationState.unreconciled).toBe(1)
     expect(wrapper.findAll('.notification-item')[0].classes()).toContain('notification-item--unread')
     expect(wrapper.findAll('.notification-item')[1].classes()).not.toContain('notification-item--unread')
+  })
+
+  it('已对账批次显示「已对账」且不再有未对账视觉；未读明细保持未读样式', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/users/me/notifications/unread-count') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { unreconciledCount: 0 } })
+      }
+      return Promise.resolve(
+        batchListResponse({
+          list: [{ ...batch, reconciled: true }],
+          unreconciledCount: 0,
+        })
+      )
+    })
+    const wrapper = mount(NotificationsView, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.find('.batch-card__reconcile').text()).toBe('已对账')
+    expect(wrapper.find('.batch-card').classes()).not.toContain('batch-card--unreconciled')
+    // 对账不强制改已读：未读明细仍是未读样式
+    expect(wrapper.findAll('.notification-item')[0].classes()).toContain('notification-item--unread')
+    expect(wrapper.text()).not.toContain('个批次未对账')
+  })
+
+  it('一键对账：二次确认后只对当前分类全部未对账批次对账，并即时更新角标', async () => {
+    let batchLoads = 0
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/users/me/notifications/unread-count') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { unreconciledCount: 0 } })
+      }
+      batchLoads += 1
+      const reconciled = batchLoads > 1
+      return Promise.resolve(
+        batchListResponse({
+          list: [{ ...batch, reconciled }],
+          unreconciledCount: reconciled ? 0 : 1,
+        })
+      )
+    })
+    const wrapper = mount(NotificationsView, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.find('.batch-card__reconcile').text()).toBe('未对账')
+
+    await wrapper.find('.reconcile-bar__action').trigger('click')
+    await flushPromises()
+
+    expect(mockConfirm).toHaveBeenCalledTimes(1)
+    expect(mockPost).toHaveBeenCalledWith('/users/me/notifications/reconcile', { type: 'prepay' })
+    expect(notificationState.unreconciled).toBe(0)
+    expect(mockToast).toHaveBeenCalledWith('已对账 1 个批次')
+    // 成功后回服务端重取批次，卡片标识同步为已对账
+    expect(wrapper.find('.batch-card__reconcile').text()).toBe('已对账')
+  })
+
+  it('取消二次确认不对账', async () => {
+    mockConfirm.mockRejectedValue(new Error('cancel'))
+    const wrapper = mount(NotificationsView, { global: { stubs } })
+    await flushPromises()
+
+    await wrapper.find('.reconcile-bar__action').trigger('click')
+    await flushPromises()
+
+    expect(mockPost).not.toHaveBeenCalled()
+  })
+
+  it('其他通知页签不参与对账：按钮禁用且不展示对账标识', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/users/me/notifications/unread-count') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { unreconciledCount: 1 } })
+      }
+      return Promise.resolve(
+        batchListResponse({
+          list: [
+            {
+              batchType: 'system',
+              batchNo: '',
+              count: 1,
+              unreadCount: 1,
+              amountCents: 0,
+              latestAt: '2026-12-21T02:00:00.000Z',
+              reconciled: true,
+              list: [{ ...unreadItem, batchType: 'system', batchNo: null, type: 'system' }],
+            },
+          ],
+        })
+      )
+    })
+    const wrapper = mount(NotificationsView, { global: { stubs } })
+    await flushPromises()
+
+    await wrapper.findAll('.batch-tabs__item')[2].trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('其他通知不参与对账')
+    expect(wrapper.find('.batch-card__reconcile').exists()).toBe(false)
+    expect(wrapper.find('.reconcile-bar__action').attributes('disabled')).toBeDefined()
   })
 
   it('切换页签按类型重新请求批次', async () => {
@@ -152,7 +274,7 @@ describe('结算中心页', () => {
     })
   })
 
-  it('点击单条未读调用标记已读接口，并同步角标', async () => {
+  it('点击单条未读只标记已读，不改变未对账角标', async () => {
     const wrapper = mount(NotificationsView, { global: { stubs } })
     await flushPromises()
 
@@ -160,19 +282,16 @@ describe('结算中心页', () => {
     await flushPromises()
 
     expect(mockPut).toHaveBeenCalledWith('/users/me/notifications/ntf_1/read')
-    expect(notificationState.unread).toBe(0)
+    // 已读 ≠ 已对账：角标保持服务端未对账口径
+    expect(notificationState.unreconciled).toBe(1)
   })
 
   it('同批次仍有其他未读时，角标保持服务端口径而不是本地 -1', async () => {
     mockGet.mockImplementation((url: string) => {
       if (url === '/users/me/notifications/unread-count') {
-        return Promise.resolve({ code: 0, message: 'ok', data: { unreadCount: 1 } })
+        return Promise.resolve({ code: 0, message: 'ok', data: { unreconciledCount: 1 } })
       }
-      return Promise.resolve({
-        code: 0,
-        message: 'ok',
-        data: { list: [batch], total: 1, page: 1, pageSize: 10, totalPages: 1, unreadCount: 1 },
-      })
+      return Promise.resolve(batchListResponse())
     })
     const wrapper = mount(NotificationsView, { global: { stubs } })
     await flushPromises()
@@ -181,10 +300,10 @@ describe('结算中心页', () => {
     await flushPromises()
 
     expect(mockPut).toHaveBeenCalled()
-    expect(notificationState.unread).toBe(1)
+    expect(notificationState.unreconciled).toBe(1)
   })
 
-  it('整批已读一次提交本批未读 ID，并同步角标', async () => {
+  it('整批已读一次提交本批未读 ID，角标仍按未对账批次数统计', async () => {
     const wrapper = mount(NotificationsView, { global: { stubs } })
     await flushPromises()
 
@@ -192,7 +311,7 @@ describe('结算中心页', () => {
     await flushPromises()
 
     expect(mockPut).toHaveBeenCalledWith('/users/me/notifications/read', { ids: ['ntf_1'] })
-    expect(notificationState.unread).toBe(0)
+    expect(notificationState.unreconciled).toBe(1)
   })
 
   it('点击已读消息不重复请求接口', async () => {
@@ -214,7 +333,7 @@ describe('结算中心页', () => {
     await flushPromises()
 
     expect(wrapper.findAll('.notification-item')[0].classes()).toContain('notification-item--unread')
-    expect(notificationState.unread).toBe(1)
+    expect(notificationState.unreconciled).toBe(1)
   })
 
   it('批次默认全部展开，批次头为 button 且 aria-controls 指向明细列表', async () => {
@@ -258,8 +377,8 @@ describe('结算中心页', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('1 条未读')
-    expect(wrapper.text()).toContain('有 1 个批次未读')
-    expect(notificationState.unread).toBe(1)
+    expect(wrapper.text()).toContain('有 1 个批次未对账')
+    expect(notificationState.unreconciled).toBe(1)
     expect(wrapper.find('.batch-card').classes()).toContain('batch-card--unread')
   })
 

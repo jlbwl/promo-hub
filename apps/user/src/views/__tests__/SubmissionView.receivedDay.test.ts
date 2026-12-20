@@ -1,6 +1,7 @@
 /**
  * 交单中心「已收单」按天折叠渲染：
- * - 组头显示 今天 / 昨天 / 具体日期 + 共 N 单 + 金额合计（不含佣金合计）；
+ * - 组头显示 今天 / 昨天 / 具体日期 + 共 N 单（不展示合计金额，也不含佣金合计）；
+ * - 已驳回订单展示驳回原因，原因缺失时不渲染占位文案；
  * - 默认全部展开，点击组头折叠 / 展开，全部收起时给出提示；
  * - 空态区分：无已收单 / 搜索无匹配 / 全部被折叠；
  * - 分页单位是天：total-items = 命中天数，items-per-page = 7。
@@ -166,7 +167,7 @@ beforeEach(() => {
 })
 
 describe('SubmissionView 已收单按天折叠', () => {
-  it('组头显示 今天 / 昨天 / 具体日期 + 共 N 单 + 金额合计', async () => {
+  it('组头显示 今天 / 昨天 / 具体日期 + 共 N 单，不再展示合计金额', async () => {
     const wrapper = await mountView(dayMock)
 
     const headers = wrapper.findAll('.day-header')
@@ -174,14 +175,53 @@ describe('SubmissionView 已收单按天折叠', () => {
 
     expect(headers[0].find('.day-title').text()).toBe('今天')
     expect(headers[0].find('.day-count').text()).toBe('共 2 单')
-    expect(headers[0].find('.day-amount').text()).toContain('¥200.00')
+    // 合计金额统计已移除：组头既无金额节点，也不出现货币符号
+    expect(headers[0].find('.day-amount').exists()).toBe(false)
+    expect(headers[0].text()).not.toContain('¥')
 
     expect(headers[1].find('.day-title').text()).toBe('昨天')
     expect(headers[1].find('.day-count').text()).toBe('共 1 单')
+    expect(headers[1].find('.day-amount').exists()).toBe(false)
 
     expect(headers[2].find('.day-title').text()).toBe('1月5日')
-    // 组头不带佣金口径，只展示单量与金额合计
+    // 组头不带佣金口径，只展示单量
     expect(headers[2].text()).not.toContain('佣金')
+  })
+
+  it('已驳回订单展示驳回原因，原因缺失时不渲染空占位', async () => {
+    const wrapper = await mountView({
+      list: [
+        makeOrder('o_rejected', `${TODAY} 10:00:00`),
+        makeOrder('o_rejected_blank', `${TODAY} 09:00:00`),
+        makeOrder('o_approved', `${TODAY} 08:00:00`),
+      ],
+      total: 3,
+      totalDays: 1,
+      days: [
+        {
+          date: TODAY,
+          count: 3,
+          amount: 300,
+          orders: [
+            { ...makeOrder('o_rejected', `${TODAY} 10:00:00`), status: 'rejected', rejectReason: '  资料不完整，请补充截图  ' },
+            { ...makeOrder('o_rejected_blank', `${TODAY} 09:00:00`), status: 'rejected', rejectReason: '   ' },
+            makeOrder('o_approved', `${TODAY} 08:00:00`),
+          ],
+          hasMore: false,
+        },
+      ],
+    })
+
+    const reasons = wrapper.findAll('.card-reject-reason')
+    expect(reasons).toHaveLength(1)
+    expect(reasons[0].text()).toBe('驳回原因：资料不完整，请补充截图')
+
+    // 原因落在卡片主区，右侧价格与状态标签所在区域保持不变
+    const card = wrapper.findAll('.order-card')[0]
+    expect(card.find('.card-main .card-reject-reason').exists()).toBe(true)
+    expect(card.find('.card-side').exists()).toBe(true)
+    expect(wrapper.findAll('.order-card')[1].find('.card-reject-reason').exists()).toBe(false)
+    expect(wrapper.findAll('.order-card')[2].find('.card-reject-reason').exists()).toBe(false)
   })
 
   it('默认全部展开，点击组头折叠后再点展开', async () => {

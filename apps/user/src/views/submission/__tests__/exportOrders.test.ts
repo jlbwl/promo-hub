@@ -1,15 +1,18 @@
 /**
  * 交单中心导出：必须覆盖当前筛选下的全部记录（循环分页），而不只是当前页。
+ * 日期筛选只有一个维度（待收单=交单日期、已收单=收单日期），支持单日与自定义区间。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { Order } from '@promo/shared/types'
 import { get } from '@promo/shared/utils/request'
 import { saveBlob } from '@promo/shared/utils/download'
 import {
+  EMPTY_SUBMISSION_DATE_RANGE,
   buildSubmissionListParams,
   buildSubmissionWorkbook,
   exportSubmissionOrders,
   fetchAllFilteredOrders,
+  formatSubmissionDateRange,
 } from '../exportOrders'
 
 vi.mock('@promo/shared/utils/request', () => ({ get: vi.fn() }))
@@ -35,9 +38,22 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
+describe('formatSubmissionDateRange', () => {
+  it('全部日期 / 单日 / 区间三种文案', () => {
+    expect(formatSubmissionDateRange(EMPTY_SUBMISSION_DATE_RANGE)).toBe('全部日期')
+    expect(formatSubmissionDateRange({ start: '2026-12-05', end: '2026-12-05' })).toBe('2026-12-05')
+    expect(formatSubmissionDateRange({ start: '2026-12-05', end: '' })).toBe('2026-12-05')
+    expect(formatSubmissionDateRange({ start: '2026-12-01', end: '2026-12-05' })).toBe(
+      '2026-12-01 至 2026-12-05'
+    )
+  })
+})
+
 describe('buildSubmissionListParams', () => {
   it('待收单带 submitted=1/received=0，单日筛选只带交单日期、不再强制交单时间排序', () => {
-    expect(buildSubmissionListParams('pendingReceipt', '2026-12-05', 1, 100)).toEqual({
+    expect(
+      buildSubmissionListParams('pendingReceipt', { start: '2026-12-05', end: '2026-12-05' }, 1, 100)
+    ).toEqual({
       page: 1,
       pageSize: 100,
       submitted: 1,
@@ -48,7 +64,7 @@ describe('buildSubmissionListParams', () => {
   })
 
   it('已收单只带 received=1，全部日期时不带日期参数', () => {
-    expect(buildSubmissionListParams('received', '', 2, 100)).toEqual({
+    expect(buildSubmissionListParams('received', EMPTY_SUBMISSION_DATE_RANGE, 2, 100)).toEqual({
       page: 2,
       pageSize: 100,
       received: 1,
@@ -58,7 +74,9 @@ describe('buildSubmissionListParams', () => {
   })
 
   it('已收单单日筛选按收单日期下发，与日历角标归日口径一致', () => {
-    expect(buildSubmissionListParams('received', '2026-12-05', 1, 10)).toEqual({
+    expect(
+      buildSubmissionListParams('received', { start: '2026-12-05', end: '2026-12-05' }, 1, 10)
+    ).toEqual({
       page: 1,
       pageSize: 10,
       received: 1,
@@ -68,14 +86,45 @@ describe('buildSubmissionListParams', () => {
     })
   })
 
+  it('已收单自定义区间按收单日期起止下发', () => {
+    expect(
+      buildSubmissionListParams('received', { start: '2026-12-01', end: '2026-12-05' }, 1, 10)
+    ).toEqual({
+      page: 1,
+      pageSize: 10,
+      received: 1,
+      orderBy: 'receivedAt',
+      receivedStartDate: '2026-12-01',
+      receivedEndDate: '2026-12-05',
+    })
+  })
+
+  it('筛选面板只带结算状态 / 交单状态，不再下发做单日期', () => {
+    const params = buildSubmissionListParams(
+      'received',
+      EMPTY_SUBMISSION_DATE_RANGE,
+      1,
+      10,
+      '',
+      { status: 'settled', submitted: 'submitted' }
+    )
+    expect(params).toEqual(
+      expect.objectContaining({ status: 'settled', submitted: 1 })
+    )
+    expect(params).not.toHaveProperty('createdStartDate')
+    expect(params).not.toHaveProperty('createdEndDate')
+  })
+
   it('已收单关键词去空格后带 keyword；待收单不带搜索词', () => {
-    expect(buildSubmissionListParams('received', '', 1, 10, ' 张三 ')).toEqual(
-      expect.objectContaining({ keyword: '张三' })
-    )
-    expect(buildSubmissionListParams('received', '', 1, 10, '   ')).not.toHaveProperty('keyword')
-    expect(buildSubmissionListParams('pendingReceipt', '', 1, 10, '张三')).not.toHaveProperty(
-      'keyword'
-    )
+    expect(
+      buildSubmissionListParams('received', EMPTY_SUBMISSION_DATE_RANGE, 1, 10, ' 张三 ')
+    ).toEqual(expect.objectContaining({ keyword: '张三' }))
+    expect(
+      buildSubmissionListParams('received', EMPTY_SUBMISSION_DATE_RANGE, 1, 10, '   ')
+    ).not.toHaveProperty('keyword')
+    expect(
+      buildSubmissionListParams('pendingReceipt', EMPTY_SUBMISSION_DATE_RANGE, 1, 10, '张三')
+    ).not.toHaveProperty('keyword')
   })
 })
 
@@ -87,7 +136,7 @@ describe('fetchAllFilteredOrders', () => {
       .mockResolvedValueOnce({ code: 0, message: 'ok', data: { list: page1, total: 120 } } as never)
       .mockResolvedValueOnce({ code: 0, message: 'ok', data: { list: page2, total: 120 } } as never)
 
-    const orders = await fetchAllFilteredOrders('received', '2026-12-05')
+    const orders = await fetchAllFilteredOrders('received', { start: '2026-12-05', end: '2026-12-05' })
 
     expect(orders).toHaveLength(120)
     expect(mockGet).toHaveBeenCalledTimes(2)
@@ -103,7 +152,7 @@ describe('fetchAllFilteredOrders', () => {
       data: { list: [makeOrder(1)], total: 1 },
     } as never)
 
-    await fetchAllFilteredOrders('received', '', '1380000')
+    await fetchAllFilteredOrders('received', EMPTY_SUBMISSION_DATE_RANGE, '1380000')
 
     expect(mockGet.mock.calls[0][1]).toEqual(
       expect.objectContaining({ received: 1, keyword: '1380000' })
@@ -126,7 +175,7 @@ describe('fetchAllFilteredOrders', () => {
         data: { list: page2, total: 101 },
       } as never)
 
-    const orders = await fetchAllFilteredOrders('received', '')
+    const orders = await fetchAllFilteredOrders('received', EMPTY_SUBMISSION_DATE_RANGE)
 
     expect(orders).toHaveLength(101)
     expect(new Set(orders.map((order) => order.id)).size).toBe(101)
@@ -140,7 +189,7 @@ describe('buildSubmissionWorkbook', () => {
     const workbook = await buildSubmissionWorkbook(
       'received',
       [order],
-      '2026-12-05',
+      { start: '2026-12-05', end: '2026-12-05' },
       new Date('2026-12-06T10:00:00+08:00')
     )
     const worksheet = workbook.getWorksheet('已收单')
@@ -150,6 +199,17 @@ describe('buildSubmissionWorkbook', () => {
     expect(worksheet?.getRow(4).getCell(2).value).toBe('o_1')
     expect(worksheet?.getRow(4).getCell(10).value).toBe('交单时间未知')
     expect(worksheet?.getRow(4).getCell(11).value).toBe('2026-12-06 11:00')
+  })
+
+  it('区间筛选的表头文案展示起止', async () => {
+    const workbook = await buildSubmissionWorkbook(
+      'received',
+      [makeOrder(1)],
+      { start: '2026-12-01', end: '2026-12-05' },
+      new Date('2026-12-06T10:00:00+08:00')
+    )
+    const worksheet = workbook.getWorksheet('已收单')
+    expect(worksheet?.getRow(1).getCell(1).value).toContain('2026-12-01 至 2026-12-05')
   })
 })
 
@@ -163,7 +223,7 @@ describe('exportSubmissionOrders', () => {
 
     const result = await exportSubmissionOrders(
       'received',
-      '2026-12-05',
+      { start: '2026-12-05', end: '2026-12-05' },
       new Date('2026-12-06T10:00:00+08:00')
     )
 
@@ -175,6 +235,22 @@ describe('exportSubmissionOrders', () => {
     expect(fileName).toBe(result.fileName)
   })
 
+  it('区间筛选的文件名带起止', async () => {
+    mockGet.mockResolvedValueOnce({
+      code: 0,
+      message: 'ok',
+      data: { list: [makeOrder(1)], total: 1 },
+    } as never)
+
+    const result = await exportSubmissionOrders(
+      'received',
+      { start: '2026-12-01', end: '2026-12-05' },
+      new Date('2026-12-06T10:00:00+08:00')
+    )
+
+    expect(result.fileName).toBe('交单中心_已收单_2026-12-01_至_2026-12-05_2026-12-06_100000.xlsx')
+  })
+
   it('筛选结果为空时不生成文件', async () => {
     mockGet.mockResolvedValueOnce({
       code: 0,
@@ -182,7 +258,7 @@ describe('exportSubmissionOrders', () => {
       data: { list: [], total: 0 },
     } as never)
 
-    const result = await exportSubmissionOrders('pendingReceipt', '')
+    const result = await exportSubmissionOrders('pendingReceipt', EMPTY_SUBMISSION_DATE_RANGE)
 
     expect(result).toEqual({ count: 0, fileName: '' })
     expect(mockSaveBlob).not.toHaveBeenCalled()

@@ -7,7 +7,8 @@
 // 底部 Tab / 顶部导航的一级入口：佣金与收藏已收进「我的」，不再占用一级位置
 export type NavName = 'home' | 'submission' | 'notifications' | 'profile'
 
-// 收藏 / 收款信息 / 佣金信息是「我的」的二级页：只出现在侧边菜单，不占底部 Tab / 顶部导航的位置
+// 收藏 / 收款信息是「我的」的二级页：只出现在侧边菜单，不占底部 Tab / 顶部导航的位置。
+// 佣金信息入口已下线（能力整合进「交单中心 - 已收单」），仅保留路由映射以兼容旧链接。
 export type NavEntryName = NavName | 'cart' | 'payment' | 'commissions'
 
 export type NavBadge = 'favorite' | 'submission' | 'notifications'
@@ -63,13 +64,6 @@ export const buildNavGroups = (isLoggedIn: boolean): NavGroup[] => {
         icon: 'balance-o',
         path: '/profile/payment',
         parent: 'profile'
-      },
-      {
-        name: 'commissions',
-        label: '佣金信息',
-        icon: 'gold-coin',
-        path: '/commissions',
-        parent: 'profile'
       }
     )
   }
@@ -85,9 +79,10 @@ export const buildNavItems = (isLoggedIn: boolean): NavItem[] =>
     .filter(item => !item.parent)
 
 /**
- * 路由 → 导航项高亮。产品详情并入「产品大厅」；我的收藏 / 收款信息 / 佣金信息是「我的」的二级入口，
+ * 路由 → 导航项高亮。产品详情并入「产品大厅」；我的收藏 / 收款信息是「我的」的二级入口，
  * 高亮二级项，父项「我的」由 resolveActiveParent 弱高亮。
- * 三种形态共用这一份规则（底部 Tab 的 route 模式也用它兜底同步）。
+ * 「佣金信息」入口已下线但路由保留：仍映射为 commissions（侧边菜单无对应项，因此不点亮任何入口），
+ * 底部 Tab 也不用为它改选中态。三种形态共用这一份规则（底部 Tab 的 route 模式也用它兜底同步）。
  */
 export const resolveActiveNav = (path: string): NavEntryName | '' => {
   if (path.startsWith('/profile/payment')) return 'payment'

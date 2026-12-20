@@ -30,7 +30,10 @@
         </div>
       </section>
 
-      <section class="filter-section">
+      <section
+        v-if="showDate"
+        class="filter-section"
+      >
         <h4 class="filter-title">
           做单日期
         </h4>
@@ -122,14 +125,21 @@ import {
   type SubmittedFilter,
 } from '../query'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   show: boolean
   /** 结算状态：沿用订单状态白名单，all 表示不限 */
   status: CommissionStatusFilter
-  startDate: string
-  endDate: string
+  /** 做单日期起止：showDate=false 时可省略（交单中心由页面自己的日期入口承担日期） */
+  startDate?: string
+  endDate?: string
   submitted: SubmittedFilter
-}>()
+  /** 是否展示做单日期区间（默认展示；交单中心只用结算状态 + 交单状态） */
+  showDate?: boolean
+}>(), {
+  startDate: '',
+  endDate: '',
+  showDate: true,
+})
 
 const emit = defineEmits<{
   (e: 'update:show', value: boolean): void

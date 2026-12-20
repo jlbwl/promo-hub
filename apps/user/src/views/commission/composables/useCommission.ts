@@ -1,7 +1,7 @@
 import { logger } from '@promo/shared/utils/logger'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
-import { showToast, showConfirmDialog } from 'vant'
-import { get, post, del } from '@promo/shared/utils/request'
+import { showToast } from 'vant'
+import { get } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { getUserId } from '../utils'
 import {
@@ -13,13 +13,15 @@ import {
   type SubmittedFilter,
 } from '../query'
 import { exportCommissionOrders } from '../exportOrders'
+import { useOrderRecycleBin } from './useOrderRecycleBin'
 import type { Order, OrderStats } from '@promo/shared/types'
 
 /** 关键字输入防抖：避免逐字符请求，与交单中心搜索同一口径 */
 const KEYWORD_DEBOUNCE_MS = 300
 
 /**
- * 佣金页：概览统计、订单分页加载、回收站的数据获取与业务逻辑
+ * 佣金页：概览统计与订单分页加载；回收站的查看 / 恢复 / 永久删除
+ * 复用 useOrderRecycleBin（与「交单中心 - 已收单」同一实现）。
  */
 export function useCommission() {
   // 当前激活的 Tab
@@ -84,12 +86,6 @@ export function useCommission() {
 
   // 进行中的订单请求数量：分页追加时若有请求未完成则忽略，避免重复请求叠加
   let inFlightCount = 0
-
-  // 回收站相关
-  const showRecycleBin = ref(false)
-  const deletedOrders = ref<Order[]>([])
-  // 批量永久删除进行中：弹窗据此禁用重复提交并展示 loading
-  const batchPurging = ref(false)
 
   // O9：统计结果短时缓存，避免 keep-alive 激活/刷新时与订单列表重复请求
   const STATS_CACHE_TTL_MS = 10_000
@@ -194,143 +190,25 @@ export function useCommission() {
     return loadRecords(target)
   }
 
-  // 打开回收站
-  const openRecycleBin = async () => {
-    await loadDeletedOrders()
-    showRecycleBin.value = true
-  }
-
-  // 加载已删除订单
-  const loadDeletedOrders = async () => {
-    try {
-      const res = await get<Order[]>('/user/orders/deleted', { userId: getUserId() })
-      if (res.code === 0) {
-        deletedOrders.value = res.data || []
-      }
-    } catch (error) {
-      logger.error('获取已删除订单失败:', error)
-    }
-  }
-
-  // 恢复订单
-  const handleRestore = async (order: Order) => {
-    if (!order) {
-      showToast('请选择要恢复的订单')
-      return
-    }
-
-    try {
-      const res = await post(`/user/orders/${order.id}/restore`, { userId: getUserId() })
-      if (res.code === 0) {
-        showToast('恢复成功')
-        // 从回收站移除
-        const index = deletedOrders.value.findIndex(o => o.id === order.id)
-        if (index > -1) {
-          deletedOrders.value.splice(index, 1)
-        }
-        // 刷新订单列表（数据已变更，统计缓存一并失效）
-        statsCache = null
-        initData()
-      } else {
-        showToast(res.message || '恢复失败')
-      }
-    } catch (error) {
-      logger.error('恢复订单失败:', error)
-      showToast(getErrorMessage(error, '恢复失败'))
-    }
-  }
-
-  // 永久删除订单（物理删除，不可恢复）
-  const handlePurge = async (order: Order) => {
-    if (!order) {
-      return
-    }
-
-    try {
-      await showConfirmDialog({
-        title: '永久删除',
-        message: '该订单将从数据库中彻底移除，且不可恢复。确定要永久删除吗？',
-        confirmButtonText: '永久删除',
-        cancelButtonText: '再想想'
-      })
-    } catch {
-      return // 用户取消
-    }
-
-    try {
-      const res = await del(`/user/orders/${order.id}/purge`)
-      if (res.code === 0) {
-        showToast('已永久删除')
-        // 从回收站移除
-        const index = deletedOrders.value.findIndex(o => o.id === order.id)
-        if (index > -1) {
-          deletedOrders.value.splice(index, 1)
-        }
-      } else {
-        showToast(res.message || '删除失败')
-      }
-    } catch (error) {
-      logger.error('永久删除订单失败:', error)
-      showToast(getErrorMessage(error, '删除失败'))
-    }
-  }
-
   /**
-   * 批量永久删除：逐单复用单条 purge 接口，服务端的归属校验 / 阻断判定 / 审计留痕全部沿用，
-   * 不在前端另开口径，避免越权或绕过状态校验。前端只过滤服务端已判定可删的行。
+   * 回收站（已删除订单的查看 / 恢复 / 永久删除）：
+   * 与「交单中心 - 已收单」共用 useOrderRecycleBin，接口与提示口径完全一致；
+   * 恢复成功后本页刷新概览与列表（统计缓存一并失效）。
    */
-  const handleBatchPurge = async (orders: Order[]) => {
-    const targets = (orders || []).filter(order => order && order.canPurge === true)
-    if (targets.length === 0) {
-      showToast('所选订单均不可永久删除')
-      return
-    }
-
-    const skipped = (orders || []).length - targets.length
-    try {
-      await showConfirmDialog({
-        title: '批量永久删除',
-        message: skipped > 0
-          ? `选中的 ${targets.length} 单将从数据库中彻底移除（另有 ${skipped} 单不可删除，已跳过），且不可恢复。确定继续吗？`
-          : `选中的 ${targets.length} 单将从数据库中彻底移除，且不可恢复。确定继续吗？`,
-        confirmButtonText: '永久删除',
-        cancelButtonText: '再想想'
-      })
-    } catch {
-      return // 用户取消
-    }
-
-    batchPurging.value = true
-    let succeeded = 0
-    const failed: Order[] = []
-    try {
-      // 串行执行：回收站单量有限，避免一次性并发打满接口，也便于逐单收集失败原因
-      for (const order of targets) {
-        try {
-          const res = await del(`/user/orders/${order.id}/purge`)
-          if (res.code === 0) {
-            succeeded += 1
-          } else {
-            failed.push(order)
-          }
-        } catch (error) {
-          logger.error('批量永久删除订单失败:', error)
-          failed.push(order)
-        }
-      }
-
-      // 以服务端回收站为准刷新：成功删除的消失，失败的（含状态已被并发改变的）仍在列表中
-      await loadDeletedOrders()
-
-      if (failed.length === 0) {
-        showToast(`已永久删除 ${succeeded} 单`)
-      } else {
-        showToast(`已删除 ${succeeded} 单，${failed.length} 单删除失败，请刷新后重试`)
-      }
-    } finally {
-      batchPurging.value = false
-    }
-  }
+  const {
+    showRecycleBin,
+    deletedOrders,
+    batchPurging,
+    openRecycleBin,
+    handleRestore,
+    handlePurge,
+    handleBatchPurge,
+  } = useOrderRecycleBin({
+    onRestored: () => {
+      statsCache = null
+      initData()
+    },
+  })
 
   const clearKeywordTimer = () => {
     if (keywordTimer) {

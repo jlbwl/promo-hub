@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>金卢比做单工作室 · 抖音头像 1080×1080</title>
+<!--
+  可编辑源文件：改字直接改 .wordmark / .caption / .latin 的文本即可。
+  渲染：node render.mjs
+  安全区：抖音头像按正圆裁切，所有内容控制在直径 940 的圆内。
+-->
+<style>
+  :root{
+    --paper:#F4F1EA;
+    --muted:rgba(244,241,234,.64);
+    --gold:#D9B671;
+    --gold-soft:rgba(217,182,113,.55);
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:1080px;height:1080px;overflow:hidden}
+  body{
+    position:relative;
+    display:flex;align-items:center;justify-content:center;
+    font-family:"PingFang SC","Hiragino Sans GB","Helvetica Neue",Arial,sans-serif;
+    color:var(--paper);
+    background:
+      radial-gradient(820px 640px at 20% 10%, rgba(217,182,113,.10), rgba(217,182,113,0) 62%),
+      radial-gradient(760px 760px at 84% 90%, rgba(44,76,116,.30), rgba(44,76,116,0) 66%),
+      linear-gradient(158deg,#06070A 0%,#0A1018 44%,#0E1826 100%);
+    -webkit-font-smoothing:antialiased;
+  }
+
+  /* 细圆环：呼应圆形裁切，不构成发光特效 */
+  .ring{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:50%;pointer-events:none}
+  .ring--outer{width:1000px;height:1000px;border:1px solid rgba(244,241,234,.055)}
+  .ring--inner{width:900px;height:900px;border:1px solid rgba(217,182,113,.14)}
+
+  /* 极轻颗粒，只做纸面质感 */
+  .grain{position:absolute;inset:0;opacity:.045;mix-blend-mode:overlay;pointer-events:none}
+
+  .stack{position:relative;display:flex;flex-direction:column;align-items:center;transform:translateY(14px)}
+
+  .mark{width:144px;height:144px;display:block}
+
+  .wordmark{
+    margin-top:54px;
+    font-size:172px;
+    line-height:1;
+    font-weight:600;
+    letter-spacing:.10em;
+    padding-left:.10em;   /* 抵消末字后的字距，保证视觉居中 */
+    text-indent:0;
+  }
+
+  .rule{
+    margin-top:40px;
+    width:72px;height:1px;
+    background:var(--gold-soft);
+  }
+
+  .caption{
+    margin-top:34px;
+    font-size:38px;
+    line-height:1;
+    font-weight:400;
+    letter-spacing:.46em;
+    padding-left:.46em;
+    color:var(--muted);
+  }
+
+  .latin{
+    margin-top:28px;
+    font-size:17px;
+    line-height:1;
+    font-weight:500;
+    letter-spacing:.40em;
+    padding-left:.40em;
+    color:rgba(217,182,113,.60);
+  }
+</style>
+</head>
+<body>
+  <div class="ring ring--outer"></div>
+  <div class="ring ring--inner"></div>
+
+  <svg class="grain" xmlns="http://www.w3.org/2000/svg" width="1080" height="1080">
+    <filter id="grain-a"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter>
+    <rect width="100%" height="100%" filter="url(#grain-a)"/>
+  </svg>
+
+  <div class="stack">
+    <!-- 图形标识：单据框 + 中段金色实条（一笔已结算的“单”），纯几何，非货币/机构符号 -->
+    <svg class="mark" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <rect x="3.2" y="3.2" width="41.6" height="41.6" rx="3" fill="none" stroke="rgba(244,241,234,0.24)" stroke-width="1.6"/>
+      <line x1="11" y1="13.5" x2="37" y2="13.5" stroke="rgba(244,241,234,0.16)" stroke-width="1.6"/>
+      <rect x="11" y="19.8" width="26" height="8.4" rx="1" fill="#D9B671"/>
+      <line x1="11" y1="34.5" x2="37" y2="34.5" stroke="rgba(244,241,234,0.16)" stroke-width="1.6"/>
+    </svg>
+
+    <div class="wordmark">金卢比</div>
+    <div class="rule"></div>
+    <div class="caption">数据单工作室</div>
+    <div class="latin">DATA ORDER STUDIO</div>
+  </div>
+</body>
+</html>

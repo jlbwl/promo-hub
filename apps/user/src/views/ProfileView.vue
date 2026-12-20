@@ -24,12 +24,6 @@
           is-link
           @click="openPaymentInfo"
         />
-        <van-cell
-          title="佣金信息"
-          icon="gold-coin"
-          is-link
-          @click="openCommissionInfo"
-        />
       </van-cell-group>
 
       <van-cell-group
@@ -143,11 +137,6 @@ const openFavorites = () => {
 // 收款信息
 const openPaymentInfo = () => {
   router.push('/profile/payment')
-}
-
-// 佣金信息：底部 Tab 已移除佣金，这里作为「我的」的二级入口，直接复用原佣金页
-const openCommissionInfo = () => {
-  router.push('/commissions')
 }
 
 // 修改密码

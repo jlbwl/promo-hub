@@ -25,12 +25,14 @@ describe('userNav · 入口清单', () => {
     expect(labels).not.toContain('收藏')
   })
 
-  it('我的收藏 / 收款信息 / 佣金信息同为「我的」的二级入口，只进侧边分组', () => {
+  it('我的收藏 / 收款信息为「我的」的二级入口，只进侧边分组', () => {
     const groups = buildNavGroups(true)
     const all = groups.flatMap(group => group.items)
+    // 佣金信息入口已下线（能力整合进「交单中心 - 已收单」），侧边菜单不再出现
     expect(all.map(item => item.name)).toEqual([
-      'home', 'submission', 'notifications', 'profile', 'cart', 'payment', 'commissions'
+      'home', 'submission', 'notifications', 'profile', 'cart', 'payment'
     ])
+    expect(all.map(item => item.label)).not.toContain('佣金信息')
 
     const cart = all.find(item => item.name === 'cart')
     expect(cart).toMatchObject({
@@ -43,12 +45,6 @@ describe('userNav · 入口清单', () => {
     const payment = all.find(item => item.name === 'payment')
     expect(payment).toMatchObject({ path: '/profile/payment', parent: 'profile' })
 
-    const commission = all.find(item => item.name === 'commissions')
-    expect(commission).toMatchObject({
-      label: '佣金信息',
-      path: '/commissions',
-      parent: 'profile'
-    })
     // 二级入口不参与底部 Tab / 顶部导航
     const bottomNames = buildNavItems(true).map(item => item.name)
     expect(bottomNames).not.toContain('cart')
@@ -103,10 +99,12 @@ describe('userNav · 路由高亮', () => {
     expect(resolveActiveNav('/feedback')).toBe('')
   })
 
-  it('佣金信息页高亮二级入口（父级「我的」弱高亮）', () => {
+  it('佣金信息页入口已下线：路由保留但不点亮任何侧边入口', () => {
+    // 旧链接仍可打开（resolveActiveNav 保留映射），侧边菜单已无对应项，故无父级弱高亮
     expect(resolveActiveNav('/commissions')).toBe('commissions')
     const groups = buildNavGroups(true)
-    expect(resolveActiveParent(groups, 'commissions')).toBe('profile')
+    expect(groups.flatMap(group => group.items).some(item => item.name === 'commissions')).toBe(false)
+    expect(resolveActiveParent(groups, 'commissions')).toBe('')
   })
 
   it('二级项高亮时父项弱高亮，一级项无父级', () => {

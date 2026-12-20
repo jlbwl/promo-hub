@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>金卢比做单工作室 · 抖音主页背景 1125×633</title>
+<!--
+  可编辑源文件：改标语直接改 .slogan 里的文本。
+  渲染：node render.mjs
+  构图约束：抖音主页头像压在背景底部中间，所以所有文字上移，
+  底部 200px 留空给头像与昵称，不放置信息。
+-->
+<style>
+  :root{
+    --paper:#F4F1EA;
+    --muted:rgba(244,241,234,.52);
+    --gold:#D9B671;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:1125px;height:633px;overflow:hidden}
+  body{
+    position:relative;
+    display:flex;flex-direction:column;align-items:center;
+    padding-top:104px;
+    font-family:"PingFang SC","Hiragino Sans GB","Helvetica Neue",Arial,sans-serif;
+    color:var(--paper);
+    background:
+      radial-gradient(700px 460px at 12% 8%, rgba(217,182,113,.11), rgba(217,182,113,0) 62%),
+      radial-gradient(820px 620px at 88% 96%, rgba(44,76,116,.32), rgba(44,76,116,0) 66%),
+      linear-gradient(126deg,#06070A 0%,#0A121C 48%,#101B2B 100%);
+    -webkit-font-smoothing:antialiased;
+  }
+
+  /* 内嵌细框：缩略时界定画面边界，克制不抢字 */
+  .frame{position:absolute;inset:30px;border:1px solid rgba(244,241,234,.085);pointer-events:none}
+  .grain{position:absolute;inset:0;opacity:.045;mix-blend-mode:overlay;pointer-events:none}
+
+  .lockup{position:relative;display:flex;align-items:center;gap:18px}
+  .lockup .mark{width:52px;height:52px;display:block}
+  .lockup .name{
+    font-size:56px;line-height:1;font-weight:600;
+    letter-spacing:.12em;padding-left:.12em;
+  }
+
+  .slogan{
+    position:relative;
+    margin-top:46px;
+    font-size:92px;
+    line-height:1;
+    font-weight:600;
+    letter-spacing:.02em;
+    padding-left:.02em;
+    white-space:nowrap;
+  }
+  .slogan .sep{
+    display:inline-block;
+    margin:0 .26em;
+    color:var(--gold);
+    font-weight:400;
+    transform:translateY(-.06em);
+  }
+
+  .facts{
+    position:relative;
+    margin-top:38px;
+    display:flex;align-items:center;gap:26px;
+    font-size:23px;line-height:1;font-weight:400;
+    letter-spacing:.30em;padding-left:.30em;
+    color:var(--muted);
+  }
+  .facts i{width:4px;height:4px;background:rgba(217,182,113,.7);display:block;font-style:normal}
+</style>
+</head>
+<body>
+  <div class="frame"></div>
+  <svg class="grain" xmlns="http://www.w3.org/2000/svg" width="1125" height="633">
+    <filter id="grain-b"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter>
+    <rect width="100%" height="100%" filter="url(#grain-b)"/>
+  </svg>
+
+  <div class="lockup">
+    <svg class="mark" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <rect x="3.2" y="3.2" width="41.6" height="41.6" rx="3" fill="none" stroke="rgba(244,241,234,0.24)" stroke-width="1.6"/>
+      <line x1="11" y1="13.5" x2="37" y2="13.5" stroke="rgba(244,241,234,0.16)" stroke-width="1.6"/>
+      <rect x="11" y="19.8" width="26" height="8.4" rx="1" fill="#D9B671"/>
+      <line x1="11" y1="34.5" x2="37" y2="34.5" stroke="rgba(244,241,234,0.16)" stroke-width="1.6"/>
+    </svg>
+    <div class="name">金卢比</div>
+  </div>
+
+  <div class="slogan">数据单<span class="sep">·</span>结算可查</div>
+
+  <div class="facts">
+    <span>预付</span><i></i><span>尾款</span><i></i><span>对账</span>
+  </div>
+</body>
+</html>

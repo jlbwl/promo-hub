@@ -49,7 +49,19 @@ export interface NotificationBatchView {
   unreadCount: number
   amountCents: number
   latestAt: string
+  /** 整批是否已对账；系统通知不参与对账，固定为 true（前端也不展示对账标识） */
+  reconciled: boolean
   list: NotificationView[]
+}
+
+/** 对账动作的结果（幂等：无可对账批次时全部为 0） */
+export interface NotificationReconcileResult {
+  /** 本次确认的批次数 */
+  reconciledBatches: number
+  /** 本次确认的条数 */
+  reconciledRows: number
+  /** 本次确认的批次号（日志与提示用） */
+  batchNos: string[]
 }
 
 interface NotificationRow {
@@ -69,6 +81,7 @@ interface NotificationBatchRow {
   batchNo?: string | null
   count?: number | string
   unreadCount?: number | string
+  unreconciledCount?: number | string
   amountCents?: number | string | null
   latestAt?: unknown
 }
@@ -218,32 +231,79 @@ export async function readNotifications(
   }
 }
 
+/** 分组用的批次类型表达式：历史未回填 batchType 时按通知类型兜底 */
+const BATCH_TYPE_EXPR = `COALESCE(NULLIF(batchType, ''),
+  CASE type WHEN 'settlement' THEN 'settlement' WHEN 'system' THEN 'system' ELSE 'prepay' END)`
+
+/** 参与对账的批次类型：系统通知（其他通知）不参与 */
+const RECONCILABLE_TYPES = ['prepay', 'settlement'] as const
+
 /**
- * 未读批次数（底部角标数据源）。
+ * 未对账批次数（底部角标数据源）。
  *
  * 口径：
- * - 同一批次（batchType + batchNo）内多条未读只算 1 个批次；
- * - 无批次（batchNo 为 NULL/空串）的未读统一折叠为 1 个虚拟批次 '__NO_BATCH__'，
- *   不按条数累加，避免角标随消息条数忽大忽小；
- * - 已读不计入。
- * 命中 (userId, isRead, batchNo) 覆盖索引，只扫本人未读行。
+ * - 只统计预付批次（prepay）与结算批次（settlement），系统通知不参与；
+ * - 同一批次（batchType + batchNo）内多条只算 1 个批次；
+ * - 无批次（batchNo 为 NULL/空串）的未对账折叠为 1 个虚拟批次 '__NO_BATCH__'，
+ *   不按条数累加；
+ * - 对账状态与已读状态完全独立：isRead 不影响角标。
+ * 命中 (userId, reconciledAt) 索引，只扫本人未对账行。
  */
-export async function countUnreadNotificationBatches(userId: string): Promise<number> {
+export async function countUnreconciledNotificationBatches(userId: string): Promise<number> {
   const row = await queryOne<{ count: number | string }>(
-    `SELECT COUNT(DISTINCT CASE
-              WHEN batchNo IS NULL OR batchNo = '' THEN '__NO_BATCH__'
-              ELSE CONCAT(${BATCH_TYPE_EXPR}, ':', batchNo)
-            END) AS count
+    `SELECT COUNT(DISTINCT CONCAT(${BATCH_TYPE_EXPR}, ':',
+              CASE WHEN batchNo IS NULL OR batchNo = '' THEN '__NO_BATCH__' ELSE batchNo END)) AS count
        FROM notifications
-      WHERE userId = ? AND isRead = 0`,
+      WHERE userId = ? AND reconciledAt IS NULL
+        AND ${BATCH_TYPE_EXPR} IN ('prepay', 'settlement')`,
     [userId]
   )
   return Number(row?.count) || 0
 }
 
-/** 分组用的批次类型表达式：历史未回填 batchType 时按通知类型兜底 */
-const BATCH_TYPE_EXPR = `COALESCE(NULLIF(batchType, ''),
-  CASE type WHEN 'settlement' THEN 'settlement' WHEN 'system' THEN 'system' ELSE 'prepay' END)`
+/**
+ * 一键对账 / 单批次对账。
+ *
+ * - 只处理本人数据（UPDATE 条件带 userId），跨用户无法确认他人批次；
+ * - 只确认未对账行（reconciledAt IS NULL），重复确认返回 0，天然幂等；
+ * - 不触碰 isRead：已对账但未读的明细仍然保持未读状态；
+ * - 可只对某一批次（batchNo）对账，不传则确认该类型下全部未对账批次。
+ */
+export async function reconcileNotificationBatches(
+  userId: string,
+  options: { batchType: (typeof RECONCILABLE_TYPES)[number]; batchNo?: string },
+  operator: string
+): Promise<NotificationReconcileResult> {
+  const batchFilter = options.batchNo ? " AND COALESCE(batchNo, '') = ?" : ''
+  const batchFilterParams = options.batchNo ? [options.batchNo] : []
+
+  // 先取命中批次：既用于日志/提示，也用于判断是否真的需要更新
+  const rows = (await query(
+    `SELECT DISTINCT COALESCE(batchNo, '') AS batchNo
+       FROM notifications
+      WHERE userId = ? AND reconciledAt IS NULL
+        AND ${BATCH_TYPE_EXPR} = ?${batchFilter}`,
+    [userId, options.batchType, ...batchFilterParams]
+  )) as Array<{ batchNo?: string | null }>
+  const batchNos = rows.map((row) => String(row.batchNo || ''))
+  if (batchNos.length === 0) {
+    return { reconciledBatches: 0, reconciledRows: 0, batchNos: [] }
+  }
+
+  const result = (await query(
+    `UPDATE notifications
+        SET reconciledAt = NOW(), reconciledBy = ?
+      WHERE userId = ? AND reconciledAt IS NULL
+        AND ${BATCH_TYPE_EXPR} = ?${batchFilter}`,
+    [operator.slice(0, 100), userId, options.batchType, ...batchFilterParams]
+  )) as { affectedRows?: number }
+  const reconciledRows = Number(result?.affectedRows) || 0
+  // 并发重复提交时第二次更新 0 行，按未确认处理，避免误报批次数
+  if (reconciledRows === 0) {
+    return { reconciledBatches: 0, reconciledRows: 0, batchNos: [] }
+  }
+  return { reconciledBatches: batchNos.length, reconciledRows, batchNos }
+}
 
 /** 当前用户的通知批次分组（时间倒序，按批次分页） */
 export async function readNotificationBatchGroups(
@@ -259,6 +319,7 @@ export async function readNotificationBatchGroups(
               COALESCE(batchNo, '') AS batchNo,
               COUNT(1) AS count,
               SUM(CASE WHEN isRead = 0 THEN 1 ELSE 0 END) AS unreadCount,
+              SUM(CASE WHEN reconciledAt IS NULL THEN 1 ELSE 0 END) AS unreconciledCount,
               COALESCE(SUM(amountCents), 0) AS amountCents,
               MAX(createdAt) AS latestAt
          FROM notifications
@@ -278,15 +339,20 @@ export async function readNotificationBatchGroups(
     ),
   ])
 
-  const list: NotificationBatchView[] = rows.map((row) => ({
-    batchType: toBatchType(row.batchType, 'prepayment'),
-    batchNo: String(row.batchNo || ''),
-    count: Number(row.count) || 0,
-    unreadCount: Number(row.unreadCount) || 0,
-    amountCents: Number(row.amountCents) || 0,
-    latestAt: beijingWallClockToIso(row.latestAt as string | Date | null | undefined),
-    list: [],
-  }))
+  const list: NotificationBatchView[] = rows.map((row) => {
+    const batchType = toBatchType(row.batchType, 'prepayment')
+    return {
+      batchType,
+      batchNo: String(row.batchNo || ''),
+      count: Number(row.count) || 0,
+      unreadCount: Number(row.unreadCount) || 0,
+      amountCents: Number(row.amountCents) || 0,
+      latestAt: beijingWallClockToIso(row.latestAt as string | Date | null | undefined),
+      // 系统通知不参与对账：不显示「未对账」，也不影响角标
+      reconciled: batchType === 'system' ? true : (Number(row.unreconciledCount) || 0) === 0,
+      list: [],
+    }
+  })
 
   if (list.length > 0) {
     const conditions = list

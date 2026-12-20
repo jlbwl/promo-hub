@@ -59,7 +59,9 @@ flowchart LR
 ├── current -> releases/20261216_232931_db3e7b0
 ├── releases/<ts>_<sha>/{app,alembic,scripts,tests,venv,requirements.txt}
 │   └── .env -> ../../shared/.env
-└── shared/.env               # 600 root:root，唯一真实 env
+└── shared/
+    ├── .env                   # 600 root:root，唯一真实 env
+    └── kb_export/kb_v1.json   # 知识库发布后自动导出的种子（权威件，不随发布回滚）
 ```
 ### 2.2 端口与进程
 
@@ -345,10 +347,22 @@ journalctl -u ai-growth -n 100 --no-pager | grep '\[ai\]' | tail -20
 **判定**：`input:commission`（佣金/费用/到账等）拦截是**设计行为**，绝不承诺收益；`output_invalid` 多为知识库缺数字依据或模型越界；`llm_error` 才是上游问题。
 **处置**：越界处理先看 `blocked_reason`。知识库口径走 promo 管理端「营销与拉新 → AI 答疑知识库」修改并点发布（见 §5.11），**不要**放宽 `ai_guard` 黑名单；`llm_error` 查 DashScope 配额与网络。
 
-### 5.11 知识库维护（管理端改一条 → 发布 → 答疑立即生效）
+### 5.11 知识库维护（管理端改一条 → 发布 → 自动导出种子）
 
 **入口**：`https://www.jlbtg.cn/admin/` → 营销与拉新 → **AI 答疑知识库**（仅 admin 可见/可操作）。
 页面三件事：编辑条目（保存只改草稿）、启用/停用、点「发布当前草稿」；版本历史可查看每个快照。
+
+**发布成功后会发生什么**（`kb_store.publish` → `app/services/kb_export.py`）：
+
+| 落点 | 用途 | 回滚影响 |
+|---|---|---|
+| `/www/wwwroot/ai-growth/shared/kb_export/kb_v1.json` | 导出权威件，固定落 shared | 不受影响（不在 release 目录） |
+| `/www/wwwroot/ai-growth/current/app/knowledge/kb_v1.json` | 仓库内「可查阅窗口」，同一份字节 | 随 release 切换回到当时种子；线上答疑不读它，无影响 |
+
+- 两个文件**逐字节一致**，只导出启用条目（条目数 = `/health` 的 `kbEntries`）。
+- 文件顶部 `meta` 明确写着「自动生成，请勿手改」，`meta.kbVersion` 等于本次发布版本。
+- **导出失败只记 growth 日志（`[kb] 发布后导出失败`），不影响发布本身**；线上答疑照常用新快照。
+- 同一版本重复导出字节一致（条目按发布位置、字段顺序固定，`exportedAt` 取发布快照时间）。
 
 **发布后的验证**：
 
@@ -356,8 +370,20 @@ journalctl -u ai-growth -n 100 --no-pager | grep '\[ai\]' | tail -20
 # 1) 版本已切换（kbVersion = 刚发布的版本）
 curl -s http://127.0.0.1:3100/health | python3 -m json.tool | grep -A4 '"ai"'
 
-# 2) 库里能看到版本与快照
+# 2) 导出文件已自动更新，且与 health 版本一致
+grep -E '"(version|kbVersion|exportedAt)"' /www/wwwroot/ai-growth/shared/kb_export/kb_v1.json | head -5
+cmp /www/wwwroot/ai-growth/shared/kb_export/kb_v1.json \
+    /www/wwwroot/ai-growth/current/app/knowledge/kb_v1.json && echo 两处导出一致
+journalctl -u ai-growth -n 50 --no-pager | grep '\[kb\]'
+
+# 3) 手动补导（仅在导出失败或需要重写窗口时用；默认最新已发布版本）
+cd /www/wwwroot/ai-growth/current
 set -a; . /www/wwwroot/ai-growth/shared/.env; set +a
+venv/bin/python -m scripts.export_kb                 # 同时写 shared 与仓库窗口
+venv/bin/python -m scripts.export_kb --no-seed       # 只写 shared
+venv/bin/python -m scripts.export_kb --version kb-2026-12-17.3 --stdout | head
+
+# 4) 库里能看到版本与快照
 cd /www/wwwroot/ai-growth/current && venv/bin/python - <<'PY'
 from sqlalchemy import text
 from app.db.session import get_session_factory
@@ -367,10 +393,16 @@ print(s.execute(text("select version, entry_id, enabled, left(body,40) from kb_v
 s.close()
 PY
 
-# 3) 落地页对话按新内容回答：问一条刚改过的问题，检查 ai_traces.kb_version
+# 5) 落地页对话按新内容回答：问一条刚改过的问题，检查 ai_traces.kb_version
 curl -s -X POST https://www.jlbtg.cn/growth-api/api/chat/messages \
   -H 'Content-Type: application/json' -d '{"message":"怎么交单"}' | python3 -m json.tool
 ```
+
+**用户自查路径**：只看 `app/knowledge/kb_v1.json`（服务器上是
+`/www/wwwroot/ai-growth/current/app/knowledge/kb_v1.json`，仓库里是同名文件）：
+- `meta.kbVersion` 应与 `/growth-api/health` 的 `checks.ai.kbVersion` 一致；
+- 发现和预期不符 → 报给维护者（先看 `journalctl -u ai-growth | grep '\[kb\]'` 与 §5.11 的手动补导），
+  **不要直接改这个 JSON**，手改既不生效也会被下一次导出覆盖。
 
 **追溯某天的回答基于哪一版**：
 
@@ -390,8 +422,10 @@ SELECT entry_id, enabled, title, body FROM kb_version_entries
 - 佣金/分成/单价、结算周期/到账时效、产能与收益承诺、金额比例、费用垫资、拉人返利、
   外部链接与联系方式，以及「交单前可随时撤回」「收单前可随时撤回」这类错误口径，保存/发布都会被 **400 硬拦**
   （`data.errors` 给逐条原因）；不要试图改 `ai_guard` 绕过。
-- 版本快照**只增不改**：要回退口径就再发布一版，不能改历史版本；`kb_v1.json` 只是初始种子，
-  线上答疑不再读它。
+- 版本快照**只增不改**：要回退口径就再发布一版，不能改历史版本。
+- `kb_v1.json` 是**发布后自动导出的种子 + 可查阅窗口**（`meta` 里写着「自动生成，请勿手改」），
+  线上答疑只读数据库快照、不读它；手改既不生效，也会被下一次导出覆盖。
+  需要重建时用 `venv/bin/python -m scripts.export_kb`，不要手工编辑。
 - 密钥：promo `GROWTH_INTERNAL_KEYS` 与 growth `GROWTH_INTERNAL_KEYS` 必须一致且
   **不复用** `INTERNAL_KEYS`；两侧不同步时管理端 503，但答疑继续用旧版本，不影响留资。
 - 公网必须 404：`curl -o /dev/null -w '%{http_code}' https://www.jlbtg.cn/growth-api/internal/v1/kb/entries`
@@ -529,7 +563,7 @@ SELECT runDate, scanned, encryptedCleared, rowsDeleted, status, errorSample, sta
 | 留资成功率 | `lead_source` 行数 vs growth `leads` 行数 | 长期为 0 或比例突变 |
 | 线索匹配率 | `select count(*) from leads where registered_at is not null` | 长期 0 → §5.3 |
 | AI 拦截率 | `ai_traces.guard_stage in ('input_blocked','output_invalid')` 占比 | 突然接近 100% → 规则/知识库误伤 |
-| 知识库版本 | `/growth-api/health` 的 `checks.ai.kbVersion`；`kb_versions` 最近一行 | 发布后未变化 → 看 growth 日志 `[kb]` / 管理端是否 503 |
+| 知识库版本 | `/growth-api/health` 的 `checks.ai.kbVersion`；`kb_versions` 最近一行；`shared/kb_export/kb_v1.json` 的 `meta.kbVersion` | 发布后未变化 → 看 growth 日志 `[kb]` / 管理端是否 503；导出文件版本落后 → 按 §5.11 手动补导 |
 | 转人工率 | `ai_traces.handoff`、`human_tasks.status='pending'` 积压 | 积压持续增长 = 无人接手 |
 | 转化率 | `GET /api/admin/lead-roi/summary`（admin/manager） | 与 `promoUserId` 计数交叉验证 |
 | 可用性 | 两个 health 的状态码 | 502/503 告警 |

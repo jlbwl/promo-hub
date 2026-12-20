@@ -12,14 +12,16 @@ import {
   listMyNotifications,
   markMyNotificationRead,
   markMyNotificationsRead,
+  reconcileMyNotifications,
 } from '../controllers/notification.controller.js'
 
 const router: Router = Router()
 
-// unread-count / batches / read 必须先于 :id 相关路由注册，避免被参数路由吞掉
+// unread-count / batches / read / reconcile 必须先于 :id 相关路由注册，避免被参数路由吞掉
 router.get('/users/me/notifications/unread-count', requireAuth, getMyUnreadNotificationCount)
 router.get('/users/me/notifications/batches', requireAuth, listMyNotificationBatches)
 router.put('/users/me/notifications/read', requireAuth, markMyNotificationsRead)
+router.post('/users/me/notifications/reconcile', requireAuth, reconcileMyNotifications)
 router.get('/users/me/notifications', requireAuth, listMyNotifications)
 router.put('/users/me/notifications/:id/read', requireAuth, markMyNotificationRead)
 

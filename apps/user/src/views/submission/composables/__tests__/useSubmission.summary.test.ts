@@ -150,7 +150,7 @@ describe('useSubmission 导出', () => {
     mockGet.mockImplementation(() => Promise.resolve(pageResponse()))
   })
 
-  it('按当前页签与交单日期触发导出', async () => {
+  it('按当前页签与收单日期触发导出', async () => {
     mockExportOrders.mockResolvedValue({ count: 12, fileName: 'x.xlsx' })
     const api = await mountSubmission()
 
@@ -161,11 +161,13 @@ describe('useSubmission 导出', () => {
 
     await api.exportFilteredOrders()
 
+    // 日期只有一个维度（收单日期，单日时起止相同）；第 5 个参数是筛选条件，无筛选时为默认值
     expect(mockExportOrders).toHaveBeenCalledWith(
       'received',
-      '2026-12-05',
+      { start: '2026-12-05', end: '2026-12-05' },
       expect.any(Date),
-      ''
+      '',
+      { status: 'all', submitted: 'all' }
     )
   })
 

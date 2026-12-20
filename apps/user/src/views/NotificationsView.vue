@@ -8,7 +8,7 @@
       </template>
       <template #subtitle>
         <p class="notifications-subtitle">
-          <span v-if="unreadCount > 0">有 {{ unreadCount }} 个批次未读 · </span>
+          <span v-if="unreconciledCount > 0">有 {{ unreconciledCount }} 个批次未对账 · </span>
           预付款与尾款结算按批次汇总在这里
         </p>
       </template>
@@ -31,6 +31,32 @@
       >
         {{ tab.label }}
       </button>
+    </div>
+
+    <!-- 一键对账：只确认当前分类（预付款 / 尾款结算）下的全部未对账批次 -->
+    <div class="reconcile-bar">
+      <p class="reconcile-bar__hint">
+        <template v-if="activeTab === 'system'">
+          其他通知不参与对账
+        </template>
+        <template v-else-if="unreconciledCount > 0">
+          共 {{ unreconciledCount }} 个批次未对账，一键对账确认当前分类
+        </template>
+        <template v-else>
+          全部批次已对账
+        </template>
+      </p>
+      <van-button
+        class="reconcile-bar__action"
+        type="primary"
+        size="small"
+        round
+        :disabled="!canReconcile"
+        :loading="reconciling"
+        @click="reconcileAll"
+      >
+        一键对账
+      </van-button>
     </div>
 
     <van-pull-refresh
@@ -79,7 +105,10 @@
           >
             <article
               class="batch-card"
-              :class="{ 'batch-card--unread': batch.unreadCount > 0 }"
+              :class="{
+                'batch-card--unread': batch.unreadCount > 0,
+                'batch-card--unreconciled': showReconcileTag(batch) && !batch.reconciled,
+              }"
             >
               <header class="batch-card__head">
                 <button
@@ -92,6 +121,11 @@
                   <span class="batch-card__title">
                     <span class="batch-card__kind">{{ batchKindLabel(batch.batchType) }}</span>
                     <span class="batch-card__no">{{ batch.batchNo || '历史补记' }}</span>
+                    <span
+                      v-if="showReconcileTag(batch)"
+                      class="batch-card__reconcile"
+                      :class="{ 'batch-card__reconcile--done': batch.reconciled }"
+                    >{{ batch.reconciled ? '已对账' : '未对账' }}</span>
                     <span
                       class="batch-card__caret"
                       :class="{ 'batch-card__caret--collapsed': !isExpanded(batch) }"
@@ -172,13 +206,14 @@
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { ref, onMounted } from 'vue'
-import { showToast } from 'vant'
-import { get, put } from '@promo/shared/utils/request'
+import { ref, computed, onMounted } from 'vue'
+import { showConfirmDialog, showToast } from 'vant'
+import { get, post, put } from '@promo/shared/utils/request'
 import type {
   NotificationBatch,
   NotificationBatchListResult,
   NotificationBatchType,
+  NotificationReconcileResult,
   NotificationReadResult,
 } from '@promo/shared/types'
 import PageMast from '../components/PageMast.vue'
@@ -203,12 +238,19 @@ const tabs: Array<{ value: TabValue; label: string }> = [
 
 const activeTab = ref<TabValue>('prepay')
 const batches = ref<NotificationBatch[]>([])
-const unreadCount = ref(0)
+/** 未对账批次数（服务端口径，含两个分类；系统通知不参与） */
+const unreconciledCount = ref(0)
 const total = ref(0)
 const page = ref(1)
 const loading = ref(false)
 const refreshing = ref(false)
+const reconciling = ref(false)
 const loadError = ref('')
+
+/** 一键对账只对预付/结算两类生效；系统通知页签不可对账 */
+const canReconcile = computed(
+  () => activeTab.value !== 'system' && unreconciledCount.value > 0 && !reconciling.value
+)
 
 const emptyText = (): string =>
   activeTab.value === 'prepay'
@@ -216,6 +258,9 @@ const emptyText = (): string =>
     : activeTab.value === 'settlement'
       ? '暂无尾款结算通知'
       : '暂无其他通知'
+
+/** 系统通知不参与对账，不展示对账标识 */
+const showReconcileTag = (batch: NotificationBatch): boolean => batch.batchType !== 'system'
 
 /** 折叠状态：按批次号记录「已收起」，默认全部展开（不落盘、不跨会话记忆） */
 const collapsedBatches = ref<Record<string, boolean>>({})
@@ -260,9 +305,9 @@ const loadBatches = async (): Promise<void> => {
     if (res.code === 0 && res.data) {
       batches.value = res.data.list
       total.value = res.data.total
-      unreadCount.value = res.data.unreadCount
-      // 列表与底部角标同一口径：服务端未读批次数直接回写模块级状态
-      setUnreadNotificationCount(res.data.unreadCount)
+      unreconciledCount.value = res.data.unreconciledCount
+      // 列表与底部角标同一口径：服务端未对账批次数直接回写模块级状态
+      setUnreadNotificationCount(res.data.unreconciledCount)
     }
   } catch (error) {
     loadError.value = getErrorMessage(error) || '加载结算通知失败，请稍后重试'
@@ -297,7 +342,7 @@ const handlePageChange = (next: number): void => {
 /** 标记已读后回服务端重取角标：同批次还有未读时角标不会被本地错误清零 */
 const syncAfterRead = async (): Promise<void> => {
   await loadUnreadNotificationCount()
-  unreadCount.value = notificationState.unread
+  unreconciledCount.value = notificationState.unreconciled
   window.dispatchEvent(new Event('notifications-changed'))
 }
 
@@ -330,8 +375,8 @@ const markBatchRead = async (batch: NotificationBatch): Promise<void> => {
   try {
     const res = await put<NotificationReadResult>('/users/me/notifications/read', { ids })
     if (res.code === 0 && res.data) {
-      setUnreadNotificationCount(res.data.unreadCount)
-      unreadCount.value = res.data.unreadCount
+      setUnreadNotificationCount(res.data.unreconciledCount)
+      unreconciledCount.value = res.data.unreconciledCount
       window.dispatchEvent(new Event('notifications-changed'))
     } else {
       await syncAfterRead()
@@ -344,9 +389,52 @@ const markBatchRead = async (batch: NotificationBatch): Promise<void> => {
   }
 }
 
+/**
+ * 一键对账：确认当前分类（预付款 / 尾款结算）下全部未对账批次。
+ * 二次确认防误操作；成功后回服务端重取批次与角标，保证与后端同一口径。
+ */
+const reconcileAll = async (): Promise<void> => {
+  if (!canReconcile.value) return
+  const type = activeTab.value === 'settlement' ? 'settlement' : 'prepay'
+  try {
+    await showConfirmDialog({
+      title: '一键对账',
+      message: `确认${type === 'settlement' ? '尾款结算' : '预付款'}下的全部未对账批次已查收？对账后将从提醒中移除。`,
+      confirmButtonText: '确认对账',
+      cancelButtonText: '取消',
+      teleport: 'body',
+    })
+  } catch {
+    // 用户取消：不做任何请求
+    return
+  }
+
+  reconciling.value = true
+  try {
+    const res = await post<NotificationReconcileResult>('/users/me/notifications/reconcile', { type })
+    if (res.code === 0 && res.data) {
+      setUnreadNotificationCount(res.data.unreconciledCount)
+      unreconciledCount.value = res.data.unreconciledCount
+      window.dispatchEvent(new Event('notifications-changed'))
+      showToast(
+        res.data.reconciledRows > 0
+          ? `已对账 ${res.data.reconciledBatches} 个批次`
+          : '没有待对账批次'
+      )
+    }
+    // 无论本次是否命中，都回服务端重取，让卡片标识与角标一致
+    await loadBatches()
+  } catch (error) {
+    showToast(getErrorMessage(error) || '对账失败，请稍后重试')
+    logger.error('一键对账失败:', { type, error: getErrorMessage(error) })
+  } finally {
+    reconciling.value = false
+  }
+}
+
 onMounted(() => {
   void loadBatches()
-  // 首次进入同步一次角标（批次接口失败时也能拿到未读数）
+  // 首次进入同步一次角标（批次接口失败时也能拿到未对账数）
   void loadUnreadNotificationCount()
 })
 </script>
@@ -405,6 +493,27 @@ onMounted(() => {
   padding: 8px 14px calc(24px + env(safe-area-inset-bottom));
 }
 
+.reconcile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 10px 14px 0;
+}
+
+.reconcile-bar__hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.reconcile-bar__action {
+  flex: 0 0 auto;
+}
+
 .notifications-placeholder {
   display: flex;
   flex-direction: column;
@@ -444,6 +553,27 @@ onMounted(() => {
 
 .batch-card--unread {
   border-color: var(--brand);
+}
+
+// 未对账：左侧暖色竖条 + 浅底，与已对账批次形成明显区分
+.batch-card--unreconciled {
+  border-left: 3px solid var(--warn);
+  background: var(--surface-2);
+}
+
+.batch-card__reconcile {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--gold-soft);
+  color: var(--warn);
+  font-size: 10.5px;
+  font-weight: 650;
+
+  &--done {
+    background: var(--surface-2);
+    color: var(--faint);
+  }
 }
 
 .batch-card__head {
@@ -644,6 +774,10 @@ onMounted(() => {
   }
 
   .batch-tabs {
+    padding: 12px 24px 0;
+  }
+
+  .reconcile-bar {
     padding: 12px 24px 0;
   }
 }

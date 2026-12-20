@@ -8,7 +8,7 @@ const dbMocks = vi.hoisted(() => ({
 vi.mock('../../db.js', () => dbMocks)
 
 import {
-  countUnreadNotificationBatches,
+  countUnreconciledNotificationBatches,
   insertNotifications,
   markNotificationRead,
   markNotificationsRead,
@@ -16,6 +16,7 @@ import {
   readNotificationOwnership,
   readNotifications,
   readSettlementNotifyTargets,
+  reconcileNotificationBatches,
 } from '../notification.js'
 
 type Call = [string, unknown[]?]
@@ -60,23 +61,85 @@ describe('notifications 数据层', () => {
     })
   })
 
-  it('未读角标按批次数统计：同批次多条只算 1，已读不计入', async () => {
+  it('未对账角标按批次数统计：同批次多条只算 1，系统通知不参与', async () => {
     dbMocks.queryOne.mockResolvedValue({ count: 2 })
-    await expect(countUnreadNotificationBatches('u1')).resolves.toBe(2)
+    await expect(countUnreconciledNotificationBatches('u1')).resolves.toBe(2)
     const [sql, params] = dbMocks.queryOne.mock.calls[0] as unknown as Call
     expect(sql).toContain('COUNT(DISTINCT')
     expect(sql).toContain('batchNo')
     expect(sql).toContain('userId = ?')
-    expect(sql).toContain('isRead = 0')
+    expect(sql).toContain('reconciledAt IS NULL')
+    // 与已读状态彻底解耦：角标不再看 isRead
+    expect(sql).not.toContain('isRead = 0')
+    // 系统通知（其他通知）不计入角标
+    expect(sql).toContain("IN ('prepay', 'settlement')")
     expect(params).toEqual(['u1'])
   })
 
-  it('无批次未读折叠为稳定虚拟批次，不随条数变化', async () => {
+  it('无批次未对账折叠为稳定虚拟批次，不随条数变化', async () => {
     dbMocks.queryOne.mockResolvedValue({ count: 1 })
-    await countUnreadNotificationBatches('u1')
+    await countUnreconciledNotificationBatches('u1')
     const [sql] = dbMocks.queryOne.mock.calls[0] as unknown as Call
     expect(sql).toContain("'__NO_BATCH__'")
     expect(sql).toContain('batchType')
+  })
+
+  it('一键对账只更新本人未对账行，重复确认返回 0（幂等）', async () => {
+    dbMocks.query
+      .mockResolvedValueOnce([{ batchNo: 'PAY20261220-BABCDEF' }, { batchNo: 'PAY20261220-CCCCCCC' }])
+      .mockResolvedValueOnce({ affectedRows: 3 })
+
+    const result = await reconcileNotificationBatches('u1', { batchType: 'prepay' }, '张三')
+
+    expect(result).toEqual({
+      reconciledBatches: 2,
+      reconciledRows: 3,
+      batchNos: ['PAY20261220-BABCDEF', 'PAY20261220-CCCCCCC'],
+    })
+    const [selectSql, selectParams] = calls()[0]
+    expect(selectSql).toContain('SELECT DISTINCT COALESCE(batchNo')
+    expect(selectSql).toContain('userId = ? AND reconciledAt IS NULL')
+    expect(selectSql).toContain("batchType")
+    expect(selectParams).toEqual(['u1', 'prepay'])
+
+    const [updateSql, updateParams] = calls()[1]
+    // 写入对账时间与操作人，且不改 isRead（对账与已读分离）
+    expect(updateSql).toContain('SET reconciledAt = NOW(), reconciledBy = ?')
+    expect(updateSql).not.toContain('isRead')
+    expect(updateSql).toContain('WHERE userId = ? AND reconciledAt IS NULL')
+    expect(updateSql).toContain(" = ?")
+    expect(updateParams).toEqual(['张三', 'u1', 'prepay'])
+
+    // 第二次确认：没有未对账批次 → 不执行 UPDATE，返回 0
+    dbMocks.query.mockReset()
+    dbMocks.query.mockResolvedValueOnce([])
+    await expect(
+      reconcileNotificationBatches('u1', { batchType: 'prepay' }, '张三')
+    ).resolves.toEqual({ reconciledBatches: 0, reconciledRows: 0, batchNos: [] })
+    expect(calls()).toHaveLength(1)
+  })
+
+  it('单批次对账附加批次号条件；跨用户批次不会命中', async () => {
+    dbMocks.query
+      .mockResolvedValueOnce([{ batchNo: 'ST20261215000001' }])
+      .mockResolvedValueOnce({ affectedRows: 1 })
+
+    const result = await reconcileNotificationBatches(
+      'u1',
+      { batchType: 'settlement', batchNo: 'ST20261215000001' },
+      'u1'
+    )
+
+    expect(result.reconciledBatches).toBe(1)
+    const [selectSql, selectParams] = calls()[0]
+    expect(selectSql).toContain("COALESCE(batchNo, '') = ?")
+    // 批次对他人的数据无效：条件始终带 userId，另一个用户查不到任何行
+    expect(selectSql).toContain('userId = ?')
+    expect(selectParams).toEqual(['u1', 'settlement', 'ST20261215000001'])
+
+    const [updateSql, updateParams] = calls()[1]
+    expect(updateSql).toContain('userId = ?')
+    expect(updateParams).toEqual(['u1', 'u1', 'settlement', 'ST20261215000001'])
   })
 
   it('标记已读的 UPDATE 同样带 userId，防止跨账号改写', async () => {
@@ -201,6 +264,7 @@ describe('notifications 数据层', () => {
           batchNo: 'PAY20261220-BABCDEF',
           count: '2',
           unreadCount: '1',
+          unreconciledCount: '2',
           amountCents: '5000',
           latestAt: '2026-12-20 21:00:00',
         },
@@ -209,6 +273,7 @@ describe('notifications 数据层', () => {
           batchNo: 'ST20261215000001',
           count: '1',
           unreadCount: '0',
+          unreconciledCount: '0',
           amountCents: '1200',
           latestAt: '2026-12-15 18:00:00',
         },
@@ -244,6 +309,7 @@ describe('notifications 数据层', () => {
     const [groupSql, groupParams] = calls()[0]
     expect(groupSql).toContain('GROUP BY')
     expect(groupSql).toContain('SUM(CASE WHEN isRead = 0')
+    expect(groupSql).toContain('SUM(CASE WHEN reconciledAt IS NULL')
     expect(groupSql).toContain('ORDER BY MAX(createdAt) DESC')
     expect(groupParams).toEqual(['u1', 10, 0])
     expect(result.total).toBe(2)
@@ -254,6 +320,8 @@ describe('notifications 数据层', () => {
       count: 2,
       unreadCount: 1,
       amountCents: 5000,
+      // 仍有未对账行 → 未对账
+      reconciled: false,
     })
     expect(result.list[1]).toMatchObject({
       batchType: 'settlement',
@@ -261,10 +329,37 @@ describe('notifications 数据层', () => {
       count: 1,
       unreadCount: 0,
       amountCents: 1200,
+      // 全部已对账 → 已对账
+      reconciled: true,
     })
     // 明细按批次归属回填，不会把两类批次混在一起
     expect(result.list[0].list.map((item) => item.id)).toEqual(['ntf_1'])
     expect(result.list[1].list.map((item) => item.id)).toEqual(['ntf_2'])
+  })
+
+  it('系统通知不参与对账：分组固定按已对账展示', async () => {
+    dbMocks.query
+      .mockResolvedValueOnce([
+        {
+          batchType: 'system',
+          batchNo: '',
+          count: '7',
+          unreadCount: '7',
+          unreconciledCount: '7',
+          amountCents: '0',
+          latestAt: '2026-12-21 10:00:00',
+        },
+      ])
+      .mockResolvedValueOnce([])
+    dbMocks.queryOne.mockResolvedValue({ count: '1' })
+
+    const result = await readNotificationBatchGroups('u1', {
+      limit: 10,
+      offset: 0,
+      batchType: 'system',
+    })
+
+    expect(result.list[0]).toMatchObject({ batchType: 'system', reconciled: true })
   })
 
   it('批量标记已读带 userId 且只更新未读行', async () => {

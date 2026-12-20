@@ -35,6 +35,8 @@ export const targetTypeLabels: Record<string, string> = {
   category: '分类',
   qrcode: '二维码',
   admin: '管理员',
+  // 用户端结算中心的对账动作（一键对账 / 单批次确认）
+  notification: '通知对账',
 }
 
 // 仅映射到管理端真实存在的模块路由；产品/管理员没有管理页面，不提供跳转

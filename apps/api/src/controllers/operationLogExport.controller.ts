@@ -46,6 +46,7 @@ const TARGET_TYPE_LABELS: Record<string, string> = {
   customer: '客户档案',
   settlement: '线下结算',
   promo: '宣传资料',
+  notification: '通知对账',
 }
 
 interface ExportLogRow {

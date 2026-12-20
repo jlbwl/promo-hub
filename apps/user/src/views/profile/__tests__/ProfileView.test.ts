@@ -1,6 +1,6 @@
 /**
- * 「我的」页入口回归：收款信息那一栏同时提供「佣金信息」，
- * 佣金从底部 Tab 移除后仍可从「我的」进入原佣金页（复用 /commissions 路由与页面组件）。
+ * 「我的」页入口回归：「我的收藏」与「收款信息」保留；
+ * 「佣金信息」入口已隐藏（回收站 / 筛选整合进「交单中心 - 已收单」），路由仍保留以兼容旧链接。
  */
 /* eslint-disable vue/one-component-per-file */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -59,28 +59,22 @@ const stubs = {
 
 const mountProfile = () => mount(ProfileView, { global: { stubs } })
 
-describe('「我的」页 · 我的收藏 / 佣金信息入口', () => {
+describe('「我的」页 · 我的收藏 / 收款信息入口', () => {
   beforeEach(() => {
     routerState.push.mockClear()
   })
 
-  it('收款信息同一栏里提供「我的收藏」与「佣金信息」入口', () => {
+  it('功能栏只保留「我的收藏」与「收款信息」，不再出现「佣金信息」', () => {
     const wrapper = mountProfile()
     const cells = wrapper.findAll('.van-cell').map(node => node.text())
-    expect(cells.slice(0, 3)).toEqual(['我的收藏', '收款信息', '佣金信息'])
+    expect(cells.slice(0, 2)).toEqual(['我的收藏', '收款信息'])
+    expect(cells.join('|')).not.toContain('佣金信息')
   })
 
   it('点击「我的收藏」跳转收藏页 /cart（底部 Tab 已移除收藏）', async () => {
     const wrapper = mountProfile()
     await wrapper.findAll('.van-cell')[0].trigger('click')
     expect(routerState.push).toHaveBeenCalledWith('/cart')
-  })
-
-  it('点击「佣金信息」跳转原佣金页 /commissions（复用页面组件，不是已删除的 Tab）', async () => {
-    const wrapper = mountProfile()
-    const commissionCell = wrapper.findAll('.van-cell')[2]
-    await commissionCell.trigger('click')
-    expect(routerState.push).toHaveBeenCalledWith('/commissions')
   })
 
   it('点击「收款信息」仍跳转原有的收款信息页', async () => {

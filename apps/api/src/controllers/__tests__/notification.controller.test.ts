@@ -1,7 +1,8 @@
 /**
  * 消息通知接口：只读写当前登录用户本人的通知。
  *
- * 关注点：未登录 401、列表分页与未读数、标记已读的归属校验与幂等。
+ * 关注点：未登录 401、列表分页与未对账批次数、标记已读的归属校验与幂等、
+ * 一键对账（整批确认、幂等、系统通知不计入、操作日志字段）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Request, Response } from 'express'
@@ -9,13 +10,15 @@ import type { Request, Response } from 'express'
 const dataMocks = vi.hoisted(() => ({
   readNotifications: vi.fn(),
   readNotificationBatchGroups: vi.fn(),
-  countUnreadNotificationBatches: vi.fn(),
+  countUnreconciledNotificationBatches: vi.fn(),
   readNotificationOwnership: vi.fn(),
   markNotificationRead: vi.fn(),
   markNotificationsRead: vi.fn(),
+  reconcileNotificationBatches: vi.fn(),
 }))
 
 vi.mock('../../data/index.js', () => dataMocks)
+vi.mock('../../utils/auditLog.js', () => ({ logAdminOperation: vi.fn() }))
 
 import {
   getMyUnreadNotificationCount,
@@ -23,7 +26,9 @@ import {
   listMyNotifications,
   markMyNotificationRead,
   markMyNotificationsRead,
+  reconcileMyNotifications,
 } from '../notification.controller.js'
+import { logAdminOperation } from '../../utils/auditLog.js'
 
 const createRes = () => {
   const res = { json: vi.fn(), status: vi.fn() } as unknown as Response
@@ -41,7 +46,9 @@ const bodyOf = (res: Response) =>
       page?: number
       pageSize?: number
       totalPages?: number
-      unreadCount?: number
+      unreconciledCount?: number
+      reconciledBatches?: number
+      reconciledRows?: number
       isRead?: boolean
       id?: string
     }
@@ -50,25 +57,30 @@ const bodyOf = (res: Response) =>
 const statusOf = (res: Response) =>
   (res.status as unknown as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as number | undefined
 
-const user = { id: 'u1', role: 'user' }
+const user = { id: 'u1', role: 'user', nickname: '张三', phone: '13800138000' }
 
 beforeEach(() => {
   vi.clearAllMocks()
   dataMocks.readNotifications.mockResolvedValue({ list: [], total: 0 })
   dataMocks.readNotificationBatchGroups.mockResolvedValue({ list: [], total: 0 })
-  dataMocks.countUnreadNotificationBatches.mockResolvedValue(0)
+  dataMocks.countUnreconciledNotificationBatches.mockResolvedValue(0)
   dataMocks.readNotificationOwnership.mockResolvedValue(null)
   dataMocks.markNotificationRead.mockResolvedValue(undefined)
   dataMocks.markNotificationsRead.mockResolvedValue(0)
+  dataMocks.reconcileNotificationBatches.mockResolvedValue({
+    reconciledBatches: 0,
+    reconciledRows: 0,
+    batchNos: [],
+  })
 })
 
 describe('GET /users/me/notifications', () => {
-  it('按登录用户分页读取，并返回同口径未读批次数', async () => {
+  it('按登录用户分页读取，并返回同口径未对账批次数', async () => {
     dataMocks.readNotifications.mockResolvedValue({
       list: [{ id: 'ntf_1', type: 'prepayment', title: '预付款已打款', content: '', isRead: false, createdAt: '' }],
       total: 21,
     })
-    dataMocks.countUnreadNotificationBatches.mockResolvedValue(4)
+    dataMocks.countUnreconciledNotificationBatches.mockResolvedValue(4)
     const res = createRes()
 
     await listMyNotifications(
@@ -82,7 +94,7 @@ describe('GET /users/me/notifications', () => {
       page: 2,
       pageSize: 10,
       totalPages: 3,
-      unreadCount: 4,
+      unreconciledCount: 4,
     })
   })
 
@@ -104,11 +116,11 @@ describe('GET /users/me/notifications', () => {
 })
 
 describe('GET /users/me/notifications/unread-count', () => {
-  it('返回本人未读数', async () => {
-    dataMocks.countUnreadNotificationBatches.mockResolvedValue(7)
+  it('返回本人未对账批次数', async () => {
+    dataMocks.countUnreconciledNotificationBatches.mockResolvedValue(7)
     const res = createRes()
     await getMyUnreadNotificationCount({ user } as unknown as Request, res)
-    expect(bodyOf(res).data).toEqual({ unreadCount: 7 })
+    expect(bodyOf(res).data).toEqual({ unreconciledCount: 7 })
   })
 
   it('未登录返回 401', async () => {
@@ -119,7 +131,7 @@ describe('GET /users/me/notifications/unread-count', () => {
 })
 
 describe('GET /users/me/notifications/batches', () => {
-  it('按类型分页读取批次聚合，并返回同口径未读批次数', async () => {
+  it('按类型分页读取批次聚合，并返回同口径未对账批次数', async () => {
     dataMocks.readNotificationBatchGroups.mockResolvedValue({
       list: [
         {
@@ -129,12 +141,13 @@ describe('GET /users/me/notifications/batches', () => {
           unreadCount: 1,
           amountCents: 5000,
           latestAt: '2026-12-20T13:00:00.000Z',
+          reconciled: false,
           list: [],
         },
       ],
       total: 11,
     })
-    dataMocks.countUnreadNotificationBatches.mockResolvedValue(3)
+    dataMocks.countUnreconciledNotificationBatches.mockResolvedValue(3)
     const res = createRes()
 
     await listMyNotificationBatches(
@@ -152,7 +165,7 @@ describe('GET /users/me/notifications/batches', () => {
       page: 2,
       pageSize: 10,
       totalPages: 2,
-      unreadCount: 3,
+      unreconciledCount: 3,
     })
   })
 
@@ -174,9 +187,9 @@ describe('GET /users/me/notifications/batches', () => {
 })
 
 describe('PUT /users/me/notifications/read', () => {
-  it('批量标记本人通知已读，并返回更新条数与角标', async () => {
+  it('批量标记本人通知已读，并返回更新条数与未对账角标', async () => {
     dataMocks.markNotificationsRead.mockResolvedValue(2)
-    dataMocks.countUnreadNotificationBatches.mockResolvedValue(1)
+    dataMocks.countUnreconciledNotificationBatches.mockResolvedValue(1)
     const res = createRes()
 
     await markMyNotificationsRead(
@@ -185,7 +198,8 @@ describe('PUT /users/me/notifications/read', () => {
     )
 
     expect(dataMocks.markNotificationsRead).toHaveBeenCalledWith('u1', ['ntf_1', 'ntf_2'])
-    expect(bodyOf(res).data).toMatchObject({ updated: 2, unreadCount: 1 })
+    // 已读不改变对账状态，角标仍是 1
+    expect(bodyOf(res).data).toMatchObject({ updated: 2, unreconciledCount: 1 })
   })
 
   it('空列表 / 超长 ID 返回 400，不改数据', async () => {
@@ -261,5 +275,122 @@ describe('PUT /users/me/notifications/:id/read', () => {
       res
     )
     expect(statusOf(res)).toBe(401)
+  })
+})
+
+describe('POST /users/me/notifications/reconcile', () => {
+  it('一键对账确认当前分类全部未对账批次，写入操作日志并返回最新角标', async () => {
+    dataMocks.reconcileNotificationBatches.mockResolvedValue({
+      reconciledBatches: 2,
+      reconciledRows: 5,
+      batchNos: ['PAY20261220-BABCDEF', 'PAY20261220-CCCCCCC'],
+    })
+    dataMocks.countUnreconciledNotificationBatches.mockResolvedValue(1)
+    const res = createRes()
+
+    await reconcileMyNotifications(
+      { user, body: { type: 'prepay' } } as unknown as Request,
+      res
+    )
+
+    // 只按当前登录用户对账，操作人取本人昵称
+    expect(dataMocks.reconcileNotificationBatches).toHaveBeenCalledWith(
+      'u1',
+      { batchType: 'prepay', batchNo: undefined },
+      '张三'
+    )
+    expect(bodyOf(res).data).toEqual({
+      reconciledBatches: 2,
+      reconciledRows: 5,
+      unreconciledCount: 1,
+    })
+
+    // 操作日志：谁、对哪个批次类型/批次号、结果
+    expect(logAdminOperation).toHaveBeenCalledTimes(1)
+    const [loggedReq, info] = vi.mocked(logAdminOperation).mock.calls[0]
+    expect((loggedReq as Request).user).toEqual(user)
+    expect(info).toMatchObject({
+      operationType: 'update',
+      targetType: 'notification',
+      targetId: 'prepay:*',
+      targetName: '结算中心对账',
+    })
+    const detail = JSON.parse(String(info.detail)) as {
+      summary: string
+      meta: Record<string, unknown>
+    }
+    expect(detail.summary).toContain('预付款批次')
+    expect(detail.meta).toEqual({
+      批次类型: '预付款批次',
+      批次号: '全部',
+      批次数: 2,
+      条数: 5,
+      结果: '已对账',
+    })
+  })
+
+  it('单批次对账把批次号写进日志对象标识，重复确认不报错且记录 0 结果', async () => {
+    dataMocks.reconcileNotificationBatches.mockResolvedValue({
+      reconciledBatches: 0,
+      reconciledRows: 0,
+      batchNos: [],
+    })
+    const res = createRes()
+
+    await reconcileMyNotifications(
+      { user, body: { type: 'settlement', batchNo: 'ST20261215000001' } } as unknown as Request,
+      res
+    )
+
+    expect(dataMocks.reconcileNotificationBatches).toHaveBeenCalledWith(
+      'u1',
+      { batchType: 'settlement', batchNo: 'ST20261215000001' },
+      '张三'
+    )
+    expect(bodyOf(res).data).toEqual({
+      reconciledBatches: 0,
+      reconciledRows: 0,
+      unreconciledCount: 0,
+    })
+    const [, info] = vi.mocked(logAdminOperation).mock.calls[0]
+    expect(info.targetId).toBe('settlement:ST20261215000001')
+    const detail = JSON.parse(String(info.detail)) as { meta: Record<string, unknown> }
+    expect(detail.meta).toMatchObject({
+      批次类型: '尾款结算批次',
+      批次号: 'ST20261215000001',
+      结果: '无未对账批次',
+    })
+  })
+
+  it('系统通知不参与对账：type=system 直接 400，不写库也不写日志', async () => {
+    const res = createRes()
+    await reconcileMyNotifications(
+      { user, body: { type: 'system' } } as unknown as Request,
+      res
+    )
+    expect(statusOf(res)).toBe(400)
+    expect(dataMocks.reconcileNotificationBatches).not.toHaveBeenCalled()
+    expect(logAdminOperation).not.toHaveBeenCalled()
+  })
+
+  it('批次号超长直接 400，不查库', async () => {
+    const res = createRes()
+    await reconcileMyNotifications(
+      { user, body: { type: 'prepay', batchNo: 'x'.repeat(65) } } as unknown as Request,
+      res
+    )
+    expect(statusOf(res)).toBe(400)
+    expect(dataMocks.reconcileNotificationBatches).not.toHaveBeenCalled()
+  })
+
+  it('未登录返回 401，且不写日志', async () => {
+    const res = createRes()
+    await reconcileMyNotifications(
+      { user: undefined, body: { type: 'prepay' } } as unknown as Request,
+      res
+    )
+    expect(statusOf(res)).toBe(401)
+    expect(dataMocks.reconcileNotificationBatches).not.toHaveBeenCalled()
+    expect(logAdminOperation).not.toHaveBeenCalled()
   })
 })

@@ -69,13 +69,19 @@ const VanCalendarStub = defineComponent({
   name: 'VanCalendar',
   props: {
     show: { type: Boolean, default: false },
-    defaultDate: { type: Date, default: undefined },
+    defaultDate: { type: [Date, Array], default: undefined },
     title: { type: String, default: '' },
     formatter: { type: Function, default: undefined },
   },
   emits: ['update:show', 'confirm', 'month-show'],
   setup(props, { emit }) {
-    const baseDate = (): Date => props.defaultDate || new Date()
+    // 区间日历的 default-date 是 [起, 止]；未选日期时为 undefined，落在当月
+    const baseDate = (): Date => {
+      const value = Array.isArray(props.defaultDate)
+        ? (props.defaultDate[0] as Date | undefined)
+        : (props.defaultDate as Date | undefined)
+      return value || new Date()
+    }
 
     const bottomInfoOf = (day: number): string => {
       if (!props.formatter) return ''

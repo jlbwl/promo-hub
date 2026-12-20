@@ -17,16 +17,18 @@ const mountSidebar = (options: {
 })
 
 describe('AppSidebar', () => {
-  it('登录后渲染 4 个一级入口 + 3 个二级入口，分组标题齐全', () => {
+  it('登录后渲染 4 个一级入口 + 2 个二级入口，分组标题齐全', () => {
     const wrapper = mountSidebar({ isLoggedIn: true, activeName: 'home' })
     const labels = wrapper.findAll('.app-sidebar__item').map(node => node.text())
-    expect(labels).toEqual(['产品大厅', '交单', '结算', '我的', '我的收藏', '收款信息', '佣金信息'])
+    // 佣金信息入口已下线（能力整合进「交单中心 - 已收单」）
+    expect(labels).toEqual(['产品大厅', '交单', '结算', '我的', '我的收藏', '收款信息'])
+    expect(labels).not.toContain('佣金信息')
 
     const titles = wrapper.findAll('.app-sidebar__group-title').map(node => node.text())
     expect(titles).toEqual(['选品', '我的业务', '账户'])
 
     expect(wrapper.findAll('.app-sidebar__item--child').map(node => node.text()))
-      .toEqual(['我的收藏', '收款信息', '佣金信息'])
+      .toEqual(['我的收藏', '收款信息'])
   })
 
   it('访客只渲染「产品大厅」与「我的」', () => {
