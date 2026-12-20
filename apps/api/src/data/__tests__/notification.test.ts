@@ -102,7 +102,7 @@ describe('notifications 数据层', () => {
     expect(params).not.toContain('')
   })
 
-  it('按结算单读取收款目标：过滤空 ID、带 user/deleted 约束', async () => {
+  it('按结算单读取收款目标：过滤空 ID、只认真实用户账号', async () => {
     dbMocks.query.mockResolvedValue([
       {
         settlementId: 'cs_1',
@@ -118,7 +118,7 @@ describe('notifications 数据层', () => {
 
     const [sql, params] = calls()[0]
     expect(sql).toContain('commission_settlements')
-    expect(sql).toContain('o.userId <>')
+    expect(sql).toContain('EXISTS (SELECT 1 FROM users u WHERE u.id = o.userId)')
     expect(sql).toContain('o.deleted = 0')
     // 去重后只查一条
     expect(params).toEqual(['cs_1'])
@@ -130,6 +130,25 @@ describe('notifications 数据层', () => {
       amountCents: 1200,
       productName: '产品A',
     })
+  })
+
+  it('系统提示类通知按 system 返回，不被归为预付款', async () => {
+    dbMocks.query.mockResolvedValue([
+      {
+        id: 'ntf_bk_sum_u1',
+        type: 'system',
+        title: '历史资金记录已补记',
+        content: '已将 2 条历史资金记录补记到消息中心。',
+        isRead: 0,
+        createdAt: '2026-12-21 10:00:00',
+      },
+    ])
+    dbMocks.queryOne.mockResolvedValue({ count: '1' })
+
+    const result = await readNotifications('u1', { limit: 20, offset: 0 })
+
+    expect(result.list[0]?.type).toBe('system')
+    expect(result.list[0]?.isRead).toBe(false)
   })
 
   it('结算单 ID 全为空时不查库', async () => {

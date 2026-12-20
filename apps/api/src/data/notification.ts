@@ -8,8 +8,8 @@ import { randomUUID } from 'node:crypto'
 import { query, queryOne } from '../db.js'
 import { beijingWallClockToIso } from './utils.js'
 
-/** 通知类型：预付（打预付款）/ 结算（打结算款 = 尾款） */
-export type NotificationType = 'prepayment' | 'settlement'
+/** 通知类型：预付（打预付款）/ 结算（打结算款 = 尾款）/ 系统提示（如历史补记汇总） */
+export type NotificationType = 'prepayment' | 'settlement' | 'system'
 
 /** 可写入的通知内容（id / createdAt 由数据库生成） */
 export interface CreateNotificationInput {
@@ -51,7 +51,8 @@ interface SettlementNotifyRow {
 const INSERT_CHUNK_SIZE = 200
 
 function toNotificationType(value: unknown): NotificationType {
-  return value === 'settlement' ? 'settlement' : 'prepayment'
+  if (value === 'settlement' || value === 'system') return value
+  return 'prepayment'
 }
 
 function isReadFlag(value: unknown): boolean {
@@ -181,7 +182,7 @@ export async function markNotificationRead(userId: string, id: string): Promise<
 
 /**
  * 按结算单读取通知目标：一条结算单对应一个订单收款人。
- * 已删除订单 / 无归属用户的订单（访客单）不产生通知。
+ * 已删除订单 / 收款人不是真实用户账号（访客单 guest、后台账号 admin_1 等）不产生通知。
  */
 export async function readSettlementNotifyTargets(
   settlementIds: string[]
@@ -197,7 +198,7 @@ export async function readSettlementNotifyTargets(
        INNER JOIN orders o ON o.id = s.orderId
       WHERE s.id IN (${placeholders})
         AND o.deleted = 0
-        AND o.userId <> ''`,
+        AND EXISTS (SELECT 1 FROM users u WHERE u.id = o.userId)`,
     ids
   )) as SettlementNotifyRow[]
 
@@ -208,6 +209,7 @@ export async function readSettlementNotifyTargets(
  * 团队尾款结算单打款后，逐单读取收款目标。
  * 只读取已回写尾款流水（commissionSettlementId）的明细，金额取实际入账流水金额，
  * 因此 100% 预付并入尾款的订单也能按真实入账阶段与金额通知。
+ * 收款人同样只认真实用户账号。
  */
 export async function readTeamTailNotifyTargets(
   teamSettlementId: string
@@ -221,7 +223,7 @@ export async function readTeamTailNotifyTargets(
       WHERE i.teamSettlementId = ?
         AND i.commissionSettlementId <> ''
         AND o.deleted = 0
-        AND o.userId <> ''`,
+        AND EXISTS (SELECT 1 FROM users u WHERE u.id = o.userId)`,
     [teamSettlementId]
   )) as SettlementNotifyRow[]
 

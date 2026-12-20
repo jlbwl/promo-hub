@@ -512,8 +512,11 @@ export interface CommissionSummary {
 }
 
 // ============ 站内通知（资金状态变更） ============
-/** prepayment=预付款已打款；settlement=结算款（尾款）已打款 */
-export type NotificationType = 'prepayment' | 'settlement'
+/**
+ * prepayment=预付款已打款；settlement=结算款（尾款）已打款；
+ * system=系统提示（如历史资金记录补记汇总，不对应单笔打款）
+ */
+export type NotificationType = 'prepayment' | 'settlement' | 'system'
 
 export interface NotificationItem {
   id: string
