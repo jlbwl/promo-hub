@@ -4,7 +4,11 @@
     <AppSidebar
       :groups="navGroups"
       :active-name="activeNav"
-      :badges="{ favorite: favoriteCount, submission: submissionSummary.unsubmitted }"
+      :badges="{
+        favorite: favoriteCount,
+        submission: submissionSummary.unsubmitted,
+        notifications: notificationState.unread,
+      }"
       @select="onNavClick"
     />
 
@@ -25,8 +29,8 @@
           <van-icon :name="item.icon" />
           <span>{{ item.label }}</span>
           <van-badge
-            v-if="item.name === 'cart' && favoriteCount > 0"
-            :content="favoriteCount"
+            v-if="desktopBadgeCount(item) > 0"
+            :content="navBadgeText(item)"
             class="desktop-nav__badge"
           />
         </button>
@@ -71,6 +75,16 @@
       >
         交单
       </van-tabbar-item>
+      <!-- 消息（仅登录用户可见；角标 = 未读资金通知数，预付款/结算款打款后出现） -->
+      <van-tabbar-item
+        v-if="isLoggedIn"
+        to="/notifications"
+        icon="bell"
+        name="notifications"
+        :badge="notificationBadge"
+      >
+        消息
+      </van-tabbar-item>
       <!-- 我的（收藏 / 收款信息 / 佣金信息都在这里） -->
       <van-tabbar-item
         to="/profile"
@@ -93,6 +107,7 @@ import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
 import type { CartItem } from '@promo/shared/types'
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 import { useSubmissionSummary } from '../composables/useSubmissionSummary'
+import { useNotifications } from '../composables/useNotifications'
 import AppSidebar from './AppSidebar.vue'
 import { buildNavGroups, buildNavItems, resolveActiveNav, type NavEntryName, type NavItem } from './userNav'
 
@@ -107,6 +122,16 @@ const favoriteCount = ref(0)
 
 // 待交单数量（交单菜单角标）：与交单中心页签共用同一份模块级状态，数字恒等
 const { summary: submissionSummary, loadSummary: loadSubmissionSummary } = useSubmissionSummary()
+
+// 未读通知数（消息菜单角标）：与消息页共用同一份模块级状态
+const { notificationState, loadUnreadCount: loadUnreadNotifications } = useNotifications()
+
+// 角标超过 99 收敛为 99+，与侧边菜单口径一致
+const notificationBadge = computed(() => {
+  const count = notificationState.unread
+  if (count <= 0) return ''
+  return count > 99 ? '99+' : String(count)
+})
 
 // 获取当前用户ID
 const getUserId = () => {
@@ -136,15 +161,40 @@ const refreshUnsubmittedCount = (): void => {
   void loadSubmissionSummary()
 }
 
+// 未读通知轮询间隔：后台打款后用户端无需手动刷新也能在一分钟内看到角标
+const NOTIFICATION_POLL_INTERVAL = 60_000
+let notificationTimer: ReturnType<typeof setInterval> | null = null
+
+// 刷新未读通知数（失败保留旧值；未登录不发请求）
+const refreshNotificationBadge = (): void => {
+  if (!localStorage.getItem('user_token')) return
+  void loadUnreadNotifications()
+}
+
+// 页面重新可见时立即补拉一次，避免后台挂起期间轮询暂停导致角标滞后
+const onVisibilityChange = (): void => {
+  if (document.visibilityState === 'visible') refreshNotificationBadge()
+}
+
 onMounted(() => {
   fetchFavoriteCount()
+  refreshNotificationBadge()
   window.addEventListener('favorites-changed', fetchFavoriteCount)
   window.addEventListener('submission-changed', refreshUnsubmittedCount)
+  window.addEventListener('notifications-changed', refreshNotificationBadge)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  notificationTimer = setInterval(refreshNotificationBadge, NOTIFICATION_POLL_INTERVAL)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('favorites-changed', fetchFavoriteCount)
   window.removeEventListener('submission-changed', refreshUnsubmittedCount)
+  window.removeEventListener('notifications-changed', refreshNotificationBadge)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  if (notificationTimer) {
+    clearInterval(notificationTimer)
+    notificationTimer = null
+  }
 })
 
 // 获取当前路由
@@ -181,6 +231,18 @@ const onBeforeTabChange = (name: string | number) => {
 // 桌面顶部导航项与侧边菜单共用同一份清单（底部 Tab 的 to/icon/name 也与此一致）
 const navItems = computed(() => buildNavItems(isLoggedIn.value))
 const navGroups = computed(() => buildNavGroups(isLoggedIn.value))
+
+// 桌面顶部导航角标：沿用原口径只给收藏，新增消息未读；交单角标仍在底栏/侧边菜单
+const desktopBadgeCount = (item: NavItem): number => {
+  if (item.name === 'cart') return favoriteCount.value
+  if (item.name === 'notifications') return notificationState.unread
+  return 0
+}
+
+const navBadgeText = (item: NavItem): string => {
+  const count = desktopBadgeCount(item)
+  return count > 99 ? '99+' : String(count)
+}
 
 // 三种形态共用的高亮规则：按路由推导（与 van-tabbar 的 route 模式同一口径）
 const activeNav = computed(() => resolveActiveNav(route.path))

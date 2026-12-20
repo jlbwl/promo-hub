@@ -103,6 +103,7 @@ import { post, clearAuthStorage, getRefreshToken } from '@promo/shared/utils/req
 import { clearOrderContacts } from '../composables/useOrderContacts'
 import { resetPriceVisibility } from '../composables/usePriceVisibility'
 import { resetSubmissionSummary } from '../composables/useSubmissionSummary'
+import { resetNotificationState } from '../composables/useNotifications'
 import UserHeader from './profile/components/UserHeader.vue'
 import PasswordDialog from './profile/components/PasswordDialog.vue'
 import ContactServiceDialog from './profile/components/ContactServiceDialog.vue'
@@ -188,6 +189,8 @@ const doLogout = async () => {
     resetPriceVisibility()
     // 复位交单汇总：角标与页签共用的计数不得带到下一个账号
     resetSubmissionSummary()
+    // 复位未读通知：消息角标不得把上一个账号的未读数带给下一个账号
+    resetNotificationState()
     // 统一清除本地认证信息（token、refresh token、login_type 等）
     clearAuthStorage()
     showToast('已退出登录')

@@ -51,6 +51,13 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '交单', requiresAuth: true }
       },
       {
+        path: 'notifications',
+        name: 'Notifications',
+        component: () => import('../views/NotificationsView.vue'),
+        // 资金状态变更通知（预付款 / 结算款已打款），仅登录用户可查看本人消息
+        meta: { title: '消息通知', requiresAuth: true }
+      },
+      {
         path: 'cart',
         name: 'Cart',
         component: () => import('../views/CartView.vue'),
@@ -126,7 +133,7 @@ export const authGuard = (to: RouteLocationNormalized, _from: RouteLocationNorma
       }
       // 访客访问收藏/佣金/交单页：提示后跳登录页并带回跳路径。
       // 不能 next(false)：首次导航被中止会导致根路由组件从未渲染，整页白屏。
-      if (to.path === '/cart' || to.path === '/commissions' || to.path === '/submission') {
+      if (to.path === '/cart' || to.path === '/commissions' || to.path === '/submission' || to.path === '/notifications') {
         showToast('访客模式不支持该功能')
       }
       next({ name: 'Login', query: { redirect: to.fullPath } })

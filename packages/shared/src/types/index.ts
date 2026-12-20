@@ -511,6 +511,28 @@ export interface CommissionSummary {
   paid: number
 }
 
+// ============ 站内通知（资金状态变更） ============
+/** prepayment=预付款已打款；settlement=结算款（尾款）已打款 */
+export type NotificationType = 'prepayment' | 'settlement'
+
+export interface NotificationItem {
+  id: string
+  type: NotificationType
+  title: string
+  content: string
+  isRead: boolean
+  createdAt: string
+}
+
+export interface NotificationListResult extends PaginatedResponse<NotificationItem> {
+  /** 当前用户未读条数（与角标同口径） */
+  unreadCount: number
+}
+
+export interface NotificationUnreadCount {
+  unreadCount: number
+}
+
 // ============ 通用 ============
 export interface PaginatedResponse<T> {
   list: T[]

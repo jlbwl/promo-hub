@@ -51,6 +51,7 @@ import { formatMySQLDateTime } from '../data/utils.js'
 import { maskPhone } from '../utils/phone.js'
 import logger from '../utils/logger.js'
 import { COMPOUND_DEDUPE_WINDOW_SECONDS } from '../utils/orderDedupe.js'
+import { queueSettlementPaidNotifications } from './NotificationService.js'
 
 /**
  * 佣金分阶段结算业务层（M2：快照 + 预付；M3：尾款 + settled 语义）。
@@ -410,6 +411,9 @@ export class CommissionSettlementService {
       }
     }
 
+    // 资金已落库提交：异步写用户端通知，失败只记日志，不影响打款结果
+    queueSettlementPaidNotifications([result.settlementId])
+
     return {
       settlementId: result.settlementId,
       orderId: result.orderId,
@@ -427,7 +431,7 @@ export class CommissionSettlementService {
     payload: { date: string; teamName: string; managerId?: string },
     actor: CommissionActor
   ): Promise<BatchPrepayPaidResult> {
-    return batchMarkPrepayPaidTx({
+    const result = await batchMarkPrepayPaidTx({
       date: payload.date,
       teamName: payload.teamName,
       managerId: payload.managerId || '',
@@ -438,6 +442,12 @@ export class CommissionSettlementService {
       ip: actor.ip,
       userAgent: actor.userAgent,
     })
+
+    // 只对本次真正打款成功的流水发通知：跳过（已打款/作废/冲正/抵扣）不再重复提醒
+    if (result.paidCount > 0) {
+      queueSettlementPaidNotifications(result.paid.map((item) => item.settlementId))
+    }
+    return result
   }
 
   /** 取消（作废）预付结算单：仅未打款、订单未确认完成时允许 */

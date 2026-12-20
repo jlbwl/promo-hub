@@ -5,12 +5,12 @@
  */
 
 // 底部 Tab / 顶部导航的一级入口：佣金与收藏已收进「我的」，不再占用一级位置
-export type NavName = 'home' | 'submission' | 'profile'
+export type NavName = 'home' | 'submission' | 'notifications' | 'profile'
 
 // 收藏 / 收款信息 / 佣金信息是「我的」的二级页：只出现在侧边菜单，不占底部 Tab / 顶部导航的位置
 export type NavEntryName = NavName | 'cart' | 'payment' | 'commissions'
 
-export type NavBadge = 'favorite' | 'submission'
+export type NavBadge = 'favorite' | 'submission' | 'notifications'
 
 export interface NavItem {
   name: NavEntryName
@@ -39,7 +39,9 @@ export const buildNavGroups = (isLoggedIn: boolean): NavGroup[] => {
     groups.push({
       title: '我的业务',
       items: [
-        { name: 'submission', label: '交单', icon: 'todo-list-o', path: '/submission', badge: 'submission' }
+        { name: 'submission', label: '交单', icon: 'todo-list-o', path: '/submission', badge: 'submission' },
+        // 资金状态变更通知（预付款 / 结算款已打款），未读数由布局层注入
+        { name: 'notifications', label: '消息', icon: 'bell', path: '/notifications', badge: 'notifications' }
       ]
     })
   }
@@ -93,6 +95,7 @@ export const resolveActiveNav = (path: string): NavEntryName | '' => {
   if (path.startsWith('/home') || path.startsWith('/product')) return 'home'
   if (path.startsWith('/cart')) return 'cart'
   if (path.startsWith('/submission')) return 'submission'
+  if (path.startsWith('/notifications')) return 'notifications'
   if (path.startsWith('/commissions')) return 'commissions'
   return ''
 }

@@ -65,12 +65,13 @@ describe('底部导航 · 佣金入口', () => {
     routerState.push.mockClear()
   })
 
-  it('登录后底部只有产品大厅 / 交单 / 我的，不再有收藏与佣金', () => {
+  it('登录后底部为产品大厅 / 交单 / 消息 / 我的，不再有收藏与佣金', () => {
     const wrapper = mountLayout('/home', true)
     const labels = tabLabels(wrapper)
-    expect(labels).toHaveLength(3)
+    expect(labels).toHaveLength(4)
     expect(labels.join('')).toContain('产品大厅')
     expect(labels.join('')).toContain('交单')
+    expect(labels.join('')).toContain('消息')
     expect(labels.join('')).toContain('我的')
     expect(labels.join('')).not.toContain('收藏')
     expect(labels.join('')).not.toContain('佣金')
@@ -84,10 +85,10 @@ describe('底部导航 · 佣金入口', () => {
   it('打开已移除一级入口的二级页时，底栏不会把已删除的 Tab 当作选中项', () => {
     for (const path of ['/commissions', '/cart']) {
       const wrapper = mountLayout(path, true)
-      expect(tabLabels(wrapper)).toHaveLength(3)
+      expect(tabLabels(wrapper)).toHaveLength(4)
 
       const tabbar = wrapper.findComponent(VanTabbarStub)
-      expect(['home', 'submission', 'profile']).toContain(tabbar.props('modelValue'))
+      expect(['home', 'submission', 'notifications', 'profile']).toContain(tabbar.props('modelValue'))
     }
   })
 })

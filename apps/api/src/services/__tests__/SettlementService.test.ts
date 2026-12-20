@@ -27,6 +27,11 @@ const dataMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../../data/index.js', () => dataMocks)
+// 通知派发是打款成功后的旁路动作：单测不落库，只验证资金结果
+vi.mock('../NotificationService.js', () => ({
+  queueSettlementPaidNotifications: vi.fn(),
+  queueTeamTailPaidNotifications: vi.fn(),
+}))
 
 import {
   SettlementService,

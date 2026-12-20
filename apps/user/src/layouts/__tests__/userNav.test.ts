@@ -16,10 +16,11 @@ describe('userNav · 入口清单', () => {
     expect(groups.flatMap(group => group.items).map(item => item.name)).toEqual(['home', 'profile'])
   })
 
-  it('登录后底部 Tab 只剩 3 项，收藏与佣金不再占一级入口', () => {
+  it('登录后底部 Tab 为 4 项，收藏与佣金不占一级入口', () => {
     const items = buildNavItems(true)
-    expect(items.map(item => item.name)).toEqual(['home', 'submission', 'profile'])
+    expect(items.map(item => item.name)).toEqual(['home', 'submission', 'notifications', 'profile'])
     const labels = items.map(item => item.label)
+    expect(labels).toContain('消息')
     expect(labels).not.toContain('佣金')
     expect(labels).not.toContain('收藏')
   })
@@ -28,7 +29,7 @@ describe('userNav · 入口清单', () => {
     const groups = buildNavGroups(true)
     const all = groups.flatMap(group => group.items)
     expect(all.map(item => item.name)).toEqual([
-      'home', 'submission', 'profile', 'cart', 'payment', 'commissions'
+      'home', 'submission', 'notifications', 'profile', 'cart', 'payment', 'commissions'
     ])
 
     const cart = all.find(item => item.name === 'cart')
@@ -54,17 +55,17 @@ describe('userNav · 入口清单', () => {
     expect(bottomNames).not.toContain('commissions')
   })
 
-  it('角标数据源：交单在底部，收藏在「我的」二级入口', () => {
+  it('角标数据源：交单与消息在底部，收藏在「我的」二级入口', () => {
     const bottomBadges = buildNavItems(true)
       .filter(item => item.badge)
       .map(item => item.badge)
-    expect(bottomBadges).toEqual(['submission'])
+    expect(bottomBadges).toEqual(['submission', 'notifications'])
 
     const allBadges = buildNavGroups(true)
       .flatMap(group => group.items)
       .filter(item => item.badge)
       .map(item => item.badge)
-    expect(allBadges).toEqual(['submission', 'favorite'])
+    expect(allBadges).toEqual(['submission', 'notifications', 'favorite'])
   })
 })
 
@@ -78,6 +79,12 @@ describe('userNav · 路由高亮', () => {
     expect(resolveActiveNav('/submission')).toBe('submission')
     expect(resolveActiveNav('/profile')).toBe('profile')
     expect(resolveActiveNav('/profile/')).toBe('profile')
+  })
+
+  it('消息通知页点亮「消息」一级入口，无父级', () => {
+    expect(resolveActiveNav('/notifications')).toBe('notifications')
+    const groups = buildNavGroups(true)
+    expect(resolveActiveParent(groups, 'notifications')).toBe('')
   })
 
   it('收藏页高亮「我的收藏」二级入口（父级「我的」弱高亮）', () => {

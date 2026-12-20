@@ -19,6 +19,7 @@ import leadRoiRoutes from './leadRoi.routes.js'
 import leadSourceRoutes from './leadSource.routes.js'
 import kbAdminRoutes from './kbAdmin.routes.js'
 import marketingLinkRoutes from './marketingLink.routes.js'
+import notificationRoutes from './notification.routes.js'
 
 const router: Router = Router()
 
@@ -50,5 +51,7 @@ router.use(leadSourceRoutes)
 router.use(kbAdminRoutes)
 // AI 获客推广链接（仅 admin）：服务端现签落地页链接，密钥不出进程
 router.use(marketingLinkRoutes)
+// 用户端站内通知：资金状态变更消息（预付款/结算款已打款）
+router.use(notificationRoutes)
 
 export default router
