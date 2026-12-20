@@ -7,7 +7,7 @@
  * - 幂等由触发方保证（重复打款在资金层即被拒绝，不会重复通知）；
  * - 通知内容在写入时固化金额与产品名，后续改动不影响历史消息。
  */
-import { formatCentsAsYuan, getErrorMessage } from '@promo/shared'
+import { formatCentsAsYuan, getErrorMessage, maskPhone } from '@promo/shared'
 import logger from '../utils/logger.js'
 import {
   insertNotifications,
@@ -25,15 +25,16 @@ const TITLE_BY_STAGE: Record<SettlementNotifyTarget['settleStage'], string> = {
   tail: '结算款已打款',
 }
 
-/** 单条通知的标题与正文（金额、产品名均为快照值） */
+/** 单条通知的标题与正文（金额、产品名、客户姓名/手机号均为快照值，手机号展示前脱敏） */
 function buildNotification(target: SettlementNotifyTarget): CreateNotificationInput | null {
   // 金额为 0 说明没有实际资金变动，不产生通知
   if (target.amountCents <= 0 || !target.userId) return null
   const productName = target.productName || '未命名产品'
   const amountText = formatCentsAsYuan(target.amountCents)
-  const content = target.settleStage === 'tail'
-    ? `订单「${productName}」的结算款（尾款）${amountText} 已打款到账，请注意查收。`
-    : `订单「${productName}」的预付款${amountText} 已打款到账，请注意查收。`
+  const customerName = target.userName.trim() || '--'
+  const customerPhone = maskPhone(target.userPhone)
+  const stageText = target.settleStage === 'tail' ? '结算款（尾款）' : '预付款'
+  const content = `${customerName}（${customerPhone}）的订单「${productName}」的${stageText}${amountText} 已打款到账，请注意查收。`
   return {
     userId: target.userId,
     type: target.settleStage === 'tail' ? 'settlement' : 'prepayment',

@@ -102,7 +102,7 @@ describe('notifications 数据层', () => {
     expect(params).not.toContain('')
   })
 
-  it('按结算单读取收款目标：过滤空 ID、只认真实用户账号', async () => {
+  it('按结算单读取收款目标：过滤空 ID、只认真实用户账号，并带出客户姓名/手机号', async () => {
     dbMocks.query.mockResolvedValue([
       {
         settlementId: 'cs_1',
@@ -111,6 +111,8 @@ describe('notifications 数据层', () => {
         amountCents: '1200',
         productNameSnapshot: '产品A',
         userId: 'u1',
+        userName: '张三',
+        userPhone: '13800138000',
       },
     ])
 
@@ -118,6 +120,7 @@ describe('notifications 数据层', () => {
 
     const [sql, params] = calls()[0]
     expect(sql).toContain('commission_settlements')
+    expect(sql).toContain('o.userName, o.userPhone')
     expect(sql).toContain('EXISTS (SELECT 1 FROM users u WHERE u.id = o.userId)')
     expect(sql).toContain('o.deleted = 0')
     // 去重后只查一条
@@ -129,6 +132,8 @@ describe('notifications 数据层', () => {
       settleStage: 'tail',
       amountCents: 1200,
       productName: '产品A',
+      userName: '张三',
+      userPhone: '13800138000',
     })
   })
 

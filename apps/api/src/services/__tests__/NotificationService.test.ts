@@ -24,6 +24,8 @@ const prepayTarget = {
   settleStage: 'prepay' as const,
   amountCents: 3000,
   productName: '产品A',
+  userName: '张三',
+  userPhone: '13800138000',
 }
 
 beforeEach(() => {
@@ -33,7 +35,7 @@ beforeEach(() => {
 })
 
 describe('NotificationService 文案与降级', () => {
-  it('预付款通知固化产品名与金额', async () => {
+  it('预付款通知固化产品名、金额、客户姓名与脱敏手机号', async () => {
     await createSettlementPaidNotifications(['cs_1'])
 
     expect(dataMocks.readSettlementNotifyTargets).toHaveBeenCalledWith(['cs_1'])
@@ -42,12 +44,22 @@ describe('NotificationService 文案与降级', () => {
         userId: 'u1',
         type: 'prepayment',
         title: '预付款已打款',
-        content: '订单「产品A」的预付款¥30.00 已打款到账，请注意查收。',
+        content: '张三（138****8000）的订单「产品A」的预付款¥30.00 已打款到账，请注意查收。',
       },
     ])
   })
 
-  it('尾款通知类型为 settlement，金额为分转元', async () => {
+  it('正文包含姓名与脱敏手机号，且不含完整手机号', async () => {
+    await createSettlementPaidNotifications(['cs_1'])
+
+    const rows = dataMocks.insertNotifications.mock.calls[0][0] as Array<{ content: string }>
+    const content = rows[0]?.content || ''
+    expect(content).toContain('张三')
+    expect(content).toContain('138****8000')
+    expect(content).not.toContain('13800138000')
+  })
+
+  it('尾款通知类型为 settlement，金额为分转元，同样带客户信息', async () => {
     dataMocks.readSettlementNotifyTargets.mockResolvedValue([
       { ...prepayTarget, settleStage: 'tail', amountCents: 12345 },
     ])
@@ -57,8 +69,9 @@ describe('NotificationService 文案与降级', () => {
     expect(rows[0]).toMatchObject({
       type: 'settlement',
       title: '结算款已打款',
-      content: '订单「产品A」的结算款（尾款）¥123.45 已打款到账，请注意查收。',
+      content: '张三（138****8000）的订单「产品A」的结算款（尾款）¥123.45 已打款到账，请注意查收。',
     })
+    expect(rows[0]?.content).not.toContain('13800138000')
   })
 
   it('金额为 0 的流水不产生通知（没有实际资金变动）', async () => {

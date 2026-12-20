@@ -45,6 +45,8 @@ interface SettlementNotifyRow {
   amountCents?: number | string
   productNameSnapshot?: string
   userId?: string
+  userName?: string | null
+  userPhone?: string | null
 }
 
 /** 单条 INSERT 的批量上限：避免 SQL 过长触及 max_allowed_packet */
@@ -78,6 +80,10 @@ export interface SettlementNotifyTarget {
   settleStage: 'prepay' | 'tail'
   amountCents: number
   productName: string
+  /** 订单客户姓名（通知展示用） */
+  userName: string
+  /** 订单客户手机号（通知展示前必须脱敏） */
+  userPhone: string
 }
 
 function toSettlementNotifyTargets(rows: SettlementNotifyRow[]): SettlementNotifyTarget[] {
@@ -90,6 +96,8 @@ function toSettlementNotifyTargets(rows: SettlementNotifyRow[]): SettlementNotif
       settleStage: row.settleStage === 'tail' ? 'tail' : 'prepay',
       amountCents: Number(row.amountCents) || 0,
       productName: String(row.productNameSnapshot || ''),
+      userName: String(row.userName || ''),
+      userPhone: String(row.userPhone || ''),
     }))
 }
 
@@ -193,7 +201,7 @@ export async function readSettlementNotifyTargets(
   const placeholders = ids.map(() => '?').join(', ')
   const rows = (await query(
     `SELECT s.id AS settlementId, s.orderId, s.settleStage, s.amountCents,
-            s.productNameSnapshot, o.userId
+            s.productNameSnapshot, o.userId, o.userName, o.userPhone
        FROM commission_settlements s
        INNER JOIN orders o ON o.id = s.orderId
       WHERE s.id IN (${placeholders})
@@ -216,7 +224,7 @@ export async function readTeamTailNotifyTargets(
 ): Promise<SettlementNotifyTarget[]> {
   const rows = (await query(
     `SELECT s.id AS settlementId, i.orderId, s.settleStage, s.amountCents,
-            s.productNameSnapshot, o.userId
+            s.productNameSnapshot, o.userId, o.userName, o.userPhone
        FROM team_tail_settlement_items i
        INNER JOIN commission_settlements s ON s.id = i.commissionSettlementId
        INNER JOIN orders o ON o.id = i.orderId
