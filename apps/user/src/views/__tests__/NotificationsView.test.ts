@@ -149,9 +149,9 @@ describe('结算中心页', () => {
     expect(wrapper.text()).toContain('预付款')
     expect(wrapper.text()).toContain('尾款结算')
     expect(wrapper.find('.batch-card').classes()).toContain('batch-card--unread')
-    // 未对账批次：橙色竖条 + 「未对账」标识
+    // 未对账批次：暖色竖条 + 标题右侧可点击的「一键对账」
     expect(wrapper.find('.batch-card').classes()).toContain('batch-card--unreconciled')
-    expect(wrapper.find('.batch-card__reconcile').text()).toBe('未对账')
+    expect(wrapper.find('.batch-card__reconcile-btn').text()).toBe('一键对账')
     expect(wrapper.text()).toContain('PAY20261220-BABCDEF')
     expect(wrapper.text()).toContain('2 条')
     expect(wrapper.text()).toContain('合计 ¥50.00')
@@ -159,11 +159,13 @@ describe('结算中心页', () => {
     // 页头与角标都按「未对账批次数」展示
     expect(wrapper.text()).toContain('有 1 个批次未对账')
     expect(notificationState.unreconciled).toBe(1)
+    // 页签下的全局对账横条已移除
+    expect(wrapper.find('.reconcile-bar').exists()).toBe(false)
     expect(wrapper.findAll('.notification-item')[0].classes()).toContain('notification-item--unread')
     expect(wrapper.findAll('.notification-item')[1].classes()).not.toContain('notification-item--unread')
   })
 
-  it('已对账批次显示「已对账」且不再有未对账视觉；未读明细保持未读样式', async () => {
+  it('已对账批次在同一位置显示只读「已对账」，不再给按钮；未读明细保持未读样式', async () => {
     mockGet.mockImplementation((url: string) => {
       if (url === '/users/me/notifications/unread-count') {
         return Promise.resolve({ code: 0, message: 'ok', data: { unreconciledCount: 0 } })
@@ -178,14 +180,15 @@ describe('结算中心页', () => {
     const wrapper = mount(NotificationsView, { global: { stubs } })
     await flushPromises()
 
-    expect(wrapper.find('.batch-card__reconcile').text()).toBe('已对账')
+    expect(wrapper.find('.batch-card__reconciled').text()).toBe('已对账')
+    expect(wrapper.find('.batch-card__reconcile-btn').exists()).toBe(false)
     expect(wrapper.find('.batch-card').classes()).not.toContain('batch-card--unreconciled')
     // 对账不强制改已读：未读明细仍是未读样式
     expect(wrapper.findAll('.notification-item')[0].classes()).toContain('notification-item--unread')
     expect(wrapper.text()).not.toContain('个批次未对账')
   })
 
-  it('一键对账：二次确认后只对当前分类全部未对账批次对账，并即时更新角标', async () => {
+  it('批次对账：标题右侧按钮二次确认后只提交本批次，成功后立即切换为已对账', async () => {
     let batchLoads = 0
     mockGet.mockImplementation((url: string) => {
       if (url === '/users/me/notifications/unread-count') {
@@ -203,17 +206,62 @@ describe('结算中心页', () => {
     const wrapper = mount(NotificationsView, { global: { stubs } })
     await flushPromises()
 
-    expect(wrapper.find('.batch-card__reconcile').text()).toBe('未对账')
+    expect(wrapper.find('.batch-card__reconcile-btn').text()).toBe('一键对账')
 
-    await wrapper.find('.reconcile-bar__action').trigger('click')
+    await wrapper.find('.batch-card__reconcile-btn').trigger('click')
     await flushPromises()
 
     expect(mockConfirm).toHaveBeenCalledTimes(1)
-    expect(mockPost).toHaveBeenCalledWith('/users/me/notifications/reconcile', { type: 'prepay' })
+    // 只对账当前批次：请求带上该批次号，而不是整个分类
+    expect(mockPost).toHaveBeenCalledWith('/users/me/notifications/reconcile', {
+      type: 'prepay',
+      batchNo: 'PAY20261220-BABCDEF',
+    })
     expect(notificationState.unreconciled).toBe(0)
-    expect(mockToast).toHaveBeenCalledWith('已对账 1 个批次')
-    // 成功后回服务端重取批次，卡片标识同步为已对账
-    expect(wrapper.find('.batch-card__reconcile').text()).toBe('已对账')
+    expect(mockToast).toHaveBeenCalledWith('「PAY20261220-BABCDEF」已对账')
+    // 成功后回服务端重取，该批次切换为已对账
+    expect(wrapper.find('.batch-card__reconciled').text()).toBe('已对账')
+    expect(wrapper.find('.batch-card__reconcile-btn').exists()).toBe(false)
+  })
+
+  it('只对账当前批次：同类其他未对账批次保持原状', async () => {
+    const another = {
+      ...batch,
+      batchNo: 'PAY20261221-CCCCCCC',
+      list: [{ ...unreadItem, id: 'ntf_3', batchNo: 'PAY20261221-CCCCCCC' }],
+    }
+    let batchLoads = 0
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/users/me/notifications/unread-count') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { unreconciledCount: 1 } })
+      }
+      batchLoads += 1
+      return Promise.resolve(
+        batchListResponse({
+          list: [
+            { ...batch, reconciled: batchLoads > 1 },
+            { ...another, reconciled: false },
+          ],
+          unreconciledCount: 1,
+        })
+      )
+    })
+    const wrapper = mount(NotificationsView, { global: { stubs } })
+    await flushPromises()
+
+    expect(wrapper.findAll('.batch-card__reconcile-btn')).toHaveLength(2)
+
+    await wrapper.findAll('.batch-card__reconcile-btn')[0].trigger('click')
+    await flushPromises()
+
+    expect(mockPost).toHaveBeenCalledWith('/users/me/notifications/reconcile', {
+      type: 'prepay',
+      batchNo: 'PAY20261220-BABCDEF',
+    })
+    // 只有被点的那一批变成已对账，另一批仍可对账
+    expect(wrapper.findAll('.batch-card__reconciled')).toHaveLength(1)
+    expect(wrapper.findAll('.batch-card__reconcile-btn')).toHaveLength(1)
+    expect(wrapper.findAll('.batch-card__no')[1].text()).toBe('PAY20261221-CCCCCCC')
   })
 
   it('取消二次确认不对账', async () => {
@@ -221,13 +269,13 @@ describe('结算中心页', () => {
     const wrapper = mount(NotificationsView, { global: { stubs } })
     await flushPromises()
 
-    await wrapper.find('.reconcile-bar__action').trigger('click')
+    await wrapper.find('.batch-card__reconcile-btn').trigger('click')
     await flushPromises()
 
     expect(mockPost).not.toHaveBeenCalled()
   })
 
-  it('其他通知页签不参与对账：按钮禁用且不展示对账标识', async () => {
+  it('其他通知页签不参与对账：既无对账按钮也无对账标识', async () => {
     mockGet.mockImplementation((url: string) => {
       if (url === '/users/me/notifications/unread-count') {
         return Promise.resolve({ code: 0, message: 'ok', data: { unreconciledCount: 1 } })
@@ -255,9 +303,8 @@ describe('结算中心页', () => {
     await wrapper.findAll('.batch-tabs__item')[2].trigger('click')
     await flushPromises()
 
-    expect(wrapper.text()).toContain('其他通知不参与对账')
-    expect(wrapper.find('.batch-card__reconcile').exists()).toBe(false)
-    expect(wrapper.find('.reconcile-bar__action').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.batch-card__reconcile-btn').exists()).toBe(false)
+    expect(wrapper.find('.batch-card__reconciled').exists()).toBe(false)
   })
 
   it('切换页签按类型重新请求批次', async () => {
@@ -367,6 +414,20 @@ describe('结算中心页', () => {
     await toggle.trigger('click')
     expect(toggle.attributes('aria-expanded')).toBe('true')
     expect(wrapper.find(`#${controls}`).attributes('style') || '').not.toContain('display: none')
+  })
+
+  it('点击标题右侧折叠指示同样能收起/展开，与标题按钮同效', async () => {
+    const wrapper = mount(NotificationsView, { global: { stubs } })
+    await flushPromises()
+
+    const toggle = wrapper.find('.batch-card__toggle')
+    const caret = wrapper.find('.batch-card__caret')
+
+    await caret.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+
+    await caret.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
   })
 
   it('折叠批次不改变未读数与角标口径', async () => {

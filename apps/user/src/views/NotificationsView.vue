@@ -33,31 +33,7 @@
       </button>
     </div>
 
-    <!-- 一键对账：只确认当前分类（预付款 / 尾款结算）下的全部未对账批次 -->
-    <div class="reconcile-bar">
-      <p class="reconcile-bar__hint">
-        <template v-if="activeTab === 'system'">
-          其他通知不参与对账
-        </template>
-        <template v-else-if="unreconciledCount > 0">
-          共 {{ unreconciledCount }} 个批次未对账，一键对账确认当前分类
-        </template>
-        <template v-else>
-          全部批次已对账
-        </template>
-      </p>
-      <van-button
-        class="reconcile-bar__action"
-        type="primary"
-        size="small"
-        round
-        :disabled="!canReconcile"
-        :loading="reconciling"
-        @click="reconcileAll"
-      >
-        一键对账
-      </van-button>
-    </div>
+    <!-- 一键对账已下放到每个批次标题右侧，只确认该批次；这里不再保留分类级横条 -->
 
     <van-pull-refresh
       v-model="refreshing"
@@ -121,27 +97,44 @@
                   <span class="batch-card__title">
                     <span class="batch-card__kind">{{ batchKindLabel(batch.batchType) }}</span>
                     <span class="batch-card__no">{{ batch.batchNo || '历史补记' }}</span>
-                    <span
-                      v-if="showReconcileTag(batch)"
-                      class="batch-card__reconcile"
-                      :class="{ 'batch-card__reconcile--done': batch.reconciled }"
-                    >{{ batch.reconciled ? '已对账' : '未对账' }}</span>
-                    <span
-                      class="batch-card__caret"
-                      :class="{ 'batch-card__caret--collapsed': !isExpanded(batch) }"
-                      aria-hidden="true"
-                    />
-                  </span>
-                  <span class="batch-card__meta">
-                    <span>{{ formatTime(batch.latestAt) }}</span>
-                    <span>{{ batch.count }} 条</span>
-                    <span v-if="batch.amountCents > 0">合计 ¥{{ formatAmount(batch.amountCents) }}</span>
-                    <span
-                      v-if="batch.unreadCount > 0"
-                      class="batch-card__unread"
-                    >{{ batch.unreadCount }} 条未读</span>
                   </span>
                 </button>
+                <div class="batch-card__actions">
+                  <!-- 未对账：可点击的一键对账（只作用于本批次）；已对账：同位置只读状态文本 -->
+                  <template v-if="showReconcileTag(batch)">
+                    <van-button
+                      v-if="!batch.reconciled"
+                      class="batch-card__reconcile-btn"
+                      type="primary"
+                      size="mini"
+                      round
+                      :loading="reconcilingKey === batchKey(batch)"
+                      @click="reconcileBatch(batch)"
+                    >
+                      一键对账
+                    </van-button>
+                    <span
+                      v-else
+                      class="batch-card__reconciled"
+                    >已对账</span>
+                  </template>
+                </div>
+                <!-- 折叠开关的视觉部分：点击与标题按钮同效，键盘可达性由标题按钮保证 -->
+                <span
+                  class="batch-card__caret"
+                  :class="{ 'batch-card__caret--collapsed': !isExpanded(batch) }"
+                  aria-hidden="true"
+                  @click="toggleBatch(batch)"
+                />
+                <span class="batch-card__meta">
+                  <span>{{ formatTime(batch.latestAt) }}</span>
+                  <span>{{ batch.count }} 条</span>
+                  <span v-if="batch.amountCents > 0">合计 ¥{{ formatAmount(batch.amountCents) }}</span>
+                  <span
+                    v-if="batch.unreadCount > 0"
+                    class="batch-card__unread"
+                  >{{ batch.unreadCount }} 条未读</span>
+                </span>
                 <button
                   v-if="batch.unreadCount > 0"
                   type="button"
@@ -206,7 +199,7 @@
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { ref, computed, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { showConfirmDialog, showToast } from 'vant'
 import { get, post, put } from '@promo/shared/utils/request'
 import type {
@@ -244,13 +237,9 @@ const total = ref(0)
 const page = ref(1)
 const loading = ref(false)
 const refreshing = ref(false)
-const reconciling = ref(false)
+/** 正在对账的批次 key：只让当前批次按钮进入 loading，其他批次仍可独立操作 */
+const reconcilingKey = ref('')
 const loadError = ref('')
-
-/** 一键对账只对预付/结算两类生效；系统通知页签不可对账 */
-const canReconcile = computed(
-  () => activeTab.value !== 'system' && unreconciledCount.value > 0 && !reconciling.value
-)
 
 const emptyText = (): string =>
   activeTab.value === 'prepay'
@@ -390,16 +379,18 @@ const markBatchRead = async (batch: NotificationBatch): Promise<void> => {
 }
 
 /**
- * 一键对账：确认当前分类（预付款 / 尾款结算）下全部未对账批次。
- * 二次确认防误操作；成功后回服务端重取批次与角标，保证与后端同一口径。
+ * 批次对账：只确认当前这一个批次（服务端按 batchType + batchNo 精确更新）。
+ * 二次确认明确「只影响该批次」；成功后本地立即切换为已对账并回服务端重取批次与角标。
  */
-const reconcileAll = async (): Promise<void> => {
-  if (!canReconcile.value) return
-  const type = activeTab.value === 'settlement' ? 'settlement' : 'prepay'
+const reconcileBatch = async (batch: NotificationBatch): Promise<void> => {
+  if (batch.batchType === 'system' || batch.reconciled || !batch.batchNo) return
+  const key = batchKey(batch)
+  if (reconcilingKey.value) return
+  const type = batch.batchType
   try {
     await showConfirmDialog({
-      title: '一键对账',
-      message: `确认${type === 'settlement' ? '尾款结算' : '预付款'}下的全部未对账批次已查收？对账后将从提醒中移除。`,
+      title: '批次对账',
+      message: `确认${batchKindLabel(type)}「${batch.batchNo}」已查收？只对账该批次，其他批次不受影响。`,
       confirmButtonText: '确认对账',
       cancelButtonText: '取消',
       teleport: 'body',
@@ -409,26 +400,31 @@ const reconcileAll = async (): Promise<void> => {
     return
   }
 
-  reconciling.value = true
+  reconcilingKey.value = key
+  batch.reconciled = true
   try {
-    const res = await post<NotificationReconcileResult>('/users/me/notifications/reconcile', { type })
+    const res = await post<NotificationReconcileResult>('/users/me/notifications/reconcile', {
+      type,
+      batchNo: batch.batchNo,
+    })
     if (res.code === 0 && res.data) {
       setUnreadNotificationCount(res.data.unreconciledCount)
       unreconciledCount.value = res.data.unreconciledCount
       window.dispatchEvent(new Event('notifications-changed'))
       showToast(
         res.data.reconciledRows > 0
-          ? `已对账 ${res.data.reconciledBatches} 个批次`
+          ? `「${batch.batchNo}」已对账`
           : '没有待对账批次'
       )
     }
-    // 无论本次是否命中，都回服务端重取，让卡片标识与角标一致
+    // 回服务端重取，让该批次标识与角标都以服务端口径为准
     await loadBatches()
   } catch (error) {
+    batch.reconciled = false
     showToast(getErrorMessage(error) || '对账失败，请稍后重试')
-    logger.error('一键对账失败:', { type, error: getErrorMessage(error) })
+    logger.error('批次对账失败:', { batchNo: batch.batchNo, error: getErrorMessage(error) })
   } finally {
-    reconciling.value = false
+    reconcilingKey.value = ''
   }
 }
 
@@ -493,27 +489,6 @@ onMounted(() => {
   padding: 8px 14px calc(24px + env(safe-area-inset-bottom));
 }
 
-.reconcile-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  max-width: 880px;
-  margin: 0 auto;
-  padding: 10px 14px 0;
-}
-
-.reconcile-bar__hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.reconcile-bar__action {
-  flex: 0 0 auto;
-}
-
 .notifications-placeholder {
   display: flex;
   flex-direction: column;
@@ -561,34 +536,22 @@ onMounted(() => {
   background: var(--surface-2);
 }
 
-.batch-card__reconcile {
-  flex: 0 0 auto;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--gold-soft);
-  color: var(--warn);
-  font-size: 10.5px;
-  font-weight: 650;
-
-  &--done {
-    background: var(--surface-2);
-    color: var(--faint);
-  }
+// 批次头两行：标题行（对账按钮在右）+ 元信息行（全部已读在右）
+.batch-card__head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    'title actions caret'
+    'meta meta read-all';
+  align-items: center;
+  gap: 6px 8px;
 }
 
-.batch-card__head {
+// 标题即折叠开关：原生 button 自带键盘可达/回车触发
+.batch-card__toggle {
+  grid-area: title;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-// 批次头即折叠开关：保留原有排版，整行可点且原生 button 自带键盘可达/回车触发
-.batch-card__toggle {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 6px;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -611,15 +574,44 @@ onMounted(() => {
   min-width: 0;
 }
 
-.batch-card__caret {
+// 标题行右侧操作区：对账按钮 / 已对账状态
+.batch-card__actions {
+  grid-area: actions;
+  display: flex;
   flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+// 未对账：品牌棕胶囊按钮，点击只对账本批次
+.batch-card__reconcile-btn {
+  padding: 0 10px;
+  height: 24px;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+// 已对账：同位置只读状态文本，不再提供按钮
+.batch-card__reconciled {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.batch-card__caret {
+  grid-area: caret;
+  flex: 0 0 auto;
+  justify-self: end;
   width: 6px;
   height: 6px;
-  margin-left: auto;
+  margin-left: 2px;
   border-right: 1.5px solid var(--muted);
   border-bottom: 1.5px solid var(--muted);
   transform: rotate(45deg) translateY(-2px);
   transition: transform 0.2s ease;
+  cursor: pointer;
 
   &--collapsed {
     transform: rotate(-45deg);
@@ -646,7 +638,9 @@ onMounted(() => {
 }
 
 .batch-card__read-all {
+  grid-area: read-all;
   flex: 0 0 auto;
+  justify-self: end;
   padding: 3px 8px;
   border: 1px solid var(--brand);
   border-radius: 999px;
@@ -658,6 +652,7 @@ onMounted(() => {
 }
 
 .batch-card__meta {
+  grid-area: meta;
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
@@ -774,10 +769,6 @@ onMounted(() => {
   }
 
   .batch-tabs {
-    padding: 12px 24px 0;
-  }
-
-  .reconcile-bar {
     padding: 12px 24px 0;
   }
 }
