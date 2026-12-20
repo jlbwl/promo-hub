@@ -518,6 +518,14 @@ export interface CommissionSummary {
  */
 export type NotificationType = 'prepayment' | 'settlement' | 'system'
 
+/**
+ * 批次类型：
+ * - prepay：预付款打款批次（PAY...，按一次批量打款或同一打款日+操作人生成）；
+ * - settlement：结算批次（ST...，即 settlement_batches.batchNo）；
+ * - system：系统提示（无批次，如历史补记汇总）。
+ */
+export type NotificationBatchType = 'prepay' | 'settlement' | 'system'
+
 export interface NotificationItem {
   id: string
   type: NotificationType
@@ -525,10 +533,45 @@ export interface NotificationItem {
   content: string
   isRead: boolean
   createdAt: string
+  /** 批次类型；历史未回填数据可能为 null */
+  batchType: NotificationBatchType | null
+  /** 批次号；无批次（系统提示）为 null */
+  batchNo: string | null
+  /** 该条通知对应的资金金额（分）；系统提示为 null */
+  amountCents: number | null
 }
 
 export interface NotificationListResult extends PaginatedResponse<NotificationItem> {
   /** 当前用户未读批次数（与底部角标同口径：同批次多条只算 1，无批次未读折叠为 1） */
+  unreadCount: number
+}
+
+/** 结算中心按批次聚合后的一组通知 */
+export interface NotificationBatch {
+  batchType: NotificationBatchType
+  /** 批次号；system 类型为空字符串 */
+  batchNo: string
+  /** 本批次通知条数 */
+  count: number
+  /** 本批次未读条数 */
+  unreadCount: number
+  /** 本批次金额合计（分）；无金额的批次为 0 */
+  amountCents: number
+  /** 本批次最新一条通知时间（ISO 8601） */
+  latestAt: string
+  /** 本批次内的通知（时间倒序） */
+  list: NotificationItem[]
+}
+
+export interface NotificationBatchListResult extends PaginatedResponse<NotificationBatch> {
+  /** 当前用户未读批次数 */
+  unreadCount: number
+}
+
+export interface NotificationReadResult {
+  /** 本次实际标记为已读的条数 */
+  updated: number
+  /** 标记后的未读批次数 */
   unreadCount: number
 }
 

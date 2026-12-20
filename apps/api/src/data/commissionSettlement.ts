@@ -1411,6 +1411,7 @@ export type MarkSettlementPaidResult =
       ok: true
       settlementId: string
       orderId: string
+      settleStage: 'prepay' | 'tail'
       status: 'paid'
       paidAt: string
       settled: boolean
@@ -1876,7 +1877,9 @@ async function lockStageSettlementTx(
 /** 已锁定结算单的打款执行体：单条核销与当日团队批量打款共用同一套规则 */
 export async function applyMarkPaidTx(
   conn: TxConn,
-  settlement: Pick<CommissionSettlementRow, 'id' | 'orderId' | 'amountCents'>,
+  settlement: Pick<CommissionSettlementRow, 'id' | 'orderId' | 'amountCents'> & {
+    settleStage?: string
+  },
   actions: string[],
   orderCompletedAt: string,
   input: MarkSettlementPaidInput
@@ -1927,6 +1930,7 @@ export async function applyMarkPaidTx(
     ok: true,
     settlementId: settlement.id,
     orderId: settlement.orderId,
+    settleStage: settlement.settleStage === 'tail' ? 'tail' : 'prepay',
     status: 'paid',
     paidAt: toDateTimeString(
       (paidRows as Array<{ paidAt?: unknown }>)[0]?.paidAt || new Date()
@@ -2113,6 +2117,7 @@ export async function batchMarkPrepayPaidTx(
           id: candidate.settlementId,
           orderId: candidate.orderId,
           amountCents: candidate.amountCents,
+          settleStage: 'prepay',
         },
         actions,
         toDateTimeString(candidate.orderCompletedAt),

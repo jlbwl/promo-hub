@@ -14,6 +14,7 @@ import {
   readSettlementNotifyTargets,
   readTeamTailNotifyTargets,
   type CreateNotificationInput,
+  type NotificationBatchType,
   type SettlementNotifyTarget,
 } from '../data/notification.js'
 
@@ -25,8 +26,17 @@ const TITLE_BY_STAGE: Record<SettlementNotifyTarget['settleStage'], string> = {
   tail: '结算款已打款',
 }
 
+/** 通知写入可覆盖的批次信息（预付款没有结算批次，由调用方按打款动作生成 PAY... 批次号） */
+export interface SettlementNotificationOptions {
+  /** 本批预付款打款批次号（PAY...）；不传则回退为无批次 */
+  prepayBatchNo?: string
+}
+
 /** 单条通知的标题与正文（金额、产品名、客户姓名/手机号均为快照值，手机号展示前脱敏） */
-function buildNotification(target: SettlementNotifyTarget): CreateNotificationInput | null {
+function buildNotification(
+  target: SettlementNotifyTarget,
+  options: SettlementNotificationOptions
+): CreateNotificationInput | null {
   // 金额为 0 说明没有实际资金变动，不产生通知
   if (target.amountCents <= 0 || !target.userId) return null
   const productName = target.productName || '未命名产品'
@@ -35,19 +45,27 @@ function buildNotification(target: SettlementNotifyTarget): CreateNotificationIn
   const customerPhone = maskPhone(target.userPhone)
   const stageText = target.settleStage === 'tail' ? '结算款（尾款）' : '预付款'
   const content = `${customerName}（${customerPhone}）的订单「${productName}」的${stageText}${amountText} 已打款到账，请注意查收。`
+  const batchType: NotificationBatchType = target.settleStage === 'tail' ? 'settlement' : 'prepay'
+  // 尾款沿用订单所属结算批次（ST...）；预付款使用本次打款动作的 PAY... 批次
+  const batchNo =
+    batchType === 'settlement' ? target.batchNo || null : options.prepayBatchNo || null
   return {
     userId: target.userId,
     type: target.settleStage === 'tail' ? 'settlement' : 'prepayment',
     title: TITLE_BY_STAGE[target.settleStage],
     content,
-    // 批次号用于用户端「未读批次数」角标；无批次订单写 NULL，计数时折叠为一个虚拟批次
-    batchNo: target.batchNo || null,
+    batchType,
+    batchNo,
+    amountCents: target.amountCents,
   }
 }
 
-function toNotificationInputs(targets: SettlementNotifyTarget[]): CreateNotificationInput[] {
+function toNotificationInputs(
+  targets: SettlementNotifyTarget[],
+  options: SettlementNotificationOptions
+): CreateNotificationInput[] {
   return targets
-    .map(buildNotification)
+    .map((target) => buildNotification(target, options))
     .filter((item): item is CreateNotificationInput => item !== null)
 }
 
@@ -56,32 +74,37 @@ function toNotificationInputs(targets: SettlementNotifyTarget[]): CreateNotifica
  * 返回写入条数，异常向上抛出，由 queue* 兜底记录。
  */
 export async function createSettlementPaidNotifications(
-  settlementIds: string[]
+  settlementIds: string[],
+  options: SettlementNotificationOptions = {}
 ): Promise<number> {
   const ids = Array.from(new Set(settlementIds.filter(Boolean))).slice(0, MAX_SETTLEMENT_IDS)
   if (ids.length === 0) return 0
   const targets = await readSettlementNotifyTargets(ids)
-  return insertNotifications(toNotificationInputs(targets))
+  return insertNotifications(toNotificationInputs(targets, options))
 }
 
 /** 团队尾款结算单打款成功后，按明细逐单写通知 */
 export async function createTeamTailPaidNotifications(
-  teamSettlementId: string
+  teamSettlementId: string,
+  options: SettlementNotificationOptions = {}
 ): Promise<number> {
   if (!teamSettlementId) return 0
   const targets = await readTeamTailNotifyTargets(teamSettlementId)
-  return insertNotifications(toNotificationInputs(targets))
+  return insertNotifications(toNotificationInputs(targets, options))
 }
 
 /**
  * 异步派发结算单打款通知：不阻塞主流程，任何异常只记日志。
  * 传空数组时直接返回，不产生异步任务。
  */
-export function queueSettlementPaidNotifications(settlementIds: string[]): void {
+export function queueSettlementPaidNotifications(
+  settlementIds: string[],
+  options: SettlementNotificationOptions = {}
+): void {
   if (!settlementIds || settlementIds.length === 0) return
   const ids = [...settlementIds]
   setImmediate(() => {
-    void createSettlementPaidNotifications(ids).catch((error: unknown) => {
+    void createSettlementPaidNotifications(ids, options).catch((error: unknown) => {
       logger.warn('[通知] 预付款/结算款通知写入失败（不影响打款结果）', {
         settlementCount: ids.length,
         error: getErrorMessage(error),
@@ -91,10 +114,13 @@ export function queueSettlementPaidNotifications(settlementIds: string[]): void 
 }
 
 /** 异步派发团队尾款结算通知：同上，失败只记日志 */
-export function queueTeamTailPaidNotifications(teamSettlementId: string): void {
+export function queueTeamTailPaidNotifications(
+  teamSettlementId: string,
+  options: SettlementNotificationOptions = {}
+): void {
   if (!teamSettlementId) return
   setImmediate(() => {
-    void createTeamTailPaidNotifications(teamSettlementId).catch((error: unknown) => {
+    void createTeamTailPaidNotifications(teamSettlementId, options).catch((error: unknown) => {
       logger.warn('[通知] 团队尾款结算通知写入失败（不影响打款结果）', {
         teamSettlementId,
         error: getErrorMessage(error),

@@ -36,8 +36,8 @@ beforeEach(() => {
 })
 
 describe('NotificationService 文案与降级', () => {
-  it('预付款通知固化产品名、金额、客户姓名与脱敏手机号', async () => {
-    await createSettlementPaidNotifications(['cs_1'])
+  it('预付款通知固化产品名、金额、客户姓名与脱敏手机号，并使用 PAY 打款批次', async () => {
+    await createSettlementPaidNotifications(['cs_1'], { prepayBatchNo: 'PAY20261220-BABCDEF' })
 
     expect(dataMocks.readSettlementNotifyTargets).toHaveBeenCalledWith(['cs_1'])
     expect(dataMocks.insertNotifications).toHaveBeenCalledWith([
@@ -46,12 +46,14 @@ describe('NotificationService 文案与降级', () => {
         type: 'prepayment',
         title: '预付款已打款',
         content: '张三（138****8000）的订单「产品A」的预付款¥30.00 已打款到账，请注意查收。',
-        batchNo: 'ST20261220103000123',
+        batchType: 'prepay',
+        batchNo: 'PAY20261220-BABCDEF',
+        amountCents: 3000,
       },
     ])
   })
 
-  it('无批次订单写入 batchNo=null，供角标折叠为虚拟批次', async () => {
+  it('预付款没有 PAY 批次时写入 batchNo=null，供角标折叠为虚拟批次', async () => {
     dataMocks.readSettlementNotifyTargets.mockResolvedValue([
       { ...prepayTarget, batchNo: '' },
     ])
@@ -82,6 +84,9 @@ describe('NotificationService 文案与降级', () => {
       type: 'settlement',
       title: '结算款已打款',
       content: '张三（138****8000）的订单「产品A」的结算款（尾款）¥123.45 已打款到账，请注意查收。',
+      batchType: 'settlement',
+      batchNo: 'ST20261220103000123',
+      amountCents: 12345,
     })
     expect(rows[0]?.content).not.toContain('13800138000')
   })
@@ -95,12 +100,22 @@ describe('NotificationService 文案与降级', () => {
     expect(dataMocks.insertNotifications).toHaveBeenCalledWith([])
   })
 
-  it('团队尾款按明细逐单生成通知', async () => {
-    dataMocks.readTeamTailNotifyTargets.mockResolvedValue([prepayTarget])
-    await createTeamTailPaidNotifications('tts_1')
+  it('团队尾款按明细逐单生成通知：预付款走 PAY 批次、尾款走 ST 批次', async () => {
+    dataMocks.readTeamTailNotifyTargets.mockResolvedValue([
+      { ...prepayTarget, settleStage: 'prepay' },
+      { ...prepayTarget, settlementId: 'cs_2', settleStage: 'tail', batchNo: 'ST20261215000001' },
+    ])
+    await createTeamTailPaidNotifications('tts_1', { prepayBatchNo: 'PAY20261220-TABCDEF' })
 
     expect(dataMocks.readTeamTailNotifyTargets).toHaveBeenCalledWith('tts_1')
-    expect(dataMocks.insertNotifications).toHaveBeenCalledTimes(1)
+    const rows = dataMocks.insertNotifications.mock.calls[0][0] as Array<{
+      batchType: string
+      batchNo: string | null
+    }>
+    expect(rows.map((row) => [row.batchType, row.batchNo])).toEqual([
+      ['prepay', 'PAY20261220-TABCDEF'],
+      ['settlement', 'ST20261215000001'],
+    ])
   })
 
   it('空参数不触发任何查询', async () => {

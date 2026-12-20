@@ -11,14 +11,21 @@ import { beijingWallClockToIso } from './utils.js'
 /** 通知类型：预付（打预付款）/ 结算（打结算款 = 尾款）/ 系统提示（如历史补记汇总） */
 export type NotificationType = 'prepayment' | 'settlement' | 'system'
 
+/** 批次类型：预付打款批次 / 结算批次 / 系统提示（无批次） */
+export type NotificationBatchType = 'prepay' | 'settlement' | 'system'
+
 /** 可写入的通知内容（id / createdAt 由数据库生成） */
 export interface CreateNotificationInput {
   userId: string
   type: NotificationType
   title: string
   content: string
-  /** 订单所属结算批次号；无批次（历史线下结算/未入批）为 null */
+  /** 批次类型：预付款写 prepay、尾款写 settlement、系统提示写 system */
+  batchType?: NotificationBatchType | null
+  /** 批次号：预付款 PAY... / 尾款 ST... / 系统提示 null */
   batchNo?: string | null
+  /** 该条通知对应的资金金额（分）；系统提示为 null */
+  amountCents?: number | null
 }
 
 /** 对外返回的通知视图（时间统一转 ISO 8601 瞬时字符串） */
@@ -29,6 +36,20 @@ export interface NotificationView {
   content: string
   isRead: boolean
   createdAt: string
+  batchType: NotificationBatchType | null
+  batchNo: string | null
+  amountCents: number | null
+}
+
+/** 按批次聚合后的一组通知 */
+export interface NotificationBatchView {
+  batchType: NotificationBatchType
+  batchNo: string
+  count: number
+  unreadCount: number
+  amountCents: number
+  latestAt: string
+  list: NotificationView[]
 }
 
 interface NotificationRow {
@@ -38,6 +59,18 @@ interface NotificationRow {
   content?: string
   isRead?: unknown
   createdAt?: unknown
+  batchType?: string | null
+  batchNo?: string | null
+  amountCents?: number | string | null
+}
+
+interface NotificationBatchRow {
+  batchType?: string | null
+  batchNo?: string | null
+  count?: number | string
+  unreadCount?: number | string
+  amountCents?: number | string | null
+  latestAt?: unknown
 }
 
 interface SettlementNotifyRow {
@@ -60,18 +93,36 @@ function toNotificationType(value: unknown): NotificationType {
   return 'prepayment'
 }
 
+/** 批次类型：新数据直接读取；历史未回填时按通知类型兜底，保证分组稳定 */
+function toBatchType(value: unknown, type: NotificationType): NotificationBatchType {
+  if (value === 'prepay' || value === 'settlement' || value === 'system') return value
+  if (type === 'settlement') return 'settlement'
+  if (type === 'system') return 'system'
+  return 'prepay'
+}
+
 function isReadFlag(value: unknown): boolean {
   return value === true || Number(value) === 1
 }
 
+function toAmountCents(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null
+  const amount = Number(value)
+  return Number.isFinite(amount) ? amount : null
+}
+
 function toNotificationView(row: NotificationRow): NotificationView {
+  const type = toNotificationType(row.type)
   return {
     id: String(row.id || ''),
-    type: toNotificationType(row.type),
+    type,
     title: String(row.title || ''),
     content: String(row.content || ''),
     isRead: isReadFlag(row.isRead),
     createdAt: beijingWallClockToIso(row.createdAt as string | Date | null | undefined),
+    batchType: toBatchType(row.batchType, type),
+    batchNo: row.batchNo ? String(row.batchNo) : null,
+    amountCents: toAmountCents(row.amountCents),
   }
 }
 
@@ -118,7 +169,7 @@ export async function insertNotifications(rows: CreateNotificationInput[]): Prom
   let inserted = 0
   for (let start = 0; start < valid.length; start += INSERT_CHUNK_SIZE) {
     const chunk = valid.slice(start, start + INSERT_CHUNK_SIZE)
-    const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, 0, ?, NOW())').join(', ')
+    const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, 0, ?, ?, ?, NOW())').join(', ')
     const values: unknown[] = []
     for (const row of chunk) {
       values.push(
@@ -127,11 +178,13 @@ export async function insertNotifications(rows: CreateNotificationInput[]): Prom
         row.type,
         row.title.slice(0, 200),
         row.content.slice(0, 1000),
-        row.batchNo ? row.batchNo.slice(0, 64) : null
+        row.batchNo ? row.batchNo.slice(0, 64) : null,
+        row.batchType ? row.batchType.slice(0, 16) : null,
+        Number.isFinite(Number(row.amountCents)) ? Number(row.amountCents) : null
       )
     }
     await query(
-      `INSERT INTO notifications (id, userId, type, title, content, isRead, batchNo, createdAt)
+      `INSERT INTO notifications (id, userId, type, title, content, isRead, batchNo, batchType, amountCents, createdAt)
        VALUES ${placeholders}`,
       values
     )
@@ -147,7 +200,7 @@ export async function readNotifications(
 ): Promise<{ list: NotificationView[]; total: number }> {
   const [rows, totalRow] = await Promise.all([
     query(
-      `SELECT id, type, title, content, isRead, createdAt
+      `SELECT id, type, title, content, isRead, createdAt, batchType, batchNo, amountCents
          FROM notifications
         WHERE userId = ?
         ORDER BY createdAt DESC, id DESC
@@ -169,7 +222,7 @@ export async function readNotifications(
  * 未读批次数（底部角标数据源）。
  *
  * 口径：
- * - 同一结算批次内多条未读只算 1 个批次；
+ * - 同一批次（batchType + batchNo）内多条未读只算 1 个批次；
  * - 无批次（batchNo 为 NULL/空串）的未读统一折叠为 1 个虚拟批次 '__NO_BATCH__'，
  *   不按条数累加，避免角标随消息条数忽大忽小；
  * - 已读不计入。
@@ -177,12 +230,109 @@ export async function readNotifications(
  */
 export async function countUnreadNotificationBatches(userId: string): Promise<number> {
   const row = await queryOne<{ count: number | string }>(
-    `SELECT COUNT(DISTINCT COALESCE(NULLIF(batchNo, ''), '__NO_BATCH__')) AS count
+    `SELECT COUNT(DISTINCT CASE
+              WHEN batchNo IS NULL OR batchNo = '' THEN '__NO_BATCH__'
+              ELSE CONCAT(${BATCH_TYPE_EXPR}, ':', batchNo)
+            END) AS count
        FROM notifications
       WHERE userId = ? AND isRead = 0`,
     [userId]
   )
   return Number(row?.count) || 0
+}
+
+/** 分组用的批次类型表达式：历史未回填 batchType 时按通知类型兜底 */
+const BATCH_TYPE_EXPR = `COALESCE(NULLIF(batchType, ''),
+  CASE type WHEN 'settlement' THEN 'settlement' WHEN 'system' THEN 'system' ELSE 'prepay' END)`
+
+/** 当前用户的通知批次分组（时间倒序，按批次分页） */
+export async function readNotificationBatchGroups(
+  userId: string,
+  options: { limit: number; offset: number; batchType?: NotificationBatchType }
+): Promise<{ list: NotificationBatchView[]; total: number }> {
+  const typeFilter = options.batchType ? ` AND ${BATCH_TYPE_EXPR} = ?` : ''
+  const filterParams = options.batchType ? [options.batchType] : []
+
+  const [rows, totalRow] = await Promise.all([
+    query(
+      `SELECT ${BATCH_TYPE_EXPR} AS batchType,
+              COALESCE(batchNo, '') AS batchNo,
+              COUNT(1) AS count,
+              SUM(CASE WHEN isRead = 0 THEN 1 ELSE 0 END) AS unreadCount,
+              COALESCE(SUM(amountCents), 0) AS amountCents,
+              MAX(createdAt) AS latestAt
+         FROM notifications
+        WHERE userId = ?${typeFilter}
+        GROUP BY ${BATCH_TYPE_EXPR}, COALESCE(batchNo, '')
+        ORDER BY MAX(createdAt) DESC, MAX(id) DESC
+        LIMIT ? OFFSET ?`,
+      [userId, ...filterParams, options.limit, options.offset]
+    ) as Promise<NotificationBatchRow[]>,
+    queryOne<{ count: number | string }>(
+      `SELECT COUNT(1) AS count FROM (
+         SELECT 1 FROM notifications
+          WHERE userId = ?${typeFilter}
+          GROUP BY ${BATCH_TYPE_EXPR}, COALESCE(batchNo, '')
+       ) grouped`,
+      [userId, ...filterParams]
+    ),
+  ])
+
+  const list: NotificationBatchView[] = rows.map((row) => ({
+    batchType: toBatchType(row.batchType, 'prepayment'),
+    batchNo: String(row.batchNo || ''),
+    count: Number(row.count) || 0,
+    unreadCount: Number(row.unreadCount) || 0,
+    amountCents: Number(row.amountCents) || 0,
+    latestAt: beijingWallClockToIso(row.latestAt as string | Date | null | undefined),
+    list: [],
+  }))
+
+  if (list.length > 0) {
+    const conditions = list
+      .map(() => `(${BATCH_TYPE_EXPR} = ? AND COALESCE(batchNo, '') = ?)`)
+      .join(' OR ')
+    const params: unknown[] = [userId]
+    for (const batch of list) {
+      params.push(batch.batchType, batch.batchNo)
+    }
+    const items = (await query(
+      `SELECT id, type, title, content, isRead, createdAt, batchType, batchNo, amountCents
+         FROM notifications
+        WHERE userId = ? AND (${conditions})
+        ORDER BY createdAt DESC, id DESC`,
+      params
+    )) as NotificationRow[]
+
+    const byKey = new Map<string, NotificationView[]>()
+    for (const item of items) {
+      const view = toNotificationView(item)
+      const key = `${view.batchType}|${view.batchNo || ''}`
+      if (!byKey.has(key)) byKey.set(key, [])
+      byKey.get(key)?.push(view)
+    }
+    for (const batch of list) {
+      batch.list = byKey.get(`${batch.batchType}|${batch.batchNo}`) || []
+    }
+  }
+
+  return { list, total: Number(totalRow?.count) || 0 }
+}
+
+/**
+ * 批量标记本人通知已读。
+ * UPDATE 条件带 userId，且只改未读行；返回实际更新条数。
+ */
+export async function markNotificationsRead(userId: string, ids: string[]): Promise<number> {
+  const valid = Array.from(new Set(ids.filter(Boolean)))
+  if (valid.length === 0) return 0
+  const placeholders = valid.map(() => '?').join(', ')
+  const result = (await query(
+    `UPDATE notifications SET isRead = 1
+      WHERE userId = ? AND id IN (${placeholders}) AND isRead = 0`,
+    [userId, ...valid]
+  )) as { affectedRows?: number }
+  return Number(result?.affectedRows) || 0
 }
 
 /** 读取单条通知的归属与已读状态（不存在 / 不属于本人返回 null） */

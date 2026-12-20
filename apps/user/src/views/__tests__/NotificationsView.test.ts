@@ -1,5 +1,5 @@
 /**
- * 结算中心页：未读视觉区分 + 点击自动标记已读，并同步底部角标数据源。
+ * 结算中心页：预付款/尾款结算按批次分组、未读视觉区分、单条与整批标记已读。
  */
 /* eslint-disable vue/one-component-per-file */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -52,18 +52,34 @@ const unreadItem = {
   id: 'ntf_1',
   type: 'prepayment',
   title: '预付款已打款',
-  content: '订单「产品A」的预付款¥30.00 已打款到账，请注意查收。',
+  content: '张三（138****8000）的订单「产品A」的预付款¥30.00 已打款到账，请注意查收。',
   isRead: false,
   createdAt: '2026-12-20T02:30:00.000Z',
+  batchType: 'prepay',
+  batchNo: 'PAY20261220-BABCDEF',
+  amountCents: 3000,
 }
 
 const readItem = {
   id: 'ntf_2',
-  type: 'settlement',
-  title: '结算款已打款',
-  content: '订单「产品B」的结算款（尾款）¥12.00 已打款到账，请注意查收。',
+  type: 'prepayment',
+  title: '预付款已打款',
+  content: '李四（139****9000）的订单「产品B」的预付款¥20.00 已打款到账，请注意查收。',
   isRead: true,
-  createdAt: '2026-12-19T02:30:00.000Z',
+  createdAt: '2026-12-20T02:20:00.000Z',
+  batchType: 'prepay',
+  batchNo: 'PAY20261220-BABCDEF',
+  amountCents: 2000,
+}
+
+const batch = {
+  batchType: 'prepay',
+  batchNo: 'PAY20261220-BABCDEF',
+  count: 2,
+  unreadCount: 1,
+  amountCents: 5000,
+  latestAt: '2026-12-20T02:30:00.000Z',
+  list: [unreadItem, readItem],
 }
 
 beforeEach(() => {
@@ -71,10 +87,10 @@ beforeEach(() => {
   resetNotificationState()
   // 有登录态才会真正请求未读接口（与线上行为一致）
   localStorage.setItem('user_token', 'test-token')
-  // 组件内是深响应式副本，点击会改到同一份 fixture 对象，逐例复位避免串味
   unreadItem.isRead = false
   readItem.isRead = true
-  // 首次未读接口返回 1 个批次；标记已读后重取返回 0（同批次无其他未读）
+  batch.unreadCount = 1
+  // 首次未读接口返回 1 个批次；标记已读后重取返回 0
   let unreadCalls = 0
   mockGet.mockImplementation((url: string) => {
     if (url === '/users/me/notifications/unread-count') {
@@ -84,29 +100,59 @@ beforeEach(() => {
     return Promise.resolve({
       code: 0,
       message: 'ok',
-      data: { list: [unreadItem, readItem], total: 2, page: 1, pageSize: 20, totalPages: 1, unreadCount: 1 },
+      data: {
+        list: [batch],
+        total: 1,
+        page: 1,
+        pageSize: 10,
+        totalPages: 1,
+        unreadCount: 1,
+      },
     })
   })
-  mockPut.mockResolvedValue({ code: 0, message: '已标记为已读', data: { id: 'ntf_1', isRead: true } })
+  mockPut.mockImplementation((url: string) => {
+    if (url === '/users/me/notifications/read') {
+      return Promise.resolve({ code: 0, message: '已标记为已读', data: { updated: 1, unreadCount: 0 } })
+    }
+    return Promise.resolve({ code: 0, message: '已标记为已读', data: { id: 'ntf_1', isRead: true } })
+  })
 })
 
 describe('结算中心页', () => {
-  it('未读消息有视觉区分，已读没有', async () => {
+  it('按批次展示预付款/尾款结算分组，未读批次与未读消息有视觉区分', async () => {
     const wrapper = mount(NotificationsView, { global: { stubs } })
     await flushPromises()
 
-    const items = wrapper.findAll('.notification-item')
-    expect(items).toHaveLength(2)
     expect(wrapper.text()).toContain('结算中心')
-    expect(items[0].classes()).toContain('notification-item--unread')
-    expect(items[1].classes()).not.toContain('notification-item--unread')
-    expect(items[0].text()).toContain('¥30.00')
-    // 角标与页头都按「未读批次数」展示
+    expect(wrapper.text()).toContain('预付款')
+    expect(wrapper.text()).toContain('尾款结算')
+    expect(wrapper.find('.batch-card').classes()).toContain('batch-card--unread')
+    expect(wrapper.text()).toContain('PAY20261220-BABCDEF')
+    expect(wrapper.text()).toContain('2 条')
+    expect(wrapper.text()).toContain('合计 ¥50.00')
+    expect(wrapper.text()).toContain('1 条未读')
+    // 页头与角标都按「未读批次数」展示
     expect(wrapper.text()).toContain('有 1 个批次未读')
     expect(notificationState.unread).toBe(1)
+    expect(wrapper.findAll('.notification-item')[0].classes()).toContain('notification-item--unread')
+    expect(wrapper.findAll('.notification-item')[1].classes()).not.toContain('notification-item--unread')
   })
 
-  it('点击未读消息调用标记已读接口，并同步未读数', async () => {
+  it('切换页签按类型重新请求批次', async () => {
+    const wrapper = mount(NotificationsView, { global: { stubs } })
+    await flushPromises()
+
+    await wrapper.findAll('.batch-tabs__item')[1].trigger('click')
+    await flushPromises()
+
+    expect(mockGet).toHaveBeenCalledWith('/users/me/notifications/batches', {
+      page: 1,
+      pageSize: 10,
+      type: 'settlement',
+    })
+  })
+
+  it('点击单条未读调用标记已读接口，并同步角标', async () => {
     const wrapper = mount(NotificationsView, { global: { stubs } })
     await flushPromises()
 
@@ -114,12 +160,10 @@ describe('结算中心页', () => {
     await flushPromises()
 
     expect(mockPut).toHaveBeenCalledWith('/users/me/notifications/ntf_1/read')
-    expect(wrapper.findAll('.notification-item')[0].classes()).not.toContain('notification-item--unread')
     expect(notificationState.unread).toBe(0)
   })
 
   it('同批次仍有其他未读时，角标保持服务端口径而不是本地 -1', async () => {
-    // 服务端始终返回 1 个未读批次（该批次还有其他未读消息）
     mockGet.mockImplementation((url: string) => {
       if (url === '/users/me/notifications/unread-count') {
         return Promise.resolve({ code: 0, message: 'ok', data: { unreadCount: 1 } })
@@ -127,7 +171,7 @@ describe('结算中心页', () => {
       return Promise.resolve({
         code: 0,
         message: 'ok',
-        data: { list: [unreadItem, readItem], total: 2, page: 1, pageSize: 20, totalPages: 1, unreadCount: 1 },
+        data: { list: [batch], total: 1, page: 1, pageSize: 10, totalPages: 1, unreadCount: 1 },
       })
     })
     const wrapper = mount(NotificationsView, { global: { stubs } })
@@ -138,6 +182,17 @@ describe('结算中心页', () => {
 
     expect(mockPut).toHaveBeenCalled()
     expect(notificationState.unread).toBe(1)
+  })
+
+  it('整批已读一次提交本批未读 ID，并同步角标', async () => {
+    const wrapper = mount(NotificationsView, { global: { stubs } })
+    await flushPromises()
+
+    await wrapper.find('.batch-card__read-all').trigger('click')
+    await flushPromises()
+
+    expect(mockPut).toHaveBeenCalledWith('/users/me/notifications/read', { ids: ['ntf_1'] })
+    expect(notificationState.unread).toBe(0)
   })
 
   it('点击已读消息不重复请求接口', async () => {

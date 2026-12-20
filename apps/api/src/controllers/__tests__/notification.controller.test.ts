@@ -8,17 +8,21 @@ import type { Request, Response } from 'express'
 
 const dataMocks = vi.hoisted(() => ({
   readNotifications: vi.fn(),
+  readNotificationBatchGroups: vi.fn(),
   countUnreadNotificationBatches: vi.fn(),
   readNotificationOwnership: vi.fn(),
   markNotificationRead: vi.fn(),
+  markNotificationsRead: vi.fn(),
 }))
 
 vi.mock('../../data/index.js', () => dataMocks)
 
 import {
   getMyUnreadNotificationCount,
+  listMyNotificationBatches,
   listMyNotifications,
   markMyNotificationRead,
+  markMyNotificationsRead,
 } from '../notification.controller.js'
 
 const createRes = () => {
@@ -51,9 +55,11 @@ const user = { id: 'u1', role: 'user' }
 beforeEach(() => {
   vi.clearAllMocks()
   dataMocks.readNotifications.mockResolvedValue({ list: [], total: 0 })
+  dataMocks.readNotificationBatchGroups.mockResolvedValue({ list: [], total: 0 })
   dataMocks.countUnreadNotificationBatches.mockResolvedValue(0)
   dataMocks.readNotificationOwnership.mockResolvedValue(null)
   dataMocks.markNotificationRead.mockResolvedValue(undefined)
+  dataMocks.markNotificationsRead.mockResolvedValue(0)
 })
 
 describe('GET /users/me/notifications', () => {
@@ -108,6 +114,100 @@ describe('GET /users/me/notifications/unread-count', () => {
   it('未登录返回 401', async () => {
     const res = createRes()
     await getMyUnreadNotificationCount({ user: undefined } as unknown as Request, res)
+    expect(statusOf(res)).toBe(401)
+  })
+})
+
+describe('GET /users/me/notifications/batches', () => {
+  it('按类型分页读取批次聚合，并返回同口径未读批次数', async () => {
+    dataMocks.readNotificationBatchGroups.mockResolvedValue({
+      list: [
+        {
+          batchType: 'prepay',
+          batchNo: 'PAY20261220-BABCDEF',
+          count: 2,
+          unreadCount: 1,
+          amountCents: 5000,
+          latestAt: '2026-12-20T13:00:00.000Z',
+          list: [],
+        },
+      ],
+      total: 11,
+    })
+    dataMocks.countUnreadNotificationBatches.mockResolvedValue(3)
+    const res = createRes()
+
+    await listMyNotificationBatches(
+      { user, query: { type: 'prepay', page: '2', pageSize: '10' } } as unknown as Request,
+      res
+    )
+
+    expect(dataMocks.readNotificationBatchGroups).toHaveBeenCalledWith('u1', {
+      limit: 10,
+      offset: 10,
+      batchType: 'prepay',
+    })
+    expect(bodyOf(res).data).toMatchObject({
+      total: 11,
+      page: 2,
+      pageSize: 10,
+      totalPages: 2,
+      unreadCount: 3,
+    })
+  })
+
+  it('非法批次类型返回 400，不查库', async () => {
+    const res = createRes()
+    await listMyNotificationBatches(
+      { user, query: { type: 'unknown' } } as unknown as Request,
+      res
+    )
+    expect(statusOf(res)).toBe(400)
+    expect(dataMocks.readNotificationBatchGroups).not.toHaveBeenCalled()
+  })
+
+  it('未登录返回 401', async () => {
+    const res = createRes()
+    await listMyNotificationBatches({ user: undefined, query: {} } as unknown as Request, res)
+    expect(statusOf(res)).toBe(401)
+  })
+})
+
+describe('PUT /users/me/notifications/read', () => {
+  it('批量标记本人通知已读，并返回更新条数与角标', async () => {
+    dataMocks.markNotificationsRead.mockResolvedValue(2)
+    dataMocks.countUnreadNotificationBatches.mockResolvedValue(1)
+    const res = createRes()
+
+    await markMyNotificationsRead(
+      { user, body: { ids: ['ntf_1', 'ntf_2'] } } as unknown as Request,
+      res
+    )
+
+    expect(dataMocks.markNotificationsRead).toHaveBeenCalledWith('u1', ['ntf_1', 'ntf_2'])
+    expect(bodyOf(res).data).toMatchObject({ updated: 2, unreadCount: 1 })
+  })
+
+  it('空列表 / 超长 ID 返回 400，不改数据', async () => {
+    const res = createRes()
+    await markMyNotificationsRead({ user, body: { ids: [] } } as unknown as Request, res)
+    expect(statusOf(res)).toBe(400)
+
+    const res2 = createRes()
+    await markMyNotificationsRead(
+      { user, body: { ids: ['x'.repeat(101)] } } as unknown as Request,
+      res2
+    )
+    expect(statusOf(res2)).toBe(400)
+    expect(dataMocks.markNotificationsRead).not.toHaveBeenCalled()
+  })
+
+  it('未登录返回 401', async () => {
+    const res = createRes()
+    await markMyNotificationsRead(
+      { user: undefined, body: { ids: ['ntf_1'] } } as unknown as Request,
+      res
+    )
     expect(statusOf(res)).toBe(401)
   })
 })

@@ -52,6 +52,7 @@ import { maskPhone } from '../utils/phone.js'
 import logger from '../utils/logger.js'
 import { COMPOUND_DEDUPE_WINDOW_SECONDS } from '../utils/orderDedupe.js'
 import { queueSettlementPaidNotifications } from './NotificationService.js'
+import { buildPrepayBatchNo } from './paymentBatchNo.js'
 
 /**
  * 佣金分阶段结算业务层（M2：快照 + 预付；M3：尾款 + settled 语义）。
@@ -374,7 +375,14 @@ export class CommissionSettlementService {
     settlementId: string,
     payload: { remark?: string; voucherId?: string },
     actor: CommissionActor
-  ): Promise<{ settlementId: string; orderId: string; status: 'paid'; paidAt: string; settled: boolean }> {
+  ): Promise<{
+    settlementId: string
+    orderId: string
+    settleStage: 'prepay' | 'tail'
+    status: 'paid'
+    paidAt: string
+    settled: boolean
+  }> {
     const result: MarkSettlementPaidResult = await markSettlementPaidTx({
       settlementId,
       voucherId: (payload.voucherId || '').trim(),
@@ -412,11 +420,21 @@ export class CommissionSettlementService {
     }
 
     // 资金已落库提交：异步写用户端通知，失败只记日志，不影响打款结果
-    queueSettlementPaidNotifications([result.settlementId])
+    queueSettlementPaidNotifications([result.settlementId], {
+      prepayBatchNo:
+        result.settleStage === 'prepay'
+          ? buildPrepayBatchNo({
+              paidAt: result.paidAt,
+              mode: 'single',
+              operatorId: actor.id,
+            })
+          : undefined,
+    })
 
     return {
       settlementId: result.settlementId,
       orderId: result.orderId,
+      settleStage: result.settleStage,
       status: result.status,
       paidAt: result.paidAt,
       settled: result.settled,
@@ -445,7 +463,18 @@ export class CommissionSettlementService {
 
     // 只对本次真正打款成功的流水发通知：跳过（已打款/作废/冲正/抵扣）不再重复提醒
     if (result.paidCount > 0) {
-      queueSettlementPaidNotifications(result.paid.map((item) => item.settlementId))
+      queueSettlementPaidNotifications(
+        result.paid.map((item) => item.settlementId),
+        {
+          prepayBatchNo: buildPrepayBatchNo({
+            paidAt: payload.date,
+            mode: 'batch',
+            operatorId: actor.id,
+            managerId: payload.managerId || '',
+            teamName: payload.teamName || '',
+          }),
+        }
+      )
     }
     return result
   }

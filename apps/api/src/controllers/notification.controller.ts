@@ -7,10 +7,18 @@
  */
 import type { Request, Response } from 'express'
 import { ErrorCode, HttpStatus } from '@promo/shared'
-import type { NotificationListResult, NotificationUnreadCount } from '@promo/shared/types'
+import type {
+  NotificationBatchListResult,
+  NotificationBatchType,
+  NotificationListResult,
+  NotificationReadResult,
+  NotificationUnreadCount,
+} from '@promo/shared/types'
 import {
   countUnreadNotificationBatches,
   markNotificationRead,
+  markNotificationsRead,
+  readNotificationBatchGroups,
   readNotificationOwnership,
   readNotifications,
 } from '../data/index.js'
@@ -18,8 +26,14 @@ import { asyncHandler, sendError, sendSuccess } from '../utils/response.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
 
 const DEFAULT_PAGE_SIZE = 20
+/** 结算中心按批次分页：单页批次数不追求大，避免一次带出过多明细 */
+const DEFAULT_BATCH_PAGE_SIZE = 10
+/** 批量已读上限：与通知写入分片一致，防止超大 IN 列表 */
+const MAX_BATCH_READ = 200
 /** 通知 ID 与库列宽一致，超长直接拒绝，避免无意义的索引探测 */
 const MAX_ID_LENGTH = 100
+
+const BATCH_TYPES: NotificationBatchType[] = ['prepay', 'settlement', 'system']
 
 /** 未登录：直接写响应并返回 null */
 function rejectUnauthenticated(res: Response): null {
@@ -55,6 +69,67 @@ export const listMyNotifications = asyncHandler(
       unreadCount,
     }
     sendSuccess(res, payload, '获取成功')
+  }
+)
+
+/** GET /users/me/notifications/batches：结算中心按批次聚合（预付款/尾款/系统），时间倒序分页 */
+export const listMyNotificationBatches = asyncHandler(
+  async (req: Request, res: Response): Promise<void> => {
+    const ownerId = resolveOwnerId(req, res)
+    if (!ownerId) return
+
+    const rawType = String(req.query.type || '').trim()
+    if (rawType && !BATCH_TYPES.includes(rawType as NotificationBatchType)) {
+      sendError(res, '批次类型不合法', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
+      return
+    }
+    const batchType = (rawType || undefined) as NotificationBatchType | undefined
+    const page = parsePage(req.query.page)
+    const pageSize = parsePageSize(req.query.pageSize, DEFAULT_BATCH_PAGE_SIZE)
+    const [{ list, total }, unreadCount] = await Promise.all([
+      readNotificationBatchGroups(ownerId, {
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+        batchType,
+      }),
+      countUnreadNotificationBatches(ownerId),
+    ])
+
+    const payload: NotificationBatchListResult = {
+      list,
+      total,
+      page,
+      pageSize,
+      totalPages: Math.ceil(total / pageSize),
+      unreadCount,
+    }
+    sendSuccess(res, payload, '获取成功')
+  }
+)
+
+/** PUT /users/me/notifications/read：批量标记本人通知已读（结算中心「全部已读」/单条） */
+export const markMyNotificationsRead = asyncHandler(
+  async (req: Request, res: Response): Promise<void> => {
+    const ownerId = resolveOwnerId(req, res)
+    if (!ownerId) return
+
+    const rawIds = (req.body as { ids?: unknown } | undefined)?.ids
+    if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > MAX_BATCH_READ) {
+      sendError(res, '通知 ID 列表不合法', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
+      return
+    }
+    const ids = rawIds.map((item) => String(item || '').trim())
+    if (ids.some((id) => !id || id.length > MAX_ID_LENGTH)) {
+      sendError(res, '通知 ID 列表不合法', ErrorCode.BAD_REQUEST, HttpStatus.BAD_REQUEST)
+      return
+    }
+
+    const updated = await markNotificationsRead(ownerId, ids)
+    const payload: NotificationReadResult = {
+      updated,
+      unreadCount: await countUnreadNotificationBatches(ownerId),
+    }
+    sendSuccess(res, payload, '已标记为已读')
   }
 )
 

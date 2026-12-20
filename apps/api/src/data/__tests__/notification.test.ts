@@ -11,6 +11,8 @@ import {
   countUnreadNotificationBatches,
   insertNotifications,
   markNotificationRead,
+  markNotificationsRead,
+  readNotificationBatchGroups,
   readNotificationOwnership,
   readNotifications,
   readSettlementNotifyTargets,
@@ -43,6 +45,8 @@ describe('notifications 数据层', () => {
     const [sql, params] = calls()[0]
     expect(sql).toContain('WHERE userId = ?')
     expect(sql).toContain('ORDER BY createdAt DESC')
+    expect(sql).toContain('batchType')
+    expect(sql).toContain('amountCents')
     expect(params).toEqual(['u1', 20, 0])
     expect(result.total).toBe(1)
     expect(result.list[0]).toMatchObject({
@@ -50,6 +54,9 @@ describe('notifications 数据层', () => {
       type: 'settlement',
       isRead: false,
       createdAt: '2026-12-20T02:30:00.000Z',
+      batchType: 'settlement',
+      batchNo: null,
+      amountCents: null,
     })
   })
 
@@ -68,7 +75,8 @@ describe('notifications 数据层', () => {
     dbMocks.queryOne.mockResolvedValue({ count: 1 })
     await countUnreadNotificationBatches('u1')
     const [sql] = dbMocks.queryOne.mock.calls[0] as unknown as Call
-    expect(sql).toContain("COALESCE(NULLIF(batchNo, ''), '__NO_BATCH__')")
+    expect(sql).toContain("'__NO_BATCH__'")
+    expect(sql).toContain('batchType')
   })
 
   it('标记已读的 UPDATE 同样带 userId，防止跨账号改写', async () => {
@@ -98,7 +106,15 @@ describe('notifications 数据层', () => {
     dbMocks.query.mockResolvedValue([{ affectedRows: 2 }])
 
     const inserted = await insertNotifications([
-      { userId: 'u1', type: 'prepayment', title: '预付款已打款', content: 'a' },
+      {
+        userId: 'u1',
+        type: 'prepayment',
+        title: '预付款已打款',
+        content: 'a',
+        batchType: 'prepay',
+        batchNo: 'PAY20261220-BABCDEF',
+        amountCents: 3000,
+      },
       { userId: '', type: 'settlement', title: '垃圾行', content: 'b' },
       { userId: 'u2', type: 'settlement', title: '结算款已打款', content: 'c' },
     ])
@@ -108,7 +124,9 @@ describe('notifications 数据层', () => {
     const [sql, params] = calls()[0]
     expect(sql).toContain('INSERT INTO notifications')
     expect(sql).toContain('batchNo')
-    expect(sql.match(/\(\?, \?, \?, \?, \?, 0, \?, NOW\(\)\)/g)).toHaveLength(2)
+    expect(sql).toContain('batchType')
+    expect(sql).toContain('amountCents')
+    expect(sql.match(/\(\?, \?, \?, \?, \?, 0, \?, \?, \?, NOW\(\)\)/g)).toHaveLength(2)
     expect(params).not.toContain('')
   })
 
@@ -173,5 +191,92 @@ describe('notifications 数据层', () => {
   it('结算单 ID 全为空时不查库', async () => {
     await expect(readSettlementNotifyTargets([])).resolves.toEqual([])
     expect(dbMocks.query).not.toHaveBeenCalled()
+  })
+
+  it('结算中心按批次聚合：预付/尾款两类批次各自汇总，未读条数单独统计', async () => {
+    dbMocks.query
+      .mockResolvedValueOnce([
+        {
+          batchType: 'prepay',
+          batchNo: 'PAY20261220-BABCDEF',
+          count: '2',
+          unreadCount: '1',
+          amountCents: '5000',
+          latestAt: '2026-12-20 21:00:00',
+        },
+        {
+          batchType: 'settlement',
+          batchNo: 'ST20261215000001',
+          count: '1',
+          unreadCount: '0',
+          amountCents: '1200',
+          latestAt: '2026-12-15 18:00:00',
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: 'ntf_1',
+          type: 'prepayment',
+          title: '预付款已打款',
+          content: 'a',
+          isRead: 0,
+          createdAt: '2026-12-20 21:00:00',
+          batchType: 'prepay',
+          batchNo: 'PAY20261220-BABCDEF',
+          amountCents: '3000',
+        },
+        {
+          id: 'ntf_2',
+          type: 'settlement',
+          title: '结算款已打款',
+          content: 'b',
+          isRead: 1,
+          createdAt: '2026-12-15 18:00:00',
+          batchType: 'settlement',
+          batchNo: 'ST20261215000001',
+          amountCents: '1200',
+        },
+      ])
+    dbMocks.queryOne.mockResolvedValue({ count: '2' })
+
+    const result = await readNotificationBatchGroups('u1', { limit: 10, offset: 0 })
+
+    const [groupSql, groupParams] = calls()[0]
+    expect(groupSql).toContain('GROUP BY')
+    expect(groupSql).toContain('SUM(CASE WHEN isRead = 0')
+    expect(groupSql).toContain('ORDER BY MAX(createdAt) DESC')
+    expect(groupParams).toEqual(['u1', 10, 0])
+    expect(result.total).toBe(2)
+    expect(result.list).toHaveLength(2)
+    expect(result.list[0]).toMatchObject({
+      batchType: 'prepay',
+      batchNo: 'PAY20261220-BABCDEF',
+      count: 2,
+      unreadCount: 1,
+      amountCents: 5000,
+    })
+    expect(result.list[1]).toMatchObject({
+      batchType: 'settlement',
+      batchNo: 'ST20261215000001',
+      count: 1,
+      unreadCount: 0,
+      amountCents: 1200,
+    })
+    // 明细按批次归属回填，不会把两类批次混在一起
+    expect(result.list[0].list.map((item) => item.id)).toEqual(['ntf_1'])
+    expect(result.list[1].list.map((item) => item.id)).toEqual(['ntf_2'])
+  })
+
+  it('批量标记已读带 userId 且只更新未读行', async () => {
+    dbMocks.query.mockResolvedValue({ affectedRows: 2 })
+
+    await expect(markNotificationsRead('u1', ['ntf_1', 'ntf_2', 'ntf_1'])).resolves.toBe(2)
+
+    const [sql, params] = calls()[0]
+    expect(sql).toContain('UPDATE notifications SET isRead = 1')
+    expect(sql).toContain('WHERE userId = ?')
+    expect(sql).toContain('AND isRead = 0')
+    // 去重后只传两个 ID
+    expect(params).toEqual(['u1', 'ntf_1', 'ntf_2'])
   })
 })

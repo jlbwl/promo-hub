@@ -67,6 +67,7 @@ import { maskPhone } from '../utils/phone.js'
 import { toTeamPaymentView } from '../utils/dailyOrders.js'
 import logger from '../utils/logger.js'
 import { queueTeamTailPaidNotifications } from './NotificationService.js'
+import { buildPrepayBatchNo } from './paymentBatchNo.js'
 
 /** 单批最多订单数，避免一次事务过大 */
 export const MAX_BATCH_ITEMS = 500
@@ -1435,7 +1436,14 @@ export class SettlementService {
 
     // 打款已提交：异步给本单涉及的订单收款人写通知（已打款幂等返回不重复通知）
     if (!result.alreadyPaid && result.paidOrderCount > 0) {
-      queueTeamTailPaidNotifications(id)
+      queueTeamTailPaidNotifications(id, {
+        prepayBatchNo: buildPrepayBatchNo({
+          paidAt: new Date(),
+          mode: 'team',
+          operatorId: operator.id,
+          teamSettlementId: id,
+        }),
+      })
     }
     return result
   }

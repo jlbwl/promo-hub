@@ -9,10 +9,29 @@
       <template #subtitle>
         <p class="notifications-subtitle">
           <span v-if="unreadCount > 0">有 {{ unreadCount }} 个批次未读 · </span>
-          预付款与结算款打款结果会在这里提醒
+          预付款与尾款结算按批次汇总在这里
         </p>
       </template>
     </PageMast>
+
+    <div
+      class="batch-tabs"
+      role="tablist"
+      aria-label="结算通知分类"
+    >
+      <button
+        v-for="tab in tabs"
+        :key="tab.value"
+        type="button"
+        role="tab"
+        class="batch-tabs__item"
+        :class="{ 'batch-tabs__item--active': activeTab === tab.value }"
+        :aria-selected="activeTab === tab.value"
+        @click="switchTab(tab.value)"
+      >
+        {{ tab.label }}
+      </button>
+    </div>
 
     <van-pull-refresh
       v-model="refreshing"
@@ -20,7 +39,7 @@
     >
       <div class="notifications-body">
         <div
-          v-if="loading && notifications.length === 0"
+          v-if="loading && batches.length === 0"
           class="notifications-placeholder"
         >
           <van-loading size="20px">
@@ -29,7 +48,7 @@
         </div>
 
         <div
-          v-else-if="loadError && notifications.length === 0"
+          v-else-if="loadError && batches.length === 0"
           class="notifications-placeholder"
         >
           <p class="notifications-error">
@@ -39,46 +58,83 @@
             size="small"
             plain
             type="primary"
-            @click="loadNotifications"
+            @click="loadBatches"
           >
             重新加载
           </van-button>
         </div>
 
         <van-empty
-          v-else-if="notifications.length === 0"
-          description="暂无结算通知"
+          v-else-if="batches.length === 0"
+          :description="emptyText()"
         />
 
         <ul
           v-else
-          class="notification-list"
+          class="batch-list"
         >
           <li
-            v-for="item in notifications"
-            :key="item.id"
+            v-for="batch in batches"
+            :key="`${batch.batchType}|${batch.batchNo}`"
           >
-            <button
-              type="button"
-              class="notification-item"
-              :class="{ 'notification-item--unread': !item.isRead }"
-              :aria-label="`${item.isRead ? '' : '未读，'}${item.title}：${item.content}`"
-              @click="openNotification(item)"
+            <article
+              class="batch-card"
+              :class="{ 'batch-card--unread': batch.unreadCount > 0 }"
             >
-              <span
-                class="notification-item__dot"
-                aria-hidden="true"
-              />
-              <span class="notification-item__head">
-                <span class="notification-item__title">{{ item.title }}</span>
-                <span class="notification-item__time">{{ formatTime(item.createdAt) }}</span>
-              </span>
-              <span class="notification-item__content">{{ item.content }}</span>
-              <span
-                v-if="!item.isRead"
-                class="notification-item__tag"
-              >未读</span>
-            </button>
+              <header class="batch-card__head">
+                <div class="batch-card__title">
+                  <span class="batch-card__kind">{{ batchKindLabel(batch.batchType) }}</span>
+                  <span class="batch-card__no">{{ batch.batchNo || '历史补记' }}</span>
+                </div>
+                <button
+                  v-if="batch.unreadCount > 0"
+                  type="button"
+                  class="batch-card__read-all"
+                  @click="markBatchRead(batch)"
+                >
+                  全部已读
+                </button>
+              </header>
+
+              <p class="batch-card__meta">
+                <span>{{ formatTime(batch.latestAt) }}</span>
+                <span>{{ batch.count }} 条</span>
+                <span v-if="batch.amountCents > 0">合计 ¥{{ formatAmount(batch.amountCents) }}</span>
+                <span
+                  v-if="batch.unreadCount > 0"
+                  class="batch-card__unread"
+                >{{ batch.unreadCount }} 条未读</span>
+              </p>
+
+              <ul class="batch-card__items">
+                <li
+                  v-for="item in batch.list"
+                  :key="item.id"
+                >
+                  <button
+                    type="button"
+                    class="notification-item"
+                    :class="{ 'notification-item--unread': !item.isRead }"
+                    :aria-label="`${item.isRead ? '' : '未读，'}${item.title}：${item.content}`"
+                    @click="openNotification(batch, item)"
+                  >
+                    <span
+                      class="notification-item__dot"
+                      aria-hidden="true"
+                    />
+                    <span class="notification-item__head">
+                      <span class="notification-item__title">{{ item.title }}</span>
+                      <span class="notification-item__time">{{ formatTime(item.createdAt) }}</span>
+                    </span>
+                    <span class="notification-item__content">{{ item.content }}</span>
+                    <span
+                      v-if="!item.isRead"
+                      class="notification-item__tag"
+                    >未读</span>
+                  </button>
+                </li>
+              </ul>
+            </article>
           </li>
         </ul>
 
@@ -103,7 +159,12 @@ import { getErrorMessage } from '@promo/shared/utils/errors'
 import { ref, onMounted } from 'vue'
 import { showToast } from 'vant'
 import { get, put } from '@promo/shared/utils/request'
-import type { NotificationItem, NotificationListResult } from '@promo/shared/types'
+import type {
+  NotificationBatch,
+  NotificationBatchListResult,
+  NotificationBatchType,
+  NotificationReadResult,
+} from '@promo/shared/types'
 import PageMast from '../components/PageMast.vue'
 import {
   loadUnreadNotificationCount,
@@ -113,16 +174,38 @@ import {
 
 const { notificationState } = useNotifications()
 
-/** 每页条数：与后端 pageSize 默认口径保持一致 */
-const pageSize = 20
+/** 每页批次数：与后端默认口径保持一致 */
+const pageSize = 10
 
-const notifications = ref<NotificationItem[]>([])
+type TabValue = NotificationBatchType
+
+const tabs: Array<{ value: TabValue; label: string }> = [
+  { value: 'prepay', label: '预付款' },
+  { value: 'settlement', label: '尾款结算' },
+  { value: 'system', label: '其他通知' },
+]
+
+const activeTab = ref<TabValue>('prepay')
+const batches = ref<NotificationBatch[]>([])
 const unreadCount = ref(0)
 const total = ref(0)
 const page = ref(1)
 const loading = ref(false)
 const refreshing = ref(false)
 const loadError = ref('')
+
+const emptyText = (): string =>
+  activeTab.value === 'prepay'
+    ? '暂无预付款通知'
+    : activeTab.value === 'settlement'
+      ? '暂无尾款结算通知'
+      : '暂无其他通知'
+
+const batchKindLabel = (type: NotificationBatchType): string => {
+  if (type === 'settlement') return '结算批次'
+  if (type === 'system') return '系统通知'
+  return '预付款批次'
+}
 
 /** 时间展示统一为北京时间墙钟，避免不同 WebView 的 toLocaleString 差异 */
 const formatTime = (iso: string): string => {
@@ -132,19 +215,22 @@ const formatTime = (iso: string): string => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-const loadNotifications = async (): Promise<void> => {
+const formatAmount = (cents: number): string => (cents / 100).toFixed(2)
+
+const loadBatches = async (): Promise<void> => {
   loading.value = true
   loadError.value = ''
   try {
-    const res = await get<NotificationListResult>('/users/me/notifications', {
+    const res = await get<NotificationBatchListResult>('/users/me/notifications/batches', {
       page: page.value,
       pageSize,
+      type: activeTab.value,
     })
     if (res.code === 0 && res.data) {
-      notifications.value = res.data.list
+      batches.value = res.data.list
       total.value = res.data.total
       unreadCount.value = res.data.unreadCount
-      // 列表与底部角标同一口径：服务端未读数直接回写模块级状态
+      // 列表与底部角标同一口径：服务端未读批次数直接回写模块级状态
       setUnreadNotificationCount(res.data.unreadCount)
     }
   } catch (error) {
@@ -155,41 +241,79 @@ const loadNotifications = async (): Promise<void> => {
   }
 }
 
+const switchTab = (next: TabValue): void => {
+  if (next === activeTab.value) return
+  activeTab.value = next
+  page.value = 1
+  batches.value = []
+  void loadBatches()
+}
+
 const onRefresh = async (): Promise<void> => {
   page.value = 1
-  await loadNotifications()
+  await loadBatches()
   refreshing.value = false
 }
 
 const handlePageChange = (next: number): void => {
   if (next === page.value) return
   page.value = next
-  void loadNotifications()
+  void loadBatches()
+}
+
+/** 标记已读后回服务端重取角标：同批次还有未读时角标不会被本地错误清零 */
+const syncAfterRead = async (): Promise<void> => {
+  await loadUnreadNotificationCount()
+  unreadCount.value = notificationState.unread
+  window.dispatchEvent(new Event('notifications-changed'))
 }
 
 /**
- * 点击消息：未读先置为已读（失败回滚并提示）。
- * 角标按「未读批次数」统计，单条已读不代表该批次已读，因此成功后回服务端重取，
- * 不在本地做 -1，避免同批次还有其他未读时角标被错误清零。
+ * 点击单条消息：未读先置为已读（失败回滚并提示）。
+ * 只标记当前这一条，同批次其余未读仍保持未读。
  */
-const openNotification = async (item: NotificationItem): Promise<void> => {
+const openNotification = async (batch: NotificationBatch, item: NotificationBatch['list'][number]): Promise<void> => {
   if (item.isRead) return
   item.isRead = true
+  batch.unreadCount = Math.max(0, batch.unreadCount - 1)
   try {
     await put(`/users/me/notifications/${encodeURIComponent(item.id)}/read`)
-    await loadUnreadNotificationCount()
-    unreadCount.value = notificationState.unread
-    window.dispatchEvent(new Event('notifications-changed'))
+    await syncAfterRead()
   } catch (error) {
     item.isRead = false
+    batch.unreadCount += 1
     showToast(getErrorMessage(error) || '标记已读失败，请稍后重试')
     logger.error('标记通知已读失败:', { notificationId: item.id, error: getErrorMessage(error) })
   }
 }
 
+/** 整批已读：一次请求提交本批次所有未读 ID */
+const markBatchRead = async (batch: NotificationBatch): Promise<void> => {
+  const ids = batch.list.filter((item) => !item.isRead).map((item) => item.id)
+  if (ids.length === 0) return
+  const snapshot = batch.list.map((item) => item.isRead)
+  batch.list.forEach((item) => { item.isRead = true })
+  batch.unreadCount = 0
+  try {
+    const res = await put<NotificationReadResult>('/users/me/notifications/read', { ids })
+    if (res.code === 0 && res.data) {
+      setUnreadNotificationCount(res.data.unreadCount)
+      unreadCount.value = res.data.unreadCount
+      window.dispatchEvent(new Event('notifications-changed'))
+    } else {
+      await syncAfterRead()
+    }
+  } catch (error) {
+    batch.list.forEach((item, index) => { item.isRead = snapshot[index] })
+    batch.unreadCount = ids.length
+    showToast(getErrorMessage(error) || '标记已读失败，请稍后重试')
+    logger.error('批量标记通知已读失败:', { count: ids.length, error: getErrorMessage(error) })
+  }
+}
+
 onMounted(() => {
-  void loadNotifications()
-  // 首次进入同步一次角标（列表接口失败时也能拿到未读数）
+  void loadBatches()
+  // 首次进入同步一次角标（批次接口失败时也能拿到未读数）
   void loadUnreadNotificationCount()
 })
 </script>
@@ -215,6 +339,33 @@ onMounted(() => {
   line-height: 1.5;
 }
 
+.batch-tabs {
+  display: flex;
+  gap: 6px;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 8px 14px 0;
+}
+
+.batch-tabs__item {
+  flex: 1;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &--active {
+    border-color: var(--brand);
+    background: var(--surface-2);
+    color: var(--brand-deep);
+  }
+}
+
 .notifications-body {
   max-width: 880px;
   margin: 0 auto;
@@ -237,7 +388,8 @@ onMounted(() => {
   font-size: 13px;
 }
 
-.notification-list {
+.batch-list,
+.batch-card__items {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -246,15 +398,86 @@ onMounted(() => {
   list-style: none;
 }
 
+.batch-card {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.batch-card--unread {
+  border-color: var(--brand);
+}
+
+.batch-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.batch-card__title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.batch-card__kind {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.batch-card__no {
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-card__read-all {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border: 1px solid var(--brand);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--brand-deep);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.batch-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 6px 0 8px;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-card__unread {
+  color: var(--brand-deep);
+  font-weight: 650;
+}
+
 .notification-item {
   display: flex;
   position: relative;
   flex-direction: column;
   gap: 6px;
   width: 100%;
-  padding: 14px 14px 14px 20px;
+  padding: 10px 10px 10px 18px;
   border: 1px solid var(--line);
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm, 8px);
   background: var(--surface);
   color: var(--ink-2);
   font: inherit;
@@ -272,7 +495,7 @@ onMounted(() => {
   }
 }
 
-// 未读：左侧品牌色竖条 + 标题加粗 + 正文颜色加深，与已读形成明显区分
+// 未读：品牌色边框 + 标题加粗 + 正文颜色加深，与已读形成明显区分
 .notification-item--unread {
   border-color: var(--brand);
   background: var(--surface-2);
@@ -289,8 +512,8 @@ onMounted(() => {
 
 .notification-item__dot {
   position: absolute;
-  top: 16px;
-  left: 8px;
+  top: 12px;
+  left: 7px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -309,7 +532,7 @@ onMounted(() => {
 }
 
 .notification-item__title {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -345,6 +568,10 @@ onMounted(() => {
 @include desktop {
   .notifications-body {
     padding: 12px 24px 32px;
+  }
+
+  .batch-tabs {
+    padding: 12px 24px 0;
   }
 }
 </style>
