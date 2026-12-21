@@ -29,36 +29,31 @@
             </div>
           </template>
         </van-image>
-        <!-- 预付比例飘带：仅已开启预付（比例 > 0）且未被「隐藏预付」关闭时渲染 -->
-        <div
-          v-if="prepayRatioText && !maskPrepay"
-          class="prepay-ribbon-clip"
-        >
-          <span class="prepay-ribbon">预付 {{ prepayRatioText }}</span>
+        <!-- 封面右上角信息胶囊：分类标签在上，预付比例紧随其下 -->
+        <div class="image-tags">
+          <!-- 分类标签 -->
+          <div
+            v-if="categoryName"
+            class="category-tag"
+          >
+            {{ categoryName }}
+          </div>
+          <!-- 预付比例胶囊：仅已开启预付（比例 > 0）且未被「隐藏预付」关闭时渲染 -->
+          <span
+            v-if="prepayRatioText && !maskPrepay"
+            class="prepay-tag"
+          >
+            预付 {{ prepayRatioText }}
+          </span>
         </div>
-        <!-- 分类标签 -->
-        <div
-          v-if="categoryName"
-          class="category-tag"
-        >
-          {{ categoryName }}
-        </div>
-        <!-- 派单变更水印：跟随「一键派单」派单表的更新状态，无变更不渲染 -->
+        <!-- 派单变更角标：跟随「一键派单」派单表的更新状态，固定封面左上角，无变更不渲染 -->
         <span
           v-if="dispatchTagText"
-          class="change-stamp"
+          class="change-badge"
           role="img"
           :aria-label="dispatchTagText"
         >
-          <span
-            class="change-stamp__ring"
-            aria-hidden="true"
-          />
-          <span class="change-stamp__text">{{ dispatchTagText }}</span>
-          <span
-            class="change-stamp__wind"
-            aria-hidden="true"
-          />
+          {{ dispatchTagText }}
         </span>
       </div>
       <!-- 产品信息 -->
@@ -349,11 +344,23 @@ const handleToggleFavorite = () => {
   }
 }
 
-.category-tag {
+// 封面右上角信息胶囊组：分类标签与预付比例上下堆叠、右对齐；
+// 预付比例由分类标签决定行位（无分类标签时自然顶到右上角）
+.image-tags {
   position: absolute;
   top: 7px;
   right: 7px;
   z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  pointer-events: none;
+}
+
+// 胶囊标签公共样式：分类标签与预付比例同形，只承载文案差异
+.category-tag,
+.prepay-tag {
   padding: 2px 5px;
   border-radius: var(--r-xs);
   font-size: 8.5px;
@@ -364,63 +371,29 @@ const handleToggleFavorite = () => {
   // 去掉 backdrop-filter：逐卡实时模糊会在 iOS 滚动时反复重建图层
 }
 
-// 派单变更水印：沿用收藏页「下线了」印章语言，但改用印泥红（朱砂印章色）
-// （细圆环衬底 + 朱砂实底米白字章条逆时针 8° + 右侧渐隐风线 + 半透明），
-// 只标记相对上次派单的变化，不拦截卡片点击、不影响原有布局
-.change-stamp {
+.prepay-tag {
+  font-variant-numeric: tabular-nums;
+}
+
+// 派单变更角标：固定在封面左上角，沿用朱砂印泥红实底米白字，
+// 只标记相对上次派单的变化，不拦截卡片点击、不参与布局
+.change-badge {
   position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0.92;
+  top: 7px;
+  left: 7px;
+  z-index: 3;
+  padding: 2px 6px;
+  border-radius: var(--r-xs);
+  background: rgba(192, 57, 43, 0.92);
+  color: #fff8f3;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(122, 32, 24, 0.22);
   pointer-events: none;
   user-select: none;
-}
-
-.change-stamp__ring {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 56px;
-  height: 56px;
-  margin: -28px 0 0 -28px;
-  border: 1px solid rgba(176, 58, 46, 0.6);
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 2px rgba(255, 214, 206, 0.3);
-}
-
-.change-stamp__text {
-  position: relative;
-  padding: 0 7px;
-  border-radius: 2px;
-  background: rgba(192, 57, 43, 0.88);
-  color: #fff8f3;
-  font-size: 12px;
-  font-weight: 800;
-  line-height: 18px;
-  letter-spacing: 0.1em;
-  white-space: nowrap;
-  transform: rotate(-8deg);
-  box-shadow: 0 1px 2px rgba(122, 32, 24, 0.22);
-}
-
-.change-stamp__wind {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 18px;
-  height: 14px;
-  margin: -7px 0 0 26px;
-  transform: rotate(-8deg);
-  background: repeating-linear-gradient(
-    to bottom,
-    rgba(176, 58, 46, 0.55) 0 1.5px,
-    transparent 1.5px 5px
-  );
-  -webkit-mask-image: linear-gradient(to right, #000, transparent);
-  mask-image: linear-gradient(to right, #000, transparent);
 }
 
 .product-info {
@@ -477,35 +450,6 @@ const handleToggleFavorite = () => {
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--brand);
-}
-
-/* 预付比例飘带：裁切容器限定在封面左上角，避免影响其他内容 */
-.prepay-ribbon-clip {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 1;
-  width: 78px;
-  height: 78px;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-/* 45° 斜带：中心点固定在 (22, 28)，宽度随文案自适应；两端由裁切容器自然收口，文字始终留在封面内 */
-.prepay-ribbon {
-  position: absolute;
-  top: 28px;
-  left: 22px;
-  width: max-content;
-  padding: 2px 26px;
-  transform: translate(-50%, -50%) rotate(-45deg);
-  background-color: #c2410c;
-  color: #fff8ed;
-  font-size: 8.5px;
-  font-weight: 600;
-  line-height: 1.5;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
 }
 
 .product-actions {

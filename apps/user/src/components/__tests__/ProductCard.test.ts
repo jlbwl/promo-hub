@@ -97,27 +97,33 @@ describe('ProductCard', () => {
     expect(mountCard({ categoryName: '美妆' }).find('.category-tag').text()).toBe('美妆')
   })
 
-  it('未配置预付比例（null/undefined）时不渲染飘带', () => {
-    expect(mountCard().find('.prepay-ribbon-clip').exists()).toBe(false)
-    expect(mountCard({ product: { ...product, prepayRatio: null } }).find('.prepay-ribbon-clip').exists()).toBe(false)
+  it('未配置预付比例（null/undefined）时不渲染预付胶囊', () => {
+    expect(mountCard().find('.prepay-tag').exists()).toBe(false)
+    expect(mountCard({ product: { ...product, prepayRatio: null } }).find('.prepay-tag').exists()).toBe(false)
   })
 
-  it('预付比例为 0（明确不预付）时不渲染飘带', () => {
-    expect(mountCard({ product: { ...product, prepayRatio: 0 } }).find('.prepay-ribbon-clip').exists()).toBe(false)
+  it('预付比例为 0（明确不预付）时不渲染预付胶囊', () => {
+    expect(mountCard({ product: { ...product, prepayRatio: 0 } }).find('.prepay-tag').exists()).toBe(false)
   })
 
-  it('开启预付比例时在封面左上角渲染飘带并沿用经理端口径', () => {
+  it('开启预付比例时渲染胶囊并沿用经理端口径', () => {
     const w30 = mountCard({ product: { ...product, prepayRatio: 30 } })
-    expect(w30.find('.product-image .prepay-ribbon').text()).toBe('预付 30%')
+    expect(w30.find('.product-image .prepay-tag').text()).toBe('预付 30%')
 
     const w3333 = mountCard({ product: { ...product, prepayRatio: 33.33 } })
-    expect(w3333.find('.prepay-ribbon').text()).toBe('预付 33.33%')
+    expect(w3333.find('.prepay-tag').text()).toBe('预付 33.33%')
 
     const w100 = mountCard({ product: { ...product, prepayRatio: 100 } })
-    expect(w100.find('.prepay-ribbon').text()).toBe('预付 100%')
+    expect(w100.find('.prepay-tag').text()).toBe('预付 100%')
   })
 
-  it('maskPrepay=true 时只隐藏预付飘带，价格/名称/分类照常渲染', () => {
+  it('分类标签与预付胶囊同属右上角胶囊组，分类在前、预付紧随其下', () => {
+    const w = mountCard({ categoryName: '美妆', product: { ...product, prepayRatio: 30 } })
+    const tags = w.find('.image-tags').findAll('.category-tag, .prepay-tag')
+    expect(tags.map((el) => el.classes()[0])).toEqual(['category-tag', 'prepay-tag'])
+  })
+
+  it('maskPrepay=true 时只隐藏预付胶囊，价格/名称/分类照常渲染', () => {
     localStorage.setItem('user_token', 't')
     const w = mountCard({
       maskPrepay: true,
@@ -125,17 +131,16 @@ describe('ProductCard', () => {
       product: { ...product, prepayRatio: 30 },
     })
 
-    expect(w.find('.prepay-ribbon-clip').exists()).toBe(false)
-    expect(w.find('.prepay-ribbon').exists()).toBe(false)
+    expect(w.find('.prepay-tag').exists()).toBe(false)
     expect(w.find('.product-title').text()).toBe('测试产品')
     expect(w.find('.product-price').text()).toBe('¥99')
     expect(w.find('.category-tag').text()).toBe('美妆')
   })
 })
 
-describe('ProductCard 派单变更水印', () => {
-  it('无变更标签时不渲染水印，保持卡片原样', () => {
-    expect(mountCard().find('.change-stamp').exists()).toBe(false)
+describe('ProductCard 派单变更角标', () => {
+  it('无变更标签时不渲染角标，保持卡片原样', () => {
+    expect(mountCard().find('.change-badge').exists()).toBe(false)
   })
 
   it.each([
@@ -143,17 +148,17 @@ describe('ProductCard 派单变更水印', () => {
     ['price_up', '涨价'],
     ['price_down', '降价'],
     ['file', '换文件'],
-  ] as const)('标签 %s 渲染为「%s」水印', (dispatchTag, text) => {
+  ] as const)('标签 %s 渲染为「%s」角标', (dispatchTag, text) => {
     const w = mountCard({ product: { ...product, dispatchTag } })
-    const stamp = w.find('.change-stamp')
-    expect(stamp.exists()).toBe(true)
-    expect(stamp.find('.change-stamp__text').text()).toBe(text)
-    expect(stamp.attributes('aria-label')).toBe(text)
+    const badge = w.find('.change-badge')
+    expect(badge.exists()).toBe(true)
+    expect(badge.text()).toBe(text)
+    expect(badge.attributes('aria-label')).toBe(text)
   })
 
-  it('水印没有独立点击处理，点击事件仍冒泡到卡片', async () => {
+  it('角标没有独立点击处理，点击事件仍冒泡到卡片', async () => {
     const w = mountCard({ product: { ...product, dispatchTag: 'price_up' } })
-    await w.find('.change-stamp').trigger('click')
+    await w.find('.change-badge').trigger('click')
     expect(w.emitted('click')?.[0]?.[0]).toMatchObject({ id: 'p_1' })
   })
 })
