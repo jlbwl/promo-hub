@@ -583,6 +583,8 @@ async function main(): Promise<number> {
     charset: 'utf8mb4',
     connectionLimit: 3,
     timezone: '+08:00',
+    // mysql2 3.26+ 默认禁止非 TLS 连接自动获取服务器 RSA 公钥，显式打开以保持升级前的认证行为
+    allowPublicKeyRetrieval: true,
   })
 
   // 锁用独立短连接：清理本身可能跑几分钟，锁连接不参与业务查询

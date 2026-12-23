@@ -48,6 +48,10 @@ const pool = mysql.createPool({
   queueLimit: POOL_QUEUE_LIMIT,
   charset: 'utf8mb4',
   connectTimeout: 10000,
+  // mysql2 3.26+ 默认禁止「非 TLS 连接自动获取服务器 RSA 公钥」，
+  // caching_sha2_password 首次（服务端缓存未命中）认证会直接失败；
+  // 生产 RDS 未启用 TLS，这里显式打开以保持升级前的连接行为。
+  allowPublicKeyRetrieval: true,
   // P3-3：显式约定 DATETIME 与 JS Date 的换算时区为 +08:00。
   // 注意：该选项只影响 JS Date 换算，不改变 MySQL 会话时区；
   // 会话时区由下方 pool.on('connection') 中的 SET SESSION 显式固定。

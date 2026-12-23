@@ -65,6 +65,8 @@ async function main(): Promise<void> {
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'promo_db',
     charset: 'utf8mb4',
+    // mysql2 3.26+ 默认禁止非 TLS 连接自动获取服务器 RSA 公钥，显式打开以保持升级前的认证行为
+    allowPublicKeyRetrieval: true,
   })
 
   try {
