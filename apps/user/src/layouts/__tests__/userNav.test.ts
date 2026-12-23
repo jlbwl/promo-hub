@@ -25,22 +25,15 @@ describe('userNav · 入口清单', () => {
     expect(labels).not.toContain('收藏')
   })
 
-  it('我的收藏 / 收款信息为「我的」的二级入口，只进侧边分组', () => {
+  it('收款信息为「我的」的二级入口，只进侧边分组；收藏入口已下线', () => {
     const groups = buildNavGroups(true)
     const all = groups.flatMap(group => group.items)
-    // 佣金信息入口已下线（能力整合进「交单中心 - 已收单」），侧边菜单不再出现
+    // 收藏与佣金信息入口已下线（收藏与产品大厅「只看收藏」重复），侧边菜单都不再出现
     expect(all.map(item => item.name)).toEqual([
-      'home', 'submission', 'notifications', 'profile', 'cart', 'payment'
+      'home', 'submission', 'notifications', 'profile', 'payment'
     ])
+    expect(all.map(item => item.label)).not.toContain('我的收藏')
     expect(all.map(item => item.label)).not.toContain('佣金信息')
-
-    const cart = all.find(item => item.name === 'cart')
-    expect(cart).toMatchObject({
-      label: '我的收藏',
-      path: '/cart',
-      parent: 'profile',
-      badge: 'favorite'
-    })
 
     const payment = all.find(item => item.name === 'payment')
     expect(payment).toMatchObject({ path: '/profile/payment', parent: 'profile' })
@@ -51,7 +44,7 @@ describe('userNav · 入口清单', () => {
     expect(bottomNames).not.toContain('commissions')
   })
 
-  it('角标数据源：交单与结算在底部，收藏在「我的」二级入口', () => {
+  it('角标数据源：交单与结算，收藏角标随入口一并下线', () => {
     const bottomBadges = buildNavItems(true)
       .filter(item => item.badge)
       .map(item => item.badge)
@@ -61,7 +54,7 @@ describe('userNav · 入口清单', () => {
       .flatMap(group => group.items)
       .filter(item => item.badge)
       .map(item => item.badge)
-    expect(allBadges).toEqual(['submission', 'notifications', 'favorite'])
+    expect(allBadges).toEqual(['submission', 'notifications'])
   })
 })
 
@@ -83,10 +76,12 @@ describe('userNav · 路由高亮', () => {
     expect(resolveActiveParent(groups, 'notifications')).toBe('')
   })
 
-  it('收藏页高亮「我的收藏」二级入口（父级「我的」弱高亮）', () => {
+  it('收藏页入口已下线：路由保留但侧边菜单无对应项，也不弱高亮父项', () => {
+    // 旧链接仍可打开（resolveActiveNav 保留映射），入口已随「我的收藏」一并移除
     expect(resolveActiveNav('/cart')).toBe('cart')
     const groups = buildNavGroups(true)
-    expect(resolveActiveParent(groups, 'cart')).toBe('profile')
+    expect(groups.flatMap(group => group.items).some(item => item.name === 'cart')).toBe(false)
+    expect(resolveActiveParent(groups, 'cart')).toBe('')
   })
 
   it('收款信息优先于「我的」匹配', () => {

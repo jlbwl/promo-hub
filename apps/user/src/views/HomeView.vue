@@ -771,8 +771,6 @@ const toggleFavorite = async (product: HomeProduct) => {
         showToast('已取消收藏')
         product.inCart = false
         product.cartItemId = undefined
-        // 通知 Tabbar 刷新收藏徽标计数
-        window.dispatchEvent(new CustomEvent('favorites-changed'))
       } else {
         showToast(res.message || '取消收藏失败')
       }
@@ -792,8 +790,6 @@ const toggleFavorite = async (product: HomeProduct) => {
       showToast('已收藏')
       product.inCart = true
       product.cartItemId = res.data?.id
-      // 通知 Tabbar 刷新收藏徽标计数
-      window.dispatchEvent(new CustomEvent('favorites-changed'))
     } else {
       showToast(res.message || '加入失败')
     }

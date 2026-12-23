@@ -303,7 +303,7 @@ const toggleAll = () => {
 
 /**
  * 加载收藏数据
- * 统一走 /cart 接口，与 Tabbar 收藏徽标计数口径保持一致。
+ * 统一走 /cart 接口。
  * @returns 请求是否成功
  */
 const loadCart = async (): Promise<boolean> => {
@@ -432,8 +432,6 @@ const handleRemove = async (item: CartItemEntity) => {
       if (index > -1) {
         cartItems.value.splice(index, 1)
       }
-      // 通知 Tabbar 刷新收藏徽标计数
-      window.dispatchEvent(new CustomEvent('favorites-changed'))
     } else {
       showToast(res.message || '取消收藏失败')
     }
@@ -465,8 +463,6 @@ const handleBatchRemove = async () => {
       cartItems.value = cartItems.value.filter((item) => !ids.includes(item.id))
       selectedIds.value = []
       showToast('已取消收藏')
-      // 通知 Tabbar 刷新收藏徽标计数
-      window.dispatchEvent(new CustomEvent('favorites-changed'))
       if (cartItems.value.length === 0) {
         manageMode.value = false
       }

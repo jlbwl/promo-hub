@@ -5,7 +5,6 @@
       :groups="navGroups"
       :active-name="activeNav"
       :badges="{
-        favorite: favoriteCount,
         submission: submissionSummary.unsubmitted,
         notifications: notificationState.unreconciled,
       }"
@@ -64,7 +63,7 @@
       >
         产品大厅
       </van-tabbar-item>
-      <!-- 收藏 / 佣金已收进「我的」二级入口，底部栏只保留产品大厅 / 交单 / 我的 -->
+      <!-- 收藏 / 佣金入口已下线（收藏见产品大厅「只看收藏」），底部栏只保留产品大厅 / 交单 / 我的 -->
       <!-- 交单（仅登录用户可见；角标 = 待交单数量，提醒 3 天保质期） -->
       <van-tabbar-item
         v-if="isLoggedIn"
@@ -85,7 +84,7 @@
       >
         结算
       </van-tabbar-item>
-      <!-- 我的（收藏 / 收款信息 / 佣金信息都在这里） -->
+      <!-- 我的（收款信息在这里） -->
       <van-tabbar-item
         to="/profile"
         icon="user-o"
@@ -98,13 +97,10 @@
 </template>
 
 <script setup lang="ts">
-import { logger } from '@promo/shared/utils/logger'
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog } from 'vant'
-import { get } from '@promo/shared/utils/request'
 import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
-import type { CartItem } from '@promo/shared/types'
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 import { useSubmissionSummary } from '../composables/useSubmissionSummary'
 import { useNotifications } from '../composables/useNotifications'
@@ -116,9 +112,6 @@ const icpNumber = import.meta.env.VITE_ICP_NUMBER || DEFAULT_ICP_NUMBER
 
 // 当前激活的 Tab
 const activeTab = ref('home')
-
-// 收藏数量（接口仍沿用 /cart，UI 文案统一为「收藏」）
-const favoriteCount = ref(0)
 
 // 待交单数量（交单菜单角标）：与交单中心页签共用同一份模块级状态，数字恒等
 const { summary: submissionSummary, loadSummary: loadSubmissionSummary } = useSubmissionSummary()
@@ -132,28 +125,6 @@ const notificationBadge = computed(() => {
   if (count <= 0) return ''
   return count > 99 ? '99+' : String(count)
 })
-
-// 获取当前用户ID
-const getUserId = () => {
-  try {
-    const info = JSON.parse(localStorage.getItem('user_info') || '{}') as { id?: string }
-    return info.id || ''
-  } catch { return '' }
-}
-
-// 获取收藏数量（/cart 即收藏列表）
-const fetchFavoriteCount = async () => {
-  const userId = getUserId()
-  if (!userId) return
-  try {
-    const res = await get<CartItem[]>('/cart', { userId })
-    if (res.code === 0) {
-      favoriteCount.value = res.data?.length || 0
-    }
-  } catch (error) {
-    logger.error('获取收藏数量失败:', error)
-  }
-}
 
 // 刷新待交单数量（交单菜单角标；失败保持旧值，不清零闪烁）
 const refreshUnsubmittedCount = (): void => {
@@ -177,9 +148,7 @@ const onVisibilityChange = (): void => {
 }
 
 onMounted(() => {
-  fetchFavoriteCount()
   refreshNotificationBadge()
-  window.addEventListener('favorites-changed', fetchFavoriteCount)
   window.addEventListener('submission-changed', refreshUnsubmittedCount)
   window.addEventListener('notifications-changed', refreshNotificationBadge)
   document.addEventListener('visibilitychange', onVisibilityChange)
@@ -187,7 +156,6 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('favorites-changed', fetchFavoriteCount)
   window.removeEventListener('submission-changed', refreshUnsubmittedCount)
   window.removeEventListener('notifications-changed', refreshNotificationBadge)
   document.removeEventListener('visibilitychange', onVisibilityChange)
@@ -232,9 +200,8 @@ const onBeforeTabChange = (name: string | number) => {
 const navItems = computed(() => buildNavItems(isLoggedIn.value))
 const navGroups = computed(() => buildNavGroups(isLoggedIn.value))
 
-// 桌面顶部导航角标：沿用原口径只给收藏，新增结算未读批次；交单角标仍在底栏/侧边菜单
+// 桌面顶部导航角标：结算未读批次；交单角标仍在底栏/侧边菜单
 const desktopBadgeCount = (item: NavItem): number => {
-  if (item.name === 'cart') return favoriteCount.value
   if (item.name === 'notifications') return notificationState.unreconciled
   return 0
 }
@@ -247,7 +214,7 @@ const navBadgeText = (item: NavItem): string => {
 // 三种形态共用的高亮规则：按路由推导（与 van-tabbar 的 route 模式同一口径）
 const activeNav = computed(() => resolveActiveNav(route.path))
 
-// 「我的」的二级页：不占底部 Tab，高亮交给侧边菜单的父子规则
+// 「我的」的二级页 / 已下线入口：不占底部 Tab，高亮交给侧边菜单的父子规则
 const SECONDARY_NAV: NavEntryName[] = ['cart', 'payment', 'commissions']
 
 // 导航点击：沿用底部 Tab 的访客拦截逻辑与跳转行为
@@ -263,7 +230,7 @@ watch(
   () => route.path,
   (newPath) => {
     const name = resolveActiveNav(newPath)
-    // 二级页（我的收藏 / 收款信息 / 佣金信息）底部 Tab 不参与高亮，保持在上一个 Tab 上
+    // 二级页（收款信息）与已下线入口的页面（收藏 / 佣金信息）底部 Tab 不参与高亮，保持在上一个 Tab 上
     if (name && !SECONDARY_NAV.includes(name)) activeTab.value = name
     // 路由切换时刷新待交单：从产品详情做单后返回列表页，角标与页面需拿到同一份最新计数
     refreshUnsubmittedCount()

@@ -17,18 +17,19 @@ const mountSidebar = (options: {
 })
 
 describe('AppSidebar', () => {
-  it('登录后渲染 4 个一级入口 + 2 个二级入口，分组标题齐全', () => {
+  it('登录后渲染 4 个一级入口 + 1 个二级入口，分组标题齐全', () => {
     const wrapper = mountSidebar({ isLoggedIn: true, activeName: 'home' })
     const labels = wrapper.findAll('.app-sidebar__item').map(node => node.text())
-    // 佣金信息入口已下线（能力整合进「交单中心 - 已收单」）
-    expect(labels).toEqual(['产品大厅', '交单', '结算', '我的', '我的收藏', '收款信息'])
+    // 收藏与佣金信息入口已下线（收藏与产品大厅「只看收藏」重复）
+    expect(labels).toEqual(['产品大厅', '交单', '结算', '我的', '收款信息'])
+    expect(labels).not.toContain('我的收藏')
     expect(labels).not.toContain('佣金信息')
 
     const titles = wrapper.findAll('.app-sidebar__group-title').map(node => node.text())
     expect(titles).toEqual(['选品', '我的业务', '账户'])
 
     expect(wrapper.findAll('.app-sidebar__item--child').map(node => node.text()))
-      .toEqual(['我的收藏', '收款信息'])
+      .toEqual(['收款信息'])
   })
 
   it('访客只渲染「产品大厅」与「我的」', () => {
@@ -53,20 +54,18 @@ describe('AppSidebar', () => {
     expect(parent[0].text()).toBe('我的')
   })
 
-  it('我的收藏高亮时父项「我的」弱高亮', () => {
+  it('已下线的收藏页（activeName=cart）不点亮任何入口', () => {
     const wrapper = mountSidebar({ isLoggedIn: true, activeName: 'cart' })
-    expect(wrapper.findAll('.app-sidebar__item--active')[0].text()).toBe('我的收藏')
-    const parent = wrapper.findAll('.app-sidebar__item--parent-active')
-    expect(parent).toHaveLength(1)
-    expect(parent[0].text()).toBe('我的')
+    expect(wrapper.findAll('.app-sidebar__item--active')).toHaveLength(0)
+    expect(wrapper.findAll('.app-sidebar__item--parent-active')).toHaveLength(0)
   })
 
   it('角标：0 不渲染，超过 99 收敛为 99+', () => {
-    const empty = mountSidebar({ isLoggedIn: true, activeName: 'home', badges: { favorite: 0, submission: 0 } })
+    const empty = mountSidebar({ isLoggedIn: true, activeName: 'home', badges: { submission: 0, notifications: 0 } })
     expect(empty.findAll('.app-sidebar__badge')).toHaveLength(0)
 
-    const many = mountSidebar({ isLoggedIn: true, activeName: 'home', badges: { favorite: 3, submission: 128 } })
-    expect(many.findAll('.app-sidebar__badge').map(node => node.text())).toEqual(['99+', '3'])
+    const many = mountSidebar({ isLoggedIn: true, activeName: 'home', badges: { submission: 128 } })
+    expect(many.findAll('.app-sidebar__badge').map(node => node.text())).toEqual(['99+'])
 
     // 未读结算批次角标同样走这一份渲染逻辑
     const unread = mountSidebar({ isLoggedIn: true, activeName: 'notifications', badges: { notifications: 5 } })

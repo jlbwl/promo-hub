@@ -12,7 +12,7 @@
         未登录
       </h2>
       <p class="guest-desc">
-        登录后可查看佣金与收藏夹
+        登录后可查看交单、结算与收款信息
       </p>
       <van-button
         class="login-btn"
