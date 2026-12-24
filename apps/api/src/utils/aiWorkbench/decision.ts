@@ -10,7 +10,7 @@
  */
 import type { DecisionInput, DecisionResult, ManualCode, SheetNoteType, SkipCode } from './types.js'
 import { collectLinks } from './options.js'
-import { optionMatchKey } from './title.js'
+import { optionMatchKey, parseDocxTitle } from './title.js'
 
 /** 价格变动高亮阈值：超过 50%（含上浮与下调）需二次确认 */
 export const PRICE_ALERT_RATIO = 0.5
@@ -73,7 +73,8 @@ export function decideItem(input: DecisionInput): DecisionResult {
   const warnings: string[] = []
   const reasons: string[] = []
 
-  if (library && library.title !== input.parsedTitle) {
+  // 标题已去掉日期/编号，只有产品名不同才提示（纯日期/编号差异属正常换批次）
+  if (library && library.title !== input.parsedTitle && optionMatchKey(library.title) !== optionMatchKey(input.parsedTitle)) {
     warnings.push(`库内标题与文件名不一致，沿用库内标题「${library.title}」`)
   }
   if (sheetRow && input.productName && sheetRow.productName) {
@@ -159,8 +160,15 @@ export function decideItem(input: DecisionInput): DecisionResult {
   const links = collectLinks(library.options)
   const linkChanged = Boolean(link) && !links.includes(link)
   const labelKey = optionMatchKey(input.baseName)
+  const labelOrderNo = parseDocxTitle(input.baseName).orderNo
+  // 多选项产品靠编号区分：同产品名下还要有同编号的选项才算「资料已在库」
   const labelMissing =
-    Boolean(labelKey) && !(library.options ?? []).some((option) => optionMatchKey(option.label) === labelKey)
+    Boolean(labelKey) &&
+    !(library.options ?? []).some(
+      (option) =>
+        optionMatchKey(option.label) === labelKey &&
+        (!labelOrderNo || parseDocxTitle(option.label).orderNo === labelOrderNo)
+    )
   const fileChanged = linkChanged || labelMissing || hasNote(notes, 'file_replace')
 
   if (priceChanged) {

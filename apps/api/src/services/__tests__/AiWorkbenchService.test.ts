@@ -88,14 +88,48 @@ describe('AiWorkbenchService', () => {
     const item = result.items[0]
     expect(item.action).toBe('create')
     expect(item.price).toBe(12)
-    expect(item.title).toBe('12.24-财通不限三任意卡-数据-12299')
-    expect(item.optionLabel).toBe('12.24-财通不限三任意卡-数据-12299')
+    expect(item.title).toBe('财通不限三任意卡-数据')
+    expect(item.optionLabel).toBe('财通不限三任意卡-12299')
+    expect(item.options).toEqual([
+      { label: '财通不限三任意卡-12299', redirectUrl: 'https://www.haikebiaodan.com/?id=994301511910998016' }
+    ])
     expect(item.link).toBe('https://www.haikebiaodan.com/?id=994301511910998016')
     expect(item.options[0]?.redirectUrl).toBe(item.link)
     expect(item.description).toContain('要求：')
+    // docx 正文里的文件名标题段不写入描述
+    expect(item.description).not.toContain('12.24-财通不限三任意卡-数据-12299')
     expect(result.sheet.rowCount).toBe(7)
     expect(result.summary.create).toBe(1)
     expect(cacheMock.set).toHaveBeenCalled()
+  })
+
+  it('分析：库内产品标题为新格式时，靠选项里的编号续接与匹配', async () => {
+    mocks.query.mockResolvedValue([
+      {
+        id: 'p_1',
+        title: '财通不限三任意卡-数据',
+        status: 'published',
+        price: 12,
+        priceCents: 1200,
+        options: JSON.stringify([
+          { label: '财通不限三任意卡-12299', redirectUrl: 'https://old.example.com/?id=1' }
+        ]),
+        managerId: MANAGER_ID
+      }
+    ])
+    const result = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: sheetWords,
+      docs: [{ fileName: '12.4-财通不限三任意卡-数据-12299.docx', buffer: await buildDocx() }]
+    })
+
+    const item = result.items[0]
+    expect(item.titleSource).toBe('library')
+    expect(item.title).toBe('财通不限三任意卡-数据')
+    expect(item.action).toBe('update_file')
+    expect(item.options).toHaveLength(1)
+    expect(item.options[0]?.label).toBe('财通不限三任意卡-12299')
+    expect(item.options[0]?.redirectUrl).toBe('https://www.haikebiaodan.com/?id=994301511910998016')
   })
 
   it('提交：新建走 createProduct，状态固定 draft，并写操作日志', async () => {
@@ -122,6 +156,10 @@ describe('AiWorkbenchService', () => {
     expect(payload.status).toBe('draft')
     expect(payload.price).toBe(12)
     expect(payload.managerId).toBe(MANAGER_ID)
+    expect(payload.title).toBe('财通不限三任意卡-数据')
+    expect(payload.options).toEqual([
+      { label: '财通不限三任意卡-12299', redirectUrl: 'https://www.haikebiaodan.com/?id=994301511910998016' }
+    ])
     expect(mocks.logAdminOperation).toHaveBeenCalledTimes(1)
 
     // 草稿一律提交上架审核，来源标识供管理后台区分 AI 生成与经理手工提交

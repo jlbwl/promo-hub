@@ -296,10 +296,18 @@ export class AiWorkbenchService {
         price,
         options: parseOptionsJson(row.options)
       }
-      const orderNo = parseDocxTitle(row.title ?? '').orderNo
-      // 同编号多产品时取第一个（同一经理下标题唯一，正常只可能有一个）
-      if (orderNo && !libraryByOrderNo.has(orderNo) && titleHasOrderNo(row.title ?? '', orderNo)) {
-        libraryByOrderNo.set(orderNo, entry)
+      // 新标题不含编号，编号落在选项标签（产品名-编号）上，两处都要索引才能续接下一批资料
+      const orderNoCandidates = [row.title ?? '', ...entry.options.map((option) => option.label)]
+      for (const candidate of orderNoCandidates) {
+        const candidateOrderNo = parseDocxTitle(candidate).orderNo
+        // 同编号多产品时取第一个（同一经理下标题唯一，正常只可能有一个）
+        if (
+          candidateOrderNo &&
+          !libraryByOrderNo.has(candidateOrderNo) &&
+          titleHasOrderNo(candidate, candidateOrderNo)
+        ) {
+          libraryByOrderNo.set(candidateOrderNo, entry)
+        }
       }
     }
 
@@ -319,7 +327,7 @@ export class AiWorkbenchService {
           orderNo: parsed.orderNo,
           productName: parsed.productName,
           docxFileName: doc.fileName,
-          optionLabel: parsed.baseName,
+          optionLabel: parsed.optionLabel,
           title: parsed.title,
           titleSource: 'parsed',
           action: 'manual',
@@ -372,13 +380,14 @@ export class AiWorkbenchService {
         requirement: sheetRow?.requirement,
         settlement: sheetRow?.settlement,
         paragraphs: docx.paragraphs,
-        title
+        // docx 正文里的标题段落是文件名原文，用 baseName 才能正确剔除
+        title: parsed.baseName
       })
       const options = libraryRow
-        ? planOptions(libraryRow.options, parsed.baseName, docx.link)
+        ? planOptions(libraryRow.options, parsed.optionLabel, docx.link)
         : [
             {
-              label: parsed.baseName,
+              label: parsed.optionLabel,
               ...(docx.link ? { redirectUrl: docx.link } : {})
             }
           ]
@@ -401,7 +410,7 @@ export class AiWorkbenchService {
         orderNo: parsed.orderNo,
         productName: parsed.productName,
         docxFileName: doc.fileName,
-        optionLabel: parsed.baseName,
+        optionLabel: parsed.optionLabel,
         title,
         titleSource: decision.titleSource,
         action: decision.action,

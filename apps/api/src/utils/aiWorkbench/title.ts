@@ -1,16 +1,19 @@
 /**
- * 文件名 → 标题/编号解析
+ * 文件名 → 标题/选项/编号解析
  *
- * 约定（与业务方确认）：
- * - 标题保持原始字符串，只做空白/连字符归一化，保留「数据」段；
- * - 编号取文件名中最后一组 4-6 位数字（真实样本：12.24-财通不限三任意卡-数据-12299）；
+ * 约定（与业务方确认，见 2026-12-24 截图）：
+ * - 产品标题 = 去掉日期前缀与编号后的文件名，保留「数据」段：
+ *   12.4-财通不限三任意卡-数据-12299 → 财通不限三任意卡-数据；
+ * - 产品选项 = 产品名 + 编号：财通不限三任意卡-12299（多份资料即多个选项）；
+ * - 编号取「去掉日期前缀后」最后一组 4-6 位数字，位置不限（数据前/数据后均可）；
  * - 产品名称去掉日期前缀、编号与「数据」段，用于与价格表「订单名称」列比对。
  */
 import { normalizeTitleText } from './text.js'
 import type { DocxTitleParts } from './types.js'
 
 const EXTENSION = /\.(docx|doc)$/i
-const DATE_PREFIX = /^(\d{1,2})[.\-/](\d{1,2})(?!\d)/
+/** 可选四位年份 + 月.日/月-日/月/日，如 12.24、2026.12.24 */
+const DATE_PREFIX = /^(?:(\d{4})[.\-/])?(\d{1,2})[.\-/](\d{1,2})(?!\d)/
 const ORDER_NO = /(\d{4,6})(?!\d)/g
 
 /** 取最后一组 4-6 位数字作为编号 */
@@ -28,47 +31,78 @@ export function extractDatePrefix(input: string): string {
   const text = normalizeTitleText(input)
   const match = text.match(DATE_PREFIX)
   if (!match) return ''
-  return `${Number(match[1])}.${Number(match[2])}`
+  return `${Number(match[2])}.${Number(match[3])}`
+}
+
+/** 按连字符/下划线切段（去掉空段） */
+function splitSegments(input: string): string[] {
+  return input
+    .split(/[-_]/)
+    .map((segment) => segment.trim())
+    .filter(Boolean)
+}
+
+/**
+ * 去掉编号段：优先去掉与编号完全相同的独立段；
+ * 编号与名称粘在同一段时（如「数据12299」），从该段首尾剥离。
+ */
+function stripOrderNo(segments: string[], orderNo: string): string[] {
+  if (!orderNo) return segments
+  const filtered = segments.filter((segment) => segment !== orderNo)
+  if (filtered.length !== segments.length) return filtered
+
+  const last = filtered[filtered.length - 1]
+  if (!last) return filtered
+  const stripped = last
+    .replace(new RegExp(`${orderNo}$`), '')
+    .replace(new RegExp(`^${orderNo}`), '')
+    .replace(/[-_\s]+$/, '')
+    .trim()
+  if (stripped === last) return filtered
+
+  const next = [...filtered]
+  if (stripped) next[next.length - 1] = stripped
+  else next.pop()
+  return next
 }
 
 /**
  * 解析 .docx 文件名（可带扩展名）。
- * baseName 与 title 相同：保留「数据」段；productName 为比对用名称。
+ * title 为新建产品标题（去日期/编号，保留「数据」段）；
+ * optionLabel 为产品选项（产品名-编号）；productName 为比对用名称。
  */
 export function parseDocxTitle(fileName: string): DocxTitleParts {
   // 先归一化再判扩展名：文件名可能形如「xxx .docx」（空格在点前）
   const normalized = normalizeTitleText(String(fileName ?? ''))
   const baseName = normalizeTitleText(normalized.replace(EXTENSION, ''))
-  const orderNo = extractOrderNo(baseName)
   const datePrefix = extractDatePrefix(baseName)
 
+  // 先剥日期前缀再取编号，避免 2026 这类年份被当成编号
   let rest = baseName
   if (datePrefix) {
     const dateMatch = rest.match(DATE_PREFIX)
     if (dateMatch) rest = rest.slice(dateMatch[0].length).replace(/^[-_\s]+/, '')
   }
-  if (orderNo) {
-    const escaped = orderNo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    rest = rest.replace(new RegExp(`[-_\\s]*${escaped}\\s*$`), '')
-  }
-  const productName = rest
-    .split(/[-_]/)
-    .map((segment) => segment.trim())
-    .filter((segment) => segment && segment !== '数据')
-    .join('-')
+
+  const orderNo = extractOrderNo(rest)
+  const segments = stripOrderNo(splitSegments(rest), orderNo)
+  const title = segments.join('-') || baseName
+  const productName = segments.filter((segment) => segment !== '数据').join('-') || title
+  const optionLabel = orderNo ? `${productName}-${orderNo}` : productName
 
   return {
     baseName,
-    title: baseName,
+    title,
     orderNo,
-    productName: productName || baseName,
+    productName,
     datePrefix,
+    optionLabel
   }
 }
 
 /**
  * 选项/产品名比对键：去掉日期前缀、编号、「数据」段与扩展名，
- * 让同一产品的不同日期版本（12.24-…-12299 与 12.19-…-12299）命中同一个选项。
+ * 让同一产品的不同日期版本（12.24-…-12299 与 财通…-数据）命中同一个选项。
  */
 export function optionMatchKey(input: string): string {
   const parsed = parseDocxTitle(input)

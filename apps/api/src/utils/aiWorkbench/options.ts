@@ -3,12 +3,13 @@
  *
  * 选项匹配优先级：
  * 1) label 完全一致（同一文件名重复导入）；
- * 2) 忽略日期前缀/编号/「数据」段后的产品名一致（12.19-…-12299 → 12.24-…-12299）；
- * 3) 产品仅有一个选项时直接替换（同编号产品只对应一个资料文件）；
- * 4) 其余情况追加新选项，避免覆盖其它卡种的链接。
+ * 2) 产品名一致且编号一致（新格式「产品名-编号」下，多选项靠编号区分卡种）；
+ * 3) 忽略日期前缀/编号/「数据」段后的产品名唯一一致（12.19-…-12299 → 财通…-12299）；
+ * 4) 产品仅有一个选项时直接替换（同编号产品只对应一个资料文件）；
+ * 5) 其余情况追加新选项，避免覆盖其它卡种的链接。
  */
 import type { ProductOption } from '@promo/shared'
-import { optionMatchKey } from './title.js'
+import { optionMatchKey, parseDocxTitle } from './title.js'
 
 function normalizeLabel(input: string): string {
   return String(input ?? '').trim()
@@ -33,6 +34,7 @@ export function planOptions(
   if (!nextLink) return options
 
   const key = optionMatchKey(nextLabel)
+  const nextOrderNo = parseDocxTitle(nextLabel).orderNo
 
   const byLabel = options.find((option) => normalizeLabel(option.label) === nextLabel)
   if (byLabel) {
@@ -40,12 +42,19 @@ export function planOptions(
     return options
   }
 
-  const byKey = key
-    ? options.find((option) => optionMatchKey(option.label) === key)
+  const sameKey = key ? options.filter((option) => optionMatchKey(option.label) === key) : []
+  const byOrderNo = nextOrderNo
+    ? sameKey.find((option) => parseDocxTitle(option.label).orderNo === nextOrderNo)
     : undefined
-  if (byKey) {
-    byKey.label = nextLabel
-    byKey.redirectUrl = nextLink
+  if (byOrderNo) {
+    byOrderNo.label = nextLabel
+    byOrderNo.redirectUrl = nextLink
+    return options
+  }
+
+  if (sameKey.length === 1) {
+    sameKey[0].label = nextLabel
+    sameKey[0].redirectUrl = nextLink
     return options
   }
 

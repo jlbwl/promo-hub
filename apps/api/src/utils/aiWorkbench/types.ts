@@ -71,7 +71,7 @@ export interface SheetParseResult {
 export interface DocxTitleParts {
   /** 文件名（不含扩展名），仅做空白与连字符归一化 */
   baseName: string
-  /** 产品标题：默认等于 baseName，保留「数据」段 */
+  /** 产品标题：去掉日期前缀与编号，保留「数据」段（12.4-财通…-数据-12299 → 财通…-数据） */
   title: string
   /** 5-6 位订单编号 */
   orderNo: string
@@ -79,6 +79,8 @@ export interface DocxTitleParts {
   productName: string
   /** 文件名日期前缀，如 12.24；无则为空串 */
   datePrefix: string
+  /** 产品选项：产品名 + 编号（财通不限三任意卡-12299）；无编号时为产品名 */
+  optionLabel: string
 }
 
 export type AiWorkbenchAction =

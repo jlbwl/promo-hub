@@ -25,25 +25,65 @@ import { extractParagraphs, readDocxContent } from '../docx.js'
 const QR_LINK = 'https://www.haikebiaodan.com/?id=994301511910998016'
 
 describe('parseDocxTitle 文件名解析', () => {
-  it('解析真实文件名：编号/日期前缀/产品名', () => {
+  it('解析真实文件名：标题去日期/编号保留「数据」，选项拼上编号', () => {
     const parsed = parseDocxTitle('12.24-财通不限三任意卡-数据-12299.docx')
     expect(parsed.baseName).toBe('12.24-财通不限三任意卡-数据-12299')
-    expect(parsed.title).toBe(parsed.baseName)
+    expect(parsed.title).toBe('财通不限三任意卡-数据')
+    expect(parsed.optionLabel).toBe('财通不限三任意卡-12299')
     expect(parsed.orderNo).toBe('12299')
     expect(parsed.datePrefix).toBe('12.24')
     expect(parsed.productName).toBe('财通不限三任意卡')
   })
 
+  it('按截图口径：12.4-财通不限三任意卡-数据-12299 → 标题/选项', () => {
+    const parsed = parseDocxTitle('12.4-财通不限三任意卡-数据-12299')
+    expect(parsed.title).toBe('财通不限三任意卡-数据')
+    expect(parsed.optionLabel).toBe('财通不限三任意卡-12299')
+  })
+
+  it('编号位置不同（数据前/粘连/无日期）同样能拆出标题与选项', () => {
+    const beforeData = parseDocxTitle('12.4-国金不限三建行卡-12299-数据.docx')
+    expect(beforeData.title).toBe('国金不限三建行卡-数据')
+    expect(beforeData.optionLabel).toBe('国金不限三建行卡-12299')
+    expect(beforeData.productName).toBe('国金不限三建行卡')
+
+    const glued = parseDocxTitle('12.4-国金不限三建行卡-数据12299.docx')
+    expect(glued.title).toBe('国金不限三建行卡-数据')
+    expect(glued.optionLabel).toBe('国金不限三建行卡-12299')
+
+    const noDate = parseDocxTitle('国金不限三建行卡-数据-12302.docx')
+    expect(noDate.datePrefix).toBe('')
+    expect(noDate.title).toBe('国金不限三建行卡-数据')
+    expect(noDate.optionLabel).toBe('国金不限三建行卡-12302')
+  })
+
+  it('无「数据」段时标题只留产品名，选项仍带编号', () => {
+    const parsed = parseDocxTitle('12.4-华泰不限三任意卡-12277.docx')
+    expect(parsed.title).toBe('华泰不限三任意卡')
+    expect(parsed.optionLabel).toBe('华泰不限三任意卡-12277')
+  })
+
   it('保留原始字符串，仅归一化空白与全角连字符', () => {
     const parsed = parseDocxTitle('  12.24 — 财通不限三任意卡 － 数据 － 12299 .docx ')
-    expect(parsed.title).toBe('12.24-财通不限三任意卡-数据-12299')
+    expect(parsed.baseName).toBe('12.24-财通不限三任意卡-数据-12299')
+    expect(parsed.title).toBe('财通不限三任意卡-数据')
+    expect(parsed.optionLabel).toBe('财通不限三任意卡-12299')
     expect(parsed.orderNo).toBe('12299')
   })
 
-  it('无编号时不臆造编号', () => {
+  it('无编号时不臆造编号，选项退化为产品名', () => {
     const parsed = parseDocxTitle('财通不限三任意卡-数据.docx')
     expect(parsed.orderNo).toBe('')
     expect(parsed.title).toBe('财通不限三任意卡-数据')
+    expect(parsed.optionLabel).toBe('财通不限三任意卡')
+  })
+
+  it('年份日期前缀不会被当成编号', () => {
+    const parsed = parseDocxTitle('2026.12.4-中泰限三任意卡-数据-12277.docx')
+    expect(parsed.datePrefix).toBe('12.4')
+    expect(parsed.orderNo).toBe('12277')
+    expect(parsed.title).toBe('中泰限三任意卡-数据')
+    expect(parsed.optionLabel).toBe('中泰限三任意卡-12277')
   })
 })
 
@@ -186,7 +226,7 @@ function library(overrides: Partial<LibraryProduct> = {}): LibraryProduct {
 function decisionInput(overrides: Partial<DecisionInput> = {}): DecisionInput {
   return {
     baseName: '12.24-财通不限三任意卡-数据-12299',
-    parsedTitle: '12.24-财通不限三任意卡-数据-12299',
+    parsedTitle: '财通不限三任意卡-数据',
     orderNo: '12299',
     productName: '财通不限三任意卡',
     link: QR_LINK,
@@ -211,15 +251,22 @@ describe('decideItem 三方信号决策矩阵', () => {
     const result = decideItem(decisionInput())
     expect(result.action).toBe('create')
     expect(result.price).toBe(12)
-    expect(result.finalTitle).toBe('12.24-财通不限三任意卡-数据-12299')
+    expect(result.finalTitle).toBe('财通不限三任意卡-数据')
     expect(result.titleSource).toBe('parsed')
   })
 
-  it('库内已有同编号产品 → 沿用库内标题，不因日期不同改标题', () => {
+  it('库内已有同编号产品 → 沿用库内标题；仅日期/编号差异不告警', () => {
     const result = decideItem(decisionInput({ library: library({ price: 10, options: [{ label: '12.19-财通不限三任意卡-数据-12299', redirectUrl: QR_LINK }] }) }))
     expect(result.finalTitle).toBe('12.19-财通不限三任意卡-数据-12299')
     expect(result.titleSource).toBe('library')
     expect(result.action).toBe('update_price')
+    expect(result.warnings.some((item) => item.includes('库内标题与文件名不一致'))).toBe(false)
+  })
+
+  it('库内产品名与文件名不一致 → 提示核对', () => {
+    const result = decideItem(
+      decisionInput({ library: library({ title: '华泰不限三建行卡-数据' }) })
+    )
     expect(result.warnings.some((item) => item.includes('库内标题与文件名不一致'))).toBe(true)
   })
 
@@ -355,6 +402,30 @@ describe('planOptions 换文件原地替换', () => {
       QR_LINK
     )
     expect(multiple).toHaveLength(3)
+  })
+
+  it('多选项产品：只把命中的那个选项改成「产品名-编号」，其余选项保持原样', () => {
+    const options = planOptions(
+      [
+        { label: '12.20-华泰不限三建行卡-数据-12277', redirectUrl: 'https://old-12277' },
+        { label: '12.20-华泰不限三建行卡-数据-12302', redirectUrl: 'https://old-12302' }
+      ],
+      '华泰不限三建行卡-12302',
+      QR_LINK
+    )
+    expect(options).toEqual([
+      { label: '12.20-华泰不限三建行卡-数据-12277', redirectUrl: 'https://old-12277' },
+      { label: '华泰不限三建行卡-12302', redirectUrl: QR_LINK }
+    ])
+  })
+
+  it('已是新格式选项：同 label 只替换链接', () => {
+    const options = planOptions(
+      [{ label: '财通不限三任意卡-12299', redirectUrl: 'https://old', limit: '5' }],
+      '财通不限三任意卡-12299',
+      QR_LINK
+    )
+    expect(options).toEqual([{ label: '财通不限三任意卡-12299', redirectUrl: QR_LINK, limit: '5' }])
   })
 
   it('未识别到链接时保持原 options', () => {
