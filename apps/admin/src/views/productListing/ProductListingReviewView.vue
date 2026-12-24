@@ -83,6 +83,15 @@
         <template #default="{ row }">
           <div class="product-title">
             {{ row.productTitle || '—' }}
+            <el-tag
+              v-if="row.source === 'ai_workbench'"
+              class="source-tag"
+              size="small"
+              type="primary"
+              effect="plain"
+            >
+              AI 工作台
+            </el-tag>
           </div>
           <div class="muted">
             {{ row.productId }}
@@ -201,6 +210,7 @@
           {{ row.productTitle || '—' }}
         </div>
         <div class="card-meta">
+          <span>来源：{{ sourceLabel(row.source) }}</span>
           <span>经理：{{ row.managerName || row.managerId || '—' }}</span>
           <span v-if="row.requestNote">整改：{{ row.requestNote }}</span>
           <span v-if="row.adminRemark">审核：{{ row.adminRemark }}</span>
@@ -282,6 +292,7 @@
             <div class="detail-meta">
               <span>提交经理：{{ detail.managerName || detail.managerId || '—' }}</span>
               <span>提交时间：{{ formatTime(detail.createdAt) }}</span>
+              <span>来源：{{ sourceLabel(detail.source) }}</span>
             </div>
           </div>
         </div>
@@ -294,6 +305,38 @@
           </div>
           <div class="detail-text">
             {{ productDetail.offlineReason }}
+          </div>
+        </div>
+        <div
+          v-if="productOptions.length > 0"
+          class="detail-block"
+        >
+          <div class="detail-label">
+            选项与跳转链接
+          </div>
+          <div class="detail-text">
+            <div
+              v-for="(option, index) in productOptions"
+              :key="index"
+              class="option-row"
+            >
+              <span class="option-label">{{ option.label || '—' }}</span>
+              <span
+                v-if="option.limit"
+                class="muted"
+              >限量 {{ option.limit }}</span>
+              <a
+                v-if="option.redirectUrl"
+                :href="option.redirectUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="option-link"
+              >{{ option.redirectUrl }}</a>
+              <span
+                v-else
+                class="muted"
+              >无跳转链接</span>
+            </div>
           </div>
         </div>
         <div class="detail-block">
@@ -383,6 +426,12 @@ const statusLabel = (value: ProductListingRequestStatus): string =>
 
 const statusTagType = (value: ProductListingRequestStatus): 'warning' | 'success' | 'info' =>
   ({ pending: 'warning', approved: 'success', rejected: 'info' } as const)[value] || 'info'
+
+/** 工单来源文案：AI 工作台生成草稿 / 经理提交 */
+const sourceLabel = (value?: string): string =>
+  value === 'ai_workbench' ? 'AI 工作台生成草稿' : '经理提交'
+
+const productOptions = computed(() => productDetail.value?.options || [])
 
 const productStatusLabel = (value?: string): string => {
   if (value === 'published') return '已上架'
@@ -509,6 +558,10 @@ onMounted(() => {
   word-break: break-word;
 }
 
+.source-tag {
+  margin-left: 6px;
+}
+
 .muted {
   color: var(--el-text-color-placeholder);
   font-size: 12px;
@@ -600,6 +653,26 @@ onMounted(() => {
   line-height: 20px;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.option-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+
+.option-row + .option-row {
+  margin-top: 4px;
+}
+
+.option-label {
+  color: var(--el-text-color-primary);
+}
+
+.option-link {
+  color: var(--el-color-primary);
+  word-break: break-all;
 }
 
 @media (max-width: 768px) {

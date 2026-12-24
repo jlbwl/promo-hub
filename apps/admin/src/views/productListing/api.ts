@@ -6,6 +6,8 @@ import type { PaginatedResponse } from '@promo/shared/types'
 
 export type ProductListingRequestStatus = 'pending' | 'approved' | 'rejected'
 export type ProductListingReviewAction = 'approve' | 'reject'
+/** 工单来源：经理提交 / AI 工作台生成草稿自动提交 */
+export type ProductListingRequestSource = 'manager' | 'ai_workbench'
 
 export interface AdminProductListingRequest {
   id: string
@@ -14,6 +16,7 @@ export interface AdminProductListingRequest {
   managerId: string
   managerName: string
   status: ProductListingRequestStatus
+  source?: ProductListingRequestSource
   requestNote: string
   adminRemark: string
   handledBy: string

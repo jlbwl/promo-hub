@@ -14,7 +14,8 @@ const mocks = vi.hoisted(() => ({
   readProduct: vi.fn(),
   createProduct: vi.fn(),
   updateProduct: vi.fn(),
-  logAdminOperation: vi.fn()
+  logAdminOperation: vi.fn(),
+  submitForProduct: vi.fn()
 }))
 
 const cacheStore = vi.hoisted(() => new Map<string, unknown>())
@@ -47,6 +48,9 @@ vi.mock('../ProductService.js', () => ({
   }
 }))
 vi.mock('../../utils/auditLog.js', () => ({ logAdminOperation: mocks.logAdminOperation }))
+vi.mock('../ProductListingRequestService.js', () => ({
+  productListingRequestService: { submitForProduct: mocks.submitForProduct }
+}))
 
 const { AiWorkbenchService } = await import('../AiWorkbenchService.js')
 
@@ -101,6 +105,7 @@ describe('AiWorkbenchService', () => {
       docs: [{ fileName: '12.24-财通不限三任意卡-数据-12299.docx', buffer: await buildDocx() }]
     })
     mocks.createProduct.mockResolvedValue({ id: 'p_new', title: preview.items[0].title })
+    mocks.submitForProduct.mockResolvedValue({ id: 'plr_1' })
 
     const result = await service.commit({
       managerId: MANAGER_ID,
@@ -118,6 +123,15 @@ describe('AiWorkbenchService', () => {
     expect(payload.price).toBe(12)
     expect(payload.managerId).toBe(MANAGER_ID)
     expect(mocks.logAdminOperation).toHaveBeenCalledTimes(1)
+
+    // 草稿一律提交上架审核，来源标识供管理后台区分 AI 生成与经理手工提交
+    expect(mocks.submitForProduct).toHaveBeenCalledWith({
+      productId: 'p_new',
+      productTitle: preview.items[0].title,
+      managerId: MANAGER_ID,
+      requestNote: 'AI 工作台生成草稿，编号 12299',
+      source: 'ai_workbench'
+    })
 
     // 预览已被认领：同一批次重复提交被拒绝
     await expect(

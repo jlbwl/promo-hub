@@ -74,6 +74,7 @@ export async function adminReviewProductListingRequest(
       meta: {
         工单ID: result.request.id,
         产品ID: result.productId,
+        来源: result.request.source === 'ai_workbench' ? 'AI 工作台生成草稿' : '经理提交',
         审核结果: approved ? '通过' : '驳回',
         审核意见: remark.trim() || '无',
       },

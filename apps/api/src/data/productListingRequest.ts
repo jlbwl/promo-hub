@@ -6,11 +6,14 @@ import { likeContains } from '../utils/like.js'
 /**
  * 商品上架审核工单持久化。
  *
- * 经理提交被管理员下架的商品时写入 pending 工单；
+ * 经理提交被管理员下架的商品时、AI 工作台生成 draft 产品时写入 pending 工单；
  * 管理员审核通过后商品转为 published，工单转为 approved；
- * 驳回则工单转 rejected，商品继续保持 admin_offline。
+ * 驳回则工单转 rejected，商品保持不可上架态（admin_offline）。
  */
 export type ProductListingRequestStatus = 'pending' | 'approved' | 'rejected'
+
+/** 工单来源：经理提交（含历史数据）/ AI 工作台生成草稿自动提交 */
+export type ProductListingRequestSource = 'manager' | 'ai_workbench'
 
 export interface ProductListingRequestRow {
   id: string
@@ -19,6 +22,7 @@ export interface ProductListingRequestRow {
   managerId: string
   managerName: string
   status: ProductListingRequestStatus
+  source: ProductListingRequestSource
   requestNote: string
   adminRemark: string
   handledBy: string
@@ -33,6 +37,7 @@ export interface ProductListingRequestInput {
   managerId: string
   managerName: string
   requestNote?: string
+  source?: ProductListingRequestSource
 }
 
 export interface ProductListingRequestListParams {
@@ -43,7 +48,7 @@ export interface ProductListingRequestListParams {
 }
 
 const COLUMNS =
-  'id, productId, productTitle, managerId, managerName, status, requestNote, adminRemark, handledBy, handledAt, createdAt, updatedAt'
+  'id, productId, productTitle, managerId, managerName, status, source, requestNote, adminRemark, handledBy, handledAt, createdAt, updatedAt'
 
 export async function findProductListingRequestById(
   id: string
@@ -69,16 +74,19 @@ export async function findPendingListingRequestByProductId(
 export async function upsertPendingListingRequest(
   input: ProductListingRequestInput
 ): Promise<ProductListingRequestRow> {
+  const source: ProductListingRequestSource =
+    input.source === 'ai_workbench' ? 'ai_workbench' : 'manager'
   const existing = await findPendingListingRequestByProductId(input.productId)
   if (existing) {
     await query(
       `UPDATE product_listing_requests
-          SET productTitle = ?, managerId = ?, managerName = ?, requestNote = ?, updatedAt = NOW()
+          SET productTitle = ?, managerId = ?, managerName = ?, source = ?, requestNote = ?, updatedAt = NOW()
         WHERE id = ?`,
       [
         input.productTitle,
         input.managerId,
         input.managerName,
+        source,
         input.requestNote || '',
         existing.id,
       ]
@@ -91,14 +99,15 @@ export async function upsertPendingListingRequest(
   const id = `plr_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 8)}`
   await query(
     `INSERT INTO product_listing_requests
-       (id, productId, productTitle, managerId, managerName, status, requestNote, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, 'pending', ?, NOW(), NOW())`,
+       (id, productId, productTitle, managerId, managerName, status, source, requestNote, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, NOW(), NOW())`,
     [
       id,
       input.productId,
       input.productTitle,
       input.managerId,
       input.managerName,
+      source,
       input.requestNote || '',
     ]
   )

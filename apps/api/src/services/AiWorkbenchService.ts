@@ -8,7 +8,8 @@
  * 2) commit：按 managerId 加 Redis 锁串行执行，逐行二次校验（标题唯一、状态、上架确认），
  *    写库后统一写 operation_logs（before/after）。
  *
- * 约束：不新增表/字段、不写附件、不建短链；新建产品一律 draft；已上架产品的变更必须显式确认。
+ * 约束：产品表不新增表/字段、不写附件、不建短链；新建产品一律 draft，并在建品成功后
+ * 复用「上架审核工单」进入管理后台审核；已上架产品的变更必须显式确认。
  */
 import { randomUUID } from 'node:crypto'
 import type { Product, ProductOption } from '@promo/shared'
@@ -16,6 +17,7 @@ import { AppError, getErrorMessage, throwBadRequest } from '@promo/shared'
 import { readProduct } from '../data/index.js'
 import { getCacheService } from './cache/index.js'
 import { productService } from './ProductService.js'
+import { productListingRequestService } from './ProductListingRequestService.js'
 import { readDocxContent } from '../utils/docx.js'
 import { sanitizeRichText } from '../utils/sanitize.js'
 import { logAdminOperation } from '../utils/auditLog.js'
@@ -637,11 +639,32 @@ export class AiWorkbenchService {
       })
     })
 
+    // 草稿一律进入管理后台「上架审核」：复用既有工单链路，不另建第二套审核
+    let reviewSubmitted = false
+    try {
+      await productListingRequestService.submitForProduct({
+        productId: created.id,
+        productTitle: created.title,
+        managerId: input.managerId,
+        requestNote: base.orderNo ? `AI 工作台生成草稿，编号 ${base.orderNo}` : 'AI 工作台生成草稿',
+        source: 'ai_workbench'
+      })
+      reviewSubmitted = true
+    } catch (error) {
+      // 产品已建成功，工单失败不回滚；提示经理联系管理员补审，避免静默丢审核
+      logger.error('[AI 工作台] 提交上架审核失败', {
+        productId: created.id,
+        error: getErrorMessage(error)
+      })
+    }
+
     return {
       ...base,
       action: 'create',
       code: 'OK_CREATED',
-      message: `已创建草稿「${created.title}」`,
+      message: reviewSubmitted
+        ? `已创建草稿「${created.title}」，已提交上架审核`
+        : `已创建草稿「${created.title}」，但提交上架审核失败，请联系管理员`,
       productId: created.id
     }
   }

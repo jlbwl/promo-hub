@@ -15,6 +15,7 @@ import {
   updateProduct,
   upsertPendingListingRequest,
   type ProductListingRequestRow,
+  type ProductListingRequestSource,
   type ProductListingRequestStatus,
 } from '../data/index.js'
 import { CacheKeys, getCacheService } from './cache/index.js'
@@ -63,9 +64,11 @@ async function invalidateProductCache(productId: string): Promise<void> {
 
 /**
  * 商品上架审核工单：
- * - 经理提交被管理员下架的商品时生成/刷新 pending 工单；
+ * - 经理提交被管理员下架的商品时生成/刷新 pending 工单（source=manager）；
+ * - AI 工作台生成 draft 产品时同一套工单链路自动提交（source=ai_workbench）；
  * - 管理员通过后商品状态改为 published，工单闭环；
- * - 驳回时商品继续保持 admin_offline，并把审核意见写入下架理由。
+ * - 驳回时商品保持不可上架态（admin_offline），并把审核意见写入下架理由，
+ *   经理端沿用「下架理由 + 申请上架」链路看到原因并重新提交。
  */
 export class ProductListingRequestService {
   async submitForProduct(input: {
@@ -73,6 +76,7 @@ export class ProductListingRequestService {
     productTitle: string
     managerId: string
     requestNote?: string
+    source?: ProductListingRequestSource
   }): Promise<ProductListingRequestRow> {
     let managerName = ''
     try {
@@ -95,6 +99,7 @@ export class ProductListingRequestService {
       managerId: input.managerId,
       managerName,
       requestNote: input.requestNote,
+      source: input.source,
     })
   }
 
@@ -152,7 +157,11 @@ export class ProductListingRequestService {
     }
 
     if (reviewAction === 'approve') {
-      if (product.status !== 'admin_offline' && product.status !== 'published') {
+      if (
+        product.status !== 'admin_offline' &&
+        product.status !== 'published' &&
+        product.status !== 'draft'
+      ) {
         throwConflict('商品当前状态不支持审核上架，请刷新后重试')
       }
 
@@ -176,8 +185,16 @@ export class ProductListingRequestService {
       }
     }
 
-    // 驳回：工单闭环，商品保持管理员下架态；审核意见回写为最新下架理由
-    if (adminRemark && product.status === 'admin_offline') {
+    // 驳回：工单闭环，商品保持不可上架态；审核意见回写为最新下架理由。
+    // AI 工作台生成的 draft 没有可回退的下架态，统一落到 admin_offline，
+    // 这样经理端「查看理由 / 申请上架」链路无需新增分支即可看到驳回原因并重新提交。
+    if (product.status === 'draft') {
+      await updateProduct(product.id, {
+        status: 'admin_offline',
+        offlineReason: adminRemark,
+      })
+      await invalidateProductCache(product.id)
+    } else if (adminRemark && product.status === 'admin_offline') {
       await updateProduct(product.id, { offlineReason: adminRemark })
       await invalidateProductCache(product.id)
     }
