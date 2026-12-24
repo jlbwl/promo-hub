@@ -7,10 +7,10 @@
 // 底部 Tab / 顶部导航的一级入口：佣金与收藏都不再占用一级位置
 export type NavName = 'home' | 'submission' | 'notifications' | 'profile'
 
-// 收款信息是「我的」的二级页：只出现在侧边菜单，不占底部 Tab / 顶部导航的位置。
 // 收藏入口已下线（与产品大厅「只看收藏」重复），佣金信息入口已下线（能力整合进「交单中心 - 已收单」），
 // 两者都只保留路由映射，旧链接仍可打开。
-export type NavEntryName = NavName | 'cart' | 'payment' | 'commissions'
+// 收款信息已改为「我的」页内弹层，不再是独立入口与二级页。
+export type NavEntryName = NavName | 'cart' | 'commissions'
 
 export type NavBadge = 'submission' | 'notifications'
 
@@ -21,8 +21,6 @@ export interface NavItem {
   path: string
   /** 角标数据源，实际数字由布局层注入（收藏数 / 待交单数） */
   badge?: NavBadge
-  /** 二级项：渲染时缩进一级；其高亮时父项同步弱高亮 */
-  parent?: NavName
 }
 
 export interface NavGroup {
@@ -48,37 +46,21 @@ export const buildNavGroups = (isLoggedIn: boolean): NavGroup[] => {
     })
   }
 
-  const account: NavItem[] = [PROFILE]
-  if (isLoggedIn) {
-    account.push(
-      {
-        name: 'payment',
-        label: '收款信息',
-        icon: 'balance-o',
-        path: '/profile/payment',
-        parent: 'profile'
-      }
-    )
-  }
-  groups.push({ title: '账户', items: account })
+  groups.push({ title: '账户', items: [PROFILE] })
 
   return groups
 }
 
-/** 底部 Tab / 顶部导航用：扁平且不含二级页 */
+/** 底部 Tab / 顶部导航用：扁平清单 */
 export const buildNavItems = (isLoggedIn: boolean): NavItem[] =>
-  buildNavGroups(isLoggedIn)
-    .flatMap(group => group.items)
-    .filter(item => !item.parent)
+  buildNavGroups(isLoggedIn).flatMap(group => group.items)
 
 /**
- * 路由 → 导航项高亮。产品详情并入「产品大厅」；收款信息是「我的」的二级入口，
- * 高亮二级项，父项「我的」由 resolveActiveParent 弱高亮。
+ * 路由 → 导航项高亮。产品详情并入「产品大厅」。
  * 「我的收藏」「佣金信息」入口已下线但路由保留：仍映射为 cart / commissions（侧边菜单无对应项，
  * 因此不点亮任何入口），底部 Tab 也不用为它改选中态。三种形态共用这一份规则（底部 Tab 的 route 模式也用它兜底同步）。
  */
 export const resolveActiveNav = (path: string): NavEntryName | '' => {
-  if (path.startsWith('/profile/payment')) return 'payment'
   if (path === '/profile' || path.startsWith('/profile/')) return 'profile'
   if (path.startsWith('/home') || path.startsWith('/product')) return 'home'
   if (path.startsWith('/cart')) return 'cart'
@@ -86,10 +68,4 @@ export const resolveActiveNav = (path: string): NavEntryName | '' => {
   if (path.startsWith('/notifications')) return 'notifications'
   if (path.startsWith('/commissions')) return 'commissions'
   return ''
-}
-
-/** 当前高亮项的父级（二级项高亮时父项弱高亮），无父级返回空串 */
-export const resolveActiveParent = (groups: NavGroup[], active: NavEntryName | ''): NavName | '' => {
-  if (!active) return ''
-  return groups.flatMap(group => group.items).find(item => item.name === active)?.parent ?? ''
 }

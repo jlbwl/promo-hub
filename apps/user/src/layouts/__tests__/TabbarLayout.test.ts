@@ -82,7 +82,7 @@ describe('底部导航 · 佣金入口', () => {
     expect(tabLabels(wrapper)).toHaveLength(2)
   })
 
-  it('打开已移除一级入口的二级页时，底栏不会把已删除的 Tab 当作选中项', () => {
+  it('打开已下线入口的页面时，底栏不会把已删除的 Tab 当作选中项', () => {
     for (const path of ['/commissions', '/cart']) {
       const wrapper = mountLayout(path, true)
       expect(tabLabels(wrapper)).toHaveLength(4)
@@ -90,5 +90,11 @@ describe('底部导航 · 佣金入口', () => {
       const tabbar = wrapper.findComponent(VanTabbarStub)
       expect(['home', 'submission', 'notifications', 'profile']).toContain(tabbar.props('modelValue'))
     }
+  })
+
+  it('收款信息旧路由并入「我的」，底栏高亮「我的」而不是二级项', () => {
+    const wrapper = mountLayout('/profile/payment', true)
+    expect(tabLabels(wrapper)).toHaveLength(4)
+    expect(wrapper.findComponent(VanTabbarStub).props('modelValue')).toBe('profile')
   })
 })

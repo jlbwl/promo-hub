@@ -72,6 +72,16 @@ describe('路由守卫：访客直达收藏/佣金', () => {
     expect(router.currentRoute.value.path).toBe('/profile')
     expect(showToast).not.toHaveBeenCalled()
   })
+
+  it('收款信息旧链接重定向回「我的」，不落到兜底页', async () => {
+    localStorage.setItem('user_token', 'user-token')
+    const router = createTestRouter()
+
+    await router.push('/profile/payment')
+
+    expect(router.currentRoute.value.path).toBe('/profile')
+    expect(router.currentRoute.value.name).toBe('Profile')
+  })
 })
 
 describe('路由守卫：已登录用户正常访问', () => {

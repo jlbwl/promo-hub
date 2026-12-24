@@ -1,14 +1,16 @@
 /**
- * 「我的」页入口回归：「我的收藏」入口已移除（与产品大厅「只看收藏」重复），只保留「收款信息」；
- * 「佣金信息」入口同样已隐藏（回收站 / 筛选整合进「交单中心 - 已收单」），路由仍保留以兼容旧链接。
+ * 「我的」页入口回归：「收款信息」与「修改密码 / 关于我们 / 联系客服」并列，
+ * 点击后在当前页打开弹层，不再跳转二级页面；
+ * 「我的收藏」「佣金信息」入口保持下线（路由仍保留以兼容旧链接）。
  */
 /* eslint-disable vue/one-component-per-file */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent } from 'vue'
+import { defineComponent, h } from 'vue'
 import { mount } from '@vue/test-utils'
 import ProfileView from '../../ProfileView.vue'
 
 const routerState = vi.hoisted(() => ({ push: vi.fn() }))
+const paymentOpen = vi.hoisted(() => vi.fn())
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: routerState.push }),
@@ -36,6 +38,10 @@ const PassthroughStub = defineComponent({
   template: '<div><slot /></div>',
 })
 
+const GroupStub = defineComponent({
+  template: '<div class="van-cell-group"><slot /></div>',
+})
+
 // van-cell：把 title 渲染成可断言文本，点击事件透传到根元素（未声明 emits 即为原生监听）
 const VanCellStub = defineComponent({
   name: 'VanCell',
@@ -47,12 +53,22 @@ const VanCellStub = defineComponent({
   template: '<div class="van-cell">{{ title }}<slot /></div>',
 })
 
+// 收款信息弹层：只验证「打开」被调用，弹层内部行为由其自身单测覆盖
+const PaymentInfoDialogStub = defineComponent({
+  name: 'PaymentInfoDialog',
+  setup(_, { expose }) {
+    expose({ open: paymentOpen })
+    return () => h('div', { class: 'payment-dialog-stub' })
+  },
+})
+
 const stubs = {
   'van-pull-refresh': PassthroughStub,
-  'van-cell-group': PassthroughStub,
+  'van-cell-group': GroupStub,
   'van-cell': VanCellStub,
   'van-button': PassthroughStub,
   'van-dialog': PassthroughStub,
+  PaymentInfoDialog: PaymentInfoDialogStub,
   PasswordDialog: true,
   ContactServiceDialog: true,
 }
@@ -62,21 +78,22 @@ const mountProfile = () => mount(ProfileView, { global: { stubs } })
 describe('「我的」页 · 入口清单', () => {
   beforeEach(() => {
     routerState.push.mockClear()
+    paymentOpen.mockClear()
   })
 
-  it('功能栏只剩「收款信息」，「我的收藏」入口已移除，也不再出现「佣金信息」', () => {
+  it('四个功能按钮并列，不再出现「我的收藏」「佣金信息」', () => {
     const wrapper = mountProfile()
     const cells = wrapper.findAll('.van-cell').map(node => node.text())
     expect(cells).toEqual(['收款信息', '修改密码', '关于我们', '联系客服'])
+    expect(wrapper.findAll('.van-cell-group')).toHaveLength(1)
     expect(cells.join('|')).not.toContain('我的收藏')
     expect(cells.join('|')).not.toContain('佣金信息')
   })
 
-  it('唯一跳转入口是「收款信息」，不再跳转收藏页 /cart（该路由仍保留，旧链接可直接打开）', async () => {
+  it('点击「收款信息」在当前页打开弹层，不再跳转 /profile/payment', async () => {
     const wrapper = mountProfile()
     await wrapper.findAll('.van-cell')[0].trigger('click')
-    expect(routerState.push).toHaveBeenCalledTimes(1)
-    expect(routerState.push).toHaveBeenCalledWith('/profile/payment')
-    expect(routerState.push).not.toHaveBeenCalledWith('/cart')
+    expect(paymentOpen).toHaveBeenCalledTimes(1)
+    expect(routerState.push).not.toHaveBeenCalled()
   })
 })

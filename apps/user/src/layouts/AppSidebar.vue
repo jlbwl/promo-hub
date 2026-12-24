@@ -26,11 +26,7 @@
           :key="item.name"
           type="button"
           class="app-sidebar__item"
-          :class="{
-            'app-sidebar__item--active': activeName === item.name,
-            'app-sidebar__item--parent-active': item.name === activeParent,
-            'app-sidebar__item--child': item.parent,
-          }"
+          :class="{ 'app-sidebar__item--active': activeName === item.name }"
           :aria-current="activeName === item.name ? 'page' : undefined"
           @click="emit('select', item)"
         >
@@ -50,9 +46,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
 import {
-  resolveActiveParent,
   type NavBadge,
   type NavEntryName,
   type NavGroup,
@@ -67,8 +61,6 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ select: [item: NavItem] }>()
-
-const activeParent = computed(() => resolveActiveParent(props.groups, props.activeName))
 
 // 0 不显示角标；超过 99 收敛为 99+，与底部 Tab 的口径一致
 const badgeText = (item: NavItem): string => {
@@ -178,16 +170,7 @@ const badgeText = (item: NavItem): string => {
     text-overflow: ellipsis;
   }
 
-  // 二级项：缩进一级、字号略收，避免与一级项抢视觉
-  .app-sidebar__item--child {
-    height: 34px;
-    padding-left: 36px;
-    font-size: 13px;
-    color: var(--muted);
-  }
-
-  .app-sidebar__item--active,
-  .app-sidebar__item--parent-active {
+  .app-sidebar__item--active {
     background: var(--surface-2);
     color: var(--brand-deep);
   }

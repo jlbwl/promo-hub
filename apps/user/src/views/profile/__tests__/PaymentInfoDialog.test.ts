@@ -1,25 +1,14 @@
 /**
- * 收款信息页：四张单行卡片结构、改动只做本地暂存、「验证提交」先过短信再一次性提交、
- * 失败/取消都保留用户输入。Vant 组件使用 stub，只验证页面自身行为。
+ * 收款信息弹层：四张单行卡片结构、改动只做本地暂存、「验证提交」先过短信再一次性提交、
+ * 失败/取消都保留用户输入。Vant 组件使用 stub，只验证弹层自身行为。
  */
 /* eslint-disable vue/one-component-per-file */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { showConfirmDialog, showToast } from 'vant'
-import PaymentInfoView from '../PaymentInfoView.vue'
+import PaymentInfoDialog from '../components/PaymentInfoDialog.vue'
 import { get, post, put } from '@promo/shared/utils/request'
-
-const guardState = vi.hoisted(() => ({
-  leaveGuard: undefined as undefined | (() => Promise<boolean> | boolean),
-}))
-
-vi.mock('vue-router', () => ({
-  useRouter: () => ({ back: vi.fn() }),
-  onBeforeRouteLeave: (guard: () => Promise<boolean> | boolean) => {
-    guardState.leaveGuard = guard
-  },
-}))
 
 vi.mock('vant', () => ({
   showToast: vi.fn(),
@@ -115,11 +104,10 @@ const VanButtonStub = defineComponent({
   },
 })
 
-const mountView = () =>
-  mount(PaymentInfoView, {
+const mountDialog = () =>
+  mount(PaymentInfoDialog, {
     global: {
       stubs: {
-        'van-nav-bar': true,
         'van-loading': true,
         'van-icon': true,
         'van-cell-group': PassthroughStub,
@@ -130,6 +118,17 @@ const mountView = () =>
       },
     },
   })
+
+type DialogWrapper = ReturnType<typeof mountDialog>
+
+/** 打开弹层：与「我的」页点击「收款信息」同一入口 */
+const openDialog = async (wrapper: DialogWrapper) => {
+  await (wrapper.vm as unknown as { open: () => void }).open()
+  await flushPromises()
+}
+
+const verifyPopup = (wrapper: DialogWrapper) =>
+  wrapper.find('.van-popup-stub.verify-popup')
 
 const makeCard = (patch: Record<string, unknown> = {}) => ({
   code: 0,
@@ -152,11 +151,11 @@ const verifyResponse = (verifyToken = 'verify_token') => ({
   data: { verifyToken },
 })
 
-const findButton = (wrapper: ReturnType<typeof mountView>, text: string) =>
+const findButton = (wrapper: DialogWrapper, text: string) =>
   wrapper.findAll('button.van-button-stub').find((node) => node.text().trim() === text)
 
 /** 点「验证提交」打开短信弹窗（此时不应发出任何写请求） */
-const openVerify = async (wrapper: ReturnType<typeof mountView>) => {
+const openVerify = async (wrapper: DialogWrapper) => {
   const button = findButton(wrapper, '验证提交')
   expect(button).toBeTruthy()
   await button!.trigger('click')
@@ -164,7 +163,7 @@ const openVerify = async (wrapper: ReturnType<typeof mountView>) => {
 }
 
 /** 输入 6 位验证码并点「验证并提交」 */
-const submitVerified = async (wrapper: ReturnType<typeof mountView>, code = '123456') => {
+const submitVerified = async (wrapper: DialogWrapper, code = '123456') => {
   const input = wrapper
     .findAll('input.van-field-stub-input')
     .find((node) => node.attributes('placeholder') === '请输入 6 位验证码')
@@ -174,7 +173,7 @@ const submitVerified = async (wrapper: ReturnType<typeof mountView>, code = '123
   await flushPromises()
 }
 
-const selectFile = async (wrapper: ReturnType<typeof mountView>, index: number) => {
+const selectFile = async (wrapper: DialogWrapper, index: number) => {
   const uploader = wrapper.findAllComponents({ name: 'VanUploader' })[index]
   const file = new File(['qr'], 'qr.png', { type: 'image/png' })
   uploader.props('afterRead')!({ file } as never)
@@ -195,10 +194,21 @@ beforeEach(() => {
   URL.revokeObjectURL = vi.fn()
 })
 
-describe('PaymentInfoView', () => {
+describe('PaymentInfoDialog', () => {
+  it('未打开时不发请求，打开后才拉取收款卡', async () => {
+    const wrapper = mountDialog()
+    expect(wrapper.find('.payment-popup').exists()).toBe(false)
+    expect(mockGet).not.toHaveBeenCalled()
+
+    await openDialog(wrapper)
+    expect(mockGet).toHaveBeenCalledWith('/users/me/payment-card')
+    expect(wrapper.find('.payment-popup').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('团队名称为只读文本展示，其余两张卡片为可编辑输入框', async () => {
-    const wrapper = mountView()
-    await flushPromises()
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
 
     const readonlyRow = wrapper.find('.readonly-row')
     expect(readonlyRow.exists()).toBe(true)
@@ -217,8 +227,8 @@ describe('PaymentInfoView', () => {
 
   it('点「验证提交」只打开短信弹窗，验证码通过后才一次性提交字段', async () => {
     mockPut.mockResolvedValue(makeCard({ contactName: '李四', alipayAccount: 'a@b.com' }))
-    const wrapper = mountView()
-    await flushPromises()
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
 
     const inputs = wrapper.findAll('input.van-field-stub-input')
     await inputs[0].setValue('李四')
@@ -227,7 +237,7 @@ describe('PaymentInfoView', () => {
     expect(mockPost).not.toHaveBeenCalled()
 
     await openVerify(wrapper)
-    expect(wrapper.find('.van-popup-stub').exists()).toBe(true)
+    expect(verifyPopup(wrapper).exists()).toBe(true)
     expect(wrapper.text()).toContain('159****4400')
     expect(mockPost).not.toHaveBeenCalled()
     expect(mockPut).not.toHaveBeenCalled()
@@ -243,14 +253,14 @@ describe('PaymentInfoView', () => {
       wechatQrFileId: '',
       verifyToken: 'verify_token',
     })
-    expect(wrapper.find('.van-popup-stub').exists()).toBe(false)
+    expect(verifyPopup(wrapper).exists()).toBe(false)
     expect(mockToast).toHaveBeenLastCalledWith('已提交')
     wrapper.unmount()
   })
 
   it('发送验证码调用专用接口并显示倒计时', async () => {
-    const wrapper = mountView()
-    await flushPromises()
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
 
     await wrapper.findAll('input.van-field-stub-input')[0].setValue('李四')
     await openVerify(wrapper)
@@ -265,8 +275,8 @@ describe('PaymentInfoView', () => {
   it('不再渲染备注/卡号输入框，提交时不携带该字段以保留存量值', async () => {
     mockGet.mockResolvedValue(makeCard({ cardNo: '张三 招商银行 6225888888888888' }))
     mockPut.mockResolvedValue(makeCard({ cardNo: '张三 招商银行 6225888888888888' }))
-    const wrapper = mountView()
-    await flushPromises()
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
 
     expect(wrapper.find('.van-field-stub-textarea').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('备注/卡号')
@@ -299,8 +309,8 @@ describe('PaymentInfoView', () => {
       makeCard({ alipayQr: { fileId: 'file_a', url: '/uploads/qrcodes/qr_a.png' } })
     )
 
-    const wrapper = mountView()
-    await flushPromises()
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
     await selectFile(wrapper, 0)
 
     expect(mockPost).not.toHaveBeenCalled()
@@ -328,8 +338,8 @@ describe('PaymentInfoView', () => {
       makeCard({ alipayQr: { fileId: 'file_a', url: '/uploads/qrcodes/qr_a.png' } })
     )
     mockPut.mockResolvedValue(makeCard())
-    const wrapper = mountView()
-    await flushPromises()
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
 
     await wrapper.find('.qr-action--danger').trigger('click')
 
@@ -352,15 +362,15 @@ describe('PaymentInfoView', () => {
 
   it('验证码错误或过期时留在弹窗并保留输入，不提交', async () => {
     mockPost.mockRejectedValue(new Error('验证码错误或已过期'))
-    const wrapper = mountView()
-    await flushPromises()
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
 
     await wrapper.findAll('input.van-field-stub-input')[0].setValue('李四')
     await openVerify(wrapper)
     await submitVerified(wrapper, '000000')
 
     expect(mockPut).not.toHaveBeenCalled()
-    expect(wrapper.find('.van-popup-stub').exists()).toBe(true)
+    expect(verifyPopup(wrapper).exists()).toBe(true)
     expect(wrapper.find('.verify-error').text()).toContain('验证码错误或已过期')
     expect(
       (wrapper.findAll('input.van-field-stub-input')[0].element as HTMLInputElement).value
@@ -374,16 +384,17 @@ describe('PaymentInfoView', () => {
     wrapper.unmount()
   })
 
-  it('取消验证只关闭弹窗，页面上的未提交改动保留', async () => {
-    const wrapper = mountView()
-    await flushPromises()
+  it('取消验证只关闭短信弹窗，收款信息里的未提交改动保留', async () => {
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
 
     await wrapper.findAll('input.van-field-stub-input')[0].setValue('李四')
     await openVerify(wrapper)
     await wrapper.find('.verify-cancel').trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('.van-popup-stub').exists()).toBe(false)
+    expect(verifyPopup(wrapper).exists()).toBe(false)
+    expect(wrapper.find('.payment-popup').exists()).toBe(true)
     expect(mockPost).not.toHaveBeenCalled()
     expect(mockPut).not.toHaveBeenCalled()
     expect(
@@ -398,8 +409,8 @@ describe('PaymentInfoView', () => {
       if (String(url) === '/users/me/payment-verify') return verifyResponse()
       throw new Error('收款码上传失败，请重试')
     }) as never)
-    const wrapper = mountView()
-    await flushPromises()
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
 
     await wrapper.findAll('input.van-field-stub-input')[0].setValue('超长名字')
     await selectFile(wrapper, 0)
@@ -407,7 +418,7 @@ describe('PaymentInfoView', () => {
     await submitVerified(wrapper)
 
     expect(mockPut).not.toHaveBeenCalled()
-    expect(wrapper.find('.van-popup-stub').exists()).toBe(true)
+    expect(verifyPopup(wrapper).exists()).toBe(true)
     expect(wrapper.find('.verify-error').text()).toContain('收款码上传失败，请重试')
     expect(wrapper.findAll('input.van-field-stub-input')[0].element).toHaveProperty(
       'value',
@@ -417,22 +428,30 @@ describe('PaymentInfoView', () => {
     wrapper.unmount()
   })
 
-  it('取消/离开不落库：未保存时守卫拦截，确认放弃后直接返回且不调用写接口', async () => {
+  it('未保存时关闭弹层先确认，取消则继续编辑，确认后不调用写接口', async () => {
     mockConfirm.mockRejectedValue('cancel')
-    const wrapper = mountView()
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+
+    // 无改动时直接关闭，不弹确认
+    await wrapper.find('.dialog-close').trigger('click')
     await flushPromises()
-
-    // 无改动时直接放行
-    await expect(guardState.leaveGuard!()).resolves.toBe(true)
     expect(mockConfirm).not.toHaveBeenCalled()
+    expect(wrapper.find('.payment-popup').exists()).toBe(false)
 
-    const inputs = wrapper.findAll('input.van-field-stub-input')
-    await inputs[0].setValue('李四')
-    await expect(guardState.leaveGuard!()).resolves.toBe(false)
+    // 有改动后关闭：取消则留在弹层
+    await openDialog(wrapper)
+    await wrapper.findAll('input.van-field-stub-input')[0].setValue('李四')
+    await wrapper.find('.dialog-close').trigger('click')
+    await flushPromises()
     expect(mockConfirm).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.payment-popup').exists()).toBe(true)
 
+    // 确认放弃后关闭
     mockConfirm.mockResolvedValue('confirm' as never)
-    await expect(guardState.leaveGuard!()).resolves.toBe(true)
+    await wrapper.find('.dialog-close').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.payment-popup').exists()).toBe(false)
     expect(mockPost).not.toHaveBeenCalled()
     expect(mockPut).not.toHaveBeenCalled()
     wrapper.unmount()

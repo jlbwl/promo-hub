@@ -84,7 +84,7 @@
       >
         结算
       </van-tabbar-item>
-      <!-- 我的（收款信息在这里） -->
+      <!-- 我的（收款信息等设置项都在这里） -->
       <van-tabbar-item
         to="/profile"
         icon="user-o"
@@ -214,8 +214,8 @@ const navBadgeText = (item: NavItem): string => {
 // 三种形态共用的高亮规则：按路由推导（与 van-tabbar 的 route 模式同一口径）
 const activeNav = computed(() => resolveActiveNav(route.path))
 
-// 「我的」的二级页 / 已下线入口：不占底部 Tab，高亮交给侧边菜单的父子规则
-const SECONDARY_NAV: NavEntryName[] = ['cart', 'payment', 'commissions']
+// 已下线入口的页面（收藏 / 佣金信息）仍保留路由，但不占底部 Tab
+const SECONDARY_NAV: NavEntryName[] = ['cart', 'commissions']
 
 // 导航点击：沿用底部 Tab 的访客拦截逻辑与跳转行为
 const onNavClick = (item: NavItem) => {
@@ -230,7 +230,7 @@ watch(
   () => route.path,
   (newPath) => {
     const name = resolveActiveNav(newPath)
-    // 二级页（收款信息）与已下线入口的页面（收藏 / 佣金信息）底部 Tab 不参与高亮，保持在上一个 Tab 上
+    // 已下线入口的页面（收藏 / 佣金信息）底部 Tab 不参与高亮，保持在上一个 Tab 上
     if (name && !SECONDARY_NAV.includes(name)) activeTab.value = name
     // 路由切换时刷新待交单：从产品详情做单后返回列表页，角标与页面需拿到同一份最新计数
     refreshUnsubmittedCount()

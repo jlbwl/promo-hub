@@ -70,10 +70,9 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '个人中心', requiresAuth: true, requiresUser: true, allowGuest: true }
       },
       {
+        // 收款信息已改为「我的」页内弹层：旧的二级页链接/书签统一回到「我的」
         path: 'profile/payment',
-        name: 'PaymentInfo',
-        component: () => import('../views/profile/PaymentInfoView.vue'),
-        meta: { title: '收款信息', requiresAuth: true, requiresUser: true }
+        redirect: '/profile'
       }
     ]
   },

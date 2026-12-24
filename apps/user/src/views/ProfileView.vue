@@ -18,12 +18,6 @@
           is-link
           @click="openPaymentInfo"
         />
-      </van-cell-group>
-
-      <van-cell-group
-        inset
-        class="func-group"
-      >
         <van-cell
           title="修改密码"
           icon="lock"
@@ -71,6 +65,9 @@
       @confirm="doLogout"
     />
 
+    <!-- 收款信息弹层（与修改密码 / 关于我们 / 联系客服同一交互） -->
+    <PaymentInfoDialog ref="paymentDialogRef" />
+
     <!-- 设置密码弹窗 -->
     <PasswordDialog
       ref="passwordDialogRef"
@@ -93,6 +90,7 @@ import { resetPriceVisibility } from '../composables/usePriceVisibility'
 import { resetSubmissionSummary } from '../composables/useSubmissionSummary'
 import { resetNotificationState } from '../composables/useNotifications'
 import UserHeader from './profile/components/UserHeader.vue'
+import PaymentInfoDialog from './profile/components/PaymentInfoDialog.vue'
 import PasswordDialog from './profile/components/PasswordDialog.vue'
 import ContactServiceDialog from './profile/components/ContactServiceDialog.vue'
 import { useUserInfo } from './profile/composables/useUserInfo'
@@ -107,6 +105,7 @@ const { userInfo, loadUserInfo } = useUserInfo()
 const refreshing = ref(false)
 
 // 弹窗引用
+const paymentDialogRef = ref<{ open: () => void } | null>(null)
 const passwordDialogRef = ref<{ open: () => void } | null>(null)
 const contactServiceRef = ref<{ open: () => void } | null>(null)
 
@@ -123,9 +122,9 @@ const onRefresh = async () => {
   refreshing.value = false
 }
 
-// 收款信息
+// 收款信息：在「我的」页直接打开弹层，不再跳转二级页面
 const openPaymentInfo = () => {
-  router.push('/profile/payment')
+  paymentDialogRef.value?.open()
 }
 
 // 修改密码

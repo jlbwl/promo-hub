@@ -17,19 +17,17 @@ const mountSidebar = (options: {
 })
 
 describe('AppSidebar', () => {
-  it('登录后渲染 4 个一级入口 + 1 个二级入口，分组标题齐全', () => {
+  it('登录后渲染 4 个一级入口，分组标题齐全', () => {
     const wrapper = mountSidebar({ isLoggedIn: true, activeName: 'home' })
     const labels = wrapper.findAll('.app-sidebar__item').map(node => node.text())
-    // 收藏与佣金信息入口已下线（收藏与产品大厅「只看收藏」重复）
-    expect(labels).toEqual(['产品大厅', '交单', '结算', '我的', '收款信息'])
+    // 收款信息改为「我的」页内弹层，收藏与佣金信息入口也已下线
+    expect(labels).toEqual(['产品大厅', '交单', '结算', '我的'])
+    expect(labels).not.toContain('收款信息')
     expect(labels).not.toContain('我的收藏')
     expect(labels).not.toContain('佣金信息')
 
     const titles = wrapper.findAll('.app-sidebar__group-title').map(node => node.text())
     expect(titles).toEqual(['选品', '我的业务', '账户'])
-
-    expect(wrapper.findAll('.app-sidebar__item--child').map(node => node.text()))
-      .toEqual(['收款信息'])
   })
 
   it('访客只渲染「产品大厅」与「我的」', () => {
@@ -46,18 +44,9 @@ describe('AppSidebar', () => {
     expect(active[0].attributes('aria-current')).toBe('page')
   })
 
-  it('收款信息高亮时父项「我的」弱高亮', () => {
-    const wrapper = mountSidebar({ isLoggedIn: true, activeName: 'payment' })
-    expect(wrapper.findAll('.app-sidebar__item--active')[0].text()).toBe('收款信息')
-    const parent = wrapper.findAll('.app-sidebar__item--parent-active')
-    expect(parent).toHaveLength(1)
-    expect(parent[0].text()).toBe('我的')
-  })
-
   it('已下线的收藏页（activeName=cart）不点亮任何入口', () => {
     const wrapper = mountSidebar({ isLoggedIn: true, activeName: 'cart' })
     expect(wrapper.findAll('.app-sidebar__item--active')).toHaveLength(0)
-    expect(wrapper.findAll('.app-sidebar__item--parent-active')).toHaveLength(0)
   })
 
   it('角标：0 不渲染，超过 99 收敛为 99+', () => {
