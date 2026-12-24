@@ -427,6 +427,42 @@ describe('AiWorkbenchService', () => {
     expect(result.deduction.count).toBe(0)
   })
 
+  it('分析+提交：编号、做单链接、扣减后单价都一致 → 跳过且不回写任何字段', async () => {
+    mocks.query.mockResolvedValue([
+      {
+        id: 'p_1',
+        title: '财通不限三任意卡-数据',
+        status: 'published',
+        price: 10,
+        priceCents: 1000,
+        options: JSON.stringify([
+          { label: '财通不限三任意卡-12299', redirectUrl: 'https://www.haikebiaodan.com/?id=994301511910998016' }
+        ]),
+        managerId: MANAGER_ID
+      }
+    ])
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: buildSheet([{ name: '12.24-财通不限三任意卡-数据-12299', price: '12' }], '') as never,
+      docs: [{ fileName: '12.24-财通不限三任意卡-数据-12299.docx', buffer: await buildDocx() }]
+    })
+
+    const item = preview.items[0]
+    expect(item.action).toBe('skip')
+    expect(item.code).toBe('SKIP_NOCHANGE')
+
+    const result = await service.commit({
+      managerId: MANAGER_ID,
+      batchToken: preview.batchToken,
+      confirmPublishedChanges: false,
+      items: [{ itemKey: item.itemKey }],
+      req: fakeRequest()
+    })
+    expect(result.results[0].code).toBe('SKIP_NOCHANGE')
+    expect(mocks.updateProduct).not.toHaveBeenCalled()
+    expect(mocks.createProduct).not.toHaveBeenCalled()
+  })
+
   it('提交：停单点名的产品已下架 → 按已执行返回，不重复写库', async () => {
     mocks.query.mockResolvedValue([
       {

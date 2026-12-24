@@ -14,6 +14,7 @@ import {
   classifyNoteText,
   composeDescription,
   decideItem,
+  linksEqual,
   noteNameMatchesTitle,
   parseDocxTitle,
   parsePriceSheet,
@@ -404,6 +405,78 @@ describe('decideItem 三方信号决策矩阵', () => {
     expect(noteNameMatchesTitle(' 华泰不限三任意卡 ', '12.19-华泰不限三任意卡-数据-12233')).toBe(true)
     // 不同卡种不能误命中
     expect(noteNameMatchesTitle('华泰不限三任意卡', '华泰不限三建行卡-数据')).toBe(false)
+  })
+
+  it('做单链接等价：协议/www/参数顺序/跟踪参数差异不算变化', () => {
+    expect(linksEqual(QR_LINK, 'http://haikebiaodan.com/?id=994301511910998016')).toBe(true)
+    expect(linksEqual(QR_LINK, 'https://www.haikebiaodan.com/?utm_source=wx&id=994301511910998016')).toBe(true)
+    expect(linksEqual(QR_LINK, 'https://www.haikebiaodan.com/?id=994301511910998017')).toBe(false)
+  })
+
+  it('编号+链接+价格都不变 → 跳过且不改写选项', () => {
+    const result = decideItem(
+      decisionInput({
+        library: library({
+          price: 12,
+          options: [{ label: '财通不限三任意卡-12299', redirectUrl: QR_LINK }]
+        })
+      })
+    )
+    expect(result.action).toBe('skip')
+    expect(result.code).toBe('SKIP_NOCHANGE')
+    expect(result.reasons).toEqual(['价格与资料文件均无变化'])
+  })
+
+  it('做单链接变化 → 更新资料，并按涨价/降价标出价格变动', () => {
+    const changed = decideItem(
+      decisionInput({
+        library: library({
+          price: 10,
+          options: [{ label: '财通不限三任意卡-12299', redirectUrl: 'https://www.haikebiaodan.com/?id=1' }]
+        })
+      })
+    )
+    expect(changed.action).toBe('update_price_file')
+    expect(changed.reasons.some((reason) => reason.includes('做单链接变化'))).toBe(true)
+    expect(changed.reasons.some((reason) => reason.includes('涨价'))).toBe(true)
+
+    const cheaper = decideItem(
+      decisionInput({
+        library: library({
+          price: 20,
+          options: [{ label: '财通不限三任意卡-12299', redirectUrl: 'https://www.haikebiaodan.com/?id=1' }]
+        })
+      })
+    )
+    expect(cheaper.reasons.some((reason) => reason.includes('降价'))).toBe(true)
+  })
+
+  it('编号变化（产品名与链接一致）→ 按新编号更新资料', () => {
+    const result = decideItem(
+      decisionInput({
+        orderNo: '13001',
+        library: library({
+          price: 12,
+          options: [{ label: '财通不限三任意卡-12299', redirectUrl: QR_LINK }]
+        })
+      })
+    )
+    expect(result.action).toBe('update_file')
+    expect(result.fileChanged).toBe(true)
+    expect(result.reasons.some((reason) => reason.includes('编号变化'))).toBe(true)
+
+    // 库内历史产品没有编号时不做编号比较，仍按链接判定为无变化
+    const legacy = decideItem(
+      decisionInput({
+        orderNo: '13001',
+        library: library({
+          title: '财通不限三任意卡-数据',
+          price: 12,
+          options: [{ label: '不限三', redirectUrl: QR_LINK }]
+        })
+      })
+    )
+    expect(legacy.action).toBe('skip')
   })
 
   it('价格表标记换资料 → 替换资料文件（下架态允许，无确认要求）', () => {

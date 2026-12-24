@@ -1,6 +1,6 @@
 /** AI 工作台纯函数出口（供服务层与单测复用） */
 export * from './types.js'
-export { normalizeTitleText, normalizeDashes, normalizeCellText, smartJoinWords, escapeHtml, decodeXmlEntities, dedupeKey } from './text.js'
+export { normalizeTitleText, normalizeDashes, normalizeCellText, smartJoinWords, escapeHtml, decodeXmlEntities, dedupeKey, normalizeLinkKey, linksEqual } from './text.js'
 export { parseDocxTitle, extractOrderNo, extractDatePrefix, optionMatchKey, titleHasOrderNo, stripDuplicateSuffix } from './title.js'
 export { parsePriceSheet, groupBands, classifyNoteText, splitNoteNames, attributeNoteNames, sheetDateHint } from './sheet.js'
 export { composeDescription, DESCRIPTION_MAX_LENGTH } from './description.js'

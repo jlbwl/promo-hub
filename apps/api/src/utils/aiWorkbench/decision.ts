@@ -11,7 +11,8 @@
 import type { DecisionInput, DecisionResult, ManualCode, SheetNoteType, SkipCode } from './types.js'
 import { collectLinks } from './options.js'
 import { applyPriceDeduction, formatPriceYuan } from './price.js'
-import { optionMatchKey } from './title.js'
+import { optionMatchKey, parseDocxTitle } from './title.js'
+import { linksEqual } from './text.js'
 
 /** 价格变动高亮阈值：超过 50%（含上浮与下调）需二次确认 */
 export const PRICE_ALERT_RATIO = 0.5
@@ -184,19 +185,32 @@ export function decideItem(input: DecisionInput): DecisionResult {
   const percent = priceChanged ? priceChangePercent(library.price, sheetPrice) : null
 
   const links = collectLinks(library.options)
-  // 资料是否更换以二维码链接为准：选项名只是展示文案，历史命名差异不应误判为换资料
-  const linkChanged = Boolean(link) && !links.includes(link)
-  const fileChanged = linkChanged || hasNote(notes, 'file_replace')
+  // 资料是否更换看「做单链接」：编号没变、链接等价时保持不动（不刷新任何字段）
+  const linkChanged = Boolean(link) && !links.some((existing) => linksEqual(existing, link))
+  // 库内产品编号（标题或选项标签里的编号）；历史产品没有编号时无法比较，视为未变
+  const libraryOrderNos = Array.from(
+    new Set(
+      [library.title, ...(library.options ?? []).map((option) => option.label)]
+        .map((candidate) => parseDocxTitle(candidate).orderNo)
+        .filter(Boolean)
+    )
+  )
+  const orderNoChanged =
+    Boolean(input.orderNo) && libraryOrderNos.length > 0 && !libraryOrderNos.includes(input.orderNo)
+  const fileChanged = orderNoChanged || linkChanged || hasNote(notes, 'file_replace')
 
   if (priceChanged) {
-    reasons.push(`单价 ${library.price} → ${sheetPrice}${percent === null ? '' : `（${formatPercent(percent)}）`}`)
-  }
-  if (fileChanged) {
     reasons.push(
-      hasNote(notes, 'file_replace')
-        ? '价格表标记换资料：替换资料文件'
-        : '资料文件/链接变化：替换资料文件'
+      `${sheetPrice > library.price ? '涨价' : '降价'}：单价 ${library.price} → ${sheetPrice}${percent === null ? '' : `（${formatPercent(percent)}）`}`
     )
+  }
+  if (orderNoChanged) {
+    reasons.push(`编号变化：${libraryOrderNos.join('/')} → ${input.orderNo}，按新编号更新资料`)
+  }
+  if (hasNote(notes, 'file_replace')) {
+    reasons.push('价格表标记换资料：替换资料文件')
+  } else if (linkChanged) {
+    reasons.push('做单链接变化：替换资料文件')
   }
 
   if (!priceChanged && !fileChanged) {

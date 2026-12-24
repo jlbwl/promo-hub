@@ -939,15 +939,16 @@ export class AiWorkbenchService {
       })
     })
 
+    const priceTrend = nextPrice > Number(current.price ?? 0) ? '涨价' : '降价'
     const code: CommitResultCode = priceChanged && optionsChanged
       ? 'OK_PRICE_FILE_UPDATED'
       : priceChanged
         ? 'OK_PRICE_UPDATED'
         : 'OK_FILE_REPLACED'
     const message = priceChanged && optionsChanged
-      ? `已更新价格与资料（${Number(current.price ?? 0)} → ${nextPrice}）`
+      ? `已更新价格与资料（${Number(current.price ?? 0)} → ${nextPrice}，${priceTrend}）`
       : priceChanged
-        ? `已更新价格（${Number(current.price ?? 0)} → ${nextPrice}）`
+        ? `已更新价格（${Number(current.price ?? 0)} → ${nextPrice}，${priceTrend}）`
         : '已替换资料文件'
     return { ...base, code, message }
   }

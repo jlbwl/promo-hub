@@ -80,3 +80,46 @@ export function dedupeKey(input: string): string {
     .replace(/[，,。；;：:]+$/g, '')
     .toLowerCase()
 }
+
+/** 跟踪参数不参与「做单链接」比对 */
+const TRACKING_PARAM = /^(utm_|spm$|from$|share_?)/i
+
+/**
+ * 做单链接归一化键：忽略协议、www、默认端口、末尾斜杠、参数顺序、锚点与跟踪参数。
+ * 无法解析时退化为去空白的小写字符串。
+ */
+export function normalizeLinkKey(input: string): string {
+  const raw = String(input ?? '').trim()
+  if (!raw) return ''
+  try {
+    const url = new URL(raw)
+    const host = url.hostname.toLowerCase().replace(/^www\./, '')
+    const path = url.pathname.replace(/\/+$/, '')
+    const params = [...url.searchParams.entries()]
+      .filter(([key, value]) => value !== '' && !TRACKING_PARAM.test(key))
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, value]) => `${key}=${value}`)
+      .join('&')
+    return `${host}${path}${params ? `?${params}` : ''}`
+  } catch {
+    return raw.toLowerCase()
+  }
+}
+
+/** 是否同一个做单表单：归一化一致，或同域名下 id 参数一致（链接上多带的参数不影响判定） */
+export function linksEqual(left: string, right: string): boolean {
+  const leftKey = normalizeLinkKey(left)
+  const rightKey = normalizeLinkKey(right)
+  if (!leftKey || !rightKey) return false
+  if (leftKey === rightKey) return true
+  try {
+    const leftUrl = new URL(String(left).trim())
+    const rightUrl = new URL(String(right).trim())
+    const leftHost = leftUrl.hostname.toLowerCase().replace(/^www\./, '')
+    const rightHost = rightUrl.hostname.toLowerCase().replace(/^www\./, '')
+    const leftId = leftUrl.searchParams.get('id')
+    return leftHost === rightHost && Boolean(leftId) && leftId === rightUrl.searchParams.get('id')
+  } catch {
+    return false
+  }
+}
