@@ -11,11 +11,14 @@ import JSZip from 'jszip'
 import sheetWords from './fixtures/aiWorkbench/sheetWords.json'
 import docxSample from './fixtures/aiWorkbench/docxSample.json'
 import {
+  classifyNoteText,
   composeDescription,
   decideItem,
+  noteNameMatchesTitle,
   parseDocxTitle,
   parsePriceSheet,
   planOptions,
+  splitNoteNames,
   stripDuplicateSuffix,
   type DecisionInput,
   type LibraryProduct,
@@ -200,6 +203,15 @@ describe('parsePriceSheet 价格表解析（真实 OCR 词）', () => {
     expect(empty.rows).toEqual([])
     expect(empty.headerFound).toBe(false)
   })
+
+  it('停单备注「停单项：产品名」能剥出产品名（含「项」与冒号）', () => {
+    const note = classifyNoteText('停单项：华泰不限三任意卡')
+    expect(note?.type).toBe('offline')
+    expect(note?.content).toBe('华泰不限三任意卡')
+    expect(splitNoteNames(note?.content ?? '')).toEqual(['华泰不限三任意卡'])
+    // 价格变动项为空时不应产生名称
+    expect(classifyNoteText('价格变动项：')?.content).toBe('')
+  })
 })
 
 describe('docx 解析（真实正文与二维码）', () => {
@@ -374,6 +386,24 @@ describe('decideItem 三方信号决策矩阵', () => {
     )
     expect(result.action).toBe('skip')
     expect(result.code).toBe('SKIP_NOCHANGE')
+  })
+
+  it('历史选项名不带编号但链接一致 → 仍算无变化，不改写选项', () => {
+    const result = decideItem(
+      decisionInput({
+        library: library({ price: 12, options: [{ label: '不限三', redirectUrl: QR_LINK }] })
+      })
+    )
+    expect(result.action).toBe('skip')
+    expect(result.code).toBe('SKIP_NOCHANGE')
+    expect(result.fileChanged).toBe(false)
+  })
+
+  it('停单备注名称与库内标题按产品名精确匹配', () => {
+    expect(noteNameMatchesTitle('华泰不限三任意卡', '华泰不限三任意卡-数据')).toBe(true)
+    expect(noteNameMatchesTitle(' 华泰不限三任意卡 ', '12.19-华泰不限三任意卡-数据-12233')).toBe(true)
+    // 不同卡种不能误命中
+    expect(noteNameMatchesTitle('华泰不限三任意卡', '华泰不限三建行卡-数据')).toBe(false)
   })
 
   it('价格表标记换资料 → 替换资料文件（下架态允许，无确认要求）', () => {

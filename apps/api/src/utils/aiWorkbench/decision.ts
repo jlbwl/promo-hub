@@ -11,10 +11,20 @@
 import type { DecisionInput, DecisionResult, ManualCode, SheetNoteType, SkipCode } from './types.js'
 import { collectLinks } from './options.js'
 import { applyPriceDeduction, formatPriceYuan } from './price.js'
-import { optionMatchKey, parseDocxTitle } from './title.js'
+import { optionMatchKey } from './title.js'
 
 /** 价格变动高亮阈值：超过 50%（含上浮与下调）需二次确认 */
 export const PRICE_ALERT_RATIO = 0.5
+
+/**
+ * 备注里点名的产品是否就是该库内产品。
+ * 按产品名比对（忽略空白/连字符/日期/编号/「数据」段），要求完全一致，避免误下架同名卡种。
+ */
+export function noteNameMatchesTitle(name: string, title: string): boolean {
+  const nameKey = String(name ?? '').replace(/[\s\-_]/g, '')
+  const titleKey = optionMatchKey(title)
+  return Boolean(nameKey && titleKey) && nameKey === titleKey
+}
 
 function priceChangePercent(oldPrice: number, newPrice: number): number | null {
   if (!Number.isFinite(oldPrice) || oldPrice <= 0) return null
@@ -174,18 +184,9 @@ export function decideItem(input: DecisionInput): DecisionResult {
   const percent = priceChanged ? priceChangePercent(library.price, sheetPrice) : null
 
   const links = collectLinks(library.options)
+  // 资料是否更换以二维码链接为准：选项名只是展示文案，历史命名差异不应误判为换资料
   const linkChanged = Boolean(link) && !links.includes(link)
-  const labelKey = optionMatchKey(input.baseName)
-  const labelOrderNo = parseDocxTitle(input.baseName).orderNo
-  // 多选项产品靠编号区分：同产品名下还要有同编号的选项才算「资料已在库」
-  const labelMissing =
-    Boolean(labelKey) &&
-    !(library.options ?? []).some(
-      (option) =>
-        optionMatchKey(option.label) === labelKey &&
-        (!labelOrderNo || parseDocxTitle(option.label).orderNo === labelOrderNo)
-    )
-  const fileChanged = linkChanged || labelMissing || hasNote(notes, 'file_replace')
+  const fileChanged = linkChanged || hasNote(notes, 'file_replace')
 
   if (priceChanged) {
     reasons.push(`单价 ${library.price} → ${sheetPrice}${percent === null ? '' : `（${formatPercent(percent)}）`}`)

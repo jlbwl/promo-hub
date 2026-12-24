@@ -284,4 +284,191 @@ describe('AiWorkbenchService', () => {
     expect(updateData.options?.[0]?.redirectUrl).toBe('https://www.haikebiaodan.com/?id=994301511910998016')
     expect(mocks.logAdminOperation).toHaveBeenCalledTimes(1)
   })
+
+  /**
+   * 构造最小可解析价格表：表头 + 数据行 + 停单备注。
+   * 列位置固定，备注行落在数据行下方，解析后应得到带名称的停单备注。
+   */
+  function buildSheet(rows: Array<{ name: string; price: string }>, stopNote: string): unknown {
+    const words: Array<{ text: string; x0: number; y0: number; x1: number; y1: number }> = []
+    const push = (text: string, x0: number, y0: number): void => {
+      words.push({ text, x0, y0, x1: x0 + text.length * 16, y1: y0 + 18 })
+    }
+    push('订单名称', 40, 0)
+    push('单价', 400, 0)
+    push('要求', 600, 0)
+    push('结算方式', 800, 0)
+    rows.forEach((row, index) => {
+      const y = 40 + index * 30
+      push(row.name, 40, y)
+      push(row.price, 400, y)
+      push('不限三+扫码', 600, y)
+    })
+    const noteY = 40 + rows.length * 30 + 30
+    push('停单项：', 40, noteY)
+    push(stopNote, 140, noteY)
+    return { width: 1000, height: noteY + 40, words }
+  }
+
+  /** 6 个与价格表一致的已上架产品 + 1 个被停单点名的产品 */
+  const SHEET_ROWS = [
+    { name: '12.24-中泰限三任意卡-数据-12277', price: '22' },
+    { name: '12.24-招商限三预指定招商卡-数据-12130', price: '22' },
+    { name: '12.24-华泰不限三建行卡-数据-12265', price: '18' },
+    { name: '12.24-国金不限三建行卡-数据-12302', price: '13' },
+    { name: '12.24-中泰基金户任意卡-数据-12184', price: '16' },
+    { name: '12.24-财通不限三任意卡-数据-12299', price: '12' }
+  ]
+
+  function libraryRowsFor(libraryPriceOf: (orderNo: string) => number): unknown[] {
+    return SHEET_ROWS.map((row) => {
+      const orderNo = row.name.slice(-5)
+      const name = row.name.split('-')[1]
+      const price = libraryPriceOf(orderNo)
+      return {
+        id: `p_${orderNo}`,
+        title: `${name}-数据`,
+        status: 'published',
+        price,
+        priceCents: price * 100,
+        // 历史产品选项名不含编号，靠标题/产品名匹配
+        options: JSON.stringify([{ label: name, redirectUrl: QR_LINK }]),
+        managerId: MANAGER_ID
+      }
+    })
+  }
+
+  const QR_LINK = 'https://www.haikebiaodan.com/?id=994301511910998016'
+
+  it('分析：6 个产品与库内一致 → 无变化；停单备注点名未在表内的产品 → 生成下架行', async () => {
+    mocks.query.mockResolvedValue([
+      ...libraryRowsFor((orderNo) => ({ 12277: 20, 12130: 20, 12265: 16, 12302: 11, 12184: 14, 12299: 10 })[orderNo] ?? 0),
+      {
+        id: 'p_offline',
+        title: '华泰不限三任意卡-数据',
+        status: 'published',
+        price: 10,
+        priceCents: 1000,
+        options: JSON.stringify([{ label: '华泰不限三任意卡', redirectUrl: 'https://old.example.com/?id=9' }]),
+        managerId: MANAGER_ID
+      }
+    ])
+
+    const docs = await Promise.all(
+      SHEET_ROWS.map(async (row) => ({ fileName: `${row.name}.docx`, buffer: await buildDocx() }))
+    )
+    const result = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: buildSheet(SHEET_ROWS, '华泰不限三任意卡') as never,
+      docs
+    })
+
+    const docItems = result.items.filter((item) => item.docxFileName)
+    expect(docItems).toHaveLength(6)
+    expect(docItems.every((item) => item.action === 'skip')).toBe(true)
+    expect(docItems.every((item) => item.code === 'SKIP_NOCHANGE')).toBe(true)
+
+    const offlineItems = result.items.filter((item) => item.action === 'offline')
+    expect(offlineItems).toHaveLength(1)
+    expect(offlineItems[0].productId).toBe('p_offline')
+    expect(offlineItems[0].title).toBe('华泰不限三任意卡-数据')
+    expect(result.summary).toMatchObject({ total: 7, offline: 1, skip: 6, create: 0, manual: 0 })
+  })
+
+  it('提交：本批只执行 1 个下架，不新建产品也不走上架审核', async () => {
+    mocks.query.mockResolvedValue([
+      ...libraryRowsFor((orderNo) => ({ 12277: 20, 12130: 20, 12265: 16, 12302: 11, 12184: 14, 12299: 10 })[orderNo] ?? 0),
+      {
+        id: 'p_offline',
+        title: '华泰不限三任意卡-数据',
+        status: 'published',
+        price: 10,
+        priceCents: 1000,
+        options: JSON.stringify([{ label: '华泰不限三任意卡', redirectUrl: 'https://old.example.com/?id=9' }]),
+        managerId: MANAGER_ID
+      }
+    ])
+    const docs = await Promise.all(
+      SHEET_ROWS.map(async (row) => ({ fileName: `${row.name}.docx`, buffer: await buildDocx() }))
+    )
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: buildSheet(SHEET_ROWS, '华泰不限三任意卡') as never,
+      docs
+    })
+    const offlineItem = preview.items.find((item) => item.action === 'offline')
+    expect(offlineItem).toBeTruthy()
+
+    mocks.readProduct.mockResolvedValue({
+      id: 'p_offline',
+      title: '华泰不限三任意卡-数据',
+      status: 'published',
+      price: 10,
+      managerId: MANAGER_ID,
+      options: [{ label: '华泰不限三任意卡', redirectUrl: 'https://old.example.com/?id=9' }]
+    })
+    mocks.updateProduct.mockResolvedValue({})
+
+    const result = await service.commit({
+      managerId: MANAGER_ID,
+      batchToken: preview.batchToken,
+      confirmPublishedChanges: false,
+      items: [{ itemKey: offlineItem!.itemKey }],
+      req: fakeRequest()
+    })
+
+    expect(result.summary).toMatchObject({ success: 1, skipped: 0, failed: 0 })
+    expect(result.results[0].code).toBe('OK_OFFLINE')
+    expect(mocks.updateProduct).toHaveBeenCalledTimes(1)
+    expect(mocks.updateProduct.mock.calls[0][2]).toMatchObject({ status: 'offline' })
+    expect(mocks.createProduct).not.toHaveBeenCalled()
+    expect(mocks.submitForProduct).not.toHaveBeenCalled()
+    // 只下架、不改价：没有产品应用单价扣减
+    expect(result.deduction.count).toBe(0)
+  })
+
+  it('提交：停单点名的产品已下架 → 按已执行返回，不重复写库', async () => {
+    mocks.query.mockResolvedValue([
+      {
+        id: 'p_offline',
+        title: '华泰不限三任意卡-数据',
+        status: 'offline',
+        price: 10,
+        priceCents: 1000,
+        options: JSON.stringify([{ label: '华泰不限三任意卡', redirectUrl: 'https://old.example.com/?id=9' }]),
+        managerId: MANAGER_ID
+      }
+    ])
+    const docs = await Promise.all(
+      SHEET_ROWS.map(async (row) => ({ fileName: `${row.name}.docx`, buffer: await buildDocx() }))
+    )
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: buildSheet(SHEET_ROWS, '华泰不限三任意卡') as never,
+      docs
+    })
+    const offlineItem = preview.items.find((item) => item.action === 'offline')
+    expect(offlineItem?.status).toBe('offline')
+
+    mocks.readProduct.mockResolvedValue({
+      id: 'p_offline',
+      title: '华泰不限三任意卡-数据',
+      status: 'offline',
+      price: 10,
+      managerId: MANAGER_ID,
+      options: []
+    })
+
+    const result = await service.commit({
+      managerId: MANAGER_ID,
+      batchToken: preview.batchToken,
+      confirmPublishedChanges: false,
+      items: [{ itemKey: offlineItem!.itemKey }],
+      req: fakeRequest()
+    })
+
+    expect(result.results[0].code).toBe('OK_OFFLINE')
+    expect(result.results[0].message).toContain('已是下架状态')
+    expect(mocks.updateProduct).not.toHaveBeenCalled()
+  })
 })

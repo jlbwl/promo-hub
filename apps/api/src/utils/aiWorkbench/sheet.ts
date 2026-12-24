@@ -233,6 +233,8 @@ export function classifyNoteText(text: string): { type: SheetNoteType; content: 
   if (!best) return null
   const content = normalized
     .slice(best.index + best.length)
+    // 「停单项：X」「价格变动项：」这类备注把「项」算在关键字后面，需一并剥掉
+    .replace(/^项(?:目)?/, '')
     .replace(/^[\s:：,，、;；]+/, '')
     .trim()
   return { type: best.type, content }

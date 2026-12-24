@@ -28,6 +28,9 @@ import logger from '../utils/logger.js'
 import {
   composeDescription,
   decideItem,
+  noteNameMatchesTitle,
+  normalizeTitleText,
+  optionMatchKey,
   optionsEqual,
   parseDocxTitle,
   parsePriceSheet,
@@ -292,6 +295,9 @@ export class AiWorkbenchService {
 
     const libraryRows = await loadLibrary()
     const libraryByOrderNo = new Map<string, LibraryEntry>()
+    const libraryByTitle = new Map<string, LibraryEntry>()
+    const libraryByProductKey = new Map<string, LibraryEntry[]>()
+    const libraryEntries: LibraryEntry[] = []
     const titleSet = new Set<string>()
     for (const row of libraryRows) {
       titleSet.add(String(row.title ?? '').trim())
@@ -304,6 +310,14 @@ export class AiWorkbenchService {
         status: String(row.status ?? ''),
         price,
         options: parseOptionsJson(row.options)
+      }
+      libraryEntries.push(entry)
+      libraryByTitle.set(normalizeTitleText(entry.title), entry)
+      const productKey = optionMatchKey(entry.title)
+      if (productKey) {
+        const list = libraryByProductKey.get(productKey) ?? []
+        list.push(entry)
+        libraryByProductKey.set(productKey, list)
       }
       // 新标题不含编号，编号落在选项标签（产品名-编号）上，两处都要索引才能续接下一批资料
       const orderNoCandidates = [row.title ?? '', ...entry.options.map((option) => option.label)]
@@ -318,6 +332,22 @@ export class AiWorkbenchService {
           libraryByOrderNo.set(candidateOrderNo, entry)
         }
       }
+    }
+
+    /**
+     * 定位库内产品：编号 → 标题 → 产品名唯一命中。
+     * 历史产品标题/选项里可能没有编号（手工创建），只按编号匹配会误判成新建并撞标题。
+     */
+    const resolveLibrary = (parsed: DocxTitleParts): LibraryEntry | null => {
+      if (parsed.orderNo) {
+        const byOrderNo = libraryByOrderNo.get(parsed.orderNo)
+        if (byOrderNo) return byOrderNo
+      }
+      const byTitle = libraryByTitle.get(normalizeTitleText(parsed.title))
+      if (byTitle) return byTitle
+      const key = optionMatchKey(parsed.title)
+      const sameName = key ? libraryByProductKey.get(key) ?? [] : []
+      return sameName.length === 1 ? sameName[0] : null
     }
 
     const items: AiPreviewItem[] = []
@@ -376,8 +406,7 @@ export class AiWorkbenchService {
         ? sheet.notes.filter((note) => note.orderNos.includes(parsed.orderNo))
         : []
       const noteTypes = Array.from(new Set(notes.map((note) => note.type)))
-      const libraryRow = parsed.orderNo ? libraryByOrderNo.get(parsed.orderNo) ?? null : null
-      const library = libraryRow
+      const library = resolveLibrary(parsed)
 
       const decision = decideItem({
         baseName: parsed.baseName,
@@ -409,8 +438,8 @@ export class AiWorkbenchService {
         // docx 正文里的标题段落是文件名原文，用 baseName 才能正确剔除
         title: parsed.baseName
       })
-      const options = libraryRow
-        ? planOptions(libraryRow.options, parsed.optionLabel, docx.link)
+      const options = library
+        ? planOptions(library.options, parsed.optionLabel, docx.link)
         : [
             {
               label: parsed.optionLabel,
@@ -456,6 +485,55 @@ export class AiWorkbenchService {
         options,
         requiresPublishedConfirm: decision.requiresPublishedConfirm,
         noteTypes
+      })
+    }
+
+    // 停单备注可能点名「不在本批价格表/资料里」的产品（如昨天已下架、今天未出单），
+    // 这类产品没有 docx 行，需要按备注名称直接对库内产品生成下架行。
+    const offlineNoteNames = Array.from(
+      new Set(sheet.notes.filter((note) => note.type === 'offline').flatMap((note) => note.names))
+    )
+    const handledProductIds = new Set(
+      items.map((item) => item.productId).filter((id): id is string => Boolean(id))
+    )
+    for (const entry of libraryEntries) {
+      if (handledProductIds.has(entry.id)) continue
+      if (!offlineNoteNames.some((name) => noteNameMatchesTitle(name, entry.title))) continue
+
+      const status = entry.status.toLowerCase()
+      if (status !== 'published' && status !== 'offline') continue
+
+      const info = parseDocxTitle(entry.title)
+      const orderNo =
+        info.orderNo ||
+        entry.options.map((option) => parseDocxTitle(option.label).orderNo).find(Boolean) ||
+        ''
+      handledProductIds.add(entry.id)
+      items.push({
+        itemKey: `offline:${entry.id}`,
+        orderNo,
+        productName: info.productName,
+        docxFileName: '',
+        optionLabel: entry.options[0]?.label ?? '',
+        title: entry.title,
+        titleSource: 'library',
+        action: 'offline',
+        code: null,
+        reasons: ['价格表标记停单：下架产品'],
+        warnings: [],
+        price: entry.price,
+        libraryPrice: entry.price,
+        sheetPrice: null,
+        priceChangePercent: null,
+        priceChangeLevel: 'none',
+        status: entry.status,
+        productId: entry.id,
+        link: '',
+        linkDecoded: false,
+        description: '',
+        options: entry.options,
+        requiresPublishedConfirm: false,
+        noteTypes: ['offline']
       })
     }
 
@@ -743,35 +821,43 @@ export class AiWorkbenchService {
     if (String(current.status) === 'admin_offline') {
       return { ...base, code: 'MANUAL_ADMIN_OFFLINE', message: '产品已被管理员下架，经理无权修改' }
     }
-    if (String(current.status) !== 'published') {
-      return { ...base, code: 'SKIP_ALREADY_OFFLINE', message: '产品当前非上架状态，无需下架' }
-    }
+    if (String(current.status) === 'published') {
+      await productService.updateProduct(
+        current.id,
+        input.managerId,
+        {
+          status: 'offline',
+          offlineReason: '价格表标记停单（AI 工作台）',
+          offlineAt: new Date().toISOString()
+        },
+        'manager'
+      )
 
-    await productService.updateProduct(
-      current.id,
-      input.managerId,
-      {
-        status: 'offline',
-        offlineReason: '价格表标记停单（AI 工作台）',
-        offlineAt: new Date().toISOString()
-      },
-      'manager'
-    )
-
-    await logAdminOperation(input.req, {
-      operationType: 'offline',
-      targetType: 'product',
-      targetId: current.id,
-      targetName: current.title,
-      reason: '价格表标记停单',
-      detail: buildAuditDetail({
-        summary: 'AI 工作台停单下架',
-        meta: { orderNo: base.orderNo, batchToken: input.batchToken, source: 'ai-workbench' },
-        changes: [{ field: 'status', label: '状态', from: 'published', to: 'offline' }]
+      await logAdminOperation(input.req, {
+        operationType: 'offline',
+        targetType: 'product',
+        targetId: current.id,
+        targetName: current.title,
+        reason: '价格表标记停单',
+        detail: buildAuditDetail({
+          summary: 'AI 工作台停单下架',
+          meta: { orderNo: base.orderNo, batchToken: input.batchToken, source: 'ai-workbench' },
+          changes: [{ field: 'status', label: '状态', from: 'published', to: 'offline' }]
+        })
       })
-    })
 
-    return { ...base, action: 'offline', code: 'OK_OFFLINE', message: `已下架「${current.title}」` }
+      return { ...base, action: 'offline', code: 'OK_OFFLINE', message: `已下架「${current.title}」` }
+    }
+    if (String(current.status) === 'offline') {
+      // 停单备注点名的产品可能昨天已下架：结果一致，按已执行返回，避免经理误以为漏处理
+      return {
+        ...base,
+        action: 'offline',
+        code: 'OK_OFFLINE',
+        message: `「${current.title}」已是下架状态，无需重复下架`
+      }
+    }
+    return { ...base, code: 'SKIP_ALREADY_OFFLINE', message: '产品当前非上架状态，无需下架' }
   }
 
   private async updateProduct(
