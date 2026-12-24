@@ -463,6 +463,35 @@ describe('AiWorkbenchService', () => {
     expect(mocks.createProduct).not.toHaveBeenCalled()
   })
 
+  it('分析：products.options 为 JSON 列（mysql2 直接返回数组）也能识别链接不变 → 跳过', async () => {
+    mocks.query.mockResolvedValue([
+      {
+        id: 'p_1',
+        title: '财通不限三任意卡-数据',
+        status: 'published',
+        price: 10,
+        priceCents: 1000,
+        // 线上真实返回形态：JSON 列已被 mysql2 解析为数组，不是字符串
+        options: [
+          { label: '财通不限三任意卡-12299', limit: '', redirectUrl: QR_LINK, compoundCode: false }
+        ],
+        managerId: MANAGER_ID
+      }
+    ])
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: buildSheet([{ name: '12.24-财通不限三任意卡-数据-12299', price: '12' }], '') as never,
+      docs: [{ fileName: '12.24-财通不限三任意卡-数据-12299(1).docx', buffer: await buildDocx() }]
+    })
+
+    const item = preview.items[0]
+    expect(item.action).toBe('skip')
+    expect(item.code).toBe('SKIP_NOCHANGE')
+    expect(item.reasons).toEqual(['价格与资料文件均无变化'])
+    expect(item.options).toHaveLength(1)
+    expect(item.options[0]?.label).toBe('财通不限三任意卡-12299')
+  })
+
   it('提交：停单点名的产品已下架 → 按已执行返回，不重复写库', async () => {
     mocks.query.mockResolvedValue([
       {

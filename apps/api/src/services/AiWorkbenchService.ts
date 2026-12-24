@@ -190,7 +190,8 @@ interface LibraryRow {
   status: string
   price: number | string | null
   priceCents: number | string | null
-  options: string | null
+  /** MySQL JSON 列：mysql2 返回数组；兼容历史 JSON 字符串 */
+  options: unknown
   managerId: string
 }
 
@@ -207,23 +208,27 @@ function previewCacheKey(managerId: string, batchToken: string): string {
   return `aiworkbench:preview:${managerId}:${batchToken}`
 }
 
-function parseOptionsJson(raw: string | null): ProductOption[] {
-  if (!raw) return []
-  try {
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.map((item) => {
-      const record = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
-      return {
-        label: String(record.label ?? '').trim(),
-        limit: record.limit === undefined || record.limit === null ? undefined : String(record.limit),
-        redirectUrl: record.redirectUrl === undefined || record.redirectUrl === null ? '' : String(record.redirectUrl),
-        compoundCode: record.compoundCode === true
-      }
-    })
-  } catch {
-    return []
+function parseOptionsJson(raw: unknown): ProductOption[] {
+  if (raw === null || raw === undefined || raw === '') return []
+  // products.options 是 MySQL JSON 列：mysql2 会直接返回数组；历史/单测数据可能是 JSON 字符串
+  let parsed: unknown = raw
+  if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      return []
+    }
   }
+  if (!Array.isArray(parsed)) return []
+  return parsed.map((item) => {
+    const record = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
+    return {
+      label: String(record.label ?? '').trim(),
+      limit: record.limit === undefined || record.limit === null ? undefined : String(record.limit),
+      redirectUrl: record.redirectUrl === undefined || record.redirectUrl === null ? '' : String(record.redirectUrl),
+      compoundCode: record.compoundCode === true
+    }
+  })
 }
 
 /**
