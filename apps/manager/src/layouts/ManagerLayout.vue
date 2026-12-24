@@ -175,6 +175,7 @@ import { applyManagerProfile, managerProfile, resetManagerProfile } from '../com
 import {
   Odometer,
   Goods,
+  MagicStick,
   Money,
   Wallet,
   User,
@@ -206,6 +207,7 @@ useSwipeBack(() => !drawerVisible.value)
 const menuItems = [
   { path: '/dashboard', label: '仪表盘', shortLabel: '仪表', icon: Odometer },
   { path: '/products', label: '产品管理', shortLabel: '产品', icon: Goods },
+  { path: '/ai-workbench', label: 'AI 工作台', shortLabel: 'AI', icon: MagicStick },
   { path: '/commissions', label: '佣金管理', shortLabel: '佣金', icon: Money },
   { path: '/settlements', label: '结算管理', shortLabel: '结算', icon: Wallet },
   { path: '/profile', label: '个人中心', shortLabel: '我的', icon: User },

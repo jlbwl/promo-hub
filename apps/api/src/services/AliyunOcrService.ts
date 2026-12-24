@@ -169,3 +169,114 @@ export async function recognizePosterBrokerName(image: Buffer): Promise<PosterOc
   const { lines } = await recognizePosterText(cropped)
   return { brokerName: extractFinanceBrokerName(lines), lines }
 }
+
+// ===== AI 工作台：价格表整页词级识别 =====
+
+/** 带包围盒的识别词（与 utils/aiWorkbench 的 OcrWord 结构一致） */
+export interface SheetOcrWord {
+  text: string
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  confidence?: number
+}
+
+export interface SheetWordOcrResult {
+  words: SheetOcrWord[]
+  width: number
+  height: number
+  /** table=命中表格单元格（最准），block=整行文本块（近似），none=无坐标信息 */
+  mode: 'table' | 'block' | 'none'
+}
+
+type UnknownRecord = Record<string, unknown>
+
+function asRecord(value: unknown): UnknownRecord | null {
+  return value && typeof value === 'object' ? (value as UnknownRecord) : null
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+function toNumber(value: unknown): number {
+  const num = Number(value)
+  return Number.isFinite(num) ? num : 0
+}
+
+/** 阿里云矩形 {left, top, width, height} → 包围盒 */
+function rectToBox(rect: unknown): { x0: number; y0: number; x1: number; y1: number } | null {
+  const record = asRecord(rect)
+  if (!record) return null
+  const left = toNumber(record.left ?? record.Left)
+  const top = toNumber(record.top ?? record.Top)
+  const width = toNumber(record.width ?? record.Width)
+  const height = toNumber(record.height ?? record.Height)
+  if (width <= 0 || height <= 0) return null
+  return { x0: left, y0: top, x1: left + width, y1: top + height }
+}
+
+function pushWord(list: SheetOcrWord[], text: unknown, rect: unknown, confidence: unknown): void {
+  const content = String(text ?? '').replace(/\s+/g, ' ').trim()
+  const box = rectToBox(rect)
+  if (!content || !box) return
+  list.push({ text: content, ...box, confidence: toNumber(confidence) || undefined })
+}
+
+/**
+ * 识别价格表整页文字并返回词级包围盒。
+ *
+ * 优先使用阿里云返回的表格单元格（cellDetails，含 cellRect/cellContent），
+ * 没有表格结构时退回文本块（blockDetails，整行一个框 + 整行文本）；
+ * 两种情况都拿不到坐标时返回 mode='none'，由调用方回退前端本地识别。
+ */
+export async function recognizeSheetWords(image: Buffer): Promise<SheetWordOcrResult> {
+  const prepared = await sharp(image)
+    .rotate()
+    .resize({ width: OCR_MAX_WIDTH, withoutEnlargement: true })
+    .jpeg({ quality: 92 })
+    .toBuffer()
+  const metadata = await sharp(prepared).metadata()
+  const width = metadata.width ?? 0
+  const height = metadata.height ?? 0
+
+  const request = new ocrSdk.RecognizeAllTextRequest({
+    type: process.env.ALIYUN_OCR_TYPE || DEFAULT_OCR_TYPE,
+    // 输出字符坐标与表格结构（价格表按列解析依赖这两项）
+    advancedConfig: { outputCharInfo: true, outputTable: true } as ocrSdk.RecognizeAllTextRequestAdvancedConfig
+  })
+  request.body = Readable.from([prepared])
+
+  const response = await getAliyunOcrClient().recognizeAllText(request)
+  const data = asRecord(asRecord(response.body)?.data) ?? {}
+  const blockDetails = asArray(asRecord(data.blockInfo)?.blockDetails)
+
+  const cells: SheetOcrWord[] = []
+  const blocks: SheetOcrWord[] = []
+  for (const rawBlock of blockDetails) {
+    const block = asRecord(rawBlock)
+    if (!block) continue
+    const tableDetails = asArray(asRecord(block.tableInfo)?.tableDetails)
+    for (const rawTable of tableDetails) {
+      const table = asRecord(rawTable)
+      if (!table) continue
+      for (const rawCell of asArray(table.cellDetails)) {
+        const cell = asRecord(rawCell)
+        if (!cell) continue
+        pushWord(cells, cell.cellContent, cell.cellRect, cell.cellConfidence)
+      }
+    }
+    pushWord(blocks, block.blockContent, block.blockRect, block.blockConfidence)
+  }
+
+  if (cells.length > 0) {
+    info('阿里云 OCR 价格表识别完成（表格模式）', { cells: cells.length })
+    return { words: cells, width, height, mode: 'table' }
+  }
+  if (blocks.length > 0) {
+    info('阿里云 OCR 价格表识别完成（文本块模式）', { blocks: blocks.length })
+    return { words: blocks, width, height, mode: 'block' }
+  }
+  return { words: [], width, height, mode: 'none' }
+}

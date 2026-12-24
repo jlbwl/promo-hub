@@ -1,0 +1,329 @@
+/**
+ * AI 工作台状态与请求编排
+ *
+ * 分析链路：价格表截图 + 多个 .docx → 后端预览（逐行建议动作）。
+ * 云端 OCR 不可用（未配置/无表格结构/解析不出行）时自动回退浏览器本地 tesseract 识别，
+ * 把「词 + 包围盒」交给同一个解析接口，保证两条链路的行为一致。
+ */
+import { computed, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { get, post } from '@promo/shared/utils/request'
+import { getErrorMessage } from '@promo/shared/utils/errors'
+import { logger } from '@promo/shared/utils/logger'
+import type { ProductCategory, ProductOption } from '@promo/shared/types'
+import { recognizeSheetLocally } from './sheetOcr'
+
+export type AiAction = 'create' | 'update_price' | 'update_file' | 'update_price_file' | 'offline' | 'skip' | 'manual'
+
+export interface AiPreviewItem {
+  itemKey: string
+  orderNo: string
+  productName: string
+  docxFileName: string
+  optionLabel: string
+  title: string
+  titleSource: 'library' | 'parsed'
+  action: AiAction
+  code: string | null
+  reasons: string[]
+  warnings: string[]
+  price: number | null
+  libraryPrice: number | null
+  sheetPrice: number | null
+  priceChangePercent: number | null
+  priceChangeLevel: 'none' | 'warn' | 'danger'
+  status: string
+  productId: string | null
+  link: string
+  linkDecoded: boolean
+  description: string
+  options: ProductOption[]
+  requiresPublishedConfirm: boolean
+  noteTypes: string[]
+}
+
+export interface AiSheetSummary {
+  source: 'client' | 'aliyun' | 'none'
+  headerFound: boolean
+  rowCount: number
+  noteCount: number
+  dateHint: string
+  warnings: string[]
+}
+
+export interface AiAnalyzeResult {
+  batchToken: string
+  expiresAt: number
+  sheet: AiSheetSummary
+  items: AiPreviewItem[]
+  unmatchedSheetRows: Array<{ orderNo: string; productName: string; price: number | null; requirement: string }>
+  summary: { total: number; create: number; update: number; offline: number; skip: number; manual: number }
+  warnings: string[]
+}
+
+export interface AiCommitRowResult {
+  itemKey: string
+  orderNo: string
+  action: AiAction
+  code: string
+  message: string
+  productId: string | null
+}
+
+export interface AiCommitResult {
+  results: AiCommitRowResult[]
+  summary: { success: number; skipped: number; failed: number; manual: number }
+}
+
+const ACTION_LABELS: Record<AiAction, string> = {
+  create: '新建草稿',
+  update_price: '改价',
+  update_file: '换资料',
+  update_price_file: '改价+换资料',
+  offline: '停单下架',
+  skip: '跳过',
+  manual: '需人工'
+}
+
+const CODE_LABELS: Record<string, string> = {
+  SKIP_USER: '已取消',
+  SKIP_NOCHANGE: '无变化',
+  SKIP_ALREADY_OFFLINE: '非上架状态',
+  SKIP_NO_PRODUCT: '库内无此产品',
+  MANUAL_NO_SHEET_ROW: '价格表无此编号',
+  MANUAL_PRICE_INVALID: '单价无法识别',
+  MANUAL_ADMIN_OFFLINE: '管理员下架，需管理员处理',
+  MANUAL_TITLE_CONFLICT: '标题冲突',
+  MANUAL_DOCX_INVALID: '资料文件无法解析',
+  FAIL_CONFIRM_REQUIRED: '未确认上架变更',
+  FAIL_TITLE_EXISTS: '标题已存在',
+  FAIL_TITLE_INVALID: '标题为空',
+  FAIL_PRICE_INVALID: '价格不合法',
+  FAIL_NOT_FOUND: '产品不存在',
+  FAIL_FORBIDDEN: '无权操作',
+  FAIL_ITEM_NOT_FOUND: '预览已失效',
+  FAIL_WRITE: '写入失败'
+}
+
+export function actionLabel(action: AiAction): string {
+  return ACTION_LABELS[action] ?? action
+}
+
+export function codeLabel(code: string | null): string {
+  if (!code) return ''
+  return CODE_LABELS[code] ?? code
+}
+
+export function useAiWorkbench() {
+  const priceSheetFile = ref<File | null>(null)
+  const docFiles = ref<File[]>([])
+  const categoryId = ref('')
+  const categories = ref<ProductCategory[]>([])
+  const categoriesLoading = ref(false)
+
+  const analyzing = ref(false)
+  const progress = ref(0)
+  const progressText = ref('')
+  const committing = ref(false)
+
+  const preview = ref<AiAnalyzeResult | null>(null)
+  const results = ref<AiCommitResult | null>(null)
+  /** 逐行「是否执行」勾选，key = itemKey */
+  const selected = ref<Record<string, boolean>>({})
+
+  const items = computed(() => preview.value?.items ?? [])
+  const selectedItems = computed(() => items.value.filter((item) => selected.value[item.itemKey]))
+
+  /** 选中行里是否有已上架产品（提交需二次确认） */
+  const needsPublishedConfirm = computed(() => selectedItems.value.some((item) => item.requiresPublishedConfirm))
+  /** 选中行里是否有价格变动超过 50%（红色高亮 + 二次确认） */
+  const hasDangerPrice = computed(() => selectedItems.value.some((item) => item.priceChangeLevel === 'danger'))
+  const executableCount = computed(
+    () => selectedItems.value.filter((item) => item.action !== 'skip' && item.action !== 'manual').length
+  )
+
+  const fetchCategories = async (): Promise<void> => {
+    categoriesLoading.value = true
+    try {
+      const res = await get<{ list: ProductCategory[] }>('/categories')
+      categories.value = res.data?.list ?? []
+    } catch (error) {
+      logger.warn('[AI 工作台] 分类加载失败', error)
+      categories.value = []
+    } finally {
+      categoriesLoading.value = false
+    }
+  }
+
+  const applyPreview = (data: AiAnalyzeResult): void => {
+    preview.value = data
+    results.value = null
+    const next: Record<string, boolean> = {}
+    for (const item of data.items) {
+      // 默认勾选可自动执行的行；跳过与需人工的行默认不勾选
+      next[item.itemKey] = item.action !== 'skip' && item.action !== 'manual'
+    }
+    selected.value = next
+  }
+
+  const buildFormData = (sheetOcrJson?: string): FormData => {
+    const form = new FormData()
+    if (priceSheetFile.value) form.append('priceSheet', priceSheetFile.value)
+    if (sheetOcrJson) form.append('priceSheetOcr', sheetOcrJson)
+    for (const file of docFiles.value) form.append('docs', file)
+    if (categoryId.value) form.append('defaultCategoryId', categoryId.value)
+    return form
+  }
+
+  const requestAnalyze = async (sheetOcrJson?: string): Promise<AiAnalyzeResult> => {
+    const res = await post<AiAnalyzeResult>('/ai-workbench/analyze', buildFormData(sheetOcrJson), {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      // 大文件 + 云端 OCR，放宽超时
+      timeout: 180_000
+    })
+    return res.data
+  }
+
+  /** 云端 OCR 不可用/解析不出数据行时，用浏览器本地 OCR 重试一次 */
+  const analyzeWithLocalOcr = async (): Promise<AiAnalyzeResult | null> => {
+    if (!priceSheetFile.value) return null
+    progress.value = 0
+    progressText.value = '本地识别价格表'
+    const payload = await recognizeSheetLocally(priceSheetFile.value, (percent, status) => {
+      progress.value = percent
+      progressText.value = status
+    })
+    return requestAnalyze(JSON.stringify(payload))
+  }
+
+  const analyze = async (): Promise<void> => {
+    if (!priceSheetFile.value) {
+      ElMessage.warning('请先上传价格表截图')
+      return
+    }
+    if (docFiles.value.length === 0) {
+      ElMessage.warning('请上传至少一个资料文件（.docx）')
+      return
+    }
+    analyzing.value = true
+    results.value = null
+    progress.value = 0
+    progressText.value = '上传并识别'
+    try {
+      let data: AiAnalyzeResult
+      try {
+        data = await requestAnalyze()
+      } catch (error) {
+        const code = (error as { code?: number }).code
+        if (code === 503 || code === 502) {
+          const retried = await analyzeWithLocalOcr()
+          if (!retried) throw error
+          data = retried
+        } else {
+          throw error
+        }
+      }
+
+      // 云端识别成功但没解析出数据行：同样用本地识别兜底
+      if (data.sheet.rowCount === 0 && priceSheetFile.value) {
+        try {
+          const retried = await analyzeWithLocalOcr()
+          if (retried) data = retried
+        } catch (error) {
+          logger.warn('[AI 工作台] 本地 OCR 兜底失败', error)
+        }
+      }
+
+      applyPreview(data)
+      if (data.items.length === 0) {
+        ElMessage.warning('未匹配到可处理的产品，请检查文件命名与价格表')
+      } else {
+        ElMessage.success(`识别完成：共 ${data.summary.total} 行`)
+      }
+    } catch (error) {
+      ElMessage.error(getErrorMessage(error, '识别失败，请重试'))
+    } finally {
+      analyzing.value = false
+      progressText.value = ''
+    }
+  }
+
+  const toggleAll = (value: boolean): void => {
+    const next: Record<string, boolean> = {}
+    for (const item of items.value) {
+      next[item.itemKey] = value && item.action !== 'skip' && item.action !== 'manual'
+    }
+    selected.value = next
+  }
+
+  const commit = async (confirmPublishedChanges: boolean): Promise<void> => {
+    if (!preview.value) return
+    if (selectedItems.value.length === 0) {
+      ElMessage.warning('请至少勾选一行')
+      return
+    }
+    committing.value = true
+    try {
+      const res = await post<AiCommitResult>(
+        '/ai-workbench/commit',
+        {
+          batchToken: preview.value.batchToken,
+          confirmPublishedChanges,
+          defaultCategoryId: categoryId.value,
+          items: selectedItems.value.map((item) => ({
+            itemKey: item.itemKey,
+            execute: true,
+            title: item.title,
+            price: item.price
+          }))
+        },
+        { timeout: 120_000 }
+      )
+      results.value = res.data
+      preview.value = null
+      selected.value = {}
+      const summary = res.data.summary
+      if (summary.failed > 0) {
+        ElMessage.warning(`提交完成：成功 ${summary.success} 行，失败 ${summary.failed} 行`)
+      } else {
+        ElMessage.success(`提交完成：成功 ${summary.success} 行`)
+      }
+    } catch (error) {
+      ElMessage.error(getErrorMessage(error, '提交失败，请重试'))
+    } finally {
+      committing.value = false
+    }
+  }
+
+  const reset = (): void => {
+    preview.value = null
+    results.value = null
+    selected.value = {}
+    progress.value = 0
+  }
+
+  return {
+    priceSheetFile,
+    docFiles,
+    categoryId,
+    categories,
+    categoriesLoading,
+    analyzing,
+    committing,
+    progress,
+    progressText,
+    preview,
+    results,
+    selected,
+    items,
+    selectedItems,
+    needsPublishedConfirm,
+    hasDangerPrice,
+    executableCount,
+    fetchCategories,
+    analyze,
+    toggleAll,
+    commit,
+    reset
+  }
+}

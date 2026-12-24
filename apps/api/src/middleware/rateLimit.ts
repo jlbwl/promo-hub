@@ -151,3 +151,15 @@ export const paymentUploadLimiter = createLimiter({
   }
 })
 
+// AI 工作台：识别/提交均为重操作（OCR + 多文件写库），按 IP 限流
+export const aiWorkbenchLimiter = createLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    code: 429,
+    message: '操作过于频繁，请稍后再试'
+  }
+})
+

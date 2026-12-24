@@ -1,0 +1,143 @@
+/**
+ * AI 工作台类型定义（前后端共用的请求/响应结构 + 纯函数入参/出参）
+ *
+ * 设计约束：
+ * - 不新增数据表/字段，全部复用 products 的既有字段（标题/描述/价格/状态/options）；
+ * - 价格表 OCR 结果统一抽象为「带包围盒的词」列表，服务端阿里云与前端 tesseract
+ *   都产出同一结构，解析逻辑只依赖这一份数据，便于单测与回归。
+ */
+import type { ProductOption } from '@promo/shared'
+
+/** OCR 识别出的单个词/短语及其包围盒（像素坐标，左上原点） */
+export interface OcrWord {
+  text: string
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  /** 置信度 0-100，缺省视为未知 */
+  confidence?: number
+}
+
+/** 价格表 OCR 结果（前端本地识别或服务端阿里云识别） */
+export interface SheetOcrPayload {
+  width?: number
+  height?: number
+  words: OcrWord[]
+}
+
+/** 价格表中的一行订单 */
+export interface SheetRow {
+  /** 5-6 位订单编号，未识别到为空串 */
+  orderNo: string
+  /** 去掉日期/编号后的产品名称，如「财通不限三任意卡」 */
+  productName: string
+  /** 订单名称列原文，如「12.24-财通不限三任意卡-12299」 */
+  rawName: string
+  /** 单价，无法解析为 null */
+  price: number | null
+  /** 要求列文本 */
+  requirement: string
+  /** 结算方式列文本 */
+  settlement: string
+  /** 行中心 y 坐标，用于排序/排错 */
+  y: number
+}
+
+export type SheetNoteType = 'price_change' | 'offline' | 'file_replace' | 'new' | 'remark'
+
+/** 价格表底部备注（换资料/停单/新增/价格变动等） */
+export interface SheetNote {
+  type: SheetNoteType
+  /** 备注原文 */
+  text: string
+  /** 备注中列出的产品名称（未匹配上表格行的也会保留） */
+  names: string[]
+  /** 匹配到的表格行编号 */
+  orderNos: string[]
+  /** 备注未列明具体产品（如「价格变动项，」） */
+  appliesToAll: boolean
+}
+
+export interface SheetParseResult {
+  /** 是否识别到表头（订单名称/单价/要求/结算方式） */
+  headerFound: boolean
+  rows: SheetRow[]
+  notes: SheetNote[]
+  warnings: string[]
+}
+
+/** 从文件名解析出的标题信息 */
+export interface DocxTitleParts {
+  /** 文件名（不含扩展名），仅做空白与连字符归一化 */
+  baseName: string
+  /** 产品标题：默认等于 baseName，保留「数据」段 */
+  title: string
+  /** 5-6 位订单编号 */
+  orderNo: string
+  /** 去掉日期前缀、编号、「数据」段后的产品名称 */
+  productName: string
+  /** 文件名日期前缀，如 12.24；无则为空串 */
+  datePrefix: string
+}
+
+export type AiWorkbenchAction =
+  | 'create'
+  | 'update_price'
+  | 'update_file'
+  | 'update_price_file'
+  | 'offline'
+  | 'skip'
+  | 'manual'
+
+/** 跳过类结果码（预览与提交共用） */
+export type SkipCode = 'SKIP_USER' | 'SKIP_NOCHANGE' | 'SKIP_ALREADY_OFFLINE' | 'SKIP_NO_PRODUCT'
+
+/** 需人工处理的结果码 */
+export type ManualCode =
+  | 'MANUAL_NO_SHEET_ROW'
+  | 'MANUAL_PRICE_INVALID'
+  | 'MANUAL_ADMIN_OFFLINE'
+  | 'MANUAL_TITLE_CONFLICT'
+  | 'MANUAL_DOCX_INVALID'
+
+/** 库内同编号产品（仅本服务消费的字段） */
+export interface LibraryProduct {
+  id: string
+  title: string
+  status: string
+  price: number
+  options: ProductOption[]
+}
+
+export interface DecisionInput {
+  baseName: string
+  /** 解析出的标题（未命中库内产品时使用） */
+  parsedTitle: string
+  orderNo: string
+  productName: string
+  /** 二维码解码链接，空串表示未识别 */
+  link: string
+  sheetRow: SheetRow | null
+  noteTypes: SheetNoteType[]
+  library: LibraryProduct | null
+  /** 库内是否已有其它产品占用解析标题（创建前冲突预判） */
+  titleTaken: boolean
+}
+
+export interface DecisionResult {
+  action: AiWorkbenchAction
+  /** 跳过/人工处理的具体原因码；正常执行时为 null */
+  code: SkipCode | ManualCode | null
+  reasons: string[]
+  warnings: string[]
+  price: number | null
+  priceChangePercent: number | null
+  /** danger=变动超过 50%，需二次确认并高亮 */
+  priceChangeLevel: 'none' | 'warn' | 'danger'
+  finalTitle: string
+  titleSource: 'library' | 'parsed'
+  fileChanged: boolean
+  /** 库内产品已上架且本次有变更 → 提交时必须显式确认 */
+  requiresPublishedConfirm: boolean
+}

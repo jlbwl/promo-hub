@@ -1,0 +1,364 @@
+/**
+ * AI 工作台纯函数回归测试
+ *
+ * 夹具来自真实样本：
+ * - sheetWords.json：1609x662 价格表截图经 tesseract 识别后的词与包围盒（283 词）；
+ * - docxSample.json：真实资料文件 12.24-财通不限三任意卡-数据-12299.docx 的正文 XML
+ *   与内嵌二维码 PNG（base64）。
+ */
+import { describe, expect, it } from 'vitest'
+import JSZip from 'jszip'
+import sheetWords from './fixtures/aiWorkbench/sheetWords.json'
+import docxSample from './fixtures/aiWorkbench/docxSample.json'
+import {
+  composeDescription,
+  decideItem,
+  parseDocxTitle,
+  parsePriceSheet,
+  planOptions,
+  type DecisionInput,
+  type LibraryProduct,
+  type SheetOcrPayload
+} from '../aiWorkbench/index.js'
+import { extractParagraphs, readDocxContent } from '../docx.js'
+
+const QR_LINK = 'https://www.haikebiaodan.com/?id=994301511910998016'
+
+describe('parseDocxTitle 文件名解析', () => {
+  it('解析真实文件名：编号/日期前缀/产品名', () => {
+    const parsed = parseDocxTitle('12.24-财通不限三任意卡-数据-12299.docx')
+    expect(parsed.baseName).toBe('12.24-财通不限三任意卡-数据-12299')
+    expect(parsed.title).toBe(parsed.baseName)
+    expect(parsed.orderNo).toBe('12299')
+    expect(parsed.datePrefix).toBe('12.24')
+    expect(parsed.productName).toBe('财通不限三任意卡')
+  })
+
+  it('保留原始字符串，仅归一化空白与全角连字符', () => {
+    const parsed = parseDocxTitle('  12.24 — 财通不限三任意卡 － 数据 － 12299 .docx ')
+    expect(parsed.title).toBe('12.24-财通不限三任意卡-数据-12299')
+    expect(parsed.orderNo).toBe('12299')
+  })
+
+  it('无编号时不臆造编号', () => {
+    const parsed = parseDocxTitle('财通不限三任意卡-数据.docx')
+    expect(parsed.orderNo).toBe('')
+    expect(parsed.title).toBe('财通不限三任意卡-数据')
+  })
+})
+
+describe('parsePriceSheet 价格表解析（真实 OCR 词）', () => {
+  const sheet = parsePriceSheet(sheetWords as SheetOcrPayload)
+
+  it('识别到表头与 7 行数据', () => {
+    expect(sheet.headerFound).toBe(true)
+    expect(sheet.rows).toHaveLength(7)
+  })
+
+  it('每行编号与单价精确匹配真实价格表', () => {
+    const mapping = Object.fromEntries(sheet.rows.map((row) => [row.orderNo, row.price]))
+    expect(mapping).toEqual({
+      12277: 22,
+      12130: 22,
+      12265: 18,
+      12302: 13,
+      12233: 12,
+      12184: 16,
+      12299: 12
+    })
+  })
+
+  it('产品名去掉日期与编号，「数据」段不参与比对', () => {
+    const names = sheet.rows.map((row) => row.productName)
+    expect(names).toEqual([
+      '中泰限三任意卡',
+      '招商限三预指定招商卡',
+      '华泰不限三建行卡',
+      '国金不限三建行卡',
+      '华泰不限三任意卡',
+      '中泰基金户任意卡',
+      '财通不限三任意卡'
+    ])
+  })
+
+  it('要求/结算方式按列归属，换行不漏字', () => {
+    const row = sheet.rows.find((item) => item.orderNo === '12277')
+    expect(row?.requirement).toContain('限三任意卡')
+    expect(row?.requirement).toContain('手动下载')
+    expect(row?.settlement).toContain('停单后7-30天')
+
+    const row12130 = sheet.rows.find((item) => item.orderNo === '12130')
+    expect(row12130?.requirement).toContain('添加企微开户')
+    expect(row12130?.requirement).toContain('修改联系地址')
+  })
+
+  it('备注分类与订单归属：换资料 → 12277/12184，新增 → 12302/12299', () => {
+    const replaceNote = sheet.notes.find((note) => note.type === 'file_replace')
+    expect(replaceNote?.orderNos.sort()).toEqual(['12184', '12277'])
+
+    const newNote = sheet.notes.find((note) => note.type === 'new')
+    expect(newNote?.orderNos.sort()).toEqual(['12299', '12302'])
+
+    const priceNote = sheet.notes.find((note) => note.type === 'price_change')
+    expect(priceNote?.appliesToAll).toBe(true)
+
+    // 停单备注未列明产品：不做全表推断，交由人工确认
+    const offlineNote = sheet.notes.find((note) => note.type === 'offline')
+    expect(offlineNote?.orderNos).toEqual([])
+    expect(offlineNote?.appliesToAll).toBe(false)
+
+    expect(sheet.notes.some((note) => note.type === 'remark')).toBe(true)
+  })
+
+  it('空输入不抛错', () => {
+    const empty = parsePriceSheet({ words: [] })
+    expect(empty.rows).toEqual([])
+    expect(empty.headerFound).toBe(false)
+  })
+})
+
+describe('docx 解析（真实正文与二维码）', () => {
+  it('提取段落文本（含重复段与标题段）', () => {
+    const paragraphs = extractParagraphs(docxSample.documentXml)
+    expect(paragraphs[0]).toContain('禁止发放在下面任何一个平台')
+    expect(paragraphs[2]).toBe('12.24-财通不限三任意卡-数据-12299')
+    expect(paragraphs.some((item) => item.includes('限制首开'))).toBe(true)
+    // 真实样本首段重复出现两次，解析阶段保留（去重发生在描述合成阶段）
+    expect(paragraphs.filter((item) => item.includes('禁止发放在下面任何一个平台'))).toHaveLength(2)
+  })
+
+  it('从内嵌 PNG 解码二维码链接', async () => {
+    const zip = new JSZip()
+    zip.file('word/document.xml', docxSample.documentXml)
+    zip.file('word/media/image1.png', Buffer.from(docxSample.qrPngBase64, 'base64'))
+    const buffer = await zip.generateAsync({ type: 'nodebuffer' })
+
+    const content = await readDocxContent(buffer)
+    expect(content.link).toBe(QR_LINK)
+    expect(content.paragraphs.length).toBeGreaterThan(3)
+  })
+
+  it('非 docx 文件明确报错', async () => {
+    await expect(readDocxContent(Buffer.from('not a zip'))).rejects.toThrow('有效的 .docx')
+  })
+})
+
+describe('composeDescription 描述合成', () => {
+  const paragraphs = extractParagraphs(docxSample.documentXml)
+  const html = composeDescription({
+    requirement: '不限三任意卡+添加企微开户',
+    settlement: '停单后7-30天',
+    paragraphs,
+    title: '12.24-财通不限三任意卡-数据-12299'
+  })
+
+  it('包含要求与结算方式', () => {
+    expect(html).toContain('<p>要求：不限三任意卡+添加企微开户</p>')
+    expect(html).toContain('<p>结算方式：停单后7-30天</p>')
+  })
+
+  it('重复段落只保留一次，标题段不写入描述', () => {
+    const duplicated = html.split('禁止发放在下面任何一个平台')
+    expect(duplicated).toHaveLength(2)
+    expect(html).not.toContain('<p>12.24-财通不限三任意卡-数据-12299</p>')
+  })
+
+  it('空输入返回空串，HTML 特殊字符被转义', () => {
+    expect(composeDescription({ paragraphs: [], title: '' })).toBe('')
+    expect(composeDescription({ paragraphs: ['<script>x</script>'], title: '' })).toBe(
+      '<p>&lt;script&gt;x&lt;/script&gt;</p>'
+    )
+  })
+})
+
+/** 决策矩阵测试用到的库内产品 */
+function library(overrides: Partial<LibraryProduct> = {}): LibraryProduct {
+  return {
+    id: 'p_1',
+    title: '12.19-财通不限三任意卡-数据-12299',
+    status: 'published',
+    price: 12,
+    options: [{ label: '12.19-财通不限三任意卡-数据-12299', redirectUrl: 'https://old.example.com/?id=1' }],
+    ...overrides
+  }
+}
+
+function decisionInput(overrides: Partial<DecisionInput> = {}): DecisionInput {
+  return {
+    baseName: '12.24-财通不限三任意卡-数据-12299',
+    parsedTitle: '12.24-财通不限三任意卡-数据-12299',
+    orderNo: '12299',
+    productName: '财通不限三任意卡',
+    link: QR_LINK,
+    sheetRow: {
+      orderNo: '12299',
+      productName: '财通不限三任意卡',
+      rawName: '12.24-财通不限三任意卡-12299',
+      price: 12,
+      requirement: '不限三任意卡',
+      settlement: '停单后7-30天',
+      y: 456
+    },
+    noteTypes: [],
+    library: null,
+    titleTaken: false,
+    ...overrides
+  }
+}
+
+describe('decideItem 三方信号决策矩阵', () => {
+  it('库内无同编号产品 → 新建草稿，标题取解析值', () => {
+    const result = decideItem(decisionInput())
+    expect(result.action).toBe('create')
+    expect(result.price).toBe(12)
+    expect(result.finalTitle).toBe('12.24-财通不限三任意卡-数据-12299')
+    expect(result.titleSource).toBe('parsed')
+  })
+
+  it('库内已有同编号产品 → 沿用库内标题，不因日期不同改标题', () => {
+    const result = decideItem(decisionInput({ library: library({ price: 10, options: [{ label: '12.19-财通不限三任意卡-数据-12299', redirectUrl: QR_LINK }] }) }))
+    expect(result.finalTitle).toBe('12.19-财通不限三任意卡-数据-12299')
+    expect(result.titleSource).toBe('library')
+    expect(result.action).toBe('update_price')
+    expect(result.warnings.some((item) => item.includes('库内标题与文件名不一致'))).toBe(true)
+  })
+
+  it('库内链接与资料不一致 → 同时更新价格与资料', () => {
+    const result = decideItem(decisionInput({ library: library({ price: 10 }) }))
+    expect(result.action).toBe('update_price_file')
+    expect(result.fileChanged).toBe(true)
+  })
+
+  it('价格表缺失该编号 → 人工', () => {
+    const result = decideItem(decisionInput({ sheetRow: null }))
+    expect(result.action).toBe('manual')
+    expect(result.code).toBe('MANUAL_NO_SHEET_ROW')
+  })
+
+  it('单价未识别 → 人工', () => {
+    const result = decideItem(
+      decisionInput({
+        sheetRow: {
+          orderNo: '12299',
+          productName: '财通不限三任意卡',
+          rawName: '12.24-财通不限三任意卡-12299',
+          price: null,
+          requirement: '',
+          settlement: '',
+          y: 456
+        }
+      })
+    )
+    expect(result.code).toBe('MANUAL_PRICE_INVALID')
+  })
+
+  it('上架产品改价 → 需二次确认；变动超 50% 标记 danger', () => {
+    const normal = decideItem(decisionInput({ library: library({ price: 10 }) }))
+    expect(normal.requiresPublishedConfirm).toBe(true)
+    expect(normal.priceChangeLevel).toBe('warn')
+    expect(normal.priceChangePercent).toBeCloseTo(20)
+
+    const danger = decideItem(decisionInput({ library: library({ price: 30 }) }))
+    expect(danger.price).toBe(12)
+    expect(danger.priceChangeLevel).toBe('danger')
+    expect(danger.priceChangePercent).toBeCloseTo(-60)
+    expect(danger.warnings.some((item) => item.includes('超过 50%'))).toBe(true)
+  })
+
+  it('降幅超过 50% 同样高亮，跌幅未过半只提示', () => {
+    expect(decideItem(decisionInput({ library: library({ price: 40 }) })).priceChangeLevel).toBe('danger')
+    expect(decideItem(decisionInput({ library: library({ price: 20 }) })).priceChangeLevel).toBe('warn')
+  })
+
+  it('价格与文件均无变化 → 跳过', () => {
+    const result = decideItem(
+      decisionInput({
+        library: library({
+          price: 12,
+          options: [{ label: '12.24-财通不限三任意卡-数据-12299', redirectUrl: QR_LINK }]
+        })
+      })
+    )
+    expect(result.action).toBe('skip')
+    expect(result.code).toBe('SKIP_NOCHANGE')
+  })
+
+  it('价格表标记换资料 → 替换资料文件（下架态允许，无确认要求）', () => {
+    const result = decideItem(
+      decisionInput({
+        library: library({ status: 'offline', price: 12, options: [{ label: '旧文件', redirectUrl: 'https://old' }] }),
+        noteTypes: ['file_replace']
+      })
+    )
+    expect(result.action).toBe('update_file')
+    expect(result.fileChanged).toBe(true)
+    expect(result.requiresPublishedConfirm).toBe(false)
+    expect(result.warnings.some((item) => item.includes('下架状态'))).toBe(true)
+  })
+
+  it('停单：上架 → 下架；非上架 → 跳过；管理员下架 → 人工', () => {
+    expect(decideItem(decisionInput({ library: library(), noteTypes: ['offline'] })).action).toBe('offline')
+    expect(
+      decideItem(decisionInput({ library: library({ status: 'offline' }), noteTypes: ['offline'] })).code
+    ).toBe('SKIP_ALREADY_OFFLINE')
+    expect(
+      decideItem(decisionInput({ library: library({ status: 'admin_offline' }), noteTypes: ['offline'] })).code
+    ).toBe('SKIP_ALREADY_OFFLINE')
+    expect(
+      decideItem(decisionInput({ library: library({ status: 'admin_offline' }) })).code
+    ).toBe('MANUAL_ADMIN_OFFLINE')
+  })
+
+  it('库内无该编号且备注停单 → 跳过（无需停单）', () => {
+    const result = decideItem(decisionInput({ noteTypes: ['offline'] }))
+    expect(result.code).toBe('SKIP_NO_PRODUCT')
+  })
+
+  it('标题被其它产品占用 → 人工，避免创建冲突', () => {
+    const result = decideItem(decisionInput({ titleTaken: true }))
+    expect(result.code).toBe('MANUAL_TITLE_CONFLICT')
+  })
+})
+
+describe('planOptions 换文件原地替换', () => {
+  it('同 label 只改链接', () => {
+    const options = planOptions(
+      [{ label: '12.24-财通不限三任意卡-数据-12299', redirectUrl: 'https://old', limit: '5' }],
+      '12.24-财通不限三任意卡-数据-12299',
+      QR_LINK
+    )
+    expect(options).toHaveLength(1)
+    expect(options[0]).toEqual({ label: '12.24-财通不限三任意卡-数据-12299', redirectUrl: QR_LINK, limit: '5' })
+  })
+
+  it('日期变化但产品名一致 → 替换 label 与链接，不新增选项', () => {
+    const options = planOptions(
+      [{ label: '12.19-财通不限三任意卡-数据-12299', redirectUrl: 'https://old' }],
+      '12.24-财通不限三任意卡-数据-12299',
+      QR_LINK
+    )
+    expect(options).toEqual([
+      { label: '12.24-财通不限三任意卡-数据-12299', redirectUrl: QR_LINK }
+    ])
+  })
+
+  it('无匹配且仅一个选项 → 覆盖该选项；多选项 → 追加', () => {
+    const single = planOptions([{ label: '旧资料', redirectUrl: 'https://old' }], '新资料', QR_LINK)
+    expect(single).toEqual([{ label: '新资料', redirectUrl: QR_LINK }])
+
+    const multiple = planOptions(
+      [
+        { label: '卡A', redirectUrl: 'https://a' },
+        { label: '卡B', redirectUrl: 'https://b' }
+      ],
+      '新资料',
+      QR_LINK
+    )
+    expect(multiple).toHaveLength(3)
+  })
+
+  it('未识别到链接时保持原 options', () => {
+    const existing = [{ label: '旧资料', redirectUrl: 'https://old' }]
+    expect(planOptions(existing, '新资料', '')).toEqual(existing)
+  })
+})

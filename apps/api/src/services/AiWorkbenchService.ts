@@ -1,0 +1,789 @@
+/**
+ * AI 工作台服务：价格表 + 资料文件 → 产品变更预览与提交
+ *
+ * 流程：
+ * 1) analyze：解析价格表 OCR（前端本地识别或服务端阿里云）、解析 docx（段落 + 二维码链接）、
+ *    按「编号」在库内定位同编号产品，走三方信号决策矩阵生成逐行预览；
+ *    预览整体缓存（batchToken，30 分钟），提交只认缓存，避免客户端伪造价格/动作。
+ * 2) commit：按 managerId 加 Redis 锁串行执行，逐行二次校验（标题唯一、状态、上架确认），
+ *    写库后统一写 operation_logs（before/after）。
+ *
+ * 约束：不新增表/字段、不写附件、不建短链；新建产品一律 draft；已上架产品的变更必须显式确认。
+ */
+import { randomUUID } from 'node:crypto'
+import type { Product, ProductOption } from '@promo/shared'
+import { AppError, getErrorMessage, throwBadRequest } from '@promo/shared'
+import { readProduct } from '../data/index.js'
+import { getCacheService } from './cache/index.js'
+import { productService } from './ProductService.js'
+import { readDocxContent } from '../utils/docx.js'
+import { sanitizeRichText } from '../utils/sanitize.js'
+import { logAdminOperation } from '../utils/auditLog.js'
+import { buildAuditDetail } from '../utils/auditDetail.js'
+import { withRedisLock } from '../utils/redisLock.js'
+import { isAliyunOcrConfigured, recognizeSheetWords } from './AliyunOcrService.js'
+import logger from '../utils/logger.js'
+import {
+  composeDescription,
+  decideItem,
+  optionsEqual,
+  parseDocxTitle,
+  parsePriceSheet,
+  planOptions,
+  sheetDateHint,
+  titleHasOrderNo,
+  type AiWorkbenchAction,
+  type DocxTitleParts,
+  type ManualCode,
+  type SheetNoteType,
+  type SheetOcrPayload,
+  type SheetParseResult,
+  type SkipCode
+} from '../utils/aiWorkbench/index.js'
+import type { Request } from 'express'
+import { query } from '../db.js'
+import { readYuan } from '../utils/moneyDualWrite.js'
+
+/** 预览缓存 TTL（与 batchToken 有效期一致） */
+const PREVIEW_TTL_SECONDS = 1800
+/** 单次最多处理的资料文件数 */
+export const MAX_DOCS = 20
+
+export interface AnalyzeDocInput {
+  fileName: string
+  buffer: Buffer
+}
+
+export interface AnalyzeInput {
+  managerId: string
+  batchToken?: string
+  defaultCategoryId?: string
+  /** 前端本地 OCR 结果（优先） */
+  sheetOcr?: SheetOcrPayload
+  /** 价格表图片（服务端阿里云识别） */
+  sheetImage?: Buffer
+  docs: AnalyzeDocInput[]
+}
+
+export interface AiPreviewItem {
+  itemKey: string
+  orderNo: string
+  productName: string
+  docxFileName: string
+  optionLabel: string
+  title: string
+  titleSource: 'library' | 'parsed'
+  action: AiWorkbenchAction
+  code: SkipCode | ManualCode | null
+  reasons: string[]
+  warnings: string[]
+  price: number | null
+  libraryPrice: number | null
+  sheetPrice: number | null
+  priceChangePercent: number | null
+  priceChangeLevel: 'none' | 'warn' | 'danger'
+  /** 库内状态；新建为 draft(new) */
+  status: string
+  productId: string | null
+  link: string
+  linkDecoded: boolean
+  description: string
+  options: ProductOption[]
+  requiresPublishedConfirm: boolean
+  noteTypes: SheetNoteType[]
+}
+
+export interface AiAnalyzeResult {
+  batchToken: string
+  expiresAt: number
+  sheet: {
+    source: 'client' | 'aliyun' | 'none'
+    headerFound: boolean
+    rowCount: number
+    noteCount: number
+    dateHint: string
+    warnings: string[]
+  }
+  items: AiPreviewItem[]
+  unmatchedSheetRows: Array<{ orderNo: string; productName: string; price: number | null; requirement: string }>
+  summary: { total: number; create: number; update: number; offline: number; skip: number; manual: number }
+  warnings: string[]
+}
+
+export interface CommitItemInput {
+  itemKey: string
+  /** false 表示用户取消该行；缺省视为执行 */
+  execute?: boolean
+  title?: string
+  price?: number | null
+  optionLabel?: string
+  description?: string
+  redirectUrl?: string
+}
+
+export interface CommitInput {
+  managerId: string
+  batchToken: string
+  confirmPublishedChanges: boolean
+  defaultCategoryId?: string
+  items: CommitItemInput[]
+  /** 仅用于审计日志的操作人信息 */
+  req: Request
+}
+
+export type CommitResultCode =
+  | 'OK_CREATED'
+  | 'OK_PRICE_UPDATED'
+  | 'OK_FILE_REPLACED'
+  | 'OK_PRICE_FILE_UPDATED'
+  | 'OK_OFFLINE'
+  | SkipCode
+  | ManualCode
+  | 'FAIL_NOT_FOUND'
+  | 'FAIL_FORBIDDEN'
+  | 'FAIL_CONFIRM_REQUIRED'
+  | 'FAIL_PRICE_INVALID'
+  | 'FAIL_TITLE_EXISTS'
+  | 'FAIL_TITLE_INVALID'
+  | 'FAIL_STATE_CHANGED'
+  | 'FAIL_WRITE'
+  | 'FAIL_ITEM_NOT_FOUND'
+
+export interface CommitRowResult {
+  itemKey: string
+  orderNo: string
+  action: AiWorkbenchAction
+  code: CommitResultCode
+  message: string
+  productId: string | null
+}
+
+export interface CommitResult {
+  results: CommitRowResult[]
+  summary: { success: number; skipped: number; failed: number; manual: number }
+}
+
+interface CachedPreview {
+  managerId: string
+  createdAt: number
+  defaultCategoryId: string
+  items: AiPreviewItem[]
+}
+
+interface LibraryRow {
+  id: string
+  title: string
+  status: string
+  price: number | string | null
+  priceCents: number | string | null
+  options: string | null
+  managerId: string
+}
+
+/** 归一化后的库内产品（价格/options 已解析） */
+interface LibraryEntry {
+  id: string
+  title: string
+  status: string
+  price: number
+  options: ProductOption[]
+}
+
+function previewCacheKey(managerId: string, batchToken: string): string {
+  return `aiworkbench:preview:${managerId}:${batchToken}`
+}
+
+function parseOptionsJson(raw: string | null): ProductOption[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.map((item) => {
+      const record = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
+      return {
+        label: String(record.label ?? '').trim(),
+        limit: record.limit === undefined || record.limit === null ? undefined : String(record.limit),
+        redirectUrl: record.redirectUrl === undefined || record.redirectUrl === null ? '' : String(record.redirectUrl),
+        compoundCode: record.compoundCode === true
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 读取产品库（标题全局唯一，因此标题查重需要全量标题；
+ * 同编号匹配只在本经理范围内进行）。
+ */
+async function loadLibrary(): Promise<LibraryRow[]> {
+  const rows = (await query(
+    'SELECT id, title, status, price, priceCents, options, managerId FROM products',
+    []
+  )) as LibraryRow[]
+  return rows
+}
+
+function normalizePriceInput(value: unknown): { ok: boolean; value: number | null } {
+  if (value === null || value === undefined || value === '') return { ok: true, value: null }
+  const num = Number(value)
+  if (!Number.isFinite(num) || num < 0 || num > 10000) return { ok: false, value: null }
+  if (Math.abs(num * 100 - Math.round(num * 100)) > 1e-6) return { ok: false, value: null }
+  return { ok: true, value: num }
+}
+
+function normalizeLink(value: unknown): string {
+  const link = String(value ?? '').trim()
+  return /^https?:\/\//i.test(link) ? link : ''
+}
+
+function summarize(items: AiPreviewItem[]): AiAnalyzeResult['summary'] {
+  return {
+    total: items.length,
+    create: items.filter((item) => item.action === 'create').length,
+    update: items.filter((item) => item.action.startsWith('update_')).length,
+    offline: items.filter((item) => item.action === 'offline').length,
+    skip: items.filter((item) => item.action === 'skip').length,
+    manual: items.filter((item) => item.action === 'manual').length
+  }
+}
+
+export class AiWorkbenchService {
+  async analyze(input: AnalyzeInput): Promise<AiAnalyzeResult> {
+    if (input.docs.length === 0) {
+      throwBadRequest('请至少上传一个资料文件（.docx）')
+    }
+    if (input.docs.length > MAX_DOCS) {
+      throwBadRequest(`单次最多处理 ${MAX_DOCS} 个资料文件`)
+    }
+
+    const warnings: string[] = []
+    let sheet: SheetParseResult = { headerFound: false, rows: [], notes: [], warnings: [] }
+    let sheetSource: 'client' | 'aliyun' | 'none' = 'none'
+
+    if (input.sheetOcr) {
+      sheet = parsePriceSheet(input.sheetOcr)
+      sheetSource = 'client'
+    } else if (input.sheetImage) {
+      if (!isAliyunOcrConfigured()) {
+        // 503 + reason：前端据此回退本地 tesseract 识别后带 priceSheetOcr 重试
+        throw new AppError('OCR 服务未配置，请使用本地识别', 503, 503)
+      }
+      const ocr = await recognizeSheetWords(input.sheetImage)
+      sheet = parsePriceSheet({ width: ocr.width, height: ocr.height, words: ocr.words })
+      sheetSource = ocr.mode === 'none' ? 'none' : 'aliyun'
+      if (ocr.mode === 'block') warnings.push('云端识别未返回表格结构，列对齐可能不准，请核对预览')
+    }
+
+    if (sheetSource !== 'none') {
+      warnings.push(...sheet.warnings)
+    }
+
+    const libraryRows = await loadLibrary()
+    const libraryByOrderNo = new Map<string, LibraryEntry>()
+    const titleSet = new Set<string>()
+    for (const row of libraryRows) {
+      titleSet.add(String(row.title ?? '').trim())
+      // 同编号匹配只认本经理的产品，标题查重则是全局（products.title 全局唯一）
+      if (row.managerId !== input.managerId) continue
+      const price = Number(readYuan(row.priceCents, row.price)) || 0
+      const entry: LibraryEntry = {
+        id: row.id,
+        title: String(row.title ?? ''),
+        status: String(row.status ?? ''),
+        price,
+        options: parseOptionsJson(row.options)
+      }
+      const orderNo = parseDocxTitle(row.title ?? '').orderNo
+      // 同编号多产品时取第一个（同一经理下标题唯一，正常只可能有一个）
+      if (orderNo && !libraryByOrderNo.has(orderNo) && titleHasOrderNo(row.title ?? '', orderNo)) {
+        libraryByOrderNo.set(orderNo, entry)
+      }
+    }
+
+    const items: AiPreviewItem[] = []
+    const usedKeys = new Set<string>()
+    const docOrderNos = new Set<string>()
+
+    for (const doc of input.docs) {
+      const parsed: DocxTitleParts = parseDocxTitle(doc.fileName)
+      let docx: { paragraphs: string[]; link: string }
+      try {
+        docx = await readDocxContent(doc.buffer)
+      } catch (error) {
+        const itemKey = parsed.orderNo || `doc:${parsed.baseName}`
+        items.push({
+          itemKey,
+          orderNo: parsed.orderNo,
+          productName: parsed.productName,
+          docxFileName: doc.fileName,
+          optionLabel: parsed.baseName,
+          title: parsed.title,
+          titleSource: 'parsed',
+          action: 'manual',
+          code: 'MANUAL_DOCX_INVALID',
+          reasons: [getErrorMessage(error, '资料文件解析失败')],
+          warnings: [],
+          price: null,
+          libraryPrice: null,
+          sheetPrice: null,
+          priceChangePercent: null,
+          priceChangeLevel: 'none',
+          status: '',
+          productId: null,
+          link: '',
+          linkDecoded: false,
+          description: '',
+          options: [],
+          requiresPublishedConfirm: false,
+          noteTypes: []
+        })
+        warnings.push(`${doc.fileName} 解析失败：${getErrorMessage(error, '未知错误')}`)
+        continue
+      }
+
+      if (parsed.orderNo) docOrderNos.add(parsed.orderNo)
+      const sheetRow = parsed.orderNo
+        ? sheet.rows.find((row) => row.orderNo === parsed.orderNo) ?? null
+        : null
+      const notes = parsed.orderNo
+        ? sheet.notes.filter((note) => note.orderNos.includes(parsed.orderNo))
+        : []
+      const noteTypes = Array.from(new Set(notes.map((note) => note.type)))
+      const libraryRow = parsed.orderNo ? libraryByOrderNo.get(parsed.orderNo) ?? null : null
+      const library = libraryRow
+
+      const decision = decideItem({
+        baseName: parsed.baseName,
+        parsedTitle: parsed.title,
+        orderNo: parsed.orderNo,
+        productName: parsed.productName,
+        link: docx.link,
+        sheetRow,
+        noteTypes,
+        library,
+        titleTaken: !library && titleSet.has(parsed.title)
+      })
+
+      const title = decision.finalTitle || parsed.title
+      const description = composeDescription({
+        requirement: sheetRow?.requirement,
+        settlement: sheetRow?.settlement,
+        paragraphs: docx.paragraphs,
+        title
+      })
+      const options = libraryRow
+        ? planOptions(libraryRow.options, parsed.baseName, docx.link)
+        : [
+            {
+              label: parsed.baseName,
+              ...(docx.link ? { redirectUrl: docx.link } : {})
+            }
+          ]
+
+      let itemKey = parsed.orderNo || `doc:${parsed.baseName}`
+      if (usedKeys.has(itemKey)) itemKey = `${itemKey}#${items.length + 1}`
+      usedKeys.add(itemKey)
+
+      if (!parsed.orderNo) {
+        warnings.push(`${doc.fileName} 未能解析出订单编号，已转人工`)
+      } else if (!sheetRow && sheet.rows.length > 0) {
+        warnings.push(`${doc.fileName} 的编号 ${parsed.orderNo} 未出现在价格表中`)
+      }
+      if (!docx.link) {
+        warnings.push(`${doc.fileName} 未识别到二维码链接，资料链接需人工补充`)
+      }
+
+      items.push({
+        itemKey,
+        orderNo: parsed.orderNo,
+        productName: parsed.productName,
+        docxFileName: doc.fileName,
+        optionLabel: parsed.baseName,
+        title,
+        titleSource: decision.titleSource,
+        action: decision.action,
+        code: decision.code,
+        reasons: decision.reasons,
+        warnings: decision.warnings,
+        price: decision.price,
+        libraryPrice: library ? library.price : null,
+        sheetPrice: sheetRow?.price ?? null,
+        priceChangePercent: decision.priceChangePercent,
+        priceChangeLevel: decision.priceChangeLevel,
+        status: library ? library.status : 'draft(new)',
+        productId: library ? library.id : null,
+        link: docx.link,
+        linkDecoded: Boolean(docx.link),
+        description,
+        options,
+        requiresPublishedConfirm: decision.requiresPublishedConfirm,
+        noteTypes
+      })
+    }
+
+    const unmatchedSheetRows = sheet.rows
+      .filter((row) => row.orderNo && !docOrderNos.has(row.orderNo))
+      .map((row) => ({
+        orderNo: row.orderNo,
+        productName: row.productName,
+        price: row.price,
+        requirement: row.requirement
+      }))
+
+    const batchToken = (input.batchToken || '').trim() || randomUUID()
+    const summary = summarize(items)
+    const result: AiAnalyzeResult = {
+      batchToken,
+      expiresAt: Date.now() + PREVIEW_TTL_SECONDS * 1000,
+      sheet: {
+        source: sheetSource,
+        headerFound: sheet.headerFound,
+        rowCount: sheet.rows.length,
+        noteCount: sheet.notes.length,
+        dateHint: sheetDateHint(sheet.rows),
+        warnings: sheet.warnings
+      },
+      items,
+      unmatchedSheetRows,
+      summary,
+      warnings
+    }
+
+    const cached: CachedPreview = {
+      managerId: input.managerId,
+      createdAt: Date.now(),
+      defaultCategoryId: (input.defaultCategoryId || '').trim(),
+      items
+    }
+    await getCacheService().set(previewCacheKey(input.managerId, batchToken), cached, PREVIEW_TTL_SECONDS)
+    logger.info('[AI 工作台] 预览生成完成', {
+      managerId: input.managerId,
+      batchToken,
+      docs: input.docs.length,
+      sheetRows: sheet.rows.length,
+      summary
+    })
+    return result
+  }
+
+  async commit(input: CommitInput): Promise<CommitResult> {
+    const cache = getCacheService()
+    const key = previewCacheKey(input.managerId, input.batchToken)
+    if (!Array.isArray(input.items) || input.items.length === 0) {
+      throwBadRequest('请选择要执行的行')
+    }
+
+    const results: CommitRowResult[] = []
+    let claimed = false
+
+    // 同一经理的提交串行执行；锁内重新读取并立即删除预览（认领一次），
+    // 避免并发/重复点击导致同一批次重复建品或重复改价。
+    await withRedisLock(
+      `aiworkbench:commit:${input.managerId}`,
+      async () => {
+        const cached = await cache.get<CachedPreview>(key)
+        if (!cached || cached.managerId !== input.managerId) return
+        await cache.delete(key)
+        claimed = true
+
+        const itemMap = new Map(cached.items.map((item) => [item.itemKey, item]))
+        // 提交时未指定分类则沿用识别时的默认分类
+        const effectiveInput: CommitInput = {
+          ...input,
+          defaultCategoryId: (input.defaultCategoryId || cached.defaultCategoryId || '').trim()
+        }
+
+        for (const row of input.items) {
+          const preview = itemMap.get(row.itemKey)
+          if (!preview) {
+            results.push({
+              itemKey: row.itemKey,
+              orderNo: '',
+              action: 'manual',
+              code: 'FAIL_ITEM_NOT_FOUND',
+              message: '预览中不存在该行，请重新识别',
+              productId: null
+            })
+            continue
+          }
+          results.push(await this.executeRow(preview, row, effectiveInput))
+        }
+      },
+      { ttlSeconds: 120 }
+    )
+
+    // 锁内已认领并删除预览；未认领说明批次已执行过或已过期
+    if (!claimed) {
+      throwBadRequest('预览已过期，请重新识别')
+    }
+
+    const summary = {
+      success: results.filter((item) => item.code.startsWith('OK_')).length,
+      skipped: results.filter((item) => item.code.startsWith('SKIP_')).length,
+      failed: results.filter((item) => item.code.startsWith('FAIL_')).length,
+      manual: results.filter((item) => item.code.startsWith('MANUAL_')).length
+    }
+    logger.info('[AI 工作台] 提交完成', { managerId: input.managerId, batchToken: input.batchToken, summary })
+    return { results, summary }
+  }
+
+  private async executeRow(
+    preview: AiPreviewItem,
+    row: CommitItemInput,
+    input: CommitInput
+  ): Promise<CommitRowResult> {
+    const base = {
+      itemKey: preview.itemKey,
+      orderNo: preview.orderNo,
+      action: preview.action,
+      productId: preview.productId
+    }
+
+    if (row.execute === false) {
+      return { ...base, code: 'SKIP_USER', message: '已取消执行' }
+    }
+    if (preview.action === 'skip' || preview.action === 'manual') {
+      return {
+        ...base,
+        code: (preview.code ?? 'SKIP_NOCHANGE') as CommitResultCode,
+        message: preview.reasons.join('；') || '未执行'
+      }
+    }
+
+    const title = String(row.title ?? preview.title).trim()
+    const optionLabel = String(row.optionLabel ?? preview.optionLabel).trim()
+    const link = normalizeLink(row.redirectUrl ?? preview.link)
+    const description = sanitizeRichText(String(row.description ?? preview.description))
+    const parsedPrice = normalizePriceInput(row.price ?? preview.price)
+
+    if (!parsedPrice.ok) {
+      return { ...base, code: 'FAIL_PRICE_INVALID', message: '价格需在 0-10000 之间且最多两位小数' }
+    }
+
+    try {
+      if (preview.action === 'create') {
+        return await this.createProduct({ title, price: parsedPrice.value, optionLabel, link, description }, input, base)
+      }
+      if (preview.action === 'offline') {
+        return await this.offlineProduct(preview, input, base)
+      }
+      return await this.updateProduct(preview, { title, price: parsedPrice.value, optionLabel, link, description }, input, base)
+    } catch (error) {
+      logger.error('[AI 工作台] 行执行失败', {
+        managerId: input.managerId,
+        itemKey: preview.itemKey,
+        error: getErrorMessage(error)
+      })
+      const code = (error as { code?: unknown }).code
+      if (code === 409) {
+        return { ...base, code: 'FAIL_TITLE_EXISTS', message: '产品标题已存在，请修改标题后重试' }
+      }
+      if (code === 403) {
+        return { ...base, code: 'FAIL_FORBIDDEN', message: '无权操作该产品' }
+      }
+      if (code === 404) {
+        return { ...base, code: 'FAIL_NOT_FOUND', message: '产品不存在' }
+      }
+      return { ...base, code: 'FAIL_WRITE', message: getErrorMessage(error, '写入失败') }
+    }
+  }
+
+  private async createProduct(
+    data: { title: string; price: number | null; optionLabel: string; link: string; description: string },
+    input: CommitInput,
+    base: { itemKey: string; orderNo: string; action: AiWorkbenchAction; productId: string | null }
+  ): Promise<CommitRowResult> {
+    if (!data.title) {
+      return { ...base, code: 'FAIL_TITLE_INVALID', message: '产品标题不能为空' }
+    }
+    if (data.price === null) {
+      return { ...base, code: 'FAIL_PRICE_INVALID', message: '缺少有效推广费' }
+    }
+
+    const options: ProductOption[] = [
+      data.link
+        ? { label: data.optionLabel, redirectUrl: data.link }
+        : { label: data.optionLabel }
+    ]
+    const created: Product = await productService.createProduct(
+      {
+        title: data.title,
+        description: data.description,
+        price: data.price,
+        status: 'draft',
+        managerId: input.managerId,
+        stock: -1,
+        options,
+        ...(input.defaultCategoryId ? { categoryId: input.defaultCategoryId } : {})
+      },
+      'manager'
+    )
+
+    await logAdminOperation(input.req, {
+      operationType: 'create',
+      targetType: 'product',
+      targetId: created.id,
+      targetName: created.title,
+      detail: buildAuditDetail({
+        summary: 'AI 工作台新建产品草稿',
+        meta: { orderNo: base.orderNo, batchToken: input.batchToken, source: 'ai-workbench' },
+        changes: [
+          { field: 'price', label: '推广费', to: data.price },
+          { field: 'status', label: '状态', to: 'draft' },
+          { field: 'optionLabel', label: '资料选项', to: data.optionLabel },
+          { field: 'redirectUrl', label: '资料链接', to: data.link || '-' }
+        ]
+      })
+    })
+
+    return {
+      ...base,
+      action: 'create',
+      code: 'OK_CREATED',
+      message: `已创建草稿「${created.title}」`,
+      productId: created.id
+    }
+  }
+
+  private async offlineProduct(
+    preview: AiPreviewItem,
+    input: CommitInput,
+    base: { itemKey: string; orderNo: string; action: AiWorkbenchAction; productId: string | null }
+  ): Promise<CommitRowResult> {
+    if (!preview.productId) {
+      return { ...base, code: 'FAIL_NOT_FOUND', message: '产品不存在' }
+    }
+    const current = await readProduct(preview.productId)
+    if (!current) return { ...base, code: 'FAIL_NOT_FOUND', message: '产品不存在' }
+    if (current.managerId && current.managerId !== input.managerId) {
+      return { ...base, code: 'FAIL_FORBIDDEN', message: '无权操作该产品' }
+    }
+    if (String(current.status) === 'admin_offline') {
+      return { ...base, code: 'MANUAL_ADMIN_OFFLINE', message: '产品已被管理员下架，经理无权修改' }
+    }
+    if (String(current.status) !== 'published') {
+      return { ...base, code: 'SKIP_ALREADY_OFFLINE', message: '产品当前非上架状态，无需下架' }
+    }
+
+    await productService.updateProduct(
+      current.id,
+      input.managerId,
+      {
+        status: 'offline',
+        offlineReason: '价格表标记停单（AI 工作台）',
+        offlineAt: new Date().toISOString()
+      },
+      'manager'
+    )
+
+    await logAdminOperation(input.req, {
+      operationType: 'offline',
+      targetType: 'product',
+      targetId: current.id,
+      targetName: current.title,
+      reason: '价格表标记停单',
+      detail: buildAuditDetail({
+        summary: 'AI 工作台停单下架',
+        meta: { orderNo: base.orderNo, batchToken: input.batchToken, source: 'ai-workbench' },
+        changes: [{ field: 'status', label: '状态', from: 'published', to: 'offline' }]
+      })
+    })
+
+    return { ...base, action: 'offline', code: 'OK_OFFLINE', message: `已下架「${current.title}」` }
+  }
+
+  private async updateProduct(
+    preview: AiPreviewItem,
+    data: { title: string; price: number | null; optionLabel: string; link: string; description: string },
+    input: CommitInput,
+    base: { itemKey: string; orderNo: string; action: AiWorkbenchAction; productId: string | null }
+  ): Promise<CommitRowResult> {
+    if (!preview.productId) {
+      return { ...base, code: 'FAIL_NOT_FOUND', message: '产品不存在' }
+    }
+    const current = await readProduct(preview.productId)
+    if (!current) return { ...base, code: 'FAIL_NOT_FOUND', message: '产品不存在' }
+    if (current.managerId && current.managerId !== input.managerId) {
+      return { ...base, code: 'FAIL_FORBIDDEN', message: '无权操作该产品' }
+    }
+    const status = String(current.status ?? '')
+    if (status === 'admin_offline') {
+      return { ...base, code: 'MANUAL_ADMIN_OFFLINE', message: '产品已被管理员下架，经理无权修改' }
+    }
+    if (status === 'published' && !input.confirmPublishedChanges) {
+      return {
+        ...base,
+        code: 'FAIL_CONFIRM_REQUIRED',
+        message: '产品已上架，请确认变更后再提交'
+      }
+    }
+
+    const nextPrice = data.price
+    if (nextPrice === null) {
+      return { ...base, code: 'FAIL_PRICE_INVALID', message: '缺少有效推广费' }
+    }
+
+    const nextOptions = planOptions(current.options, data.optionLabel, data.link)
+    const priceChanged = Math.abs(Number(current.price ?? 0) - nextPrice) > 1e-6
+    const optionsChanged = !optionsEqual(current.options, nextOptions)
+    // 仅在「换文件」语义下更新描述：纯改价不覆盖经理手工维护的描述
+    const descriptionEligible = preview.action === 'update_file' || preview.action === 'update_price_file'
+    const descriptionChanged =
+      descriptionEligible && data.description !== '' && data.description !== String(current.description ?? '')
+
+    if (!priceChanged && !optionsChanged && !descriptionChanged) {
+      return { ...base, code: 'SKIP_NOCHANGE', message: '价格与资料文件均无变化' }
+    }
+
+    await productService.updateProduct(
+      current.id,
+      input.managerId,
+      {
+        ...(priceChanged ? { price: nextPrice } : {}),
+        ...(descriptionChanged ? { description: data.description } : {}),
+        ...(optionsChanged ? { options: nextOptions } : {})
+      },
+      'manager'
+    )
+
+    const changes: Array<{ field: string; label?: string; from?: string | number | null; to?: string | number | null }> = []
+    if (priceChanged) {
+      changes.push({ field: 'price', label: '推广费', from: Number(current.price ?? 0), to: nextPrice })
+    }
+    if (optionsChanged) {
+      const before = (current.options ?? []).map((option) => `${option.label}|${option.redirectUrl ?? ''}`).join(', ')
+      const after = nextOptions.map((option) => `${option.label}|${option.redirectUrl ?? ''}`).join(', ')
+      changes.push({ field: 'options', label: '资料选项', from: before, to: after })
+    }
+    if (descriptionChanged) {
+      changes.push({ field: 'description', label: '产品描述', from: '（原描述）', to: '（AI 工作台更新）' })
+    }
+
+    await logAdminOperation(input.req, {
+      operationType: 'update',
+      targetType: 'product',
+      targetId: current.id,
+      targetName: current.title,
+      detail: buildAuditDetail({
+        summary: `AI 工作台更新产品（${status || 'unknown'}）`,
+        meta: { orderNo: base.orderNo, batchToken: input.batchToken, source: 'ai-workbench', status },
+        changes
+      })
+    })
+
+    const code: CommitResultCode = priceChanged && optionsChanged
+      ? 'OK_PRICE_FILE_UPDATED'
+      : priceChanged
+        ? 'OK_PRICE_UPDATED'
+        : 'OK_FILE_REPLACED'
+    const message = priceChanged && optionsChanged
+      ? `已更新价格与资料（${Number(current.price ?? 0)} → ${nextPrice}）`
+      : priceChanged
+        ? `已更新价格（${Number(current.price ?? 0)} → ${nextPrice}）`
+        : '已替换资料文件'
+    return { ...base, code, message }
+  }
+}
+
+export const aiWorkbenchService = new AiWorkbenchService()

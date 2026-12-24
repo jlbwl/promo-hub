@@ -1,0 +1,816 @@
+<template>
+  <div class="ai-workbench">
+    <el-card shadow="hover">
+      <template #header>
+        <div class="card-header">
+          <span>AI 工作台</span>
+          <span class="card-subtitle">价格表截图 + 资料文件 → 批量新建/改价/换资料/停单</span>
+        </div>
+      </template>
+
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="识别结果仅生成预览，提交后才会写库"
+        description="新建产品一律为草稿；已上架产品的变更需二次确认；价格变动超过 50% 的行会红色高亮。订单编号必须同时出现在价格表与文件名中才会自动执行，其余转人工。"
+      />
+
+      <div class="upload-grid">
+        <div class="upload-block">
+          <div class="upload-label">
+            价格表截图
+          </div>
+          <el-upload
+            class="uploader"
+            drag
+            :auto-upload="false"
+            :show-file-list="false"
+            accept="image/*"
+            :disabled="analyzing"
+            :on-change="handleSheetChange"
+          >
+            <img
+              v-if="sheetPreviewUrl"
+              :src="sheetPreviewUrl"
+              class="sheet-preview"
+              alt="价格表截图"
+            >
+            <template v-else>
+              <el-icon class="upload-icon">
+                <UploadFilled />
+              </el-icon>
+              <div class="upload-text">
+                拖拽或点击上传价格表截图
+              </div>
+            </template>
+          </el-upload>
+        </div>
+
+        <div class="upload-block">
+          <div class="upload-label">
+            资料文件（.docx，可多选）
+            <el-button
+              v-if="docFiles.length > 0"
+              link
+              type="primary"
+              @click="clearDocs"
+            >
+              清空
+            </el-button>
+          </div>
+          <el-upload
+            class="uploader"
+            drag
+            multiple
+            :auto-upload="false"
+            :show-file-list="false"
+            accept=".docx"
+            :disabled="analyzing"
+            :on-change="handleDocsChange"
+          >
+            <el-icon class="upload-icon">
+              <DocumentAdd />
+            </el-icon>
+            <div class="upload-text">
+              拖拽或点击上传资料文件
+            </div>
+          </el-upload>
+          <div
+            v-if="docFiles.length > 0"
+            class="doc-list"
+          >
+            <el-tag
+              v-for="(file, index) in docFiles"
+              :key="`${file.name}-${index}`"
+              closable
+              type="info"
+              class="doc-tag"
+              @close="removeDoc(index)"
+            >
+              {{ file.name }}
+            </el-tag>
+          </div>
+        </div>
+      </div>
+
+      <div class="action-row">
+        <el-select
+          v-model="categoryId"
+          class="category-select"
+          placeholder="默认分类（新建产品使用）"
+          clearable
+          :loading="categoriesLoading"
+        >
+          <el-option
+            v-for="category in categories"
+            :key="category.id"
+            :label="category.name"
+            :value="category.id"
+          />
+        </el-select>
+        <el-button
+          type="primary"
+          :loading="analyzing"
+          :disabled="analyzing || !priceSheetFile || docFiles.length === 0"
+          @click="analyze"
+        >
+          开始识别
+        </el-button>
+        <el-button
+          v-if="preview"
+          :disabled="analyzing"
+          @click="reset"
+        >
+          清空预览
+        </el-button>
+      </div>
+
+      <div
+        v-if="analyzing"
+        class="progress-row"
+      >
+        <el-progress
+          :percentage="progress"
+          :stroke-width="10"
+        />
+        <span class="progress-text">{{ progressText || '识别中…' }}</span>
+      </div>
+    </el-card>
+
+    <el-card
+      v-if="preview"
+      shadow="hover"
+      class="preview-card"
+    >
+      <template #header>
+        <div class="card-header">
+          <span>识别预览</span>
+          <div class="summary-tags">
+            <el-tag type="success">
+              新建 {{ preview.summary.create }}
+            </el-tag>
+            <el-tag type="primary">
+              变更 {{ preview.summary.update }}
+            </el-tag>
+            <el-tag type="warning">
+              停单 {{ preview.summary.offline }}
+            </el-tag>
+            <el-tag type="info">
+              跳过 {{ preview.summary.skip }}
+            </el-tag>
+            <el-tag type="danger">
+              人工 {{ preview.summary.manual }}
+            </el-tag>
+          </div>
+        </div>
+      </template>
+
+      <div class="sheet-meta">
+        <el-tag
+          size="small"
+          :type="preview.sheet.source === 'client' ? 'info' : 'success'"
+        >
+          价格表：{{ preview.sheet.source === 'client' ? '本地识别' : preview.sheet.source === 'aliyun' ? '云端识别' : '未识别' }}
+        </el-tag>
+        <span class="meta-text">
+          数据行 {{ preview.sheet.rowCount }} · 备注 {{ preview.sheet.noteCount }}
+          <template v-if="preview.sheet.dateHint">· 日期 {{ preview.sheet.dateHint }}</template>
+        </span>
+      </div>
+
+      <el-alert
+        v-if="preview.warnings.length > 0"
+        type="warning"
+        :closable="false"
+        class="warn-alert"
+      >
+        <div
+          v-for="(warning, index) in preview.warnings.slice(0, 8)"
+          :key="index"
+        >
+          {{ warning }}
+        </div>
+        <div v-if="preview.warnings.length > 8">
+          … 共 {{ preview.warnings.length }} 条提示
+        </div>
+      </el-alert>
+
+      <div class="table-toolbar">
+        <el-checkbox
+          :model-value="selectedItems.length === items.filter(i => i.action !== 'skip' && i.action !== 'manual').length && selectedItems.length > 0"
+          @change="toggleAll(Boolean($event))"
+        >
+          全选可执行行
+        </el-checkbox>
+        <span class="toolbar-hint">已选 {{ selectedItems.length }} 行，其中可执行 {{ executableCount }} 行</span>
+      </div>
+
+      <el-table
+        :data="items"
+        size="small"
+        class="preview-table"
+        :row-class-name="rowClassName"
+      >
+        <el-table-column
+          width="46"
+          align="center"
+        >
+          <template #default="{ row }">
+            <el-checkbox
+              v-model="selected[row.itemKey]"
+              :disabled="row.action === 'skip' || row.action === 'manual'"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="编号"
+          width="80"
+        >
+          <template #default="{ row }">
+            {{ row.orderNo || '—' }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="标题"
+          min-width="220"
+        >
+          <template #default="{ row }">
+            <el-input
+              v-if="row.action === 'create' && selected[row.itemKey]"
+              v-model="row.title"
+              size="small"
+            />
+            <div
+              v-else
+              class="title-text"
+            >
+              {{ row.title }}
+            </div>
+            <div class="sub-text">
+              {{ row.productName }} · {{ row.optionLabel }}
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="单价"
+          width="120"
+        >
+          <template #default="{ row }">
+            <el-input-number
+              v-if="row.action !== 'skip' && row.action !== 'manual' && row.action !== 'offline'"
+              v-model="row.price"
+              size="small"
+              :min="0"
+              :max="10000"
+              :precision="2"
+              :step="1"
+              controls-position="right"
+              class="price-input"
+            />
+            <span v-else>{{ row.price ?? '—' }}</span>
+            <div
+              v-if="row.libraryPrice !== null"
+              class="sub-text"
+            >
+              库内 {{ row.libraryPrice }}
+              <span v-if="row.priceChangePercent !== null">
+                （{{ row.priceChangePercent > 0 ? '+' : '' }}{{ row.priceChangePercent.toFixed(1) }}%）
+              </span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="动作"
+          width="110"
+        >
+          <template #default="{ row }">
+            <el-tag
+              size="small"
+              :type="actionTagType(row.action)"
+            >
+              {{ actionLabel(row.action) }}
+            </el-tag>
+            <div
+              v-if="row.status"
+              class="sub-text"
+            >
+              {{ statusLabel(row.status) }}
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="说明"
+          min-width="240"
+        >
+          <template #default="{ row }">
+            <div
+              v-for="(reason, index) in row.reasons"
+              :key="`r-${index}`"
+              class="reason-text"
+            >
+              {{ reason }}
+            </div>
+            <div
+              v-if="row.code"
+              class="sub-text"
+            >
+              {{ codeLabel(row.code) }}
+            </div>
+            <div
+              v-for="(warning, index) in row.warnings"
+              :key="`w-${index}`"
+              class="warning-text"
+            >
+              {{ warning }}
+            </div>
+            <a
+              v-if="row.link"
+              :href="row.link"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="link-text"
+            >
+              资料链接
+            </a>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div
+        v-if="preview.unmatchedSheetRows.length > 0"
+        class="unmatched"
+      >
+        <div class="unmatched-title">
+          价格表中未匹配到资料文件的订单（{{ preview.unmatchedSheetRows.length }}）
+        </div>
+        <div class="unmatched-list">
+          <el-tag
+            v-for="row in preview.unmatchedSheetRows"
+            :key="row.orderNo"
+            type="info"
+            size="small"
+          >
+            {{ row.orderNo }} {{ row.productName }}（{{ row.price ?? '价格未知' }}）
+          </el-tag>
+        </div>
+      </div>
+
+      <div class="commit-row">
+        <el-alert
+          v-if="needsPublishedConfirm || hasDangerPrice"
+          type="error"
+          :closable="false"
+          class="commit-hint"
+          :title="confirmHint"
+        />
+        <el-button
+          type="primary"
+          :loading="committing"
+          :disabled="committing || executableCount === 0"
+          @click="handleCommit"
+        >
+          提交执行（{{ executableCount }} 行）
+        </el-button>
+      </div>
+    </el-card>
+
+    <el-card
+      v-if="results"
+      shadow="hover"
+      class="result-card"
+    >
+      <template #header>
+        <div class="card-header">
+          <span>提交结果</span>
+          <span class="card-subtitle">
+            成功 {{ results.summary.success }} · 跳过 {{ results.summary.skipped }} ·
+            失败 {{ results.summary.failed }} · 人工 {{ results.summary.manual }}
+          </span>
+        </div>
+      </template>
+      <el-table
+        :data="results.results"
+        size="small"
+      >
+        <el-table-column
+          label="编号"
+          width="90"
+        >
+          <template #default="{ row }">
+            {{ row.orderNo || '—' }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="动作"
+          width="110"
+        >
+          <template #default="{ row }">
+            {{ actionLabel(row.action) }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="结果"
+          width="200"
+        >
+          <template #default="{ row }">
+            <el-tag
+              size="small"
+              :type="resultTagType(row.code)"
+            >
+              {{ row.code }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="说明"
+          min-width="220"
+        >
+          <template #default="{ row }">
+            {{ row.message }}
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import type { UploadFile } from 'element-plus'
+import { DocumentAdd, UploadFilled } from '@element-plus/icons-vue'
+import {
+  actionLabel,
+  codeLabel,
+  useAiWorkbench,
+  type AiAction
+} from './useAiWorkbench'
+
+const {
+  priceSheetFile,
+  docFiles,
+  categoryId,
+  categories,
+  categoriesLoading,
+  analyzing,
+  committing,
+  progress,
+  progressText,
+  preview,
+  results,
+  selected,
+  items,
+  selectedItems,
+  needsPublishedConfirm,
+  hasDangerPrice,
+  executableCount,
+  fetchCategories,
+  analyze,
+  toggleAll,
+  commit,
+  reset
+} = useAiWorkbench()
+
+const sheetPreviewUrl = ref('')
+
+const confirmHint = computed(() => {
+  const parts: string[] = []
+  if (needsPublishedConfirm.value) parts.push('包含已上架产品的变更')
+  if (hasDangerPrice.value) parts.push('包含价格变动超过 50% 的行')
+  return `${parts.join('；')}，提交前需二次确认`
+})
+
+function revokeSheetPreview(): void {
+  if (sheetPreviewUrl.value) {
+    URL.revokeObjectURL(sheetPreviewUrl.value)
+    sheetPreviewUrl.value = ''
+  }
+}
+
+const handleSheetChange = (uploadFile: UploadFile): void => {
+  const raw = uploadFile.raw
+  if (!raw) return
+  if (!raw.type.startsWith('image/')) {
+    ElMessage.error('价格表请上传图片（JPG / PNG）')
+    return
+  }
+  revokeSheetPreview()
+  priceSheetFile.value = raw
+  sheetPreviewUrl.value = URL.createObjectURL(raw)
+  reset()
+}
+
+const handleDocsChange = (uploadFile: UploadFile): void => {
+  const raw = uploadFile.raw
+  if (!raw) return
+  if (!/\.docx$/i.test(raw.name)) {
+    ElMessage.error('资料文件仅支持 .docx')
+    return
+  }
+  if (docFiles.value.some((file) => file.name === raw.name && file.size === raw.size)) return
+  docFiles.value = [...docFiles.value, raw]
+  reset()
+}
+
+const removeDoc = (index: number): void => {
+  docFiles.value = docFiles.value.filter((_, current) => current !== index)
+  reset()
+}
+
+const clearDocs = (): void => {
+  docFiles.value = []
+  reset()
+}
+
+const actionTagType = (action: AiAction): 'success' | 'primary' | 'warning' | 'info' | 'danger' => {
+  if (action === 'create') return 'success'
+  if (action === 'offline') return 'warning'
+  if (action === 'skip') return 'info'
+  if (action === 'manual') return 'danger'
+  return 'primary'
+}
+
+const statusLabel = (status: string): string => {
+  if (status === 'draft(new)') return '新建'
+  if (status === 'published') return '已上架'
+  if (status === 'draft') return '草稿'
+  if (status === 'offline') return '已下架'
+  if (status === 'admin_offline') return '管理员下架'
+  return status
+}
+
+const resultTagType = (code: string): 'success' | 'warning' | 'danger' | 'info' => {
+  if (code.startsWith('OK_')) return 'success'
+  if (code.startsWith('SKIP_')) return 'info'
+  if (code.startsWith('MANUAL_')) return 'warning'
+  return 'danger'
+}
+
+const rowClassName = ({ row }: { row: { action: AiAction; priceChangeLevel: string } }): string => {
+  if (row.priceChangeLevel === 'danger') return 'danger-row'
+  if (row.action === 'manual') return 'manual-row'
+  if (row.action === 'skip') return 'skip-row'
+  return ''
+}
+
+const handleCommit = async (): Promise<void> => {
+  const confirmRequired = needsPublishedConfirm.value || hasDangerPrice.value
+  if (confirmRequired) {
+    try {
+      await ElMessageBox.confirm(confirmHint.value + '。确认提交？', '二次确认', {
+        type: 'warning',
+        confirmButtonText: '确认提交',
+        cancelButtonText: '取消'
+      })
+    } catch {
+      return
+    }
+  }
+  await commit(confirmRequired)
+}
+
+onMounted(() => {
+  fetchCategories()
+})
+
+onUnmounted(() => {
+  revokeSheetPreview()
+})
+</script>
+
+<style scoped>
+.ai-workbench {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-weight: 600;
+}
+
+.card-subtitle {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--el-text-color-secondary);
+}
+
+.upload-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.upload-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+}
+
+.uploader :deep(.el-upload-dragger) {
+  padding: 12px;
+  height: 190px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.upload-icon {
+  font-size: 34px;
+  color: var(--el-text-color-placeholder);
+}
+
+.upload-text {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
+.sheet-preview {
+  max-width: 100%;
+  max-height: 170px;
+  object-fit: contain;
+}
+
+.doc-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+.doc-tag {
+  max-width: 100%;
+}
+
+.action-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+.category-select {
+  width: 260px;
+}
+
+.progress-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.progress-row :deep(.el-progress) {
+  flex: 1;
+}
+
+.progress-text {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+}
+
+.summary-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sheet-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.meta-text {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.warn-alert {
+  margin-bottom: 12px;
+}
+
+.table-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.toolbar-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.preview-table :deep(.danger-row) {
+  background-color: #fef0f0;
+}
+
+.preview-table :deep(.manual-row) {
+  background-color: #fdf6ec;
+}
+
+.preview-table :deep(.skip-row) {
+  color: var(--el-text-color-secondary);
+}
+
+.title-text {
+  font-size: 13px;
+  word-break: break-all;
+}
+
+.price-input {
+  width: 110px;
+}
+
+.sub-text {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  margin-top: 2px;
+  word-break: break-all;
+}
+
+.reason-text {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.warning-text {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-color-warning);
+}
+
+.link-text {
+  font-size: 12px;
+  color: var(--el-color-primary);
+  word-break: break-all;
+}
+
+.unmatched {
+  margin-top: 12px;
+}
+
+.unmatched-title {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  margin-bottom: 6px;
+}
+
+.unmatched-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.commit-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.commit-hint {
+  width: 100%;
+}
+
+@media (max-width: 768px) {
+  .upload-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .category-select {
+    width: 100%;
+  }
+
+  .action-row :deep(.el-button) {
+    flex: 1;
+  }
+
+  .commit-row {
+    align-items: stretch;
+  }
+}
+</style>

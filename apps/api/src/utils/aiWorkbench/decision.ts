@@ -1,0 +1,210 @@
+/**
+ * 三方信号决策矩阵：备注（停单/换资料/新增/价格变动）× 价格表行 × 库内产品状态
+ *
+ * 结果只描述「建议动作」与原因，不产生任何写操作；写库由提交阶段二次校验后执行。
+ * 关键约束：
+ * - 编号必须同时命中价格表行与 docx 文件名才允许自动执行，否则转人工；
+ * - 新建产品一律落草稿；
+ * - 上架产品的改价/换文件必须二次确认；下架产品更新不需要确认但要写日志（由提交阶段保证）；
+ * - 管理员下架产品经理无权改动，一律转人工。
+ */
+import type { DecisionInput, DecisionResult, ManualCode, SheetNoteType, SkipCode } from './types.js'
+import { collectLinks } from './options.js'
+import { optionMatchKey } from './title.js'
+
+/** 价格变动高亮阈值：超过 50%（含上浮与下调）需二次确认 */
+export const PRICE_ALERT_RATIO = 0.5
+
+function priceChangePercent(oldPrice: number, newPrice: number): number | null {
+  if (!Number.isFinite(oldPrice) || oldPrice <= 0) return null
+  return ((newPrice - oldPrice) / oldPrice) * 100
+}
+
+function formatPercent(percent: number): string {
+  const rounded = Math.round(percent * 10) / 10
+  return `${rounded > 0 ? '+' : ''}${rounded}%`
+}
+
+function skip(code: SkipCode, reason: string, base: DecisionBase): DecisionResult {
+  return {
+    ...base,
+    action: 'skip',
+    code,
+    reasons: [reason],
+    price: null,
+    priceChangePercent: null,
+    priceChangeLevel: 'none',
+    fileChanged: false,
+    requiresPublishedConfirm: false
+  }
+}
+
+function manual(code: ManualCode, reason: string, base: DecisionBase, extraWarnings: string[] = []): DecisionResult {
+  return {
+    ...base,
+    warnings: [...base.warnings, ...extraWarnings],
+    action: 'manual',
+    code,
+    reasons: [reason],
+    price: null,
+    priceChangePercent: null,
+    priceChangeLevel: 'none',
+    fileChanged: false,
+    requiresPublishedConfirm: false
+  }
+}
+
+/** 备注是否要求本条做文件替换 */
+function hasNote(notes: SheetNoteType[], type: SheetNoteType): boolean {
+  return notes.includes(type)
+}
+
+type DecisionBase = Pick<
+  DecisionResult,
+  'finalTitle' | 'titleSource' | 'warnings' | 'requiresPublishedConfirm' | 'priceChangePercent' | 'priceChangeLevel' | 'fileChanged'
+>
+
+export function decideItem(input: DecisionInput): DecisionResult {
+  const { library, sheetRow, link } = input
+  const notes = input.noteTypes
+  const sheetPrice = sheetRow?.price ?? null
+  const finalTitle = library?.title || input.parsedTitle
+  const titleSource: 'library' | 'parsed' = library ? 'library' : 'parsed'
+  const warnings: string[] = []
+  const reasons: string[] = []
+
+  if (library && library.title !== input.parsedTitle) {
+    warnings.push(`库内标题与文件名不一致，沿用库内标题「${library.title}」`)
+  }
+  if (sheetRow && input.productName && sheetRow.productName) {
+    const left = optionMatchKey(sheetRow.productName)
+    const right = optionMatchKey(input.productName)
+    if (left && right && left !== right) {
+      warnings.push(`编号已匹配，但名称不一致（价格表：${sheetRow.productName} / 文件：${input.productName}），请核对`)
+    }
+  }
+
+  const base: DecisionBase = {
+    finalTitle,
+    titleSource,
+    warnings,
+    requiresPublishedConfirm: false,
+    priceChangePercent: null,
+    priceChangeLevel: 'none',
+    fileChanged: false
+  }
+
+  // ===== 库内无同编号产品：新建草稿 =====
+  if (!library) {
+    if (hasNote(notes, 'offline')) {
+      return skip('SKIP_NO_PRODUCT', '库内无该编号产品，停单备注无需处理', base)
+    }
+    if (!sheetRow) {
+      return manual('MANUAL_NO_SHEET_ROW', '价格表中未找到该编号订单，无法自动创建', base)
+    }
+    if (sheetPrice === null) {
+      return manual('MANUAL_PRICE_INVALID', '价格表中该订单未识别到有效单价，请人工核对', base)
+    }
+    if (input.titleTaken) {
+      return manual('MANUAL_TITLE_CONFLICT', `标题「${finalTitle}」已被其它产品占用，请人工修改标题`, base)
+    }
+    reasons.push('新建草稿')
+    reasons.push(`推广费 ${sheetPrice}`)
+    if (hasNote(notes, 'new')) reasons.push('价格表标记为新增')
+    return {
+      ...base,
+      action: 'create',
+      code: null,
+      reasons,
+      price: sheetPrice,
+      priceChangePercent: null,
+      priceChangeLevel: 'none'
+    }
+  }
+
+  // ===== 库内已有同编号产品：改价 / 换文件 / 停单 / 跳过 / 人工 =====
+  const status = String(library.status || '').toLowerCase()
+  const offlineNote = hasNote(notes, 'offline')
+
+  if (status === 'admin_offline') {
+    if (offlineNote) {
+      return skip('SKIP_ALREADY_OFFLINE', '产品已被管理员下架，无需再次下架', base)
+    }
+    return manual('MANUAL_ADMIN_OFFLINE', '产品已被管理员下架，经理无权修改', base)
+  }
+
+  if (offlineNote) {
+    if (status === 'published') {
+      return {
+        ...base,
+        action: 'offline',
+        code: null,
+        reasons: ['价格表标记停单：下架产品'],
+        price: library.price
+      }
+    }
+    return skip('SKIP_ALREADY_OFFLINE', '价格表标记停单，但产品当前非上架状态', base)
+  }
+
+  if (!sheetRow) {
+    return manual('MANUAL_NO_SHEET_ROW', '价格表中未找到该编号订单，请人工核对价格', base)
+  }
+  if (sheetPrice === null) {
+    return manual('MANUAL_PRICE_INVALID', '价格表中该订单未识别到有效单价，请人工核对', base)
+  }
+
+  const priceChanged = Math.abs(sheetPrice - library.price) > 1e-6
+  const percent = priceChanged ? priceChangePercent(library.price, sheetPrice) : null
+
+  const links = collectLinks(library.options)
+  const linkChanged = Boolean(link) && !links.includes(link)
+  const labelKey = optionMatchKey(input.baseName)
+  const labelMissing =
+    Boolean(labelKey) && !(library.options ?? []).some((option) => optionMatchKey(option.label) === labelKey)
+  const fileChanged = linkChanged || labelMissing || hasNote(notes, 'file_replace')
+
+  if (priceChanged) {
+    reasons.push(`单价 ${library.price} → ${sheetPrice}${percent === null ? '' : `（${formatPercent(percent)}）`}`)
+  }
+  if (fileChanged) {
+    reasons.push(
+      hasNote(notes, 'file_replace')
+        ? '价格表标记换资料：替换资料文件'
+        : '资料文件/链接变化：替换资料文件'
+    )
+  }
+
+  if (!priceChanged && !fileChanged) {
+    return skip('SKIP_NOCHANGE', '价格与资料文件均无变化', base)
+  }
+
+  if (hasNote(notes, 'price_change') && !priceChanged) {
+    warnings.push('备注标记价格变动，但价格表中单价与库内一致，请核对')
+  }
+  if (status === 'offline') {
+    warnings.push('产品当前为下架状态，更新后仍保持下架')
+  }
+  if (status === 'published') {
+    warnings.push('产品已上架，提交前需二次确认')
+  }
+
+  const level: DecisionResult['priceChangeLevel'] =
+    percent !== null && Math.abs(percent) > PRICE_ALERT_RATIO * 100 ? 'danger' : priceChanged ? 'warn' : 'none'
+  if (level === 'danger') {
+    warnings.push(`单价变动 ${formatPercent(percent as number)}，超过 50%，请重点核对`)
+  }
+
+  const action = priceChanged && fileChanged ? 'update_price_file' : priceChanged ? 'update_price' : 'update_file'
+
+  return {
+    ...base,
+    action,
+    code: null,
+    reasons,
+    price: sheetPrice,
+    priceChangePercent: percent,
+    priceChangeLevel: level,
+    fileChanged,
+    requiresPublishedConfirm: status === 'published'
+  }
+}

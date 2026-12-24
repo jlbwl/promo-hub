@@ -16,6 +16,7 @@ const LoginView = () => import('@/views/LoginView.vue')
 const DashboardView = () => import('@/views/DashboardView.vue')
 const ProductListView = () => import('@/views/product/ProductListView.vue')
 const ProductEditView = () => import('@/views/product/ProductEditView.vue')
+const AiWorkbenchView = () => import('@/views/ai-workbench/AiWorkbenchView.vue')
 const CommissionListView = () => import('@/views/commission/CommissionListView.vue')
 const SettlementListView = () => import('@/views/settlement/SettlementListView.vue')
 const SettlementDetailView = () => import('@/views/settlement/SettlementDetailView.vue')
@@ -60,12 +61,17 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '编辑产品' }
       },
       {
+        path: 'ai-workbench',
+        name: 'AiWorkbench',
+        component: AiWorkbenchView,
+        meta: { title: 'AI 工作台' }
+      },
+      {
         path: 'commissions',
         name: 'CommissionList',
         component: CommissionListView,
         meta: { title: '佣金管理' }
-      },
-      {
+      },      {
         path: 'settlements',
         name: 'SettlementList',
         component: SettlementListView,
