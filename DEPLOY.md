@@ -181,11 +181,11 @@ nginx -s reload
 ### 服务器 `.env`（业务配置，首次部署写入，发布不覆盖）
 
 ```bash
-# 数据库配置
-DB_HOST=rm-2zed47q2696h20ai9.mysql.rds.aliyuncs.com
+# 数据库配置（以下主机/库名为当前生产实际值，以服务器 current/api/.env 为准，2026-12-24 核对）
+DB_HOST=rm-2ze5472y4r2n6gr19.mysql.rds.aliyuncs.com
 DB_PORT=3306
-DB_USER=promo_admin
-DB_PASSWORD=<在服务器 .env 中填写>
+DB_USER=jlbtg_mysql
+DB_PASSWORD=<在服务器 .env 中填写，禁止写入仓库或文档>
 DB_NAME=promo_hub
 
 # 应用配置
