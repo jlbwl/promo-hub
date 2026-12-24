@@ -74,6 +74,11 @@
       >
         交单
       </van-tabbar-item>
+      <!-- 中间预留位：让下方凸起的搜索键落在底栏正中，不遮挡任何 Tab 文案 -->
+      <div
+        class="tabbar-search-slot"
+        aria-hidden="true"
+      />
       <!-- 结算（仅登录用户可见；角标 = 未对账结算批次数，打款后未对账时才出现） -->
       <van-tabbar-item
         v-if="isLoggedIn"
@@ -93,6 +98,17 @@
         我的
       </van-tabbar-item>
     </van-tabbar>
+
+    <!-- 底栏中间凸起的搜索键：唤起产品大厅的聚焦搜索面板；面板打开时让位，避免透过毛玻璃露出 -->
+    <button
+      v-show="!isProductDetail && !hallSearchVisible"
+      type="button"
+      class="tabbar-search-fab"
+      aria-label="搜索产品"
+      @click="handleSearchEntry"
+    >
+      <van-icon name="search" />
+    </button>
   </div>
 </template>
 
@@ -104,6 +120,7 @@ import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 import { useSubmissionSummary } from '../composables/useSubmissionSummary'
 import { useNotifications } from '../composables/useNotifications'
+import { useHallSearch } from '../composables/useHallSearch'
 import AppSidebar from './AppSidebar.vue'
 import { buildNavGroups, buildNavItems, resolveActiveNav, type NavEntryName, type NavItem } from './userNav'
 
@@ -225,6 +242,15 @@ const onNavClick = (item: NavItem) => {
   router.push(item.path)
 }
 
+// 凸起的搜索键：唤起大厅的聚焦搜索面板；在其他 Tab 页点击时先回到产品大厅
+const { visible: hallSearchVisible, open: openHallSearch } = useHallSearch()
+const handleSearchEntry = () => {
+  if (!route.path.startsWith('/home')) {
+    router.push('/home')
+  }
+  openHallSearch()
+}
+
 // 监听路由变化，同步更新 Tab 激活状态
 watch(
   () => route.path,
@@ -270,6 +296,53 @@ watch(
 // 底栏文字：选中态加粗，未选中保持克制
 :deep(.van-tabbar-item) {
   letter-spacing: 0.02em;
+}
+
+// 中间预留位：与 Tab 项等宽，保证凸起按钮落在底栏正中
+.tabbar-search-slot {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+// 凸起的搜索键：圆形、品牌渐变、白边切出底栏的「缺口」观感；
+// 只出现在移动端底栏形态，桌面端由顶部导航 + 大厅搜索入口承担
+.tabbar-search-fab {
+  position: fixed;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  padding: 0;
+  border: 4px solid var(--tabbar-bg);
+  border-radius: 50%;
+  background: linear-gradient(150deg, #a2652c 0%, #8a5222 62%, #6b3d17 100%);
+  color: #fff8ed;
+  box-shadow: 0 8px 18px -8px rgba(107, 61, 23, 0.7), 0 2px 6px rgba(60, 45, 25, 0.16);
+  transform: translateX(-50%);
+  cursor: pointer;
+  transition: transform var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
+
+  .van-icon {
+    font-size: 22px;
+  }
+
+  &:active {
+    transform: translateX(-50%) scale(0.94);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+}
+
+@include desktop {
+  .tabbar-search-fab {
+    display: none;
+  }
 }
 
 :deep(.van-tabbar-item--active) {

@@ -1,0 +1,214 @@
+/**
+ * 聚焦搜索面板：历史搜索 / 我的收藏 / 实时搜索结果 / 收起 的交互契约
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import SearchPanel from '../SearchPanel.vue'
+import { get } from '@promo/shared/utils/request'
+
+enableAutoUnmount(afterEach)
+
+vi.mock('@promo/shared/utils/request', () => ({
+  get: vi.fn(),
+}))
+
+vi.mock('vant', () => ({
+  showToast: vi.fn(),
+}))
+
+const mockGet = vi.mocked(get)
+
+/** 防抖窗口略大于面板内 250ms 的搜索防抖 */
+const waitDebounce = () => new Promise(resolve => setTimeout(resolve, 320))
+
+const PRODUCTS = [
+  { id: 'p1', title: '珍珠项链', category: 'v-jewelry', categoryNameSnapshot: '珠宝', coverImage: 'cover-1.jpg', price: 88 },
+  { id: 'p2', title: '珍珠耳钉', category: 'v-jewelry', categoryNameSnapshot: '珠宝', coverImage: '', price: 66 },
+]
+
+const mountPanel = (props: Record<string, unknown> = {}) =>
+  mount(SearchPanel, {
+    props: { show: true, ...props },
+    global: { stubs: { 'van-icon': true } },
+    // 自动聚焦需要真实 DOM 挂载
+    attachTo: document.body,
+  })
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  localStorage.clear()
+  mockGet.mockImplementation((url: string) => {
+    if (url === '/products') {
+      return Promise.resolve({ code: 0, message: 'ok', data: { list: PRODUCTS, total: PRODUCTS.length } })
+    }
+    if (url === '/cart') {
+      return Promise.resolve({
+        code: 0,
+        message: 'ok',
+        data: [
+          {
+            id: 'cart_1',
+            userId: 'u1',
+            productId: 'p1',
+            productName: '珍珠项链',
+            productPrice: 88,
+            coverImage: 'cover-1.jpg',
+            addedAt: '2026-01-01 00:00:00',
+            productStatus: 'published',
+          },
+        ],
+      })
+    }
+    return Promise.reject(new Error(`unexpected url ${url}`))
+  })
+})
+
+describe('历史搜索', () => {
+  it('默认展示最近 5 条关键词，点击直接发起搜索', async () => {
+    localStorage.setItem(
+      'user_hall_search_history',
+      JSON.stringify(['项链', '耳钉', '戒指', '手链', '吊坠', '胸针'])
+    )
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const rows = wrapper.findAll('.history-row')
+    expect(rows).toHaveLength(5)
+    expect(rows[0].text()).toBe('项链')
+
+    await rows[0].trigger('click')
+    await flushPromises()
+
+    expect(mockGet).toHaveBeenCalledWith('/products', expect.objectContaining({ keyword: '项链' }))
+    // 点击历史关键词后，面板下方切换为该关键词的搜索结果
+    const results = wrapper.findAll('.result-row')
+    expect(results).toHaveLength(2)
+    expect(results[0].text()).toContain('珍珠项链')
+  })
+
+  it('没有历史记录时给出空态提示', async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(wrapper.find('.panel-empty').text()).toContain('暂无搜索历史')
+  })
+})
+
+describe('实时搜索', () => {
+  it('输入关键词防抖后展示匹配产品，点击结果抛出选中事件', async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    await wrapper.find('.hall-search__input').setValue('珍珠')
+    expect(mockGet.mock.calls.filter(([url]) => url === '/products')).toHaveLength(0)
+
+    await waitDebounce()
+    await flushPromises()
+
+    expect(mockGet).toHaveBeenCalledWith(
+      '/products',
+      expect.objectContaining({ keyword: '珍珠', page: 1 })
+    )
+    const results = wrapper.findAll('.result-row')
+    expect(results).toHaveLength(2)
+    expect(results[1].text()).toContain('珍珠耳钉')
+
+    await results[0].trigger('click')
+    expect(wrapper.emitted('select-product')?.[0]).toEqual([{ id: 'p1' }])
+  })
+
+  it('访客价格被服务端脱敏时展示「登录后查看」', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url !== '/products') return Promise.reject(new Error(`unexpected url ${url}`))
+      return Promise.resolve({
+        code: 0,
+        message: 'ok',
+        data: { list: [{ id: 'p1', title: '珍珠项链', price: null, priceMasked: true }], total: 1 },
+      })
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    await wrapper.find('.hall-search__input').setValue('珍珠')
+    await waitDebounce()
+    await flushPromises()
+
+    expect(wrapper.find('.result-row').text()).toContain('登录后查看')
+    expect(wrapper.find('.result-row').text()).not.toContain('¥')
+  })
+
+  it('手动隐藏价格时不展示价格', async () => {
+    const wrapper = mountPanel({ maskPrice: true })
+    await flushPromises()
+
+    await wrapper.find('.hall-search__input').setValue('珍珠')
+    await waitDebounce()
+    await flushPromises()
+
+    expect(wrapper.findAll('.result-row')[0].text()).not.toContain('¥')
+  })
+})
+
+describe('我的收藏', () => {
+  it('登录后点击收藏按钮加载 /cart 并展示收藏项', async () => {
+    localStorage.setItem('user_token', 't')
+    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    await wrapper.findAll('.quick-btn')[1].trigger('click')
+    await flushPromises()
+
+    expect(mockGet).toHaveBeenCalledWith('/cart', { userId: 'u1' })
+    const rows = wrapper.findAll('.result-row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].text()).toContain('珍珠项链')
+
+    await rows[0].trigger('click')
+    expect(wrapper.emitted('select-product')?.[0]).toEqual([{ id: 'p1' }])
+  })
+
+  it('访客点击收藏给出登录引导', async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    await wrapper.findAll('.quick-btn')[1].trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('登录后可查看收藏')
+    await wrapper.find('.panel-link').trigger('click')
+    expect(wrapper.emitted('login-required')).toHaveLength(1)
+  })
+})
+
+describe('收起与快捷交单', () => {
+  it('点击遮罩收起面板', async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    await wrapper.find('.hall-search__mask').trigger('click')
+    expect(wrapper.emitted('update:show')?.[0]).toEqual([false])
+  })
+
+  it('键盘搜索键提交后收起面板并记录关键词', async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    await wrapper.find('.hall-search__input').setValue('护肤')
+    await wrapper.find('.hall-search__field').trigger('submit')
+
+    expect(wrapper.emitted('update:show')?.[0]).toEqual([false])
+    expect(JSON.parse(localStorage.getItem('user_hall_search_history') || '[]')).toEqual(['护肤'])
+  })
+
+  it('快捷交单只抛出事件，由大厅页处理跳转', async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    await wrapper.findAll('.quick-btn')[2].trigger('click')
+    expect(wrapper.emitted('submit-order')).toHaveLength(1)
+  })
+})

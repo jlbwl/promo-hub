@@ -8,6 +8,7 @@ import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/t
 import HomeView from '../HomeView.vue'
 import { get, post, del, put } from '@promo/shared/utils/request'
 import { resetPriceVisibility } from '../../composables/usePriceVisibility'
+import { resetHallSearch } from '../../composables/useHallSearch'
 
 enableAutoUnmount(afterEach)
 
@@ -68,12 +69,24 @@ const CategoryListStub = defineComponent({
   template: '<div class="category-list-stub" />',
 })
 
+/** 聚焦搜索面板 stub：只关心大厅是否把打开态传给它 */
+const SearchPanelStub = defineComponent({
+  name: 'SearchPanel',
+  props: {
+    show: { type: Boolean, default: false },
+    maskPrice: { type: Boolean, default: false },
+  },
+  emits: ['update:show', 'select-product', 'submit-order', 'login-required'],
+  template: '<div class="search-panel-stub" />',
+})
+
 const mountHome = (stubOverrides: Record<string, unknown> = {}) =>
   mount(HomeView, {
     global: {
       stubs: {
         ProductCard: true,
         CategoryList: true,
+        SearchPanel: SearchPanelStub,
         'van-list': VanListStub,
         'van-pull-refresh': PassthroughStub,
         'van-search': true,
@@ -93,6 +106,8 @@ beforeEach(() => {
   localStorage.clear()
   // 可见性状态是模块级的，逐用例复位，避免上一个用例的偏好值串到下一个
   resetPriceVisibility()
+  // 搜索面板同样是模块级开关，逐用例复位
+  resetHallSearch()
   mockGet.mockImplementation((url: string) => {
     if (url === '/categories') {
       return Promise.resolve({ code: 0, message: 'ok', data: { list: [] } })
@@ -908,5 +923,53 @@ describe('分类锚点联动', () => {
     await flushPromises()
 
     expect(showToast).toHaveBeenCalledWith('该分类暂无产品')
+  })
+})
+
+/**
+ * 聚焦搜索入口：大厅顶部不再内联搜索框，改为唤起悬浮搜索面板
+ */
+describe('聚焦搜索入口', () => {
+  const mockHall = () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/categories') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: [] } })
+      }
+      if (url === '/products') {
+        return Promise.resolve({
+          code: 0,
+          message: 'ok',
+          data: { list: [{ id: 'p1', title: '产品1', price: 10 }], total: 1 },
+        })
+      }
+      return Promise.reject(new Error('network down'))
+    })
+  }
+
+  it('点击顶部搜索入口打开搜索面板，面板初始为收起态', async () => {
+    mockHall()
+    const wrapper = mountHome()
+    await flushPromises()
+
+    expect(wrapper.findComponent(SearchPanelStub).props('show')).toBe(false)
+
+    await wrapper.find('.mast-search-trigger').trigger('click')
+
+    expect(wrapper.findComponent(SearchPanelStub).props('show')).toBe(true)
+  })
+
+  it('面板关闭后回到大厅原页面，列表数据不变', async () => {
+    mockHall()
+    const wrapper = mountHome()
+    await flushPromises()
+    const productCalls = mockGet.mock.calls.filter(([url]) => url === '/products').length
+
+    await wrapper.find('.mast-search-trigger').trigger('click')
+    wrapper.findComponent(SearchPanelStub).vm.$emit('update:show', false)
+    await flushPromises()
+
+    expect(wrapper.findComponent(SearchPanelStub).props('show')).toBe(false)
+    expect(wrapper.findAllComponents({ name: 'ProductCard' })).toHaveLength(1)
+    expect(mockGet.mock.calls.filter(([url]) => url === '/products')).toHaveLength(productCalls)
   })
 })

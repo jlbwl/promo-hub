@@ -10,15 +10,17 @@
       class="home-mast"
     >
       <div class="mast-inner">
-        <!-- 顶部搜索栏 + 使用说明入口 -->
+        <!-- 顶部搜索入口：点击唤起聚焦搜索面板（移动端也可从底栏中间凸起的搜索键唤起） -->
         <div class="mast-top-row">
-          <van-search
-            v-model="searchKeyword"
-            class="mast-search"
-            shape="round"
-            placeholder="搜索产品"
-            @search="handleSearch"
-          />
+          <button
+            type="button"
+            class="mast-search-trigger"
+            aria-label="搜索产品"
+            @click="openHallSearch"
+          >
+            <van-icon name="search" />
+            <span class="mast-search-trigger__text">搜索产品</span>
+          </button>
           <UsageGuideButton v-bind="HOME_USAGE_GUIDE" />
         </div>
 
@@ -225,12 +227,21 @@
         </van-list>
       </div>
     </van-pull-refresh>
+
+    <!-- 聚焦搜索面板：从底部上滑的半屏毛玻璃面板，关闭后回到大厅原页面 -->
+    <SearchPanel
+      v-model:show="searchVisible"
+      :mask-price="priceHidden"
+      @select-product="handleSearchSelect"
+      @submit-order="handleQuickSubmission"
+      @login-required="handleSearchLoginRequired"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { get, post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -239,12 +250,14 @@ import { showToast, showConfirmDialog } from 'vant'
 import ProductCard from '../components/ProductCard.vue'
 import CategoryList from '../components/CategoryList.vue'
 import UsageGuideButton from '../components/UsageGuideButton.vue'
+import SearchPanel from '../components/SearchPanel.vue'
 import { HOME_USAGE_GUIDE } from '../components/usageGuides'
 import { useUser } from '../composables/useLocalStorage'
 import { usePriceVisibility } from '../composables/usePriceVisibility'
 import { useProductCategories, resolveCategoryGroupKey } from '../composables/useProductCategories'
 import { useCategoryAnchor } from '../composables/useCategoryAnchor'
 import { usePromoBanners, type HomeBannerItem } from '../composables/usePromoBanners'
+import { useHallSearch } from '../composables/useHallSearch'
 
 /**
  * 路由实例
@@ -290,9 +303,9 @@ const {
 } = useCategoryAnchor({ root: pageRef, header: mastRef })
 
 /**
- * 搜索关键词
+ * 聚焦搜索面板：开关状态与底栏中间的搜索键共用（模块级状态）
  */
-const searchKeyword = ref('')
+const { visible: searchVisible, open: openHallSearch, close: closeHallSearch } = useHallSearch()
 
 /**
  * 大厅轮播：数据完全来自后台「首页轮播」，空列表不展示轮播区
@@ -334,6 +347,11 @@ const retryBanners = () => {
 
 onMounted(() => {
   void loadBanners()
+})
+
+onBeforeUnmount(() => {
+  // 离开大厅时收起面板：返回大厅不应残留上次的搜索态
+  closeHallSearch()
 })
 
 /**
@@ -561,10 +579,10 @@ const loadProducts = async (replace = false): Promise<boolean> => {
   inFlightCount += 1
   try {
     // 分类标签只做锚点联动，不参与服务端筛选：一次拉取全部分类再按分组展示
+    // 关键词搜索已收进聚焦搜索面板，大厅列表始终是全量数据
     const res = await get<{ list: HomeProduct[]; total: number }>('/products', {
       page: page.value,
       pageSize,
-      keyword: searchKeyword.value || undefined,
     })
     // 请求期间切换了搜索或再次刷新，丢弃过期响应
     if (seq !== querySeq) {
@@ -706,17 +724,48 @@ const handleCategorySelect = (categoryId: string) => {
 }
 
 /**
- * 搜索产品
+ * 面板里选中产品：先收起面板，再按大厅既有规则（访客引导登录）进入详情
  */
-const handleSearch = () => {
-  reloadProducts()
+const handleSearchSelect = (product: { id: string }) => {
+  closeHallSearch()
+  goToDetail(product)
+}
+
+/**
+ * 面板「快捷交单」：访客先引导登录，登录用户直接进交单页
+ */
+const handleQuickSubmission = () => {
+  closeHallSearch()
+  if (!localStorage.getItem('user_token')) {
+    showConfirmDialog({
+      title: '提示',
+      message: '访客模式不支持此功能，请登录后使用',
+      confirmButtonText: '去登录',
+      cancelButtonText: '随便逛逛',
+      teleport: 'body',
+    })
+      .then(() => {
+        router.push('/login')
+      })
+      .catch(() => {})
+    return
+  }
+  router.push('/submission')
+}
+
+/**
+ * 面板「我的收藏」未登录时的去登录入口
+ */
+const handleSearchLoginRequired = () => {
+  closeHallSearch()
+  router.push('/login')
 }
 
 /**
  * 跳转产品详情
  * 访客模式：不进入详情页，弹窗引导登录（做单业绩归属登录者）
  */
-const goToDetail = (product: HomeProduct) => {
+const goToDetail = (product: { id: string }) => {
   const loggedIn = !!localStorage.getItem('user_token')
   if (loggedIn) {
     router.push(`/product/${product.id}`)
@@ -900,39 +949,46 @@ const onRefresh = async () => {
   gap: 12px;
 }
 
-.mast-search {
+// 搜索入口与右上角使用说明图标同一行，留出明确间距；
+// 入口本身只是触发器，真正的搜索在其中弹出的聚焦搜索面板里完成
+.mast-search-trigger {
+  display: flex;
   flex: 1;
+  align-items: center;
+  gap: 7px;
   min-width: 0;
-  padding: 0 !important;
-  background: transparent;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--mast-search-line);
+  border-radius: 10px;
+  background: var(--mast-search-bg);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  color: var(--mast-muted);
+  cursor: pointer;
+  transition: all var(--duration) var(--ease);
 
-  :deep(.van-search__content) {
-    height: 38px;
-    align-items: center;
-    background: var(--mast-search-bg);
-    border: 1px solid var(--mast-search-line);
-    border-radius: 10px;
-    // 裁掉内部输入区直角背景，保证右侧圆角在任何构建顺序下都完整
-    overflow: hidden;
-  }
-
-  // 输入区必须透明，避免白色直角背景盖住右侧圆角
-  :deep(.van-search__field) {
-    background-color: transparent;
-  }
-
-  :deep(.van-field__control) {
-    font-size: 11.5px;
-    color: var(--mast-ink);
-  }
-
-  :deep(.van-field__control::placeholder) {
-    color: var(--mast-muted);
-  }
-
-  :deep(.van-icon) {
+  .van-icon {
+    flex: 0 0 auto;
+    font-size: 15px;
     color: var(--brand);
   }
+
+  &:active {
+    transform: scale(0.99);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+}
+
+.mast-search-trigger__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hall-banner {

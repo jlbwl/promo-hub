@@ -11,6 +11,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    BottomSheet: typeof import('./src/components/BottomSheet.vue')['default']
     CartItem: typeof import('./src/components/CartItem.vue')['default']
     CategoryList: typeof import('./src/components/CategoryList.vue')['default']
     ExportExcelButton: typeof import('./src/components/ExportExcelButton.vue')['default']
@@ -19,6 +20,7 @@ declare module 'vue' {
     ProductCard: typeof import('./src/components/ProductCard.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    SearchPanel: typeof import('./src/components/SearchPanel.vue')['default']
     UsageGuideButton: typeof import('./src/components/UsageGuideButton.vue')['default']
     UserAvatar: typeof import('./src/components/UserAvatar.vue')['default']
     VanActionBar: typeof import('vant/es')['ActionBar']

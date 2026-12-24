@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, reactive } from 'vue'
 import { mount } from '@vue/test-utils'
 import TabbarLayout from '../TabbarLayout.vue'
+import { resetHallSearch, useHallSearch } from '../../composables/useHallSearch'
 
 const routerState = vi.hoisted(() => ({ path: '/profile', push: vi.fn() }))
 
@@ -96,5 +97,40 @@ describe('底部导航 · 佣金入口', () => {
     const wrapper = mountLayout('/profile/payment', true)
     expect(tabLabels(wrapper)).toHaveLength(4)
     expect(wrapper.findComponent(VanTabbarStub).props('modelValue')).toBe('profile')
+  })
+})
+
+/**
+ * 底栏中间凸起的搜索键：唤起产品大厅的聚焦搜索面板
+ */
+describe('底部导航 · 搜索键', () => {
+  beforeEach(() => {
+    routerState.push.mockClear()
+    resetHallSearch()
+  })
+
+  it('在产品大厅点击搜索键直接打开面板，不额外跳转', async () => {
+    const wrapper = mountLayout('/home', true)
+    const fab = wrapper.find('.tabbar-search-fab')
+
+    expect(fab.exists()).toBe(true)
+    await fab.trigger('click')
+
+    expect(useHallSearch().visible.value).toBe(true)
+    expect(routerState.push).not.toHaveBeenCalled()
+  })
+
+  it('在其他 Tab 页点击搜索键先回到产品大厅，再打开面板', async () => {
+    const wrapper = mountLayout('/profile', true)
+
+    await wrapper.find('.tabbar-search-fab').trigger('click')
+
+    expect(routerState.push).toHaveBeenCalledWith('/home')
+    expect(useHallSearch().visible.value).toBe(true)
+  })
+
+  it('产品详情页不展示搜索键', () => {
+    const wrapper = mountLayout('/product/p1', true)
+    expect(wrapper.find('.tabbar-search-fab').attributes('style')).toContain('display: none')
   })
 })
