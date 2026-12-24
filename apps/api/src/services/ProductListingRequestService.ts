@@ -154,6 +154,9 @@ export class ProductListingRequestService {
       reviewAction === 'approve' && teamScopeInput
         ? normalizeProductTeamScopeInput(teamScopeInput)
         : undefined
+    if (normalizedScope) {
+      await productTeamScopeService.ensureReady()
+    }
 
     const request = await findProductListingRequestById(id)
     if (!request) {

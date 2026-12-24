@@ -105,6 +105,30 @@ describe('readProductScopeEntries / readProductTeamScopes', () => {
     expect(scopes.get('p1')).toEqual({ mode: 'specified', teams: [{ teamKey: 'teama', teamName: '团队A' }] })
     expect(scopes.get('p2')).toEqual({ mode: 'all', teams: [] })
   })
+
+  it('关联表未迁移时按「无指定团队」降级，不抛错', async () => {
+    mockColumnExists(true)
+    mockQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('teamScope')) return [{ id: 'p1', teamScope: 'specified' }]
+      throw Object.assign(new Error("Table 'promo_db.product_team_scopes' doesn't exist"), {
+        code: 'ER_NO_SUCH_TABLE',
+        errno: 1146,
+      })
+    })
+
+    const scopes = await readProductTeamScopes(['p1'])
+    expect(scopes.get('p1')).toEqual({ mode: 'specified', teams: [] })
+  })
+
+  it('其它数据库错误照常抛出，不静默吞掉', async () => {
+    mockColumnExists(true)
+    mockQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('teamScope')) return [{ id: 'p1', teamScope: 'all' }]
+      throw Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' })
+    })
+
+    await expect(readProductTeamScopes(['p1'])).rejects.toThrow('connect ETIMEDOUT')
+  })
 })
 
 describe('replaceProductTeamScope', () => {

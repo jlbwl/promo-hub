@@ -21,8 +21,10 @@ const scopeMock = vi.hoisted(() => ({
   setScope: vi.fn(),
   getScope: vi.fn(),
   isVisibleToTeam: vi.fn(),
+  visibleProductIds: vi.fn(),
   listTeamOptions: vi.fn(),
   resolveActorTeamName: vi.fn(),
+  ensureReady: vi.fn(),
 }))
 
 vi.mock('../../data/index.js', () => dataMocks)
@@ -77,6 +79,7 @@ beforeEach(() => {
       { teamKey: '团队b', teamName: '团队B' },
     ],
   })
+  scopeMock.ensureReady.mockResolvedValue(undefined)
 })
 
 describe('ProductListingRequestService.review + 订单资源分配', () => {
@@ -114,6 +117,17 @@ describe('ProductListingRequestService.review + 订单资源分配', () => {
 
     expect(dataMocks.updateProduct).not.toHaveBeenCalled()
     expect(scopeMock.setScope).not.toHaveBeenCalled()
+  })
+
+  it('迁移未执行时提前报错，不出现已上架但分配未落库的中间态', async () => {
+    scopeMock.ensureReady.mockRejectedValue(new Error('订单资源分配尚未启用（数据库迁移未执行）'))
+
+    await expect(
+      productListingRequestService.review('plr_1', 'approve', '', '管理员', { mode: 'all' })
+    ).rejects.toThrow('订单资源分配尚未启用')
+
+    expect(dataMocks.updateProduct).not.toHaveBeenCalled()
+    expect(dataMocks.reviewProductListingRequest).not.toHaveBeenCalled()
   })
 
   it('驳回不写分配', async () => {

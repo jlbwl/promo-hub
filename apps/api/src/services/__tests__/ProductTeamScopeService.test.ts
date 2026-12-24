@@ -5,6 +5,7 @@ const dataMocks = vi.hoisted(() => ({
   replaceProductTeamScope: vi.fn(),
   readDistinctUserTeamNames: vi.fn(),
   readUser: vi.fn(),
+  hasProductTeamScopeColumn: vi.fn(),
   query: vi.fn(),
   queryOne: vi.fn(),
   withTransaction: vi.fn(),
@@ -37,6 +38,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   dataMocks.replaceProductTeamScope.mockResolvedValue(undefined)
   dataMocks.readDistinctUserTeamNames.mockResolvedValue(['团队A', '团队B'])
+  dataMocks.hasProductTeamScopeColumn.mockResolvedValue(true)
 })
 
 describe('normalizeTeamScopeMode', () => {
@@ -140,6 +142,16 @@ describe('ProductTeamScopeService', () => {
     ])
     expect(cacheMock.delete).toHaveBeenCalledWith('product:p1')
     expect(cacheMock.deletePattern).toHaveBeenCalledWith('product:list:*')
+  })
+
+  it('迁移未执行时 setScope 明确报错且不写库', async () => {
+    dataMocks.hasProductTeamScopeColumn.mockResolvedValue(false)
+
+    await expect(
+      productTeamScopeService.setScope('p1', { mode: 'all' })
+    ).rejects.toThrow('订单资源分配尚未启用')
+
+    expect(dataMocks.replaceProductTeamScope).not.toHaveBeenCalled()
   })
 
   it('isVisibleToTeam 命中指定团队时为 true，未命中为 false', async () => {

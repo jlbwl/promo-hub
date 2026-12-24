@@ -83,7 +83,17 @@ export async function readProductScopeModes(
   return result
 }
 
-/** 批量读取指定团队明细 */
+/** MySQL 表不存在：迁移未执行时的唯一可容忍错误（其余错误必须抛出，不能掩盖故障） */
+function isMissingTableError(error: unknown): boolean {
+  const e = error as { code?: string; errno?: number }
+  return e?.code === 'ER_NO_SUCH_TABLE' || e?.errno === 1146
+}
+
+/**
+ * 批量读取指定团队明细。
+ * 关联表未迁移时（代码先于迁移上线）按「无指定团队」处理，让产品维持全部团队可见，
+ * 避免详情/下单直接 5xx；其它数据库错误照常抛出，不静默吞掉。
+ */
 export async function readProductScopeEntries(
   productIds: string[]
 ): Promise<Map<string, ProductTeamScopeEntry[]>> {
@@ -92,10 +102,16 @@ export async function readProductScopeEntries(
   if (ids.length === 0) return result
 
   const placeholders = ids.map(() => '?').join(',')
-  const rows = (await query(
-    `SELECT productId, teamKey, teamName FROM ${SCOPES_TABLE} WHERE productId IN (${placeholders}) ORDER BY teamName`,
-    ids
-  )) as Array<{ productId: string; teamKey: string; teamName: string }>
+  let rows: Array<{ productId: string; teamKey: string; teamName: string }>
+  try {
+    rows = (await query(
+      `SELECT productId, teamKey, teamName FROM ${SCOPES_TABLE} WHERE productId IN (${placeholders}) ORDER BY teamName`,
+      ids
+    )) as Array<{ productId: string; teamKey: string; teamName: string }>
+  } catch (error) {
+    if (!isMissingTableError(error)) throw error
+    return result
+  }
   rows.forEach((row) => {
     const list = result.get(row.productId) || []
     list.push({ teamKey: row.teamKey, teamName: row.teamName })

@@ -12,6 +12,7 @@
  */
 import { getErrorMessage, throwBadRequest, type ProductTeamScopeMode } from '@promo/shared'
 import {
+  hasProductTeamScopeColumn,
   readDistinctUserTeamNames,
   readProductTeamScopes,
   readUser,
@@ -124,9 +125,20 @@ export class ProductTeamScopeService {
     return result
   }
 
+  /**
+   * 迁移就绪校验：新结构未迁移时明确报错。
+   * 审核通过场景在改动任何数据之前调用，避免「产品已上架、分配没落库」的半成品状态。
+   */
+  async ensureReady(): Promise<void> {
+    if (!(await hasProductTeamScopeColumn())) {
+      throwBadRequest('订单资源分配尚未启用（数据库迁移未执行），请先执行迁移后重试')
+    }
+  }
+
   /** 覆盖写入分配结果；mode=all 时清空指定团队明细 */
   async setScope(productId: string, input: ProductTeamScopeInput): Promise<NormalizedProductTeamScope> {
     const normalized = normalizeProductTeamScopeInput(input)
+    await this.ensureReady()
     await replaceProductTeamScope(productId, normalized.mode, normalized.teams)
     await this.invalidateProductCache(productId)
     return normalized
