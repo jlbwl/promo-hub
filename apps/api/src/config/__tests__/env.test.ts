@@ -57,4 +57,27 @@ describe('parseEnv', () => {
     const custom = parseEnv({ ...baseEnv, REDIS_HOST: 'redis', REDIS_PORT: '6380', REDIS_DB: '2' })
     expect(custom.env.redis).toMatchObject({ host: 'redis', port: 6380, db: 2 })
   })
+
+  it('AI 工作台单价扣减默认 2 元，按分存储', () => {
+    expect(parseEnv(baseEnv).env.aiWorkbench).toEqual({ priceDeductionCents: 200 })
+  })
+
+  it('AI 工作台单价扣减支持两位小数并校验范围', () => {
+    expect(
+      parseEnv({ ...baseEnv, AI_WORKBENCH_PRICE_DEDUCTION: '2.5' }).env.aiWorkbench.priceDeductionCents
+    ).toBe(250)
+    expect(
+      parseEnv({ ...baseEnv, AI_WORKBENCH_PRICE_DEDUCTION: '0' }).env.aiWorkbench.priceDeductionCents
+    ).toBe(0)
+
+    expect(() => parseEnv({ ...baseEnv, AI_WORKBENCH_PRICE_DEDUCTION: '1.234' })).toThrow(
+      /AI_WORKBENCH_PRICE_DEDUCTION 必须是最多两位小数/
+    )
+    expect(() => parseEnv({ ...baseEnv, AI_WORKBENCH_PRICE_DEDUCTION: '-1' })).toThrow(
+      /AI_WORKBENCH_PRICE_DEDUCTION 必须是最多两位小数/
+    )
+    expect(() => parseEnv({ ...baseEnv, AI_WORKBENCH_PRICE_DEDUCTION: '10001' })).toThrow(
+      /AI_WORKBENCH_PRICE_DEDUCTION 必须在/
+    )
+  })
 })

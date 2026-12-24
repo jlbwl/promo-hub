@@ -5,4 +5,5 @@ export { parseDocxTitle, extractOrderNo, extractDatePrefix, optionMatchKey, titl
 export { parsePriceSheet, groupBands, classifyNoteText, splitNoteNames, attributeNoteNames, sheetDateHint } from './sheet.js'
 export { composeDescription, DESCRIPTION_MAX_LENGTH } from './description.js'
 export { decideItem, PRICE_ALERT_RATIO } from './decision.js'
+export { applyPriceDeduction, formatPriceYuan, toPriceCents } from './price.js'
 export { planOptions, optionsEqual, collectLinks } from './options.js'

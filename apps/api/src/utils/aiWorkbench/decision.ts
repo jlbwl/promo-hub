@@ -10,6 +10,7 @@
  */
 import type { DecisionInput, DecisionResult, ManualCode, SheetNoteType, SkipCode } from './types.js'
 import { collectLinks } from './options.js'
+import { applyPriceDeduction, formatPriceYuan } from './price.js'
 import { optionMatchKey, parseDocxTitle } from './title.js'
 
 /** 价格变动高亮阈值：超过 50%（含上浮与下调）需二次确认 */
@@ -67,7 +68,12 @@ type DecisionBase = Pick<
 export function decideItem(input: DecisionInput): DecisionResult {
   const { library, sheetRow, link } = input
   const notes = input.noteTypes
-  const sheetPrice = sheetRow?.price ?? null
+  const rawSheetPrice = sheetRow?.price ?? null
+  const deducted = rawSheetPrice === null ? null : applyPriceDeduction(rawSheetPrice, input.priceDeductionCents)
+  // 入库价统一按扣减后计算；扣减后 <= 0 的行不允许写库
+  const sheetPrice = deducted ? deducted.value : null
+  const deductionReason = (rawCents: number): string =>
+    `任务 ${input.orderNo || '未知'} 扣减后单价为负数（原始 ${formatPriceYuan(rawCents)} 元，扣减 ${formatPriceYuan(input.priceDeductionCents)} 元），请检查扣减配置`
   const finalTitle = library?.title || input.parsedTitle
   const titleSource: 'library' | 'parsed' = library ? 'library' : 'parsed'
   const warnings: string[] = []
@@ -103,6 +109,9 @@ export function decideItem(input: DecisionInput): DecisionResult {
     if (!sheetRow) {
       return manual('MANUAL_NO_SHEET_ROW', '价格表中未找到该编号订单，无法自动创建', base)
     }
+    if (deducted !== null && deducted.cents <= 0) {
+      return manual('MANUAL_PRICE_DEDUCTION_INVALID', deductionReason(deducted.rawCents), base)
+    }
     if (sheetPrice === null) {
       return manual('MANUAL_PRICE_INVALID', '价格表中该订单未识别到有效单价，请人工核对', base)
     }
@@ -110,7 +119,11 @@ export function decideItem(input: DecisionInput): DecisionResult {
       return manual('MANUAL_TITLE_CONFLICT', `标题「${finalTitle}」已被其它产品占用，请人工修改标题`, base)
     }
     reasons.push('新建草稿')
-    reasons.push(`推广费 ${sheetPrice}`)
+    reasons.push(
+      input.priceDeductionCents > 0 && rawSheetPrice !== null
+        ? `推广费 ${sheetPrice}（原始 ${rawSheetPrice} − 扣减 ${formatPriceYuan(input.priceDeductionCents)}）`
+        : `推广费 ${sheetPrice}`
+    )
     if (hasNote(notes, 'new')) reasons.push('价格表标记为新增')
     return {
       ...base,
@@ -149,6 +162,9 @@ export function decideItem(input: DecisionInput): DecisionResult {
 
   if (!sheetRow) {
     return manual('MANUAL_NO_SHEET_ROW', '价格表中未找到该编号订单，请人工核对价格', base)
+  }
+  if (deducted !== null && deducted.cents <= 0) {
+    return manual('MANUAL_PRICE_DEDUCTION_INVALID', deductionReason(deducted.rawCents), base)
   }
   if (sheetPrice === null) {
     return manual('MANUAL_PRICE_INVALID', '价格表中该订单未识别到有效单价，请人工核对', base)

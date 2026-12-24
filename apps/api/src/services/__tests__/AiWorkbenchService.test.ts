@@ -95,7 +95,10 @@ describe('AiWorkbenchService', () => {
     expect(result.items).toHaveLength(1)
     const item = result.items[0]
     expect(item.action).toBe('create')
-    expect(item.price).toBe(12)
+    // 默认全局扣减 2 元：原始 12 → 入库 10
+    expect(item.price).toBe(10)
+    expect(item.sheetPrice).toBe(12)
+    expect(result.priceDeduction).toBe(2)
     expect(item.title).toBe('财通不限三任意卡-数据')
     expect(item.optionLabel).toBe('财通不限三任意卡-12299')
     expect(item.options).toEqual([
@@ -152,7 +155,10 @@ describe('AiWorkbenchService', () => {
     const item = result.items[0]
     expect(item.titleSource).toBe('library')
     expect(item.title).toBe('财通不限三任意卡-数据')
-    expect(item.action).toBe('update_file')
+    // 库内仍是未扣减的 12，本批扣减后 10 → 改价 + 换资料
+    expect(item.action).toBe('update_price_file')
+    expect(item.price).toBe(10)
+    expect(item.sheetPrice).toBe(12)
     expect(item.options).toHaveLength(1)
     expect(item.options[0]?.label).toBe('财通不限三任意卡-12299')
     expect(item.options[0]?.redirectUrl).toBe('https://www.haikebiaodan.com/?id=994301511910998016')
@@ -177,10 +183,12 @@ describe('AiWorkbenchService', () => {
 
     expect(result.summary.success).toBe(1)
     expect(result.results[0].code).toBe('OK_CREATED')
+    expect(result.deduction).toEqual({ count: 1, amount: 2 })
+    expect(loggerMock.info).toHaveBeenCalledWith('[AI 工作台] 已对 1 个产品统一扣减 2 元')
     const [payload, role] = mocks.createProduct.mock.calls[0]
     expect(role).toBe('manager')
     expect(payload.status).toBe('draft')
-    expect(payload.price).toBe(12)
+    expect(payload.price).toBe(10)
     expect(payload.managerId).toBe(MANAGER_ID)
     expect(payload.title).toBe('财通不限三任意卡-数据')
     expect(payload.options).toEqual([
@@ -228,7 +236,7 @@ describe('AiWorkbenchService', () => {
       sheetOcr: sheetWords,
       docs: [{ fileName: '12.24-财通不限三任意卡-数据-12299.docx', buffer: await buildDocx() }]
     })
-    expect(preview.items[0].action).toBe('update_file')
+    expect(preview.items[0].action).toBe('update_price_file')
     expect(preview.items[0].requiresPublishedConfirm).toBe(true)
 
     mocks.readProduct.mockResolvedValue({
@@ -266,10 +274,13 @@ describe('AiWorkbenchService', () => {
       items: [{ itemKey: confirmed.items[0].itemKey }],
       req: fakeRequest()
     })
-    expect(done.results[0].code).toBe('OK_FILE_REPLACED')
+    expect(done.results[0].code).toBe('OK_PRICE_FILE_UPDATED')
+    expect(done.deduction).toEqual({ count: 1, amount: 2 })
     expect(mocks.updateProduct).toHaveBeenCalledTimes(1)
     const [, managerId, updateData] = mocks.updateProduct.mock.calls[0]
     expect(managerId).toBe(MANAGER_ID)
+    // 写库价为扣减后的 10，而不是价格表原始 12
+    expect(updateData.price).toBe(10)
     expect(updateData.options?.[0]?.redirectUrl).toBe('https://www.haikebiaodan.com/?id=994301511910998016')
     expect(mocks.logAdminOperation).toHaveBeenCalledTimes(1)
   })

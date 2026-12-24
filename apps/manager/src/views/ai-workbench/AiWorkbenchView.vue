@@ -177,6 +177,13 @@
           数据行 {{ preview.sheet.rowCount }} · 备注 {{ preview.sheet.noteCount }}
           <template v-if="preview.sheet.dateHint">· 日期 {{ preview.sheet.dateHint }}</template>
         </span>
+        <el-tag
+          v-if="preview.priceDeduction > 0"
+          size="small"
+          type="warning"
+        >
+          单价统一扣减 {{ preview.priceDeduction }} 元
+        </el-tag>
       </div>
 
       <el-alert
@@ -253,8 +260,8 @@
           </template>
         </el-table-column>
         <el-table-column
-          label="单价"
-          width="120"
+          label="扣减后单价"
+          width="150"
         >
           <template #default="{ row }">
             <el-input-number
@@ -269,6 +276,15 @@
               class="price-input"
             />
             <span v-else>{{ row.price ?? '—' }}</span>
+            <div
+              v-if="row.sheetPrice !== null"
+              class="sub-text"
+            >
+              原始 {{ row.sheetPrice }}
+              <template v-if="preview.priceDeduction > 0">
+                · 扣减 {{ preview.priceDeduction }}
+              </template>
+            </div>
             <div
               v-if="row.libraryPrice !== null"
               class="sub-text"
@@ -386,6 +402,9 @@
           <span class="card-subtitle">
             成功 {{ results.summary.success }} · 跳过 {{ results.summary.skipped }} ·
             失败 {{ results.summary.failed }} · 人工 {{ results.summary.manual }}
+            <template v-if="results.deduction.count > 0">
+              · 已对 {{ results.deduction.count }} 个产品统一扣减 {{ results.deduction.amount }} 元
+            </template>
           </span>
         </div>
       </template>

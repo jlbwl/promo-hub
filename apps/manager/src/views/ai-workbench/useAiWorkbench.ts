@@ -58,6 +58,8 @@ export interface AiAnalyzeResult {
   items: AiPreviewItem[]
   unmatchedSheetRows: Array<{ orderNo: string; productName: string; price: number | null; requirement: string }>
   summary: { total: number; create: number; update: number; offline: number; skip: number; manual: number }
+  /** 本批统一扣减的单价金额（元/单） */
+  priceDeduction: number
   warnings: string[]
 }
 
@@ -73,6 +75,8 @@ export interface AiCommitRowResult {
 export interface AiCommitResult {
   results: AiCommitRowResult[]
   summary: { success: number; skipped: number; failed: number; manual: number }
+  /** 本次实际写库并应用了单价扣减的产品数与扣减金额（元） */
+  deduction: { count: number; amount: number }
 }
 
 const ACTION_LABELS: Record<AiAction, string> = {
@@ -92,6 +96,7 @@ const CODE_LABELS: Record<string, string> = {
   SKIP_NO_PRODUCT: '库内无此产品',
   MANUAL_NO_SHEET_ROW: '价格表无此编号',
   MANUAL_PRICE_INVALID: '单价无法识别',
+  MANUAL_PRICE_DEDUCTION_INVALID: '扣减后单价异常',
   MANUAL_ADMIN_OFFLINE: '管理员下架，需管理员处理',
   MANUAL_TITLE_CONFLICT: '标题冲突',
   MANUAL_DOCX_INVALID: '资料文件无法解析',
@@ -283,10 +288,15 @@ export function useAiWorkbench() {
       preview.value = null
       selected.value = {}
       const summary = res.data.summary
+      const deduction = res.data.deduction
+      const deductionText =
+        deduction && deduction.count > 0
+          ? `，已对 ${deduction.count} 个产品统一扣减 ${deduction.amount} 元`
+          : ''
       if (summary.failed > 0) {
-        ElMessage.warning(`提交完成：成功 ${summary.success} 行，失败 ${summary.failed} 行`)
+        ElMessage.warning(`提交完成：成功 ${summary.success} 行，失败 ${summary.failed} 行${deductionText}`)
       } else {
-        ElMessage.success(`提交完成：成功 ${summary.success} 行`)
+        ElMessage.success(`提交完成：成功 ${summary.success} 行${deductionText}`)
       }
     } catch (error) {
       ElMessage.error(getErrorMessage(error, '提交失败，请重试'))

@@ -99,6 +99,7 @@ export type SkipCode = 'SKIP_USER' | 'SKIP_NOCHANGE' | 'SKIP_ALREADY_OFFLINE' | 
 export type ManualCode =
   | 'MANUAL_NO_SHEET_ROW'
   | 'MANUAL_PRICE_INVALID'
+  | 'MANUAL_PRICE_DEDUCTION_INVALID'
   | 'MANUAL_ADMIN_OFFLINE'
   | 'MANUAL_TITLE_CONFLICT'
   | 'MANUAL_DOCX_INVALID'
@@ -125,6 +126,8 @@ export interface DecisionInput {
   library: LibraryProduct | null
   /** 库内是否已有其它产品占用解析标题（创建前冲突预判） */
   titleTaken: boolean
+  /** 全局单价扣减金额（分）；原始单价 − 该值后 <= 0 转人工 */
+  priceDeductionCents: number
 }
 
 export interface DecisionResult {

@@ -287,6 +287,7 @@ function decisionInput(overrides: Partial<DecisionInput> = {}): DecisionInput {
     noteTypes: [],
     library: null,
     titleTaken: false,
+    priceDeductionCents: 0,
     ...overrides
   }
 }
@@ -409,6 +410,67 @@ describe('decideItem 三方信号决策矩阵', () => {
   it('标题被其它产品占用 → 人工，避免创建冲突', () => {
     const result = decideItem(decisionInput({ titleTaken: true }))
     expect(result.code).toBe('MANUAL_TITLE_CONFLICT')
+  })
+
+  it('单价统一扣减：原始 12 元、扣减 2 元 → 入库 10 元', () => {
+    const result = decideItem(decisionInput({ priceDeductionCents: 200 }))
+    expect(result.action).toBe('create')
+    expect(result.price).toBe(10)
+    expect(result.reasons).toContain('推广费 10（原始 12 − 扣减 2）')
+  })
+
+  it('扣减按分计算，不受浮点误差影响', () => {
+    const result = decideItem(
+      decisionInput({
+        priceDeductionCents: 200,
+        sheetRow: {
+          orderNo: '12299',
+          productName: '财通不限三任意卡',
+          rawName: '12.24-财通不限三任意卡-12299',
+          price: 10.01,
+          requirement: '',
+          settlement: '',
+          y: 456
+        }
+      })
+    )
+    expect(result.price).toBe(8.01)
+  })
+
+  it('扣减后单价 <= 0 → 转人工，提示检查扣减配置', () => {
+    const result = decideItem(
+      decisionInput({
+        priceDeductionCents: 200,
+        sheetRow: {
+          orderNo: '12299',
+          productName: '财通不限三任意卡',
+          rawName: '12.24-财通不限三任意卡-12299',
+          price: 2,
+          requirement: '',
+          settlement: '',
+          y: 456
+        }
+      })
+    )
+    expect(result.action).toBe('manual')
+    expect(result.code).toBe('MANUAL_PRICE_DEDUCTION_INVALID')
+    expect(result.price).toBeNull()
+    expect(result.reasons[0]).toContain('任务 12299 扣减后单价为负数')
+    expect(result.reasons[0]).toContain('请检查扣减配置')
+  })
+
+  it('库内价格与扣减后价格一致 → 跳过，不因原始价差误判改价', () => {
+    const result = decideItem(
+      decisionInput({
+        priceDeductionCents: 200,
+        library: library({
+          price: 10,
+          options: [{ label: '财通不限三任意卡-12299', redirectUrl: QR_LINK }]
+        })
+      })
+    )
+    expect(result.action).toBe('skip')
+    expect(result.code).toBe('SKIP_NOCHANGE')
   })
 })
 

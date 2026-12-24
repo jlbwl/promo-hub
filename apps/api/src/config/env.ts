@@ -39,6 +39,11 @@ export interface EnvConfig {
     /** 剩余天数 <= 该值即提示「即将过期」 */
     expiringDays: number
   }
+  /** 渠道经理 AI 工作台（价格表批量导入） */
+  aiWorkbench: {
+    /** 单价统一扣减金额（分）；默认 200 = 2 元 */
+    priceDeductionCents: number
+  }
 }
 
 export interface EnvParseResult {
@@ -71,6 +76,34 @@ function parseIntInRange(
     return fallback
   }
   return value
+}
+
+/**
+ * 解析「元」金额为整数分（最多两位小数），范围 [minCents, maxCents]。
+ * 用分做运算，避免 0.1 + 0.2 之类的浮点误差。
+ */
+function parseYuanCentsInRange(
+  name: string,
+  raw: string | undefined,
+  fallbackCents: number,
+  minCents: number,
+  maxCents: number,
+  issues: string[]
+): number {
+  if (raw === undefined || raw === '') return fallbackCents
+  const text = raw.trim()
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) {
+    issues.push(`${name} 必须是最多两位小数的非负金额（元），当前为 "${raw}"`)
+    return fallbackCents
+  }
+  const cents = Math.round(Number(text) * 100)
+  if (cents < minCents || cents > maxCents) {
+    issues.push(
+      `${name} 必须在 ${minCents / 100}-${maxCents / 100} 元之间，当前为 "${raw}"`
+    )
+    return fallbackCents
+  }
+  return cents
 }
 
 /**
@@ -141,6 +174,16 @@ export function parseEnv(source: Record<string, string | undefined> = process.en
     issues
   )
 
+  // 价格表导入统一扣减：按分存储，业务侧不直接读 process.env
+  const priceDeductionCents = parseYuanCentsInRange(
+    'AI_WORKBENCH_PRICE_DEDUCTION',
+    source.AI_WORKBENCH_PRICE_DEDUCTION,
+    200,
+    0,
+    1000000,
+    issues
+  )
+
   if (issues.length > 0) {
     throw new Error(`环境变量校验失败：\n - ${issues.join('\n - ')}`)
   }
@@ -172,6 +215,9 @@ export function parseEnv(source: Record<string, string | undefined> = process.en
           .trim()
           .replace(/\/+$/, ''),
         expiringDays: leadLinkExpiringDays,
+      },
+      aiWorkbench: {
+        priceDeductionCents,
       },
     },
     warnings,

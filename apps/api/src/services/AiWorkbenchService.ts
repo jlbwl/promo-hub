@@ -46,6 +46,7 @@ import {
 import type { Request } from 'express'
 import { query } from '../db.js'
 import { readYuan } from '../utils/moneyDualWrite.js'
+import { env } from '../config/env.js'
 
 /** 预览缓存 TTL（与 batchToken 有效期一致） */
 const PREVIEW_TTL_SECONDS = 1800
@@ -80,8 +81,10 @@ export interface AiPreviewItem {
   code: SkipCode | ManualCode | null
   reasons: string[]
   warnings: string[]
+  /** 入库单价（已扣减全局配置金额） */
   price: number | null
   libraryPrice: number | null
+  /** 价格表原始单价（未扣减） */
   sheetPrice: number | null
   priceChangePercent: number | null
   priceChangeLevel: 'none' | 'warn' | 'danger'
@@ -110,6 +113,8 @@ export interface AiAnalyzeResult {
   items: AiPreviewItem[]
   unmatchedSheetRows: Array<{ orderNo: string; productName: string; price: number | null; requirement: string }>
   summary: { total: number; create: number; update: number; offline: number; skip: number; manual: number }
+  /** 本批统一扣减的单价金额（元/单） */
+  priceDeduction: number
   warnings: string[]
 }
 
@@ -164,12 +169,15 @@ export interface CommitRowResult {
 export interface CommitResult {
   results: CommitRowResult[]
   summary: { success: number; skipped: number; failed: number; manual: number }
+  /** 本次实际写库并应用了单价扣减的产品数与扣减金额（元） */
+  deduction: { count: number; amount: number }
 }
 
 interface CachedPreview {
   managerId: string
   createdAt: number
   defaultCategoryId: string
+  priceDeductionCents: number
   items: AiPreviewItem[]
 }
 
@@ -315,6 +323,8 @@ export class AiWorkbenchService {
     const items: AiPreviewItem[] = []
     const usedKeys = new Set<string>()
     const docOrderNos = new Set<string>()
+    // 全局扣减配置：原始单价 − 扣减值 才是入库/展示价
+    const priceDeductionCents = env.aiWorkbench.priceDeductionCents
 
     for (const doc of input.docs) {
       // 微信拖拽常带「(1)」重名后缀，先清掉再解析，避免编号命中而名称对不上
@@ -378,8 +388,18 @@ export class AiWorkbenchService {
         sheetRow,
         noteTypes,
         library,
-        titleTaken: !library && titleSet.has(parsed.title)
+        titleTaken: !library && titleSet.has(parsed.title),
+        priceDeductionCents
       })
+
+      if (decision.code === 'MANUAL_PRICE_DEDUCTION_INVALID') {
+        logger.warn(`[AI 工作台] ${decision.reasons.join('；')}`, {
+          managerId: input.managerId,
+          orderNo: parsed.orderNo,
+          sheetPrice: sheetRow?.price ?? null,
+          priceDeductionCents
+        })
+      }
 
       const title = decision.finalTitle || parsed.title
       const description = composeDescription({
@@ -464,6 +484,7 @@ export class AiWorkbenchService {
       items,
       unmatchedSheetRows,
       summary,
+      priceDeduction: priceDeductionCents / 100,
       warnings
     }
 
@@ -471,6 +492,7 @@ export class AiWorkbenchService {
       managerId: input.managerId,
       createdAt: Date.now(),
       defaultCategoryId: (input.defaultCategoryId || '').trim(),
+      priceDeductionCents,
       items
     }
     await getCacheService().set(previewCacheKey(input.managerId, batchToken), cached, PREVIEW_TTL_SECONDS)
@@ -493,6 +515,8 @@ export class AiWorkbenchService {
 
     const results: CommitRowResult[] = []
     let claimed = false
+    let deductionCount = 0
+    let deductionCents = 0
 
     // 同一经理的提交串行执行；锁内重新读取并立即删除预览（认领一次），
     // 避免并发/重复点击导致同一批次重复建品或重复改价。
@@ -526,6 +550,16 @@ export class AiWorkbenchService {
           }
           results.push(await this.executeRow(preview, row, effectiveInput))
         }
+
+        // 仅统计真正写入了价格的行，避免把跳过/换资料也算作扣减
+        if (cached.priceDeductionCents > 0) {
+          deductionCents = cached.priceDeductionCents
+          for (const result of results) {
+            if (!['OK_CREATED', 'OK_PRICE_UPDATED', 'OK_PRICE_FILE_UPDATED'].includes(result.code)) continue
+            const preview = itemMap.get(result.itemKey)
+            if (preview && preview.sheetPrice !== null) deductionCount += 1
+          }
+        }
       },
       { ttlSeconds: 120 }
     )
@@ -541,8 +575,17 @@ export class AiWorkbenchService {
       failed: results.filter((item) => item.code.startsWith('FAIL_')).length,
       manual: results.filter((item) => item.code.startsWith('MANUAL_')).length
     }
-    logger.info('[AI 工作台] 提交完成', { managerId: input.managerId, batchToken: input.batchToken, summary })
-    return { results, summary }
+    const deduction = { count: deductionCount, amount: deductionCents / 100 }
+    if (deductionCount > 0) {
+      logger.info(`[AI 工作台] 已对 ${deductionCount} 个产品统一扣减 ${deduction.amount} 元`)
+    }
+    logger.info('[AI 工作台] 提交完成', {
+      managerId: input.managerId,
+      batchToken: input.batchToken,
+      summary,
+      deduction
+    })
+    return { results, summary, deduction }
   }
 
   private async executeRow(
