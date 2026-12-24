@@ -2,6 +2,7 @@
  * 聚焦搜索面板：历史搜索 / 我的收藏 / 实时搜索结果 / 收起 的交互契约
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { defineComponent } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import SearchPanel from '../SearchPanel.vue'
 import { get } from '@promo/shared/utils/request'
@@ -210,5 +211,140 @@ describe('收起与快捷交单', () => {
 
     await wrapper.findAll('.quick-btn')[2].trigger('click')
     expect(wrapper.emitted('submit-order')).toHaveLength(1)
+  })
+})
+
+/**
+ * iOS 软键盘遮挡：用 visualViewport 实测可视区底部，把遮挡高度写到根节点 paddingBottom
+ */
+describe('iOS 软键盘适配', () => {
+  const originalViewport = window.visualViewport
+
+  interface FakeViewport {
+    height: number
+    offsetTop: number
+    addEventListener: ReturnType<typeof vi.fn>
+    removeEventListener: ReturnType<typeof vi.fn>
+  }
+
+  const installViewport = (height: number, offsetTop = 0): FakeViewport => {
+    const viewport: FakeViewport = {
+      height,
+      offsetTop,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      writable: true,
+      value: viewport,
+    })
+    return viewport
+  }
+
+  const handlerOf = (viewport: FakeViewport, type: string) => {
+    const call = viewport.addEventListener.mock.calls.find(([name]) => name === type)
+    return call?.[1] as (() => void) | undefined
+  }
+
+  /** 面板底边固定在被键盘盖住的位置：随用例指定 */
+  const stubPanelBottom = (wrapper: ReturnType<typeof mountPanel>, bottom: number) => {
+    // 组件根是 <Transition>，测试环境里被 stub 成 transition-stub，这里取真正的面板根节点
+    const root = wrapper.find('.hall-search').element as HTMLElement
+    root.getBoundingClientRect = () => ({ bottom }) as DOMRect
+    return root
+  }
+
+  afterEach(() => {
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      writable: true,
+      value: originalViewport,
+    })
+    vi.useRealTimers()
+  })
+
+  it('面板卸载时移除 resize / scroll 监听，避免泄漏', async () => {
+    const Host = defineComponent({
+      components: { SearchPanel },
+      props: { visible: { type: Boolean, default: true } },
+      template: '<SearchPanel v-if="visible" :show="true" />',
+    })
+
+    const viewport = installViewport(420)
+    const wrapper = mount(Host, {
+      global: { stubs: { 'van-icon': true } },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    expect(viewport.addEventListener).toHaveBeenCalledWith('resize', expect.any(Function))
+    expect(viewport.addEventListener).toHaveBeenCalledWith('scroll', expect.any(Function))
+
+    await wrapper.setProps({ visible: false })
+
+    expect(viewport.removeEventListener).toHaveBeenCalledWith('resize', expect.any(Function))
+    expect(viewport.removeEventListener).toHaveBeenCalledWith('scroll', expect.any(Function))
+  })
+
+  it('键盘弹起时按面板底边超出可视区的距离写入 paddingBottom，收起后归零', async () => {
+    const viewport = installViewport(420)
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const root = stubPanelBottom(wrapper, 700)
+
+    // 可视区底部 = offsetTop(0) + height(420)，面板底边 700 → 遮挡 280
+    handlerOf(viewport, 'resize')?.()
+    expect(root.style.paddingBottom).toBe('280px')
+    expect(root.style.getPropertyValue('--kb-inset')).toBe('280px')
+
+    // 键盘收起：可视区恢复，遮挡归零
+    viewport.height = 700
+    handlerOf(viewport, 'scroll')?.()
+    expect(root.style.paddingBottom).toBe('0px')
+  })
+
+  it('面板底边未超出可视区时不做补偿', async () => {
+    const viewport = installViewport(700, 0)
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const root = stubPanelBottom(wrapper, 700)
+    handlerOf(viewport, 'resize')?.()
+
+    expect(root.style.paddingBottom).toBe('0px')
+  })
+
+  it('输入框失焦后把 paddingBottom 重置为 0', async () => {
+    const viewport = installViewport(420)
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const root = stubPanelBottom(wrapper, 700)
+    handlerOf(viewport, 'resize')?.()
+    expect(root.style.paddingBottom).toBe('280px')
+
+    await wrapper.find('.hall-search__input').trigger('blur')
+
+    expect(root.style.paddingBottom).toBe('0px')
+    expect(root.style.getPropertyValue('--kb-inset')).toBe('0px')
+  })
+
+  it('输入框聚焦 300ms 后滚动到可视区中部兜底', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountPanel()
+    // 假定时器下不能用 flushPromises（内部依赖 setTimeout）
+    await vi.advanceTimersByTimeAsync(0)
+
+    const input = wrapper.find('.hall-search__input').element as HTMLInputElement
+    const scrollSpy = vi.fn()
+    input.scrollIntoView = scrollSpy
+
+    await wrapper.find('.hall-search__input').trigger('focus')
+    expect(scrollSpy).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(300)
+    expect(scrollSpy).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' })
   })
 })

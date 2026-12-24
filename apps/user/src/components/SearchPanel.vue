@@ -2,6 +2,7 @@
   <Transition name="hall-search">
     <div
       v-if="show"
+      ref="panelRootRef"
       class="hall-search"
       role="dialog"
       aria-modal="true"
@@ -15,10 +16,7 @@
         @click="close"
       />
 
-      <section
-        class="hall-search__panel"
-        :style="{ '--kb-offset': `${kbOffset}px` }"
-      >
+      <section class="hall-search__panel">
         <div
           class="hall-search__grabber"
           aria-hidden="true"
@@ -44,6 +42,8 @@
               autocomplete="off"
               placeholder="搜索产品"
               aria-label="搜索产品"
+              @focus="handleInputFocus"
+              @blur="handleInputBlur"
               @input="scheduleSearch"
             >
             <button
@@ -294,7 +294,7 @@
 
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { get } from '@promo/shared/utils/request'
 import { showToast } from 'vant'
 import type { CartItem, Product } from '@promo/shared/types'
@@ -308,8 +308,8 @@ import { useUser } from '../composables/useLocalStorage'
  * - 我的收藏：复用 /cart，点击进入产品详情；
  * - 快捷交单：只抛事件，由大厅页做访客拦截与路由跳转。
  *
- * 键盘适配：监听 visualViewport，键盘弹起时用 margin-bottom 抬升面板，
- * 面板高度同时受可视区约束，避免输入框与结果被键盘遮住。
+ * 键盘适配：visualViewport 有 resize / scroll 监听，键盘弹起时把遮挡高度写成
+ * 根节点内联 paddingBottom 让面板上移；输入框聚焦后再滚动到可视区中部兜底。
  */
 
 interface PanelProduct {
@@ -382,35 +382,57 @@ const hasKeyword = computed(() => keyword.value.trim().length > 0)
 /** 面板下方展示哪一栏：有输入就展示搜索结果，清空后回到上次点选的快捷栏目 */
 const view = computed<PanelView>(() => (hasKeyword.value ? 'search' : mode.value))
 
-/** 键盘遮挡高度：用 visualViewport 实测可视区，兼容 iOS 收不到 resize 的情况 */
-const kbOffset = ref(0)
-let viewportBound = false
+/**
+ * 键盘遮挡：iOS（Safari / 微信）软键盘弹起时不改变布局视口，
+ * 固定定位的面板底边会被键盘盖住。这里用 visualViewport 实测可视区底部，
+ * 把「面板底边超出可视区的距离」写成根节点内联 paddingBottom，
+ * 让面板整体上移到键盘上方（不用 transform / bottom，避免内部布局错乱）。
+ */
+const panelRootRef = ref<HTMLElement | null>(null)
+let visualViewportRef: VisualViewport | null = null
+let focusScrollTimer: ReturnType<typeof setTimeout> | null = null
 
-const syncViewport = () => {
+const syncKeyboardInset = () => {
+  const rootEl = panelRootRef.value
   const viewport = window.visualViewport
-  if (!viewport) {
-    kbOffset.value = 0
-    return
+  if (!rootEl || !viewport) return
+  const viewportBottom = viewport.offsetTop + viewport.height
+  const panelBottom = rootEl.getBoundingClientRect().bottom
+  const keyboardInset = Math.max(0, Math.round(panelBottom - viewportBottom))
+  rootEl.style.paddingBottom = `${keyboardInset}px`
+  rootEl.style.setProperty('--kb-inset', `${keyboardInset}px`)
+}
+
+/** 收起面板 / 输入框失焦：把 padding 归零，恢复初始状态 */
+const resetKeyboardInset = () => {
+  const rootEl = panelRootRef.value
+  if (!rootEl) return
+  rootEl.style.paddingBottom = '0px'
+  rootEl.style.setProperty('--kb-inset', '0px')
+}
+
+const clearFocusScrollTimer = () => {
+  if (focusScrollTimer) {
+    clearTimeout(focusScrollTimer)
+    focusScrollTimer = null
   }
-  const hidden = window.innerHeight - viewport.height - viewport.offsetTop
-  // 小于 80px 视为地址栏伸缩等正常抖动，不抬升面板
-  kbOffset.value = hidden > 80 ? Math.round(hidden) : 0
 }
 
-const bindViewport = () => {
-  const viewport = window.visualViewport
-  if (!viewport || viewportBound) return
-  viewport.addEventListener('resize', syncViewport)
-  viewport.addEventListener('scroll', syncViewport)
-  viewportBound = true
+/** iOS 键盘上滑动画约 300ms，动画结束后再把输入框滚到可视区中部兜底 */
+const handleInputFocus = () => {
+  clearFocusScrollTimer()
+  focusScrollTimer = setTimeout(() => {
+    focusScrollTimer = null
+    const inputEl = inputRef.value
+    if (inputEl && typeof inputEl.scrollIntoView === 'function') {
+      inputEl.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }
+  }, 300)
 }
 
-const unbindViewport = () => {
-  const viewport = window.visualViewport
-  if (!viewport || !viewportBound) return
-  viewport.removeEventListener('resize', syncViewport)
-  viewport.removeEventListener('scroll', syncViewport)
-  viewportBound = false
+const handleInputBlur = () => {
+  clearFocusScrollTimer()
+  resetKeyboardInset()
 }
 
 /**
@@ -592,27 +614,40 @@ watch(
       if (!loggedIn.value) {
         favorites.value = []
       }
-      syncViewport()
-      bindViewport()
       // 自动聚焦并唤起键盘：等面板挂载完成后再聚焦
       await nextTick()
+      syncKeyboardInset()
       inputRef.value?.focus()
       return
     }
     resetSearchState()
-    unbindViewport()
-    kbOffset.value = 0
+    clearFocusScrollTimer()
+    resetKeyboardInset()
     inputRef.value?.blur()
   },
   { immediate: true }
 )
+
+onMounted(() => {
+  // 只在支持 visualViewport 的环境挂监听，卸载时成对移除，避免泄漏
+  const viewport = window.visualViewport
+  if (!viewport) return
+  visualViewportRef = viewport
+  viewport.addEventListener('resize', syncKeyboardInset)
+  viewport.addEventListener('scroll', syncKeyboardInset)
+})
 
 onBeforeUnmount(() => {
   if (debounceTimer) {
     clearTimeout(debounceTimer)
     debounceTimer = null
   }
-  unbindViewport()
+  clearFocusScrollTimer()
+  if (visualViewportRef) {
+    visualViewportRef.removeEventListener('resize', syncKeyboardInset)
+    visualViewportRef.removeEventListener('scroll', syncKeyboardInset)
+    visualViewportRef = null
+  }
 })
 </script>
 
@@ -624,6 +659,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+  // 键盘遮挡高度由脚本写到内联 paddingBottom / --kb-inset，这里只给出默认值
+  --kb-inset: 0px;
 }
 
 .hall-search__mask {
@@ -638,10 +675,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   width: 100%;
   height: 66dvh;
-  // 键盘弹起时可视区变矮：面板同步压缩，避免顶部被推到屏幕外
-  max-height: calc(100dvh - var(--kb-offset, 0px) - 48px);
-  // 抬升面板而不是改 transform：transform 留给进出场动画
-  margin-bottom: var(--kb-offset, 0px);
+  // 键盘弹起时：根节点用 paddingBottom 让位，面板自身压缩到剩余可视高度，避免顶部被推到屏幕外
+  max-height: calc(100dvh - var(--kb-inset, 0px) - 48px);
   padding-bottom: env(safe-area-inset-bottom);
   border-top: 1px solid rgba(255, 255, 255, 0.72);
   border-radius: 22px 22px 0 0;
@@ -651,7 +686,7 @@ onBeforeUnmount(() => {
   -webkit-backdrop-filter: blur(26px) saturate(180%);
   box-shadow: 0 -20px 48px -26px rgba(36, 28, 20, 0.55);
   overflow: hidden;
-  transition: margin-bottom 0.2s var(--ease), max-height 0.2s var(--ease);
+  transition: max-height 0.2s var(--ease);
   // 不支持 backdrop-filter 的旧内核退回不透明底，保证可读性
   @supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
     background: var(--surface);
