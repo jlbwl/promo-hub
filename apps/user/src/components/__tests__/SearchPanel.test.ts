@@ -215,7 +215,7 @@ describe('收起与快捷交单', () => {
 })
 
 /**
- * iOS 软键盘遮挡：用 visualViewport 实测可视区底部，把遮挡高度写到根节点 paddingBottom
+ * iOS 软键盘遮挡：visualViewport 实测可视区，根节点让位 + 面板高度压到可视区内
  */
 describe('iOS 软键盘适配', () => {
   const originalViewport = window.visualViewport
@@ -247,13 +247,29 @@ describe('iOS 软键盘适配', () => {
     return call?.[1] as (() => void) | undefined
   }
 
-  /** 面板底边固定在被键盘盖住的位置：随用例指定 */
-  const stubPanelBottom = (wrapper: ReturnType<typeof mountPanel>, bottom: number) => {
+  /** 固定定位的根节点在布局视口里的位置 */
+  const stubRootRect = (
+    wrapper: ReturnType<typeof mountPanel>,
+    rect: { top: number; bottom: number; height: number }
+  ) => {
     // 组件根是 <Transition>，测试环境里被 stub 成 transition-stub，这里取真正的面板根节点
     const root = wrapper.find('.hall-search').element as HTMLElement
-    root.getBoundingClientRect = () => ({ bottom }) as DOMRect
+    root.getBoundingClientRect = () => ({
+      top: rect.top,
+      bottom: rect.bottom,
+      height: rect.height,
+      left: 0,
+      right: 390,
+      width: 390,
+      x: 0,
+      y: rect.top,
+      toJSON: () => ({}),
+    }) as DOMRect
     return root
   }
+
+  const panelOf = (wrapper: ReturnType<typeof mountPanel>) =>
+    wrapper.find('.hall-search__panel').element as HTMLElement
 
   afterEach(() => {
     Object.defineProperty(window, 'visualViewport', {
@@ -287,51 +303,73 @@ describe('iOS 软键盘适配', () => {
     expect(viewport.removeEventListener).toHaveBeenCalledWith('scroll', expect.any(Function))
   })
 
-  it('键盘弹起时按面板底边超出可视区的距离写入 paddingBottom，收起后归零', async () => {
-    const viewport = installViewport(420)
+  it('键盘弹起时让出遮挡高度，并把面板高度压到可视区内', async () => {
+    const viewport = installViewport(302)
     const wrapper = mountPanel()
     await flushPromises()
 
-    const root = stubPanelBottom(wrapper, 700)
-
-    // 可视区底部 = offsetTop(0) + height(420)，面板底边 700 → 遮挡 280
+    const root = stubRootRect(wrapper, { top: 0, bottom: 664, height: 664 })
     handlerOf(viewport, 'resize')?.()
-    expect(root.style.paddingBottom).toBe('280px')
-    expect(root.style.getPropertyValue('--kb-inset')).toBe('280px')
 
-    // 键盘收起：可视区恢复，遮挡归零
-    viewport.height = 700
+    // 布局视口 664，可视区底部 302 → 键盘遮挡 362
+    expect(root.style.paddingTop).toBe('0px')
+    expect(root.style.paddingBottom).toBe('362px')
+    // 面板原本 66% 屏高（438）> 可视区 302，必须压到 302，否则搜索框会被顶出屏幕
+    expect(panelOf(wrapper).style.height).toBe('302px')
+
+    // 键盘收起：可视区恢复，内联样式归零
+    viewport.height = 664
     handlerOf(viewport, 'scroll')?.()
     expect(root.style.paddingBottom).toBe('0px')
+    expect(panelOf(wrapper).style.height).toBe('')
   })
 
-  it('面板底边未超出可视区时不做补偿', async () => {
-    const viewport = installViewport(700, 0)
+  it('可视区被滚走时顶部同步让位，面板仍完整落在可视区内', async () => {
+    const viewport = installViewport(302, 120)
     const wrapper = mountPanel()
     await flushPromises()
 
-    const root = stubPanelBottom(wrapper, 700)
+    const root = stubRootRect(wrapper, { top: 0, bottom: 664, height: 664 })
     handlerOf(viewport, 'resize')?.()
 
+    // 可视区 [120, 422]：顶部让出 120，底部让出 664 - 422 = 242
+    expect(root.style.paddingTop).toBe('120px')
+    expect(root.style.paddingBottom).toBe('242px')
+    // 可视高度 302 < 面板默认 438，面板压到 302
+    expect(panelOf(wrapper).style.height).toBe('302px')
+  })
+
+  it('键盘未遮挡布局视口时保持原来的半屏形态', async () => {
+    const viewport = installViewport(664)
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const root = stubRootRect(wrapper, { top: 0, bottom: 664, height: 664 })
+    handlerOf(viewport, 'resize')?.()
+
+    expect(root.style.paddingTop).toBe('0px')
     expect(root.style.paddingBottom).toBe('0px')
+    expect(panelOf(wrapper).style.height).toBe('')
   })
 
-  it('输入框失焦后把 paddingBottom 重置为 0', async () => {
-    const viewport = installViewport(420)
+  it('输入框失焦后重置根节点 padding 与面板高度', async () => {
+    const viewport = installViewport(302)
     const wrapper = mountPanel()
     await flushPromises()
 
-    const root = stubPanelBottom(wrapper, 700)
+    const root = stubRootRect(wrapper, { top: 0, bottom: 664, height: 664 })
     handlerOf(viewport, 'resize')?.()
-    expect(root.style.paddingBottom).toBe('280px')
+    expect(root.style.paddingBottom).toBe('362px')
 
     await wrapper.find('.hall-search__input').trigger('blur')
 
+    expect(root.style.paddingTop).toBe('0px')
     expect(root.style.paddingBottom).toBe('0px')
-    expect(root.style.getPropertyValue('--kb-inset')).toBe('0px')
+    expect(panelOf(wrapper).style.height).toBe('')
   })
 
-  it('输入框聚焦 300ms 后滚动到可视区中部兜底', async () => {
+  it('输入框被顶出可视区时，聚焦 300ms 后滚动兜底', async () => {
+    installViewport(302)
     vi.useFakeTimers()
     const wrapper = mountPanel()
     // 假定时器下不能用 flushPromises（内部依赖 setTimeout）
@@ -340,11 +378,29 @@ describe('iOS 软键盘适配', () => {
     const input = wrapper.find('.hall-search__input').element as HTMLInputElement
     const scrollSpy = vi.fn()
     input.scrollIntoView = scrollSpy
+    input.getBoundingClientRect = () => ({ top: 400, bottom: 440 }) as DOMRect
 
     await wrapper.find('.hall-search__input').trigger('focus')
     expect(scrollSpy).not.toHaveBeenCalled()
 
     await vi.advanceTimersByTimeAsync(300)
     expect(scrollSpy).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' })
+  })
+
+  it('输入框已在可视区内时不做多余滚动', async () => {
+    installViewport(302)
+    vi.useFakeTimers()
+    const wrapper = mountPanel()
+    await vi.advanceTimersByTimeAsync(0)
+
+    const input = wrapper.find('.hall-search__input').element as HTMLInputElement
+    const scrollSpy = vi.fn()
+    input.scrollIntoView = scrollSpy
+    input.getBoundingClientRect = () => ({ top: 20, bottom: 60 }) as DOMRect
+
+    await wrapper.find('.hall-search__input').trigger('focus')
+    await vi.advanceTimersByTimeAsync(300)
+
+    expect(scrollSpy).not.toHaveBeenCalled()
   })
 })
