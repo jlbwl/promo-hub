@@ -33,6 +33,7 @@ import {
   parsePriceSheet,
   planOptions,
   sheetDateHint,
+  stripDuplicateSuffix,
   titleHasOrderNo,
   type AiWorkbenchAction,
   type DocxTitleParts,
@@ -316,6 +317,11 @@ export class AiWorkbenchService {
     const docOrderNos = new Set<string>()
 
     for (const doc of input.docs) {
+      // 微信拖拽常带「(1)」重名后缀，先清掉再解析，避免编号命中而名称对不上
+      const cleanedFileName = stripDuplicateSuffix(doc.fileName)
+      if (cleanedFileName !== doc.fileName) {
+        logger.info(`检测到系统重名后缀，已将文件名 [${doc.fileName}] 清洗为 [${cleanedFileName}]`)
+      }
       const parsed: DocxTitleParts = parseDocxTitle(doc.fileName)
       let docx: { paragraphs: string[]; link: string }
       try {

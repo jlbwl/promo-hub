@@ -18,6 +18,13 @@ const mocks = vi.hoisted(() => ({
   submitForProduct: vi.fn()
 }))
 
+const loggerMock = vi.hoisted(() => ({
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  debug: vi.fn()
+}))
+
 const cacheStore = vi.hoisted(() => new Map<string, unknown>())
 const cacheMock = vi.hoisted(() => ({
   get: vi.fn(async (key: string) => cacheStore.get(key) ?? null),
@@ -48,6 +55,7 @@ vi.mock('../ProductService.js', () => ({
   }
 }))
 vi.mock('../../utils/auditLog.js', () => ({ logAdminOperation: mocks.logAdminOperation }))
+vi.mock('../../utils/logger.js', () => ({ default: loggerMock }))
 vi.mock('../ProductListingRequestService.js', () => ({
   productListingRequestService: { submitForProduct: mocks.submitForProduct }
 }))
@@ -101,6 +109,24 @@ describe('AiWorkbenchService', () => {
     expect(result.sheet.rowCount).toBe(7)
     expect(result.summary.create).toBe(1)
     expect(cacheMock.set).toHaveBeenCalled()
+  })
+
+  it('分析：文件名带微信「(1)」重名后缀 → 先清洗再解析，不再报名称不一致', async () => {
+    const result = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: sheetWords,
+      docs: [{ fileName: '12.24-财通不限三任意卡-数据-12299 (1).docx', buffer: await buildDocx() }]
+    })
+
+    const item = result.items[0]
+    expect(item.orderNo).toBe('12299')
+    expect(item.productName).toBe('财通不限三任意卡')
+    expect(item.title).toBe('财通不限三任意卡-数据')
+    expect(item.optionLabel).toBe('财通不限三任意卡-12299')
+    expect(item.warnings.some((warning) => warning.includes('名称不一致'))).toBe(false)
+    expect(loggerMock.info).toHaveBeenCalledWith(
+      '检测到系统重名后缀，已将文件名 [12.24-财通不限三任意卡-数据-12299 (1).docx] 清洗为 [12.24-财通不限三任意卡-数据-12299.docx]'
+    )
   })
 
   it('分析：库内产品标题为新格式时，靠选项里的编号续接与匹配', async () => {

@@ -69,7 +69,7 @@ export interface SheetParseResult {
 
 /** 从文件名解析出的标题信息 */
 export interface DocxTitleParts {
-  /** 文件名（不含扩展名），仅做空白与连字符归一化 */
+  /** 文件名（不含扩展名），已清洗 Mac 微信「(数字)」重名后缀，仅做空白与连字符归一化 */
   baseName: string
   /** 产品标题：去掉日期前缀与编号，保留「数据」段（12.4-财通…-数据-12299 → 财通…-数据） */
   title: string

@@ -16,6 +16,7 @@ import {
   parseDocxTitle,
   parsePriceSheet,
   planOptions,
+  stripDuplicateSuffix,
   type DecisionInput,
   type LibraryProduct,
   type SheetOcrPayload
@@ -84,6 +85,50 @@ describe('parseDocxTitle 文件名解析', () => {
     expect(parsed.orderNo).toBe('12277')
     expect(parsed.title).toBe('中泰限三任意卡-数据')
     expect(parsed.optionLabel).toBe('中泰限三任意卡-12277')
+  })
+
+  it('带微信「(数字)」重名后缀：清洗后再取编号，产品名不被污染', () => {
+    const spaced = parseDocxTitle('12.24-财通不限三任意卡-数据-12299 (1).docx')
+    expect(spaced.baseName).toBe('12.24-财通不限三任意卡-数据-12299')
+    expect(spaced.orderNo).toBe('12299')
+    expect(spaced.productName).toBe('财通不限三任意卡')
+    expect(spaced.title).toBe('财通不限三任意卡-数据')
+    expect(spaced.optionLabel).toBe('财通不限三任意卡-12299')
+
+    const plural = parseDocxTitle('12.19-招商限三预指定招商卡-数据-12302(3)(1).docx')
+    expect(plural.orderNo).toBe('12302')
+    expect(plural.productName).toBe('招商限三预指定招商卡')
+    expect(plural.title).toBe('招商限三预指定招商卡-数据')
+  })
+})
+
+describe('stripDuplicateSuffix 文件名清洗', () => {
+  it('剔除扩展名前的「(数字)」后缀，扩展名保持不变', () => {
+    expect(stripDuplicateSuffix('12.24-财通不限三任意卡-数据-12299(1).docx')).toBe(
+      '12.24-财通不限三任意卡-数据-12299.docx'
+    )
+    expect(stripDuplicateSuffix('12.19-招商限三预指定招商卡-数据-12302 (5).docx')).toBe(
+      '12.19-招商限三预指定招商卡-数据-12302.docx'
+    )
+    expect(stripDuplicateSuffix('12.4-财通不限三任意卡-数据-12299(2).doc')).toBe(
+      '12.4-财通不限三任意卡-数据-12299.doc'
+    )
+  })
+
+  it('多组括号一次清干净', () => {
+    expect(stripDuplicateSuffix('12.24-华泰不限三建行卡-数据-12277 (1)(2).docx')).toBe(
+      '12.24-华泰不限三建行卡-数据-12277.docx'
+    )
+  })
+
+  it('正常文件名与非文件名不受影响', () => {
+    expect(stripDuplicateSuffix('12.24-财通不限三任意卡-数据-12299.docx')).toBe(
+      '12.24-财通不限三任意卡-数据-12299.docx'
+    )
+    // 名称中间的括号不是重名后缀
+    expect(stripDuplicateSuffix('财通(不限三)任意卡.docx')).toBe('财通(不限三)任意卡.docx')
+    // 没有扩展名的标题/选项标签原样返回
+    expect(stripDuplicateSuffix('财通不限三任意卡-12299(1)')).toBe('财通不限三任意卡-12299(1)')
   })
 })
 

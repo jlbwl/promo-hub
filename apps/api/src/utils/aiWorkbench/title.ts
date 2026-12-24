@@ -15,6 +15,19 @@ const EXTENSION = /\.(docx|doc)$/i
 /** 可选四位年份 + 月.日/月-日/月/日，如 12.24、2026.12.24 */
 const DATE_PREFIX = /^(?:(\d{4})[.\-/])?(\d{1,2})[.\-/](\d{1,2})(?!\d)/
 const ORDER_NO = /(\d{4,6})(?!\d)/g
+/**
+ * Mac 微信拖拽下载的系统重名后缀：扩展名前的半角「(数字)」，可能带空格、可能多组。
+ * 只认紧贴扩展名的那一段，绝不改动扩展名本身。
+ */
+const DUPLICATE_SUFFIX = /(?:\s*\(\d+\))+(?=\.[^.]+$)/
+
+/**
+ * 清洗系统重名后缀：12.24-财通不限三任意卡-数据-12299 (1).docx → …-12299.docx
+ * 不带括号的正常文件名原样返回。
+ */
+export function stripDuplicateSuffix(fileName: string): string {
+  return String(fileName ?? '').replace(DUPLICATE_SUFFIX, '')
+}
 
 /** 取最后一组 4-6 位数字作为编号 */
 export function extractOrderNo(input: string): string {
@@ -72,8 +85,8 @@ function stripOrderNo(segments: string[], orderNo: string): string[] {
  * optionLabel 为产品选项（产品名-编号）；productName 为比对用名称。
  */
 export function parseDocxTitle(fileName: string): DocxTitleParts {
-  // 先归一化再判扩展名：文件名可能形如「xxx .docx」（空格在点前）
-  const normalized = normalizeTitleText(String(fileName ?? ''))
+  // 先归一化并清掉系统重名后缀：微信拖拽的「(1)」会污染产品名，导致「编号已匹配，但名称不一致」
+  const normalized = stripDuplicateSuffix(normalizeTitleText(String(fileName ?? '')))
   const baseName = normalizeTitleText(normalized.replace(EXTENSION, ''))
   const datePrefix = extractDatePrefix(baseName)
 
