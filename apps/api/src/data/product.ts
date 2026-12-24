@@ -9,6 +9,7 @@ import { stockFromRow } from '../utils/stock.js'
 import { likeContains } from '../utils/like.js'
 import { isSaleOrderStatus } from '../utils/orderSales.js'
 import { readYuan, toCents } from '../utils/moneyDualWrite.js'
+import { hasProductTeamScopeColumn } from './productTeamScope.js'
 
 // products 表原始行结构：价格/库存列可能返回字符串，requireName/requirePhone 以 0/1 存储，
 // images/options 为 JSON 序列化字符串（读取后经 deserialize 还原）
@@ -233,6 +234,15 @@ export async function updateProduct(id: string, fields: object): Promise<void> {
 }
 
 export async function deleteProduct(id: string): Promise<void> {
+  // 订单资源分配明细先清理，避免产品物理删除后留下孤儿行；迁移未上线时忽略该错误
+  try {
+    await query('DELETE FROM product_team_scopes WHERE productId = ?', [id])
+  } catch (error) {
+    logger.warn('[产品删除] 清理订单资源分配明细失败，按未迁移处理', {
+      productId: id,
+      error: getErrorMessage(error),
+    })
+  }
   await query('DELETE FROM products WHERE id = ?', [id])
 }
 
@@ -252,6 +262,12 @@ export async function getProductsPaginated(params: {
   pageSize?: number
   keyword?: string
   adminMode?: boolean
+  /**
+   * 用户端团队可见性过滤（比较键，归一化 + 小写）。
+   * 传入时只返回「全部团队可见」或「指定团队里含该团队」的产品；
+   * 后台（管理员 / 经理）不传，保持可见全部。
+   */
+  teamKey?: string
 }): Promise<{ list: (Product & { sales: number })[]; total: number }> {
   try {
     const whereConditions: string[] = []
@@ -295,6 +311,18 @@ export async function getProductsPaginated(params: {
       whereConditions.push("(title LIKE ? ESCAPE '!' OR description LIKE ? ESCAPE '!')")
       const like = likeContains(params.keyword)
       values.push(like, like)
+    }
+
+    // 用户端团队可见性：全部团队可见（默认/存量）或指定团队集合里含当前团队才可见。
+    // 未迁移（列不存在）时按全部可见兜底，避免代码先于迁移上线导致产品大厅空白。
+    if (params.teamKey !== undefined && (await hasProductTeamScopeColumn())) {
+      whereConditions.push(
+        `(COALESCE(teamScope, 'all') <> 'specified' OR EXISTS (
+           SELECT 1 FROM product_team_scopes pts
+            WHERE pts.productId = products.id AND pts.teamKey = ?
+         ))`
+      )
+      values.push(params.teamKey)
     }
 
     const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : ''
@@ -387,6 +415,8 @@ export async function getProductsPaginated(params: {
           p.description?.toLowerCase().includes(keyword)
         )
       }
+      // teamKey 不做过滤：文件存储里的产品不含订单资源分配信息，
+      // 该降级仅用于本地无 MySQL 的开发环境，生产环境 DB 故障直接 5xx（见上方 isDev 分支）。
 
       const orders = await readOrders()
       const salesMap = new Map<string, number>()

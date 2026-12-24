@@ -46,6 +46,8 @@ vi.mock('../../data/index.js', () => ({
   readOrder: vi.fn(async (id: string) => dbState.store.find((order) => order.id === id) || null),
   readDeletedOrders: vi.fn(async () => dbState.store.filter((order) => order.deleted === 1)),
   readUser: vi.fn().mockResolvedValue({ teamName: '测试团队' }),
+  // 订单资源分配：默认无指定团队（等价全部团队可见），不触库
+  readProductTeamScopes: vi.fn().mockResolvedValue(new Map()),
   readProduct: vi.fn(),
   insertOrder: vi.fn(async (order: StoreOrder) => {
     dbState.store.push(order)

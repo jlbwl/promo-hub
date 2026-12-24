@@ -31,6 +31,17 @@ vi.mock('../../utils/auditLog.js', () => ({
   logAdminOperation: vi.fn().mockResolvedValue(undefined),
 }))
 
+// 订单资源分配：SQL 错误回显用例不触库，统一按全部团队可见
+const scopeMocks = vi.hoisted(() => ({
+  resolveActorTeamName: vi.fn(async () => ''),
+  isVisibleToTeam: vi.fn(async () => true),
+}))
+
+vi.mock('../../services/ProductTeamScopeService.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../ProductTeamScopeService.js')>()
+  return { ...actual, productTeamScopeService: scopeMocks }
+})
+
 import { getProductById } from '../product.controller.js'
 import { createOrder, reviewOrder } from '../order.controller.js'
 

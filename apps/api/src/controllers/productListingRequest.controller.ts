@@ -3,6 +3,7 @@ import { sendPagination, sendSuccess, sendError } from '../utils/response.js'
 import { buildAuditDetail } from '../utils/auditDetail.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { validatePlainText } from '../utils/textInput.js'
+import { formatTeamScopeLabel } from '../utils/teamScopeLabel.js'
 import { productListingRequestService } from '../services/ProductListingRequestService.js'
 
 /** 当前管理员显示名，用于审核人留痕 */
@@ -35,7 +36,7 @@ export async function adminProductListingPendingCount(
   sendSuccess(res, { count })
 }
 
-/** PUT /admin/product-listing-requests/:id/review：审核通过即完成上架 */
+/** PUT /admin/product-listing-requests/:id/review：审核通过即完成上架（可同时写入订单资源分配） */
 export async function adminReviewProductListingRequest(
   req: Request,
   res: Response
@@ -43,6 +44,11 @@ export async function adminReviewProductListingRequest(
   const id = req.params.id as string
   const action = typeof req.body?.action === 'string' ? req.body.action.trim() : ''
   const remark = typeof req.body?.remark === 'string' ? req.body.remark : ''
+  // 订单资源分配：审核弹窗可同时提交「全部团队 / 指定团队」，未提交则保持产品原有分配
+  const hasTeamScope = req.body?.teamScope !== undefined || req.body?.teamNames !== undefined
+  const teamScopeInput = hasTeamScope
+    ? { mode: req.body?.teamScope, teamNames: req.body?.teamNames }
+    : undefined
 
   const invalidRemark = validatePlainText(remark, {
     label: '审核意见',
@@ -58,7 +64,8 @@ export async function adminReviewProductListingRequest(
     id,
     action,
     remark,
-    adminName(req)
+    adminName(req),
+    teamScopeInput
   )
   const approved = result.action === 'approve'
   await logAdminOperation(req, {
@@ -77,6 +84,7 @@ export async function adminReviewProductListingRequest(
         来源: result.request.source === 'ai_workbench' ? 'AI 工作台生成草稿' : '经理提交',
         审核结果: approved ? '通过' : '驳回',
         审核意见: remark.trim() || '无',
+        订单资源分配: result.teamScope ? formatTeamScopeLabel(result.teamScope) : '未变更',
       },
     }),
   })

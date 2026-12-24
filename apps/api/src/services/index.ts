@@ -9,6 +9,15 @@ export {
   type ProductListingReviewAction,
 } from './ProductListingRequestService.js'
 export { orderService, type OrderService, OrderServiceImpl } from './OrderService.js'
+export {
+  productTeamScopeService,
+  ProductTeamScopeService,
+  normalizeProductTeamScopeInput,
+  isProductVisibleToTeam,
+  shouldApplyTeamScope,
+  type ProductTeamScopeInput,
+  type NormalizedProductTeamScope,
+} from './ProductTeamScopeService.js'
 export { userService, type UserService } from './UserService.js'
 export { managerService, type ManagerService } from './ManagerService.js'
 export { CacheService, CacheKeys, CacheTTL, getCacheService, initCacheService, closeCacheService } from './cache/index.js'

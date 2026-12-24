@@ -22,6 +22,17 @@ vi.mock('../../data/dispatchSnapshot.js', () => ({
   readDispatchTagByProductId: mocks.readTags,
 }))
 
+// 订单资源分配：水印用例不关心团队可见性，默认全部团队可见
+const scopeMocks = vi.hoisted(() => ({
+  resolveActorTeamName: vi.fn(async () => ''),
+  isVisibleToTeam: vi.fn(async () => true),
+}))
+
+vi.mock('../../services/ProductTeamScopeService.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../ProductTeamScopeService.js')>()
+  return { ...actual, productTeamScopeService: scopeMocks }
+})
+
 vi.mock('../../utils/logger.js', () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))

@@ -60,6 +60,7 @@ import { deserialize } from '../data/utils.js'
 import { AppError, ErrorCode, HttpStatus, formatDeletionBlockers, throwNotFound, throwBadRequest, throwForbidden, CommissionStatus } from '@promo/shared'
 import type { DeletionBlocker, MergedOrderDetail, MergedOrderDetailResult, Product, ProductOption } from '@promo/shared'
 import { getOrderDeletionBlockers, ORDER_FINANCIAL_REFERENCES } from './DeletionGuardService.js'
+import { productTeamScopeService } from './ProductTeamScopeService.js'
 import { formatMySQLDateTime } from '../data/utils.js'
 import { withRedisLock } from '../utils/redisLock.js'
 
@@ -692,6 +693,12 @@ export class OrderServiceImpl implements OrderService {
 
     const user = await readUser(finalUserId)
     const teamName = user?.teamName || ''
+
+    // 订单资源分配：产品未对下单人所属团队开放时禁止做单。
+    // 列表/详情已过滤，这里兜底拦截直接调接口（含分享链接直达）的越权做单。
+    if (!(await productTeamScopeService.isVisibleToTeam(product.id, teamName))) {
+      throwForbidden('该产品暂未对您的团队开放')
+    }
 
     const cleanRedirectUrl = (redirectUrl || '').replace(/`/g, '')
     const cleanOptionLabel = (optionLabel || '').trim()

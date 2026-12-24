@@ -28,6 +28,13 @@ export interface ProductOption {
  */
 export type ProductStatus = 'draft' | 'published' | 'offline' | 'admin_offline' | 'archived'
 
+/**
+ * 订单资源分配：产品对用户端团队的可见范围。
+ * - all：全部团队可见（默认值，存量产品一律视为 all）；
+ * - specified：仅 product_team_scopes 中列出的团队可见。
+ */
+export type ProductTeamScopeMode = 'all' | 'specified'
+
 export interface Product {
   id: string
   title: string
@@ -42,6 +49,8 @@ export interface Product {
   categoryId?: string
   categoryNameSnapshot?: string
   status: ProductStatus
+  /** 订单资源分配：可见团队范围；未设置（存量产品）等价于 all */
+  teamScope?: ProductTeamScopeMode
   managerId?: string
   stock?: number
   options?: ProductOption[]

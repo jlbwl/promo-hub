@@ -55,6 +55,11 @@ import {
   adminProductListingPendingCount,
   adminReviewProductListingRequest,
 } from '../controllers/productListingRequest.controller.js'
+import {
+  adminListTeamOptions,
+  adminGetProductTeamScopes,
+  adminUpdateProductTeamScope,
+} from '../controllers/productTeamScope.controller.js'
 import { asyncHandler } from '../utils/response.js'
 
 const router: Router = Router()
@@ -78,6 +83,10 @@ router.put('/admin/products/:id/offline', requireAdmin, adminOfflineProduct)
 router.get('/admin/product-listing-requests', requireAdmin, asyncHandler(adminListProductListingRequests))
 router.get('/admin/product-listing-requests/pending-count', requireAdmin, asyncHandler(adminProductListingPendingCount))
 router.put('/admin/product-listing-requests/:id/review', requireAdmin, asyncHandler(adminReviewProductListingRequest))
+// 订单资源分配：产品对用户端团队的可见范围（全部 / 指定），已上架产品也可随时调整
+router.get('/admin/team-options', requireAdmin, asyncHandler(adminListTeamOptions))
+router.get('/admin/product-team-scopes', requireAdmin, asyncHandler(adminGetProductTeamScopes))
+router.put('/admin/products/:id/team-scope', requireAdmin, asyncHandler(adminUpdateProductTeamScope))
 // 预付比例统一由管理后台维护，经理端不再提供编辑入口
 router.put('/admin/products/:id/prepay-ratio', requireAdmin, adminUpdateProductPrepayRatio)
 // 一键派单导出快照：读取上次基线 / 写入本次快照

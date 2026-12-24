@@ -27,6 +27,16 @@ export interface AdminProductListingRequest {
 
 export type AdminProductListingRequestListResult = PaginatedResponse<AdminProductListingRequest>
 
+/** 订单资源分配：visible-all（默认）或指定团队 */
+export type ProductTeamScopeMode = 'all' | 'specified'
+
+export interface ProductTeamScopeValue {
+  mode: ProductTeamScopeMode
+  teamNames: string[]
+}
+
+export const EMPTY_TEAM_SCOPE: ProductTeamScopeValue = { mode: 'all', teamNames: [] }
+
 export async function fetchProductListingRequests(params: {
   status?: string
   keyword?: string
@@ -43,11 +53,16 @@ export async function fetchProductListingRequests(params: {
 export async function reviewProductListingRequest(
   id: string,
   action: ProductListingReviewAction,
-  remark?: string
+  remark?: string,
+  teamScope?: ProductTeamScopeValue
 ): Promise<AdminProductListingRequest> {
   const res = await put<AdminProductListingRequest>(
     `/admin/product-listing-requests/${id}/review`,
-    { action, remark: remark || '' }
+    {
+      action,
+      remark: remark || '',
+      ...(teamScope ? { teamScope: teamScope.mode, teamNames: teamScope.teamNames } : {}),
+    }
   )
   return res.data
 }
@@ -55,4 +70,34 @@ export async function reviewProductListingRequest(
 export async function fetchPendingProductListingCount(): Promise<number> {
   const res = await get<{ count: number }>('/admin/product-listing-requests/pending-count')
   return res.data.count
+}
+
+/** 团队下拉选项：用户端团队名称去重 */
+export async function fetchTeamOptions(): Promise<string[]> {
+  const res = await get<{ teams: string[] }>('/admin/team-options')
+  return res.data.teams || []
+}
+
+/** 批量读取产品当前的订单资源分配（后台列表/弹窗回显） */
+export async function fetchProductTeamScopes(
+  productIds: string[]
+): Promise<Record<string, ProductTeamScopeValue>> {
+  if (productIds.length === 0) return {}
+  const res = await get<{ scopes: Record<string, ProductTeamScopeValue> }>(
+    '/admin/product-team-scopes',
+    { ids: productIds.join(',') }
+  )
+  return res.data.scopes || {}
+}
+
+/** 已上架产品调整订单资源分配 */
+export async function updateProductTeamScope(
+  productId: string,
+  value: ProductTeamScopeValue
+): Promise<ProductTeamScopeValue> {
+  const res = await put<ProductTeamScopeValue>(`/admin/products/${productId}/team-scope`, {
+    teamScope: value.mode,
+    teamNames: value.teamNames,
+  })
+  return res.data
 }

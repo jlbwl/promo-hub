@@ -22,6 +22,17 @@ vi.mock('../../middleware/resourcePermission.js', () => ({
   ResourcePermissionChecker: { checkProduct: mocks.checkProduct },
 }))
 
+// 订单资源分配：价格脱敏与本用例无关，默认「全部团队可见」避免触库
+const scopeMocks = vi.hoisted(() => ({
+  resolveActorTeamName: vi.fn(async () => ''),
+  isVisibleToTeam: vi.fn(async () => true),
+}))
+
+vi.mock('../../services/ProductTeamScopeService.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../ProductTeamScopeService.js')>()
+  return { ...actual, productTeamScopeService: scopeMocks }
+})
+
 vi.mock('../../utils/logger.js', () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))

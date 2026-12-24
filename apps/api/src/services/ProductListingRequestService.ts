@@ -4,6 +4,7 @@ import {
   throwBadRequest,
   throwConflict,
   throwNotFound,
+  type ProductTeamScopeMode,
 } from '@promo/shared'
 import {
   countPendingListingRequests,
@@ -19,6 +20,11 @@ import {
   type ProductListingRequestStatus,
 } from '../data/index.js'
 import { CacheKeys, getCacheService } from './cache/index.js'
+import {
+  normalizeProductTeamScopeInput,
+  productTeamScopeService,
+  type ProductTeamScopeInput,
+} from './ProductTeamScopeService.js'
 import logger from '../utils/logger.js'
 
 const STATUSES: ProductListingRequestStatus[] = ['pending', 'approved', 'rejected']
@@ -38,6 +44,8 @@ export interface ProductListingReviewResult {
   productId: string
   productTitle: string
   action: ProductListingReviewAction
+  /** 本次审核写入的订单资源分配；未提交分配时为空（保持产品原有分配） */
+  teamScope?: { mode: ProductTeamScopeMode; teamNames: string[] }
 }
 
 function readText(value: unknown, label: string, maxLength: number): string {
@@ -132,13 +140,20 @@ export class ProductListingRequestService {
     id: string,
     action: unknown,
     remark: unknown,
-    adminName: string
+    adminName: string,
+    teamScopeInput?: ProductTeamScopeInput
   ): Promise<ProductListingReviewResult> {
     if (typeof action !== 'string' || !REVIEW_ACTIONS.includes(action as ProductListingReviewAction)) {
       throwBadRequest('审核动作只能是通过或驳回')
     }
     const reviewAction = action as ProductListingReviewAction
     const adminRemark = readText(remark, '审核意见', 500)
+
+    // 分配结果先校验后落库：非法选择直接 400，避免产品已上架、分配却没写成功的半成品状态
+    const normalizedScope =
+      reviewAction === 'approve' && teamScopeInput
+        ? normalizeProductTeamScopeInput(teamScopeInput)
+        : undefined
 
     const request = await findProductListingRequestById(id)
     if (!request) {
@@ -177,11 +192,26 @@ export class ProductListingRequestService {
 
       const approved = await reviewProductListingRequest(id, 'approved', adminRemark, adminName)
       if (!approved) throwNotFound('上架审核工单不存在', ErrorCode.NOT_FOUND)
+
+      // 订单资源分配：审核通过时随上架一起写入；未提交则保持产品原有分配（存量=全部团队）
+      let appliedScope: ProductListingReviewResult['teamScope']
+      if (normalizedScope) {
+        const saved = await productTeamScopeService.setScope(product.id, {
+          mode: normalizedScope.mode,
+          teamNames: normalizedScope.teams.map((team) => team.teamName),
+        })
+        appliedScope = {
+          mode: saved.mode,
+          teamNames: saved.teams.map((team) => team.teamName),
+        }
+      }
+
       return {
         request: approved,
         productId: product.id,
         productTitle: product.title,
         action: reviewAction,
+        ...(appliedScope ? { teamScope: appliedScope } : {}),
       }
     }
 

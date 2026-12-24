@@ -10,6 +10,8 @@ vi.mock('../../data/index.js', () => ({
   readOrder: vi.fn(),
   getOrdersPaginated: vi.fn(),
   readUser: vi.fn().mockResolvedValue({ teamName: '测试团队' }),
+  // 订单资源分配：默认无指定团队（等价全部团队可见），不触库
+  readProductTeamScopes: vi.fn().mockResolvedValue(new Map()),
   insertOrder: vi.fn(),
   readDeletedOrders: vi.fn(),
   purgeOrder: vi.fn(),

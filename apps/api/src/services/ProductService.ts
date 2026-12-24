@@ -83,6 +83,8 @@ export interface ProductListParams {
   managerId?: string
   keyword?: string
   adminMode?: boolean
+  /** 用户端团队可见性比较键；后台（管理员/经理）不传即不受限 */
+  teamKey?: string
 }
 
 export interface ProductCreateData {
@@ -203,7 +205,7 @@ export class ProductServiceImpl implements ProductService {
   }
 
   async getProducts(params: ProductListParams) {
-    const { page = 1, pageSize = 10, category, categories, status, managerId, keyword, adminMode } = params
+    const { page = 1, pageSize = 10, category, categories, status, managerId, keyword, adminMode, teamKey } = params
 
     const result = await getProductsPaginated({
       page,
@@ -214,6 +216,7 @@ export class ProductServiceImpl implements ProductService {
       managerId,
       keyword,
       adminMode,
+      teamKey,
     })
 
     return result

@@ -12,6 +12,7 @@
 import type { PoolConnection } from 'mysql2/promise'
 import { getErrorMessage, throwBadRequest, throwConflict } from '@promo/shared'
 import { query, queryOne, withTransaction } from '../data/index.js'
+import { renameProductTeamScope } from '../data/productTeamScope.js'
 import logger from '../utils/logger.js'
 
 export const TEAM_NAME_MAX_LENGTH = 200
@@ -263,6 +264,9 @@ export async function renameTeamName(
         [newName, oldKey]
       )
     }
+
+    // 订单资源分配按团队比较键关联：不同步会让已分配给该团队的产品在改名后突然不可见
+    await renameProductTeamScope(conn, oldKey, newKey, newName)
 
     if (afterUpdate) await afterUpdate(conn, newName)
 

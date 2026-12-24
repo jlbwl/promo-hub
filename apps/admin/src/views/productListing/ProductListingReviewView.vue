@@ -41,6 +41,11 @@
         搜索
       </el-button>
       <el-button
+        @click="openScopeDialog"
+      >
+        资源分配
+      </el-button>
+      <el-button
         class="desktop-only"
         :loading="loading"
         @click="loadList"
@@ -341,6 +346,22 @@
         </div>
         <div class="detail-block">
           <div class="detail-label">
+            订单资源分配
+          </div>
+          <ProductTeamScopeEditor
+            v-if="detail.status === 'pending'"
+            v-model="reviewScope"
+            :teams="teamOptions"
+          />
+          <div
+            v-else
+            class="detail-text"
+          >
+            {{ reviewScopeSummary }}
+          </div>
+        </div>
+        <div class="detail-block">
+          <div class="detail-label">
             商品描述
           </div>
           <div class="detail-text">
@@ -385,6 +406,68 @@
         </template>
       </template>
     </el-dialog>
+
+    <!-- 已上架产品调整订单资源分配：审核列表只包含工单，已上架产品走这里调整 -->
+    <el-dialog
+      v-model="scopeDialogVisible"
+      title="订单资源分配"
+      width="560px"
+    >
+      <div class="scope-dialog-body">
+        <div class="detail-label">
+          选择已上架产品
+        </div>
+        <el-select
+          v-model="scopeProductId"
+          class="scope-product-select"
+          filterable
+          remote
+          clearable
+          reserve-keyword
+          :remote-method="searchScopeProducts"
+          :loading="scopeProductsLoading"
+          placeholder="输入产品标题搜索"
+          @change="handleScopeProductChange"
+        >
+          <el-option
+            v-for="item in scopeProducts"
+            :key="item.id"
+            :label="item.title"
+            :value="item.id"
+          />
+        </el-select>
+
+        <template v-if="scopeProductId">
+          <div class="detail-label">
+            可见团队
+          </div>
+          <ProductTeamScopeEditor
+            v-model="scopeValue"
+            :teams="teamOptions"
+            :disabled="scopeLoading"
+          />
+        </template>
+        <div
+          v-else
+          class="muted"
+        >
+          先选择需要调整的产品；分配变更会写入操作日志。
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="scopeDialogVisible = false">
+          取消
+        </el-button>
+        <el-button
+          type="primary"
+          :disabled="!scopeProductId"
+          :loading="scopeSaving"
+          @click="handleSaveScope"
+        >
+          保存分配
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -396,12 +479,18 @@ import { getErrorMessage } from '@promo/shared/utils/errors'
 import { formatDate } from '@promo/shared/utils/helpers'
 import type { Product } from '@promo/shared/types'
 import {
+  EMPTY_TEAM_SCOPE,
   fetchProductListingRequests,
+  fetchProductTeamScopes,
+  fetchTeamOptions,
   reviewProductListingRequest,
+  updateProductTeamScope,
   type AdminProductListingRequest,
   type ProductListingRequestStatus,
   type ProductListingReviewAction,
+  type ProductTeamScopeValue,
 } from './api'
+import ProductTeamScopeEditor from './components/ProductTeamScopeEditor.vue'
 import { refreshListingReviewUnread } from './useListingReviewUnread'
 import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 
@@ -417,6 +506,38 @@ const detailVisible = ref(false)
 const detail = ref<AdminProductListingRequest | null>(null)
 const detailLoading = ref(false)
 const productDetail = ref<Product | null>(null)
+
+// 订单资源分配：审核弹窗内的分配结果 + 团队下拉选项
+const reviewScope = ref<ProductTeamScopeValue>({ ...EMPTY_TEAM_SCOPE })
+/** reviewScope 对应的产品ID：移动端列表直接点「通过」时用来判断是否需要重新回显 */
+const reviewScopeProductId = ref('')
+const teamOptions = ref<string[]>([])
+const teamOptionsLoaded = ref(false)
+
+/** 分配结果文案：全部团队可见 / 指定团队可见（N 个）：A、B */
+const formatScopeLabel = (scope: ProductTeamScopeValue): string => {
+  if (scope.mode !== 'specified') return '全部团队可见'
+  if (scope.teamNames.length === 0) return '指定团队可见（未选择团队）'
+  return `指定团队可见（${scope.teamNames.length} 个）：${scope.teamNames.join('、')}`
+}
+
+const reviewScopeSummary = computed(() => formatScopeLabel(reviewScope.value))
+
+const ensureTeamOptions = async (): Promise<void> => {
+  if (teamOptionsLoaded.value) return
+  try {
+    teamOptions.value = await fetchTeamOptions()
+    teamOptionsLoaded.value = true
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '加载团队列表失败'))
+  }
+}
+
+/** 分配校验：指定团队时必须至少勾选一个，与服务端口径一致 */
+const validateScope = (scope: ProductTeamScopeValue): string => {
+  if (scope.mode === 'specified' && scope.teamNames.length === 0) return '请至少勾选一个可见团队'
+  return ''
+}
 
 const formatTime = (value: string | null | undefined): string =>
   value ? formatDate(value, 'YYYY-MM-DD HH:mm') : '—'
@@ -475,11 +596,30 @@ const handleFilter = (): void => {
   void loadList()
 }
 
+/** 回显某个产品当前的分配结果 */
+const loadReviewScope = async (productId: string): Promise<void> => {
+  reviewScope.value = { ...EMPTY_TEAM_SCOPE }
+  reviewScopeProductId.value = productId
+  try {
+    const scopes = await fetchProductTeamScopes([productId])
+    const scope = scopes[productId]
+    if (scope) {
+      // 只在仍是同一个产品时回填，避免快速切换时串台
+      if (reviewScopeProductId.value !== productId) return
+      reviewScope.value = { mode: scope.mode, teamNames: [...scope.teamNames] }
+    }
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '读取订单资源分配失败'))
+  }
+}
+
 const openDetail = async (row: AdminProductListingRequest): Promise<void> => {
   detail.value = row
   productDetail.value = null
   detailVisible.value = true
   detailLoading.value = true
+  void ensureTeamOptions()
+  void loadReviewScope(row.productId)
   try {
     const res = await get<Product>(`/products/${row.productId}`)
     productDetail.value = res.data
@@ -495,6 +635,17 @@ const handleReview = async (
   action: ProductListingReviewAction
 ): Promise<void> => {
   const approved = action === 'approve'
+  if (approved) {
+    // 列表卡片可直接「通过」：先按当前产品回显分配，避免提交上一个产品的选择
+    if (reviewScopeProductId.value !== row.productId) {
+      await loadReviewScope(row.productId)
+    }
+    const invalidScope = validateScope(reviewScope.value)
+    if (invalidScope) {
+      ElMessage.warning(invalidScope)
+      return
+    }
+  }
   try {
     const { value } = await ElMessageBox.prompt(
       approved
@@ -511,7 +662,12 @@ const handleReview = async (
           approved || value?.trim() ? true : '请输入驳回原因',
       }
     )
-    await reviewProductListingRequest(row.id, action, value || '')
+    await reviewProductListingRequest(
+      row.id,
+      action,
+      value || '',
+      approved ? reviewScope.value : undefined
+    )
     ElMessage.success(approved ? '审核通过，商品已上架' : '已驳回上架申请')
     detailVisible.value = false
     await loadList()
@@ -520,6 +676,81 @@ const handleReview = async (
     if (error !== 'cancel' && error !== 'close') {
       ElMessage.error(getErrorMessage(error, '审核失败'))
     }
+  }
+}
+
+// ---------- 已上架产品调整订单资源分配 ----------
+const scopeDialogVisible = ref(false)
+const scopeProductId = ref('')
+const scopeProducts = ref<Array<{ id: string; title: string }>>([])
+const scopeProductsLoading = ref(false)
+const scopeLoading = ref(false)
+const scopeSaving = ref(false)
+const scopeValue = ref<ProductTeamScopeValue>({ ...EMPTY_TEAM_SCOPE })
+
+/** 已上架产品搜索：复用产品列表接口的 adminMode（管理员可见全部上架产品） */
+const searchScopeProducts = async (query: string): Promise<void> => {
+  scopeProductsLoading.value = true
+  try {
+    const res = await get<{ list: Array<{ id: string; title: string }> }>('/products', {
+      adminMode: 'true',
+      status: 'published',
+      pageSize: 100,
+      keyword: query || '',
+    })
+    scopeProducts.value = (res.data.list || []).map((item) => ({ id: item.id, title: item.title }))
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '加载已上架产品失败'))
+  } finally {
+    scopeProductsLoading.value = false
+  }
+}
+
+const openScopeDialog = (): void => {
+  scopeDialogVisible.value = true
+  scopeProductId.value = ''
+  scopeValue.value = { ...EMPTY_TEAM_SCOPE }
+  scopeProducts.value = []
+  void ensureTeamOptions()
+  void searchScopeProducts('')
+}
+
+/** 选中产品后回显当前分配 */
+const handleScopeProductChange = async (productId: string): Promise<void> => {
+  if (!productId) {
+    scopeValue.value = { ...EMPTY_TEAM_SCOPE }
+    return
+  }
+  scopeLoading.value = true
+  try {
+    const scopes = await fetchProductTeamScopes([productId])
+    const scope = scopes[productId]
+    scopeValue.value = scope
+      ? { mode: scope.mode, teamNames: [...scope.teamNames] }
+      : { ...EMPTY_TEAM_SCOPE }
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '读取订单资源分配失败'))
+  } finally {
+    scopeLoading.value = false
+  }
+}
+
+const handleSaveScope = async (): Promise<void> => {
+  if (!scopeProductId.value) return
+  const invalidScope = validateScope(scopeValue.value)
+  if (invalidScope) {
+    ElMessage.warning(invalidScope)
+    return
+  }
+  scopeSaving.value = true
+  try {
+    await updateProductTeamScope(scopeProductId.value, scopeValue.value)
+    ElMessage.success('订单资源分配已更新')
+    scopeDialogVisible.value = false
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '保存订单资源分配失败'))
+  } finally {
+    scopeSaving.value = false
   }
 }
 
@@ -673,6 +904,16 @@ onMounted(() => {
 .option-link {
   color: var(--el-color-primary);
   word-break: break-all;
+}
+
+.scope-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.scope-product-select {
+  width: 100%;
 }
 
 @media (max-width: 768px) {

@@ -2,6 +2,7 @@ import logger from '../utils/logger.js'
 import { Request, Response } from 'express'
 import { getErrorMessage, type CartItem } from '@promo/shared'
 import { sendSuccess, sendError } from '../utils/response.js'
+import { productTeamScopeService, shouldApplyTeamScope } from '../services/ProductTeamScopeService.js'
 import {
   readCartItems,
   readCartItem,
@@ -18,6 +19,25 @@ import {
 
 // H15：生产环境禁止把数据库失败静默降级为内存/本地文件
 const allowMemoryFallback = process.env.NODE_ENV !== 'production'
+
+/**
+ * 订单资源分配：收藏页与产品大厅同口径过滤。
+ * 管理员/经理不过滤（后台需要看到全部），普通用户与访客按所属团队过滤。
+ * 收藏条目保留产品快照，这里按 productId 批量判定可见性，不可见的整条不下发。
+ */
+async function filterCartByTeamScope(
+  items: CartItem[],
+  user: Request['user']
+): Promise<CartItem[]> {
+  if (items.length === 0 || !shouldApplyTeamScope(user?.role)) return items
+
+  const teamName = await productTeamScopeService.resolveActorTeamName(user)
+  const visibleIds = await productTeamScopeService.visibleProductIds(
+    items.map((item) => item.productId),
+    teamName
+  )
+  return items.filter((item) => visibleIds.has(item.productId))
+}
 
 /** 单个账户的收藏数量上限（防止无限收藏拖慢列表与徽标计数） */
 const CART_ITEM_LIMIT = 200
@@ -66,7 +86,7 @@ export const getCartItems = async (req: Request, res: Response): Promise<void> =
       const { readCartItems: memReadCart } = await import('../data-memory.js')
       items = await memReadCart(userId as string)
     }
-    sendSuccess(res, items)
+    sendSuccess(res, await filterCartByTeamScope(items, req.user))
   } catch (error) {
     logger.error('[获取购物车] 最终错误:', { error: getErrorMessage(error) })
     if (!allowMemoryFallback) {

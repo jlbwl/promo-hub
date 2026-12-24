@@ -6,6 +6,8 @@ import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { sanitizeRichText } from '../utils/sanitize.js'
 import { normalizeProductFields, validateProductFields } from '../utils/productFields.js'
 import { productService } from '../services/index.js'
+import { productTeamScopeService, shouldApplyTeamScope } from '../services/ProductTeamScopeService.js'
+import { teamNameKeyOf } from '../services/TeamNameService.js'
 import { readDispatchTagByProductId } from '../data/dispatchSnapshot.js'
 import logger from '../utils/logger.js'
 import { ResourcePermissionChecker } from '../middleware/resourcePermission.js'
@@ -83,6 +85,12 @@ export const getProducts = async (req: Request, res: Response): Promise<void> =>
     const canViewUnpublished = user?.role === 'admin' || user?.role === 'manager'
     const effectiveStatus = canViewUnpublished ? (status as string) : 'published'
 
+    // 订单资源分配：用户端（普通用户/访客）按所属团队过滤，后台可见全部。
+    // 过滤下推到 SQL 的 WHERE，保证分页 total 与列表口径一致。
+    const teamKey = shouldApplyTeamScope(user?.role)
+      ? teamNameKeyOf(await productTeamScopeService.resolveActorTeamName(user))
+      : undefined
+
     const { list, total } = await productService.getProducts({
       page: pageNum,
       pageSize: pageSizeNum,
@@ -93,6 +101,7 @@ export const getProducts = async (req: Request, res: Response): Promise<void> =>
       keyword: keyword as string,
       // 仅管理员可开启管理视图，避免普通用户/经理通过 query 参数绕过可见性限制
       adminMode: user?.role === 'admin' && String(adminMode).toLowerCase() === 'true',
+      teamKey,
     })
 
     // 访客（无有效身份）不下发真实价格；已登录用户/经理/管理员保持原值
@@ -139,6 +148,19 @@ export const getProductById = async (req: Request, res: Response): Promise<void>
     }
 
     const { product, sales } = await productService.getProductById(id)
+
+    // 订单资源分配：不在可见范围内的团队，详情同样不可访问（不能只在列表过滤）
+    if (shouldApplyTeamScope(user?.role)) {
+      const teamName = await productTeamScopeService.resolveActorTeamName(user)
+      if (!(await productTeamScopeService.isVisibleToTeam(id, teamName))) {
+        logger.info('[ProductController] 产品未对当前团队开放，拒绝详情访问', {
+          productId: id,
+          userId: user?.id,
+          teamName,
+        })
+        return sendError(res, '该产品暂未对您的团队开放', 403)
+      }
+    }
 
     // M10：访客/普通用户不允许读取草稿或下架产品，返回明确文案供前端友好提示
     const canViewUnpublished = user?.role === 'admin' || user?.role === 'manager'
