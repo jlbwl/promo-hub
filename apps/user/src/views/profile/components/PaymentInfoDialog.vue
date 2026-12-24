@@ -1,173 +1,156 @@
 <template>
-  <!-- 收款信息弹层：与「修改密码 / 关于我们 / 联系客服」同一交互，不再单独占一个二级页面 -->
-  <van-popup
+  <!-- 收款信息弹层：与「修改密码 / 关于我们」共用同一个底部弹层 -->
+  <BottomSheet
     :show="visible"
-    position="bottom"
-    round
-    teleport="body"
-    class="payment-popup"
-    :close-on-click-overlay="false"
-    :style="popupStyle"
+    title="收款信息"
+    @update:show="onSheetShow"
   >
-    <div class="payment-dialog">
-      <div class="dialog-header">
-        <h3>收款信息</h3>
-        <van-icon
-          name="cross"
-          class="dialog-close"
-          @click="requestClose"
-        />
+    <div
+      v-if="loading"
+      class="state-block"
+    >
+      <van-loading size="22" />
+    </div>
+
+    <div
+      v-else-if="loadError"
+      class="state-block"
+    >
+      <p class="state-text">
+        {{ loadError }}
+      </p>
+      <van-button
+        size="small"
+        plain
+        @click="loadCard"
+      >
+        重新加载
+      </van-button>
+    </div>
+
+    <template v-else>
+      <!-- 团队名称只读展示；收款人名字与支付宝号码可编辑但点「验证提交」才生效 -->
+      <div class="info-cards">
+        <van-cell-group
+          inset
+          class="info-card"
+        >
+          <div class="readonly-row">
+            <span class="readonly-label">
+              团队名称
+              <em class="readonly-tag">只读</em>
+            </span>
+            <span class="readonly-value">{{ teamName || '未填写' }}</span>
+          </div>
+        </van-cell-group>
+        <van-cell-group
+          inset
+          class="info-card"
+        >
+          <van-field
+            v-model="form.contactName"
+            label="收款人名字"
+            placeholder="未填写"
+            maxlength="200"
+            clearable
+            input-align="right"
+          />
+        </van-cell-group>
+        <!-- 收款方式说明：仅展示，不参与任何校验 -->
+        <p class="payment-tip">
+          以下收款方式预留至少提交1个,建议优先顺序:支付宝号&gt;支付宝收款码&gt;微信收款码,最终结算路径以实际打款为准.
+        </p>
+        <van-cell-group
+          inset
+          class="info-card"
+        >
+          <van-field
+            v-model="form.alipayAccount"
+            label="支付宝号码"
+            placeholder="未填写（手机号或邮箱）"
+            maxlength="200"
+            clearable
+            input-align="right"
+          />
+        </van-cell-group>
       </div>
 
-      <div class="dialog-body">
-        <div
-          v-if="loading"
-          class="state-block"
-        >
-          <van-loading size="22" />
-        </div>
+      <div class="qr-section">
+        <p class="section-title">
+          收款码
+        </p>
 
-        <div
-          v-else-if="loadError"
-          class="state-block"
-        >
-          <p class="state-text">
-            {{ loadError }}
-          </p>
-          <van-button
-            size="small"
-            plain
-            @click="loadCard"
+        <div class="qr-grid">
+          <div
+            v-for="item in qrCards"
+            :key="item.type"
+            class="qr-card"
           >
-            重新加载
-          </van-button>
-        </div>
-
-        <template v-else>
-          <!-- 团队名称只读展示；收款人名字与支付宝号码可编辑但点「验证提交」才生效 -->
-          <div class="info-cards">
-            <van-cell-group
-              inset
-              class="info-card"
-            >
-              <div class="readonly-row">
-                <span class="readonly-label">
-                  团队名称
-                  <em class="readonly-tag">只读</em>
-                </span>
-                <span class="readonly-value">{{ teamName || '未填写' }}</span>
-              </div>
-            </van-cell-group>
-            <van-cell-group
-              inset
-              class="info-card"
-            >
-              <van-field
-                v-model="form.contactName"
-                label="收款人名字"
-                placeholder="未填写"
-                maxlength="200"
-                clearable
-                input-align="right"
-              />
-            </van-cell-group>
-            <!-- 收款方式说明：仅展示，不参与任何校验 -->
-            <p class="payment-tip">
-              以下收款方式预留至少提交1个,建议优先顺序:支付宝号&gt;支付宝收款码&gt;微信收款码,最终结算路径以实际打款为准.
+            <p class="qr-label">
+              {{ item.label }}
             </p>
-            <van-cell-group
-              inset
-              class="info-card"
-            >
-              <van-field
-                v-model="form.alipayAccount"
-                label="支付宝号码"
-                placeholder="未填写（手机号或邮箱）"
-                maxlength="200"
-                clearable
-                input-align="right"
-              />
-            </van-cell-group>
-          </div>
-
-          <div class="qr-section">
-            <p class="section-title">
-              收款码
-            </p>
-
-            <div class="qr-grid">
-              <div
-                v-for="item in qrCards"
-                :key="item.type"
-                class="qr-card"
+            <div class="qr-body">
+              <img
+                v-if="item.url"
+                :src="item.url"
+                class="qr-image"
+                :alt="`${item.label}收款码`"
+                @click="preview(item.url)"
               >
-                <p class="qr-label">
-                  {{ item.label }}
-                </p>
-                <div class="qr-body">
-                  <img
-                    v-if="item.url"
-                    :src="item.url"
-                    class="qr-image"
-                    :alt="`${item.label}收款码`"
-                    @click="preview(item.url)"
-                  >
-                  <van-uploader
-                    v-else
-                    v-model="fileLists[item.type]"
-                    :after-read="(list) => handleSelect(list, item.type)"
-                    :max-count="1"
-                    :preview-image="false"
-                    :accept="PAYMENT_IMAGE_UPLOAD.accept"
-                    class="qr-uploader"
-                  >
-                    <div class="qr-placeholder">
-                      <van-icon
-                        name="photograph"
-                        size="22"
-                      />
-                      <span>点击上传</span>
-                    </div>
-                  </van-uploader>
+              <van-uploader
+                v-else
+                v-model="fileLists[item.type]"
+                :after-read="(list) => handleSelect(list, item.type)"
+                :max-count="1"
+                :preview-image="false"
+                :accept="PAYMENT_IMAGE_UPLOAD.accept"
+                class="qr-uploader"
+              >
+                <div class="qr-placeholder">
+                  <van-icon
+                    name="photograph"
+                    size="22"
+                  />
+                  <span>点击上传</span>
                 </div>
-                <div class="qr-actions">
-                  <van-uploader
-                    v-if="item.url"
-                    v-model="fileLists[item.type]"
-                    :after-read="(list) => handleSelect(list, item.type)"
-                    :max-count="1"
-                    :preview-image="false"
-                    :accept="PAYMENT_IMAGE_UPLOAD.accept"
-                  >
-                    <span class="qr-action">更换</span>
-                  </van-uploader>
-                  <button
-                    v-if="item.url"
-                    type="button"
-                    class="qr-action qr-action--danger"
-                    @click="handleRemove(item.type)"
-                  >
-                    删除
-                  </button>
-                </div>
-              </div>
+              </van-uploader>
+            </div>
+            <div class="qr-actions">
+              <van-uploader
+                v-if="item.url"
+                v-model="fileLists[item.type]"
+                :after-read="(list) => handleSelect(list, item.type)"
+                :max-count="1"
+                :preview-image="false"
+                :accept="PAYMENT_IMAGE_UPLOAD.accept"
+              >
+                <span class="qr-action">更换</span>
+              </van-uploader>
+              <button
+                v-if="item.url"
+                type="button"
+                class="qr-action qr-action--danger"
+                @click="handleRemove(item.type)"
+              >
+                删除
+              </button>
             </div>
           </div>
-        </template>
+        </div>
       </div>
+    </template>
 
-      <div class="dialog-footer">
-        <van-button
-          type="primary"
-          block
-          :loading="saving"
-          :disabled="!dirty"
-          @click="openVerifyDialog"
-        >
-          验证提交
-        </van-button>
-      </div>
-    </div>
+    <template #footer>
+      <van-button
+        type="primary"
+        block
+        :loading="saving"
+        :disabled="!dirty"
+        @click="openVerifyDialog"
+      >
+        验证提交
+      </van-button>
+    </template>
 
     <!-- 短信验证：验证通过拿到一次性凭证后，才上传收款码并提交全部修改 -->
     <van-popup
@@ -229,12 +212,13 @@
         </button>
       </div>
     </van-popup>
-  </van-popup>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { showConfirmDialog, showImagePreview, showToast, type UploaderFileListItem } from 'vant'
+import BottomSheet from '../../../components/BottomSheet.vue'
 import { get, post, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { logger } from '@promo/shared/utils/logger'
@@ -276,7 +260,7 @@ const visible = ref(false)
 const loading = ref(true)
 const loadError = ref('')
 const saving = ref(false)
-/** 原生键盘弹起时把弹层顶到可视区底部，避免底部提交按钮被遮住 */
+/** 原生键盘弹起时把短信验证弹层顶到可视区底部（主弹层由 BottomSheet 统一处理） */
 const keyboardOffset = ref(0)
 
 /** 脱敏手机号：由后端下发，前端不持有完整号码 */
@@ -301,12 +285,6 @@ const pending = reactive<Record<QrType, PendingQr | null>>({ alipay: null, wecha
 const removed = reactive<Record<QrType, boolean>>({ alipay: false, wechat: false })
 // 上传组件自身的文件列表：每次选择后清空，否则 max-count=1 会挡住再次选择
 const fileLists = reactive<Record<QrType, UploaderFileListItem[]>>({ alipay: [], wechat: [] })
-
-/** 弹层高度跟随键盘：键盘弹起时整体上移并压缩，底部按钮始终可见 */
-const popupStyle = computed(() => ({
-  bottom: `${keyboardOffset.value}px`,
-  maxHeight: `calc(100dvh - ${keyboardOffset.value}px - 8px)`,
-}))
 
 /** 短信验证是独立弹层，同样跟随键盘 */
 const verifyPopupStyle = computed(() =>
@@ -445,6 +423,15 @@ const requestClose = async () => {
   if (saving.value || verifying.value) return
   if (!(await confirmDiscard())) return
   close()
+}
+
+/** 底部弹层的 X / 遮罩 / 下滑关闭：有未保存改动时先确认 */
+const onSheetShow = (next: boolean) => {
+  if (next) {
+    visible.value = true
+    return
+  }
+  void requestClose()
 }
 
 const syncKeyboardOffset = () => {
@@ -604,54 +591,6 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped lang="scss">
-.payment-popup {
-  overflow: hidden;
-}
-
-.payment-dialog {
-  display: flex;
-  flex-direction: column;
-  max-height: inherit;
-  background: var(--surface);
-}
-
-.dialog-header {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 20px;
-  background: var(--mast);
-
-  h3 {
-    margin: 0;
-    font-size: 17px;
-    font-weight: 650;
-    color: var(--mast-ink);
-  }
-
-  :deep(.van-icon) {
-    padding: 4px;
-    font-size: 20px;
-    color: var(--mast-muted);
-    cursor: pointer;
-    transition: all 0.2s;
-
-    &:hover {
-      color: var(--mast-ink);
-      transform: rotate(90deg);
-    }
-  }
-}
-
-.dialog-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-bottom: calc(16px + env(safe-area-inset-bottom));
-}
-
 .state-block {
   display: flex;
   flex-direction: column;
@@ -852,18 +791,6 @@ onBeforeUnmount(() => {
   color: var(--danger);
 }
 
-.dialog-footer {
-  flex: 0 0 auto;
-  padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--line);
-  background: var(--surface);
-
-  :deep(.van-button) {
-    height: 44px;
-    font-size: 14px;
-  }
-}
-
 .verify-panel {
   display: flex;
   flex-direction: column;
@@ -927,14 +854,6 @@ onBeforeUnmount(() => {
     max-width: 640px;
     margin-right: auto;
     margin-left: auto;
-  }
-
-  .dialog-body {
-    padding-bottom: 16px;
-  }
-
-  .dialog-footer {
-    padding-bottom: 10px;
   }
 }
 </style>

@@ -65,7 +65,7 @@
       @confirm="doLogout"
     />
 
-    <!-- 收款信息弹层（与修改密码 / 关于我们 / 联系客服同一交互） -->
+    <!-- 收款信息弹层（与修改密码 / 关于我们共用同一个底部弹层） -->
     <PaymentInfoDialog ref="paymentDialogRef" />
 
     <!-- 设置密码弹窗 -->
@@ -73,6 +73,9 @@
       ref="passwordDialogRef"
       :phone="userInfo.phone"
     />
+
+    <!-- 关于我们弹层 -->
+    <AboutDialog ref="aboutDialogRef" />
 
     <!-- 联系客服弹窗（微信内直接跳转企业微信客服） -->
     <ContactServiceDialog ref="contactServiceRef" />
@@ -83,7 +86,7 @@
 import { logger } from '@promo/shared/utils/logger'
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { showDialog, showToast } from 'vant'
+import { showToast } from 'vant'
 import { post, clearAuthStorage, getRefreshToken } from '@promo/shared/utils/request'
 import { clearOrderContacts } from '../composables/useOrderContacts'
 import { resetPriceVisibility } from '../composables/usePriceVisibility'
@@ -92,6 +95,7 @@ import { resetNotificationState } from '../composables/useNotifications'
 import UserHeader from './profile/components/UserHeader.vue'
 import PaymentInfoDialog from './profile/components/PaymentInfoDialog.vue'
 import PasswordDialog from './profile/components/PasswordDialog.vue'
+import AboutDialog from './profile/components/AboutDialog.vue'
 import ContactServiceDialog from './profile/components/ContactServiceDialog.vue'
 import { useUserInfo } from './profile/composables/useUserInfo'
 
@@ -107,6 +111,7 @@ const refreshing = ref(false)
 // 弹窗引用
 const paymentDialogRef = ref<{ open: () => void } | null>(null)
 const passwordDialogRef = ref<{ open: () => void } | null>(null)
+const aboutDialogRef = ref<{ open: () => void } | null>(null)
 const contactServiceRef = ref<{ open: () => void } | null>(null)
 
 onMounted(() => {
@@ -132,13 +137,9 @@ const handleChangePassword = () => {
   passwordDialogRef.value?.open()
 }
 
-// 关于我们
+// 关于我们：在底部弹层中展示版本与简介
 const handleAbout = () => {
-  showDialog({
-    title: '关于我们',
-    message: '产品展示系统 v1.0.0\n\n产品展示与管理平台。我们致力于为用户提供优质的产品展示服务。',
-    confirmButtonText: '确定'
-  })
+  aboutDialogRef.value?.open()
 }
 
 // 联系客服：微信内直接进入企业微信客服，非微信展示客服二维码

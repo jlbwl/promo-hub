@@ -1,79 +1,69 @@
 <template>
-  <!-- 设置密码弹窗 -->
-  <van-popup
+  <!-- 设置密码弹层：与收款信息、关于我们共用同一个底部弹层 -->
+  <BottomSheet
     :show="visible"
-    position="center"
-    :style="{ width: '90%', maxWidth: '360px' }"
-    @update:show="visible = $event"
+    title="设置登录密码"
+    @update:show="handleSheetShow"
   >
-    <div class="password-dialog">
-      <div class="dialog-header">
-        <h3>设置登录密码</h3>
-        <van-icon
-          name="cross"
-          @click="visible = false"
+    <div class="password-form">
+      <van-cell-group inset>
+        <van-cell
+          title="当前手机号"
+          :value="phone"
         />
-      </div>
-      <div class="dialog-content">
-        <van-cell-group inset>
-          <van-cell
-            title="当前手机号"
-            :value="phone"
-          />
-          <van-field
-            v-model="passwordForm.code"
-            type="digit"
-            label="验证码"
-            placeholder="请输入验证码"
-            maxlength="6"
-            clearable
-          >
-            <template #button>
-              <van-button
-                size="small"
-                type="primary"
-                :disabled="smsCooldown > 0"
-                :text="smsCooldown > 0 ? `${smsCooldown}s` : '获取验证码'"
-                style="min-width: 90px;"
-                @click="handleSendPasswordSms"
-              />
-            </template>
-          </van-field>
-          <van-field
-            v-model="passwordForm.password"
-            type="password"
-            label="新密码"
-            placeholder="请设置6位以上密码"
-            clearable
-          />
-          <van-field
-            v-model="passwordForm.confirmPassword"
-            type="password"
-            label="确认密码"
-            placeholder="请再次输入密码"
-            clearable
-          />
-        </van-cell-group>
-      </div>
-      <div class="dialog-footer">
-        <van-button
-          plain
-          type="default"
-          block
-          @click="visible = false"
+        <van-field
+          v-model="passwordForm.code"
+          type="digit"
+          label="验证码"
+          placeholder="请输入验证码"
+          maxlength="6"
+          clearable
         >
-          稍后设置
-        </van-button>
-        <van-button
-          type="primary"
-          block
-          @click="handleSetPassword"
-        >
-          确认设置
-        </van-button>
-      </div>
+          <template #button>
+            <van-button
+              size="small"
+              type="primary"
+              :disabled="smsCooldown > 0"
+              :text="smsCooldown > 0 ? `${smsCooldown}s` : '获取验证码'"
+              style="min-width: 90px;"
+              @click="handleSendPasswordSms"
+            />
+          </template>
+        </van-field>
+        <van-field
+          v-model="passwordForm.password"
+          type="password"
+          label="新密码"
+          placeholder="请设置6位以上密码"
+          clearable
+        />
+        <van-field
+          v-model="passwordForm.confirmPassword"
+          type="password"
+          label="确认密码"
+          placeholder="请再次输入密码"
+          clearable
+        />
+      </van-cell-group>
     </div>
-  </van-popup>
+
+    <template #footer>
+      <van-button
+        type="primary"
+        block
+        @click="handleSetPassword"
+      >
+        确认设置
+      </van-button>
+      <button
+        type="button"
+        class="sheet-text-action"
+        @click="visible = false"
+      >
+        稍后设置
+      </button>
+    </template>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
@@ -82,6 +72,7 @@ import { showToast } from 'vant'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { PHONE_PATTERN } from '@promo/shared/utils/constants'
+import BottomSheet from '../../../components/BottomSheet.vue'
 
 const props = defineProps<{
   phone: string
@@ -107,6 +98,11 @@ const open = () => {
   passwordForm.password = ''
   passwordForm.confirmPassword = ''
   visible.value = true
+}
+
+// 底部弹层关闭（X / 遮罩 / 下滑）：表单未提交内容直接丢弃，与旧弹窗行为一致
+const handleSheetShow = (next: boolean) => {
+  visible.value = next
 }
 
 // 发送验证码（用于设置密码）
@@ -159,56 +155,16 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped lang="scss">
-// 设置密码弹窗
-.password-dialog {
-  background: var(--surface);
-  border-radius: 16px;
-  overflow: hidden;
-  box-shadow: var(--shadow-pop);
+.password-form {
+  padding: 16px 0 4px;
+}
 
-  .dialog-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 20px 24px;
-    background: var(--mast);
-
-    h3 {
-      font-size: 18px;
-      font-weight: 650;
-      color: var(--mast-ink);
-      margin: 0;
-    }
-
-    :deep(.van-icon) {
-      font-size: 20px;
-      color: var(--mast-muted);
-      cursor: pointer;
-      padding: 4px;
-      transition: all 0.2s;
-
-      &:hover {
-        color: var(--mast-ink);
-        transform: rotate(90deg);
-      }
-    }
-  }
-
-  .dialog-content {
-    padding: 24px;
-  }
-
-  .dialog-footer {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 0 24px 24px;
-
-    :deep(.van-button) {
-      border-radius: 10px;
-      height: 44px;
-      font-size: 15px;
-    }
-  }
+.sheet-text-action {
+  min-height: 44px;
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  color: var(--text-2);
+  cursor: pointer;
 }
 </style>

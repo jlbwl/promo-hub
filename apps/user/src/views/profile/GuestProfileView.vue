@@ -47,7 +47,8 @@
       />
     </van-cell-group>
 
-    <!-- 联系客服弹窗（与已登录「我的」共用同一份实现） -->
+    <!-- 关于我们 / 联系客服弹层（与已登录「我的」共用同一份实现） -->
+    <AboutDialog ref="aboutDialogRef" />
     <ContactServiceDialog ref="contactServiceRef" />
   </div>
 </template>
@@ -55,12 +56,13 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { showDialog } from 'vant'
+import AboutDialog from './components/AboutDialog.vue'
 import ContactServiceDialog from './components/ContactServiceDialog.vue'
 
 const router = useRouter()
 
-// 联系客服弹窗引用
+// 弹层引用
+const aboutDialogRef = ref<{ open: () => void } | null>(null)
 const contactServiceRef = ref<{ open: () => void } | null>(null)
 
 // 跳登录并带上回跳地址，登录成功后回到「我的」
@@ -68,13 +70,9 @@ const goLogin = () => {
   router.push({ name: 'Login', query: { redirect: '/profile' } })
 }
 
-// 关于我们（与已登录页面保持同一份文案）
+// 关于我们（与已登录页面共用同一个弹层）
 const handleAbout = () => {
-  showDialog({
-    title: '关于我们',
-    message: '产品展示系统 v1.0.0\n\n产品展示与管理平台。我们致力于为用户提供优质的产品展示服务。',
-    confirmButtonText: '确定'
-  })
+  aboutDialogRef.value?.open()
 }
 
 // 联系客服：微信内直接进入企业微信客服，非微信展示客服二维码

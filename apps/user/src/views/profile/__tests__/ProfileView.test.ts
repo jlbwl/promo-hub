@@ -11,6 +11,7 @@ import ProfileView from '../../ProfileView.vue'
 
 const routerState = vi.hoisted(() => ({ push: vi.fn() }))
 const paymentOpen = vi.hoisted(() => vi.fn())
+const aboutOpen = vi.hoisted(() => vi.fn())
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: routerState.push }),
@@ -18,7 +19,6 @@ vi.mock('vue-router', () => ({
 }))
 
 vi.mock('vant', () => ({
-  showDialog: vi.fn(),
   showToast: vi.fn(),
 }))
 
@@ -62,6 +62,14 @@ const PaymentInfoDialogStub = defineComponent({
   },
 })
 
+const AboutDialogStub = defineComponent({
+  name: 'AboutDialog',
+  setup(_, { expose }) {
+    expose({ open: aboutOpen })
+    return () => h('div', { class: 'about-dialog-stub' })
+  },
+})
+
 const stubs = {
   'van-pull-refresh': PassthroughStub,
   'van-cell-group': GroupStub,
@@ -69,6 +77,7 @@ const stubs = {
   'van-button': PassthroughStub,
   'van-dialog': PassthroughStub,
   PaymentInfoDialog: PaymentInfoDialogStub,
+  AboutDialog: AboutDialogStub,
   PasswordDialog: true,
   ContactServiceDialog: true,
 }
@@ -79,6 +88,7 @@ describe('「我的」页 · 入口清单', () => {
   beforeEach(() => {
     routerState.push.mockClear()
     paymentOpen.mockClear()
+    aboutOpen.mockClear()
   })
 
   it('四个功能按钮并列，不再出现「我的收藏」「佣金信息」', () => {
@@ -94,6 +104,13 @@ describe('「我的」页 · 入口清单', () => {
     const wrapper = mountProfile()
     await wrapper.findAll('.van-cell')[0].trigger('click')
     expect(paymentOpen).toHaveBeenCalledTimes(1)
+    expect(routerState.push).not.toHaveBeenCalled()
+  })
+
+  it('点击「关于我们」打开底部弹层，不再弹居中 Alert', async () => {
+    const wrapper = mountProfile()
+    await wrapper.findAll('.van-cell')[2].trigger('click')
+    expect(aboutOpen).toHaveBeenCalledTimes(1)
     expect(routerState.push).not.toHaveBeenCalled()
   })
 })

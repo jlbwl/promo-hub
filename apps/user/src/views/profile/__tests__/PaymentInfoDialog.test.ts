@@ -197,12 +197,12 @@ beforeEach(() => {
 describe('PaymentInfoDialog', () => {
   it('未打开时不发请求，打开后才拉取收款卡', async () => {
     const wrapper = mountDialog()
-    expect(wrapper.find('.payment-popup').exists()).toBe(false)
+    expect(wrapper.find('.app-sheet-popup').exists()).toBe(false)
     expect(mockGet).not.toHaveBeenCalled()
 
     await openDialog(wrapper)
     expect(mockGet).toHaveBeenCalledWith('/users/me/payment-card')
-    expect(wrapper.find('.payment-popup').exists()).toBe(true)
+    expect(wrapper.find('.app-sheet-popup').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -394,7 +394,7 @@ describe('PaymentInfoDialog', () => {
     await flushPromises()
 
     expect(verifyPopup(wrapper).exists()).toBe(false)
-    expect(wrapper.find('.payment-popup').exists()).toBe(true)
+    expect(wrapper.find('.app-sheet-popup').exists()).toBe(true)
     expect(mockPost).not.toHaveBeenCalled()
     expect(mockPut).not.toHaveBeenCalled()
     expect(
@@ -434,24 +434,24 @@ describe('PaymentInfoDialog', () => {
     await openDialog(wrapper)
 
     // 无改动时直接关闭，不弹确认
-    await wrapper.find('.dialog-close').trigger('click')
+    await wrapper.find('.app-sheet__close').trigger('click')
     await flushPromises()
     expect(mockConfirm).not.toHaveBeenCalled()
-    expect(wrapper.find('.payment-popup').exists()).toBe(false)
+    expect(wrapper.find('.app-sheet-popup').exists()).toBe(false)
 
     // 有改动后关闭：取消则留在弹层
     await openDialog(wrapper)
     await wrapper.findAll('input.van-field-stub-input')[0].setValue('李四')
-    await wrapper.find('.dialog-close').trigger('click')
+    await wrapper.find('.app-sheet__close').trigger('click')
     await flushPromises()
     expect(mockConfirm).toHaveBeenCalledTimes(1)
-    expect(wrapper.find('.payment-popup').exists()).toBe(true)
+    expect(wrapper.find('.app-sheet-popup').exists()).toBe(true)
 
     // 确认放弃后关闭
     mockConfirm.mockResolvedValue('confirm' as never)
-    await wrapper.find('.dialog-close').trigger('click')
+    await wrapper.find('.app-sheet__close').trigger('click')
     await flushPromises()
-    expect(wrapper.find('.payment-popup').exists()).toBe(false)
+    expect(wrapper.find('.app-sheet-popup').exists()).toBe(false)
     expect(mockPost).not.toHaveBeenCalled()
     expect(mockPut).not.toHaveBeenCalled()
     wrapper.unmount()
