@@ -8,6 +8,7 @@ import { sendSuccess, sendError, sendServerError } from '../utils/response.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { resolveSettlementVoucherPath } from '../utils/settlementVoucherStorage.js'
+import { decodeMultipartFileName } from '../utils/uploadFileName.js'
 import { settlementService, type SettlementOperator } from '../services/SettlementService.js'
 import logger from '../utils/logger.js'
 
@@ -622,7 +623,7 @@ export const uploadTeamTailSettlementVoucher = async (
       pathParam(req.params.id),
       {
         storageKey: basename(file.filename),
-        fileName: file.originalname,
+        fileName: decodeMultipartFileName(file.originalname),
         mime: file.mimetype,
         size: file.size,
         fileHash,
@@ -789,7 +790,7 @@ export const uploadTeamTailSharedVoucher = async (
       parseStringArray(body.ids),
       {
         storageKey: basename(file.filename),
-        fileName: file.originalname,
+        fileName: decodeMultipartFileName(file.originalname),
         mime: file.mimetype,
         size: file.size,
         fileHash,
@@ -875,7 +876,7 @@ export const uploadSettlementVoucher = async (req: Request, res: Response): Prom
         scope: optionalString(body.scope),
         itemId: optionalString(body.itemId),
         storageKey: basename(file.filename),
-        fileName: file.originalname,
+        fileName: decodeMultipartFileName(file.originalname),
         mime: file.mimetype,
         size: file.size,
         fileHash,

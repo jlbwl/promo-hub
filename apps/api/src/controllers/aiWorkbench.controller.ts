@@ -6,6 +6,7 @@
 import type { Request, Response } from 'express'
 import { AppError, getErrorMessage } from '@promo/shared'
 import { sendError, sendServerError, sendSuccess } from '../utils/response.js'
+import { decodeMultipartFileName } from '../utils/uploadFileName.js'
 import logger from '../utils/logger.js'
 import { aiWorkbenchService, MAX_DOCS } from '../services/AiWorkbenchService.js'
 import type { CommitItemInput } from '../services/AiWorkbenchService.js'
@@ -114,7 +115,11 @@ export const analyzeAiWorkbench = async (req: Request, res: Response): Promise<v
       defaultCategoryId: typeof body.defaultCategoryId === 'string' ? body.defaultCategoryId : undefined,
       sheetOcr,
       sheetImage: sheetFile?.buffer,
-      docs: docFiles.map((file) => ({ fileName: file.originalname, buffer: file.buffer }))
+      docs: docFiles.map((file) => ({
+        // multer/busboy 按 latin1 解码 multipart filename，中文名需还原为 UTF-8
+        fileName: decodeMultipartFileName(file.originalname),
+        buffer: file.buffer
+      }))
     })
 
     sendSuccess(res, result, '识别完成')

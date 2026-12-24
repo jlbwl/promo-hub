@@ -9,6 +9,7 @@ import { beijingDateKey } from '../utils/timezone.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { resolveSettlementVoucherPath } from '../utils/settlementVoucherStorage.js'
+import { decodeMultipartFileName } from '../utils/uploadFileName.js'
 import { platformReceiptService, type ReceiptOperator } from '../services/PlatformReceiptService.js'
 import logger from '../utils/logger.js'
 
@@ -234,7 +235,7 @@ export const uploadPlatformReceiptVoucher = async (req: Request, res: Response):
       pathParam(req.params.id),
       {
         storageKey: basename(file.filename),
-        fileName: file.originalname,
+        fileName: decodeMultipartFileName(file.originalname),
         mime: file.mimetype,
         size: file.size,
         fileHash,

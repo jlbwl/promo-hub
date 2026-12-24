@@ -18,6 +18,7 @@ import { sendError, sendPagination, sendServerError, sendSuccess } from '../util
 import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { resolveSettlementVoucherPath } from '../utils/settlementVoucherStorage.js'
+import { decodeMultipartFileName } from '../utils/uploadFileName.js'
 import logger from '../utils/logger.js'
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
@@ -310,7 +311,7 @@ export const uploadCommissionVoucher = async (req: Request, res: Response): Prom
       pathParam(req.params.id),
       {
         storageKey: basename(file.filename),
-        fileName: file.originalname,
+        fileName: decodeMultipartFileName(file.originalname),
         mime: file.mimetype,
         size: file.size,
         fileHash,
