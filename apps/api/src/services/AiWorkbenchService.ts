@@ -18,7 +18,7 @@ import { readProduct } from '../data/index.js'
 import { getCacheService } from './cache/index.js'
 import { productService } from './ProductService.js'
 import { productListingRequestService } from './ProductListingRequestService.js'
-import { readDocxContent } from '../utils/docx.js'
+import { readWordContent, DocConvertError } from '../utils/docFile.js'
 import { sanitizeRichText } from '../utils/sanitize.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail } from '../utils/auditDetail.js'
@@ -372,8 +372,22 @@ export class AiWorkbenchService {
       const parsed: DocxTitleParts = parseDocxTitle(doc.fileName)
       let docx: { paragraphs: string[]; link: string }
       try {
-        docx = await readDocxContent(doc.buffer)
+        // .docx 直接解析；旧版 .doc（含 RTF/HTML 伪 .doc）先转 .docx 再解析，
+        // 转换保留内嵌图片，二维码识别链路不变
+        const word = await readWordContent(doc.buffer)
+        docx = { paragraphs: word.paragraphs, link: word.link }
+        if (word.convertedFromDoc) {
+          logger.info('[AI 工作台] 旧版 Word 已转换为 .docx 后解析', {
+            fileName: doc.fileName,
+            format: word.format
+          })
+        }
       } catch (error) {
+        const convertCode: ManualCode = error instanceof DocConvertError
+          ? error.code === 'UNAVAILABLE'
+            ? 'MANUAL_DOC_CONVERT_UNAVAILABLE'
+            : 'MANUAL_DOC_CONVERT_FAILED'
+          : 'MANUAL_DOCX_INVALID'
         const itemKey = parsed.orderNo || `doc:${parsed.baseName}`
         items.push({
           itemKey,
@@ -384,7 +398,7 @@ export class AiWorkbenchService {
           title: parsed.title,
           titleSource: 'parsed',
           action: 'manual',
-          code: 'MANUAL_DOCX_INVALID',
+          code: convertCode,
           reasons: [getErrorMessage(error, '资料文件解析失败')],
           warnings: [],
           price: null,

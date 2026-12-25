@@ -1,7 +1,8 @@
 /**
  * AI 工作台控制器：价格表 + 资料文件识别预览 / 变更提交
  *
- * 仅渠道经理可用；价格表截图与 .docx 均走内存暂存，不落盘、不进 /uploads。
+ * 仅渠道经理可用；价格表截图与 Word 资料（.docx / .doc）均走内存暂存，不落盘、不进 /uploads。
+ * .doc 由服务层转成 .docx（保留内嵌图片）后再解析，转换临时目录即时清理。
  */
 import type { Request, Response } from 'express'
 import { AppError, getErrorMessage } from '@promo/shared'

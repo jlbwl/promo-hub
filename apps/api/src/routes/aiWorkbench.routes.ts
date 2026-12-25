@@ -1,10 +1,11 @@
 /**
  * AI 工作台路由（仅渠道经理）
  *
- * POST /api/ai-workbench/analyze  multipart：priceSheet(图片) | priceSheetOcr(本地 OCR JSON) + docs[](docx)
+ * POST /api/ai-workbench/analyze  multipart：priceSheet(图片) | priceSheetOcr(本地 OCR JSON) + docs[](docx/doc)
  * POST /api/ai-workbench/commit   JSON：batchToken + confirmPublishedChanges + items[]
  *
- * 文件仅内存暂存（不落盘、不进 /uploads），单文件 12MB，单次最多 20 个 docx。
+ * 文件仅内存暂存（不落盘、不进 /uploads），单文件 12MB，单次最多 20 个资料文件。
+ * 旧版 .doc 由服务层转成 .docx（保留内嵌图片）后解析，转换过程的临时目录会即时清理。
  */
 import { Router } from 'express'
 import multer from 'multer'
@@ -23,8 +24,8 @@ const upload = multer({
       return
     }
     if (file.fieldname === 'docs') {
-      // 以扩展名为准：浏览器给出的 docx MIME 在不同系统上不一致
-      callback(null, /\.docx$/i.test(file.originalname))
+      // 以扩展名为准：浏览器给出的 Word MIME 在不同系统上不一致；真实格式在解析前按文件头识别
+      callback(null, /\.(docx|doc)$/i.test(file.originalname))
       return
     }
     callback(null, false)

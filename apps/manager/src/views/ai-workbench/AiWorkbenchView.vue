@@ -49,7 +49,7 @@
 
         <div class="upload-block">
           <div class="upload-label">
-            资料文件（.docx，可多选）
+            资料文件（.docx / .doc，可多选）
             <el-button
               v-if="docFiles.length > 0"
               link
@@ -65,7 +65,7 @@
             multiple
             :auto-upload="false"
             :show-file-list="false"
-            accept=".docx"
+            accept=".docx,.doc"
             :disabled="analyzing"
             :on-change="handleDocsChange"
           >
@@ -531,8 +531,8 @@ const handleSheetChange = (uploadFile: UploadFile): void => {
 const handleDocsChange = (uploadFile: UploadFile): void => {
   const raw = uploadFile.raw
   if (!raw) return
-  if (!/\.docx$/i.test(raw.name)) {
-    ElMessage.error('资料文件仅支持 .docx')
+  if (!/\.(docx|doc)$/i.test(raw.name)) {
+    ElMessage.error('资料文件仅支持 .docx 或 .doc')
     return
   }
   if (docFiles.value.some((file) => file.name === raw.name && file.size === raw.size)) return

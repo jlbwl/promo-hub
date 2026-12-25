@@ -102,6 +102,8 @@ const CODE_LABELS: Record<string, string> = {
   MANUAL_ADMIN_OFFLINE: '管理员下架，需管理员处理',
   MANUAL_TITLE_CONFLICT: '标题冲突',
   MANUAL_DOCX_INVALID: '资料文件无法解析',
+  MANUAL_DOC_CONVERT_UNAVAILABLE: '服务器缺少 .doc 转换组件，请转存 .docx',
+  MANUAL_DOC_CONVERT_FAILED: '.doc 已损坏或格式不标准，请转存 .docx',
   FAIL_CONFIRM_REQUIRED: '未确认上架变更',
   FAIL_TITLE_EXISTS: '标题已存在',
   FAIL_TITLE_INVALID: '标题为空',

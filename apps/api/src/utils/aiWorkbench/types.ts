@@ -103,6 +103,10 @@ export type ManualCode =
   | 'MANUAL_ADMIN_OFFLINE'
   | 'MANUAL_TITLE_CONFLICT'
   | 'MANUAL_DOCX_INVALID'
+  /** 服务器缺少 .doc 转换组件（LibreOffice），需另存为 .docx */
+  | 'MANUAL_DOC_CONVERT_UNAVAILABLE'
+  /** .doc 转换失败或文件损坏 */
+  | 'MANUAL_DOC_CONVERT_FAILED'
 
 /** 库内同编号产品（仅本服务消费的字段） */
 export interface LibraryProduct {

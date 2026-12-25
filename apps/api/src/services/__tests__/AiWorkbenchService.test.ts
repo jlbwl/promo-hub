@@ -132,6 +132,36 @@ describe('AiWorkbenchService', () => {
     )
   })
 
+  it('分析：.doc 且服务器无转换组件 → 仅该文件转人工，同批 .docx 不受影响', async () => {
+    process.env.WORD_CONVERT_BIN = ''
+    try {
+      const ole2 = Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.alloc(128)])
+      const result = await service.analyze({
+        managerId: MANAGER_ID,
+        sheetOcr: sheetWords,
+        docs: [
+          { fileName: '12.24-财通不限三任意卡-数据-12299.doc', buffer: ole2 },
+          { fileName: '12.24-华泰不限三建行卡-数据-12265.docx', buffer: await buildDocx() }
+        ]
+      })
+
+      const failed = result.items.find((item) => item.code === 'MANUAL_DOC_CONVERT_UNAVAILABLE')
+      expect(failed).toBeTruthy()
+      expect(failed?.action).toBe('manual')
+      expect(failed?.docxFileName.endsWith('.doc')).toBe(true)
+      expect(failed?.reasons[0]).toContain('LibreOffice')
+      expect(failed?.reasons[0]).toContain('另存为 .docx')
+
+      // 同批其它 .docx 照常预览，不被单文件失败拖累
+      const ok = result.items.find((item) => item.docxFileName.endsWith('.docx'))
+      expect(ok?.action).toBe('create')
+      expect(result.summary).toMatchObject({ total: 2, create: 1, manual: 1 })
+      expect(result.warnings.some((warning) => warning.includes('LibreOffice'))).toBe(true)
+    } finally {
+      delete process.env.WORD_CONVERT_BIN
+    }
+  })
+
   it('分析：库内产品标题为新格式时，靠选项里的编号续接与匹配', async () => {
     mocks.query.mockResolvedValue([
       {
