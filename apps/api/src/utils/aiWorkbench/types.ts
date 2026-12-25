@@ -143,6 +143,8 @@ export interface DecisionResult {
   finalTitle: string
   titleSource: 'library' | 'parsed'
   fileChanged: boolean
+  /** 库内产品当前为下架态且本次有变更 → 更新后重新上架（管理员下架不在此列） */
+  republish: boolean
   /** 库内产品已上架且本次有变更 → 提交时必须显式确认 */
   requiresPublishedConfirm: boolean
 }

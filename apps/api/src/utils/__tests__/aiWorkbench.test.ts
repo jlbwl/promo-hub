@@ -489,7 +489,69 @@ describe('decideItem 三方信号决策矩阵', () => {
     expect(result.action).toBe('update_file')
     expect(result.fileChanged).toBe(true)
     expect(result.requiresPublishedConfirm).toBe(false)
-    expect(result.warnings.some((item) => item.includes('下架状态'))).toBe(true)
+    expect(result.republish).toBe(true)
+    expect(result.warnings.some((item) => item.includes('本次更新后将重新上架'))).toBe(true)
+  })
+
+  it('下架产品改价 → 更新并重新上架', () => {
+    const result = decideItem(
+      decisionInput({
+        library: library({ status: 'offline', price: 10, options: [{ label: '旧文件', redirectUrl: QR_LINK }] })
+      })
+    )
+    expect(result.action).toBe('update_price')
+    expect(result.price).toBe(12)
+    expect(result.republish).toBe(true)
+    expect(result.reasons.some((item) => item.includes('重新上架'))).toBe(true)
+    expect(result.requiresPublishedConfirm).toBe(false)
+  })
+
+  it('备注新增 + 库内已有同编号产品 → 按换子产品更新并重新上架', () => {
+    const result = decideItem(
+      decisionInput({
+        library: library({
+          status: 'offline',
+          price: 12,
+          options: [{ label: '12.24-财通不限三任意卡-数据-12299', redirectUrl: QR_LINK }]
+        }),
+        noteTypes: ['new']
+      })
+    )
+    expect(result.action).toBe('update_file')
+    expect(result.fileChanged).toBe(true)
+    expect(result.republish).toBe(true)
+    expect(result.reasons.some((item) => item.includes('按换子产品更新'))).toBe(true)
+  })
+
+  it('下架但价格与资料都未变化 → 跳过，不触发重新上架', () => {
+    const result = decideItem(
+      decisionInput({
+        library: library({
+          status: 'offline',
+          price: 12,
+          options: [{ label: '12.24-财通不限三任意卡-数据-12299', redirectUrl: QR_LINK }]
+        })
+      })
+    )
+    expect(result.action).toBe('skip')
+    expect(result.republish).toBe(false)
+  })
+
+  it('管理员下架的更新仍转人工，不会自动重新上架', () => {
+    const result = decideItem(
+      decisionInput({
+        library: library({ status: 'admin_offline', price: 10, options: [{ label: '旧文件', redirectUrl: 'https://old' }] })
+      })
+    )
+    expect(result.action).toBe('manual')
+    expect(result.code).toBe('MANUAL_ADMIN_OFFLINE')
+    expect(result.republish).toBe(false)
+  })
+
+  it('已上架产品变更不标记重新上架，仍需二次确认', () => {
+    const result = decideItem(decisionInput({ library: library({ price: 10 }) }))
+    expect(result.republish).toBe(false)
+    expect(result.requiresPublishedConfirm).toBe(true)
   })
 
   it('停单：上架 → 下架；非上架 → 跳过；管理员下架 → 人工', () => {

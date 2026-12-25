@@ -73,7 +73,7 @@ function hasNote(notes: SheetNoteType[], type: SheetNoteType): boolean {
 
 type DecisionBase = Pick<
   DecisionResult,
-  'finalTitle' | 'titleSource' | 'warnings' | 'requiresPublishedConfirm' | 'priceChangePercent' | 'priceChangeLevel' | 'fileChanged'
+  'finalTitle' | 'titleSource' | 'warnings' | 'requiresPublishedConfirm' | 'republish' | 'priceChangePercent' | 'priceChangeLevel' | 'fileChanged'
 >
 
 export function decideItem(input: DecisionInput): DecisionResult {
@@ -107,6 +107,7 @@ export function decideItem(input: DecisionInput): DecisionResult {
     titleSource,
     warnings,
     requiresPublishedConfirm: false,
+    republish: false,
     priceChangePercent: null,
     priceChangeLevel: 'none',
     fileChanged: false
@@ -197,7 +198,9 @@ export function decideItem(input: DecisionInput): DecisionResult {
   )
   const orderNoChanged =
     Boolean(input.orderNo) && libraryOrderNos.length > 0 && !libraryOrderNos.includes(input.orderNo)
-  const fileChanged = orderNoChanged || linkChanged || hasNote(notes, 'file_replace')
+  // 「新增」备注在库内已有同编号产品时按换子产品处理（新增子产品必然带新资料）
+  const fileChanged =
+    orderNoChanged || linkChanged || hasNote(notes, 'file_replace') || hasNote(notes, 'new')
 
   if (priceChanged) {
     reasons.push(
@@ -209,6 +212,8 @@ export function decideItem(input: DecisionInput): DecisionResult {
   }
   if (hasNote(notes, 'file_replace')) {
     reasons.push('价格表标记换资料：替换资料文件')
+  } else if (hasNote(notes, 'new')) {
+    reasons.push('价格表标记新增：库内已有同编号产品，按换子产品更新')
   } else if (linkChanged) {
     reasons.push('做单链接变化：替换资料文件')
   }
@@ -221,7 +226,9 @@ export function decideItem(input: DecisionInput): DecisionResult {
     warnings.push('备注标记价格变动，但价格表中单价与库内一致，请核对')
   }
   if (status === 'offline') {
-    warnings.push('产品当前为下架状态，更新后仍保持下架')
+    // 下架产品被更新（换子产品/改价）按业务约定恢复上架，而不是继续停留在下架态
+    warnings.push('产品当前为下架状态，本次更新后将重新上架')
+    reasons.push('更新后重新上架')
   }
   if (status === 'published') {
     warnings.push('产品已上架，提交前需二次确认')
@@ -244,6 +251,7 @@ export function decideItem(input: DecisionInput): DecisionResult {
     priceChangePercent: percent,
     priceChangeLevel: level,
     fileChanged,
+    republish: status === 'offline',
     requiresPublishedConfirm: status === 'published'
   }
 }

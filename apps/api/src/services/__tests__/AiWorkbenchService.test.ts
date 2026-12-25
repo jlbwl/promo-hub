@@ -285,6 +285,109 @@ describe('AiWorkbenchService', () => {
     expect(mocks.logAdminOperation).toHaveBeenCalledTimes(1)
   })
 
+  it('提交：下架产品改价+换资料 → 同时写入新价格与新链接并重新上架', async () => {
+    mocks.query.mockResolvedValue([
+      {
+        id: 'p_1',
+        title: '12.19-财通不限三任意卡-数据-12299',
+        status: 'offline',
+        price: 10,
+        priceCents: 1000,
+        options: JSON.stringify([
+          { label: '12.19-财通不限三任意卡-数据-12299', redirectUrl: 'https://old.example.com/?id=1' }
+        ]),
+        managerId: MANAGER_ID
+      }
+    ])
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: buildSheet([{ name: '12.24-财通不限三任意卡-数据-12299', price: '16' }], '') as never,
+      docs: [{ fileName: '12.24-财通不限三任意卡-数据-12299.docx', buffer: await buildDocx() }]
+    })
+
+    const item = preview.items[0]
+    expect(item.action).toBe('update_price_file')
+    expect(item.republish).toBe(true)
+    expect(item.status).toBe('offline')
+    expect(item.warnings.some((warning) => warning.includes('本次更新后将重新上架'))).toBe(true)
+    // 下架产品不适用上架产品确认闸门
+    expect(item.requiresPublishedConfirm).toBe(false)
+
+    mocks.readProduct.mockResolvedValue({
+      id: 'p_1',
+      title: '12.19-财通不限三任意卡-数据-12299',
+      status: 'offline',
+      price: 10,
+      managerId: MANAGER_ID,
+      options: [
+        { label: '12.19-财通不限三任意卡-数据-12299', redirectUrl: 'https://old.example.com/?id=1' }
+      ],
+      description: '<p>旧描述</p>'
+    })
+    mocks.updateProduct.mockResolvedValue({})
+
+    const result = await service.commit({
+      managerId: MANAGER_ID,
+      batchToken: preview.batchToken,
+      confirmPublishedChanges: false,
+      items: [{ itemKey: item.itemKey }],
+      req: fakeRequest()
+    })
+
+    expect(result.results[0].code).toBe('OK_PRICE_FILE_UPDATED')
+    expect(result.results[0].message).toContain('已重新上架')
+    expect(mocks.updateProduct).toHaveBeenCalledTimes(1)
+    const [, managerId, updateData] = mocks.updateProduct.mock.calls[0]
+    expect(managerId).toBe(MANAGER_ID)
+    // 重新上架 + 新价格 + 新链接 + 清空下架痕迹
+    expect(updateData).toMatchObject({
+      status: 'published',
+      price: 14,
+      offlineReason: '',
+      offlineAt: null
+    })
+    expect(updateData.options?.[0]?.redirectUrl).toBe('https://www.haikebiaodan.com/?id=994301511910998016')
+    // 审计日志记录状态从 offline → published
+    const auditDetail = String(mocks.logAdminOperation.mock.calls[0][1].detail)
+    expect(auditDetail).toContain('重新上架')
+    expect(auditDetail).toContain('offline')
+    expect(auditDetail).toContain('published')
+  })
+
+  it('提交：下架产品无任何变化 → 跳过，不触发重新上架', async () => {
+    mocks.query.mockResolvedValue([
+      {
+        id: 'p_1',
+        title: '财通不限三任意卡-数据',
+        status: 'offline',
+        price: 10,
+        priceCents: 1000,
+        options: JSON.stringify([
+          { label: '财通不限三任意卡-12299', redirectUrl: 'https://www.haikebiaodan.com/?id=994301511910998016' }
+        ]),
+        managerId: MANAGER_ID
+      }
+    ])
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: buildSheet([{ name: '12.24-财通不限三任意卡-数据-12299', price: '12' }], '') as never,
+      docs: [{ fileName: '12.24-财通不限三任意卡-数据-12299.docx', buffer: await buildDocx() }]
+    })
+
+    expect(preview.items[0].action).toBe('skip')
+    expect(preview.items[0].republish).toBe(false)
+
+    const result = await service.commit({
+      managerId: MANAGER_ID,
+      batchToken: preview.batchToken,
+      confirmPublishedChanges: false,
+      items: [{ itemKey: preview.items[0].itemKey }],
+      req: fakeRequest()
+    })
+    expect(result.results[0].code).toBe('SKIP_NOCHANGE')
+    expect(mocks.updateProduct).not.toHaveBeenCalled()
+  })
+
   /**
    * 构造最小可解析价格表：表头 + 数据行 + 停单备注。
    * 列位置固定，备注行落在数据行下方，解析后应得到带名称的停单备注。

@@ -38,6 +38,8 @@ export interface AiPreviewItem {
   linkDecoded: boolean
   description: string
   options: ProductOption[]
+  /** 下架产品本次更新后重新上架 */
+  republish: boolean
   requiresPublishedConfirm: boolean
   noteTypes: string[]
 }

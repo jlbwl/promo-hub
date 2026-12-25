@@ -307,6 +307,14 @@
             >
               {{ actionLabel(row.action) }}
             </el-tag>
+            <el-tag
+              v-if="row.republish"
+              size="small"
+              type="warning"
+              class="republish-tag"
+            >
+              重新上架
+            </el-tag>
             <div
               v-if="row.status"
               class="sub-text"
@@ -768,6 +776,10 @@ onUnmounted(() => {
   color: var(--el-text-color-secondary);
   margin-top: 2px;
   word-break: break-all;
+}
+
+.republish-tag {
+  margin-left: 4px;
 }
 
 .reason-text {

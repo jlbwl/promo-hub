@@ -98,6 +98,8 @@ export interface AiPreviewItem {
   linkDecoded: boolean
   description: string
   options: ProductOption[]
+  /** 下架产品本次更新后重新上架 */
+  republish: boolean
   requiresPublishedConfirm: boolean
   noteTypes: SheetNoteType[]
 }
@@ -396,6 +398,7 @@ export class AiWorkbenchService {
           linkDecoded: false,
           description: '',
           options: [],
+          republish: false,
           requiresPublishedConfirm: false,
           noteTypes: []
         })
@@ -488,6 +491,7 @@ export class AiWorkbenchService {
         linkDecoded: Boolean(docx.link),
         description,
         options,
+        republish: decision.republish,
         requiresPublishedConfirm: decision.requiresPublishedConfirm,
         noteTypes
       })
@@ -537,6 +541,7 @@ export class AiWorkbenchService {
         linkDecoded: false,
         description: '',
         options: entry.options,
+        republish: false,
         requiresPublishedConfirm: false,
         noteTypes: ['offline']
       })
@@ -908,18 +913,26 @@ export class AiWorkbenchService {
       return { ...base, code: 'SKIP_NOCHANGE', message: '价格与资料文件均无变化' }
     }
 
+    // 下架产品的本次更新（换子产品/改价）按业务约定恢复上架；
+    // 管理员下架已在上方转人工，草稿仍走上架审核，均不会走到这里。
+    const republish = status === 'offline'
+
     await productService.updateProduct(
       current.id,
       input.managerId,
       {
         ...(priceChanged ? { price: nextPrice } : {}),
         ...(descriptionChanged ? { description: data.description } : {}),
-        ...(optionsChanged ? { options: nextOptions } : {})
+        ...(optionsChanged ? { options: nextOptions } : {}),
+        ...(republish ? { status: 'published', offlineReason: '', offlineAt: null } : {})
       },
       'manager'
     )
 
     const changes: Array<{ field: string; label?: string; from?: string | number | null; to?: string | number | null }> = []
+    if (republish) {
+      changes.push({ field: 'status', label: '状态', from: 'offline', to: 'published' })
+    }
     if (priceChanged) {
       changes.push({ field: 'price', label: '推广费', from: Number(current.price ?? 0), to: nextPrice })
     }
@@ -938,8 +951,8 @@ export class AiWorkbenchService {
       targetId: current.id,
       targetName: current.title,
       detail: buildAuditDetail({
-        summary: `AI 工作台更新产品（${status || 'unknown'}）`,
-        meta: { orderNo: base.orderNo, batchToken: input.batchToken, source: 'ai-workbench', status },
+        summary: republish ? 'AI 工作台更新产品并重新上架' : `AI 工作台更新产品（${status || 'unknown'}）`,
+        meta: { orderNo: base.orderNo, batchToken: input.batchToken, source: 'ai-workbench', status, republish: republish ? 'true' : 'false' },
         changes
       })
     })
@@ -950,11 +963,12 @@ export class AiWorkbenchService {
       : priceChanged
         ? 'OK_PRICE_UPDATED'
         : 'OK_FILE_REPLACED'
+    const republishSuffix = republish ? '，已重新上架' : ''
     const message = priceChanged && optionsChanged
-      ? `已更新价格与资料（${Number(current.price ?? 0)} → ${nextPrice}，${priceTrend}）`
+      ? `已更新价格与资料（${Number(current.price ?? 0)} → ${nextPrice}，${priceTrend}）${republishSuffix}`
       : priceChanged
-        ? `已更新价格（${Number(current.price ?? 0)} → ${nextPrice}，${priceTrend}）`
-        : '已替换资料文件'
+        ? `已更新价格（${Number(current.price ?? 0)} → ${nextPrice}，${priceTrend}）${republishSuffix}`
+        : `已替换资料文件${republishSuffix}`
     return { ...base, code, message }
   }
 }
