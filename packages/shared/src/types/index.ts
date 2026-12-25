@@ -955,8 +955,11 @@ export interface TeamTailSettlementRecord {
   paidBy: string
   paidAt: string | null
   paidAmountCents: number
+  /** 当前生效凭证；历史凭证仍在 settlement_vouchers，可通过 vouchers 查看 */
   voucherId: string
   voucherNo: string
+  /** 该团队的全部凭证（含历史），按上传时间升序；列表接口返回 */
+  vouchers?: TeamTailSettlementVoucherRecord[]
   payRemark: string
   carryoverMemo: string
   carryoverStatus: string
@@ -1157,8 +1160,8 @@ export interface TeamTailBatchPayItemInput {
 }
 
 export interface TeamTailBatchPayInput {
+  /** 每张结算单必须各自提供凭证与流水号，不再支持共用凭证 */
   items: TeamTailBatchPayItemInput[]
-  sharedVoucher?: { voucherId?: string; voucherNo?: string }
   remark?: string
 }
 
@@ -1166,19 +1169,6 @@ export interface TeamTailBatchPayResult {
   batchId: string
   results: TeamTailBatchItemResult[]
   summary: TeamTailBatchSummary
-}
-
-export interface TeamTailSharedVoucherItem {
-  id: string
-  ok: boolean
-  voucherId: string
-  reused: boolean
-  message?: string
-}
-
-export interface TeamTailSharedVoucherResult {
-  items: TeamTailSharedVoucherItem[]
-  insertedCount: number
 }
 
 export interface GenerateTeamTailSettlementsResult {

@@ -702,7 +702,6 @@ export const batchPayTeamTailSettlements = async (
   try {
     const body = req.body as {
       items?: unknown
-      sharedVoucher?: { voucherId?: unknown; voucherNo?: unknown }
       remark?: unknown
     }
     const items = Array.isArray(body.items)
@@ -718,12 +717,6 @@ export const batchPayTeamTailSettlements = async (
       pathParam(req.params.id),
       {
         items,
-        sharedVoucher: body.sharedVoucher
-          ? {
-              voucherId: optionalString(body.sharedVoucher.voucherId),
-              voucherNo: optionalString(body.sharedVoucher.voucherNo),
-            }
-          : undefined,
         remark: optionalString(body.remark),
       },
       currentOperator(req)
@@ -767,54 +760,6 @@ export const adjustTeamTailSettlement = async (
     sendSuccess(res, result, '调整成功，结算单已回到 draft，需重新确认')
   } catch (error) {
     sendSettlementError(res, error, '调整团队尾款结算单失败')
-  }
-}
-
-/** 上传批量打款共用凭证（一次上传，为该批多张结算单各写一条记录） */
-export const uploadTeamTailSharedVoucher = async (
-  req: Request,
-  res: Response
-): Promise<void> => {
-  const file = req.file
-  if (!file) {
-    sendError(res, '请上传凭证文件（支持 JPG/PNG/WebP/PDF）', 400, 400, {
-      reason: 'UNSUPPORTED_TYPE',
-    })
-    return
-  }
-  try {
-    const fileHash = await sha256File(file.path)
-    const body = req.body as { ids?: unknown }
-    const result = await settlementService.uploadTeamTailSharedVoucher(
-      pathParam(req.params.id),
-      parseStringArray(body.ids),
-      {
-        storageKey: basename(file.filename),
-        fileName: decodeMultipartFileName(file.originalname),
-        mime: file.mimetype,
-        size: file.size,
-        fileHash,
-      },
-      currentOperator(req)
-    )
-    if (result.insertedCount === 0) {
-      await removeFileQuietly(file.path)
-    }
-    await logAdminOperation(req, {
-      operationType: 'create',
-      targetType: 'settlement',
-      targetId: pathParam(req.params.id),
-      targetName: '团队尾款批量共用凭证',
-      detail: `共用凭证上传：新增 ${result.insertedCount} 张、复用 ${result.items.length - result.insertedCount} 张`,
-    })
-    sendSuccess(
-      res,
-      result,
-      result.insertedCount > 0 ? '共用凭证上传成功' : '凭证已存在，返回已有记录'
-    )
-  } catch (error) {
-    await removeFileQuietly(file.path)
-    sendSettlementError(res, error, '共用凭证上传失败')
   }
 }
 

@@ -42,7 +42,6 @@ import {
   adjustTeamTailSettlement,
   batchConfirmTeamTailSettlements,
   batchPayTeamTailSettlements,
-  uploadTeamTailSharedVoucher,
   exportTeamTailSettlements,
   uploadTeamTailSettlementVoucher,
   listSettlementItems,
@@ -158,12 +157,6 @@ router.post(
   '/settlement/batches/:id/team-tail-settlements/batch-pay',
   requireAdmin,
   batchPayTeamTailSettlements
-)
-router.post(
-  '/settlement/batches/:id/team-tail-settlements/shared-voucher',
-  requireAdmin,
-  settlementVoucherUpload,
-  uploadTeamTailSharedVoucher
 )
 router.get(
   '/settlement/batches/:id/team-tail-settlements/export',

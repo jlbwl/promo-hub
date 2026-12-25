@@ -997,7 +997,34 @@ export async function readTeamTailSettlementVouchers(
       ORDER BY uploadedAt ASC, id ASC`,
     [TEAM_TAIL_VOUCHER_SCOPE, id]
   )) as Array<Record<string, unknown>>
-  return rows.map((row) => ({
+  return rows.map(mapVoucherRow)
+}
+
+/** 批量读取多个团队结算单的凭证，按 itemId 分组（列表页一次查询） */
+export async function listTeamTailSettlementVouchersByIds(
+  ids: string[]
+): Promise<Map<string, TeamTailSettlementVoucherRecord[]>> {
+  const result = new Map<string, TeamTailSettlementVoucherRecord[]>()
+  if (ids.length === 0) return result
+  const placeholders = ids.map(() => '?').join(', ')
+  const rows = (await query(
+    `SELECT itemId, id, fileName, fileUrl, mime, size, uploadedBy, uploadedAt
+       FROM settlement_vouchers
+      WHERE scope = ? AND itemId IN (${placeholders})
+      ORDER BY uploadedAt ASC, id ASC`,
+    [TEAM_TAIL_VOUCHER_SCOPE, ...ids]
+  )) as Array<Record<string, unknown>>
+  for (const row of rows) {
+    const itemId = String(row.itemId || '')
+    const list = result.get(itemId) || []
+    list.push(mapVoucherRow(row))
+    result.set(itemId, list)
+  }
+  return result
+}
+
+function mapVoucherRow(row: Record<string, unknown>): TeamTailSettlementVoucherRecord {
+  return {
     id: String(row.id || ''),
     fileName: String(row.fileName || ''),
     fileUrl: String(row.fileUrl || ''),
@@ -1005,7 +1032,24 @@ export async function readTeamTailSettlementVouchers(
     size: toNumber(row.size),
     uploadedBy: String(row.uploadedBy || ''),
     uploadedAt: toDateTime(row.uploadedAt),
-  }))
+  }
+}
+
+/**
+ * 上传/替换团队凭证后把「当前生效凭证」指向新行。
+ * 旧行保留在 settlement_vouchers 作为历史，不删除。
+ */
+export async function updateTeamTailSettlementVoucherId(
+  id: string,
+  voucherId: string
+): Promise<boolean> {
+  const result = (await query(
+    `UPDATE team_tail_settlements
+        SET voucherId = ?, updatedAt = NOW()
+      WHERE id = ? AND status NOT IN ('paid', 'no_payment')`,
+    [voucherId, id]
+  )) as { affectedRows?: number }
+  return Number(result?.affectedRows) > 0
 }
 
 interface CarryoverSourceRow {

@@ -30,6 +30,8 @@ import {
   reopenTeamTailSettlement,
   adjustTeamTailSettlement,
   listTeamTailSettlementsByBatch,
+  listTeamTailSettlementVouchersByIds,
+  updateTeamTailSettlementVoucherId,
   listTeamUserIdsBySettlementIds,
   readCustomersByTeamUserIds,
   listTeamTailSettlementItemsBySettlementIds,
@@ -586,7 +588,8 @@ export class SettlementService {
     return {
       batch: batchView,
       items: items.map(mapItem),
-      vouchers: vouchers.map(mapVoucher),
+      // 批次级只展示「经理 → 平台」付款凭证；团队凭证按团队在结算单列表/详情中返回
+      vouchers: vouchers.filter((voucher) => voucher.scope === 'batch_funding').map(mapVoucher),
     }
   }
 
@@ -1238,7 +1241,12 @@ export class SettlementService {
     const batch = await readSettlementBatch(batchId)
     if (!batch) throwNotFound('结算批次不存在')
     const records = await listTeamTailSettlementsByBatch(batchId)
-    return attachTeamPaymentSummary(records)
+    const voucherMap = await listTeamTailSettlementVouchersByIds(records.map((row) => row.id))
+    const withVouchers = records.map((row) => ({
+      ...row,
+      vouchers: voucherMap.get(row.id) || [],
+    }))
+    return attachTeamPaymentSummary(withVouchers)
   }
 
   /** 团队尾款快照详情（单头 + 逐单明细 + 重算日志） */
@@ -1613,7 +1621,8 @@ export class SettlementService {
   }
 
   /**
-   * 批量打款（P3）：逐单复用单张打款事务与校验；支持每单独立凭证或共用凭证。
+   * 批量打款（P3）：逐单复用单张打款事务与校验。
+   * 每张结算单必须各自提供凭证与流水号（不再支持共用凭证）。
    * 单笔失败不影响其他单，重复提交返回逐单已处理结果。
    */
   async batchPayTeamTailSettlements(
@@ -1626,7 +1635,6 @@ export class SettlementService {
         voucherNo?: string
         remark?: string
       }>
-      sharedVoucher?: { voucherId?: string; voucherNo?: string }
       remark?: string
     },
     operator: SettlementOperator
@@ -1640,8 +1648,6 @@ export class SettlementService {
 
     const settlements = await listTeamTailSettlementsByBatch(batchId)
     const byId = new Map(settlements.map((row) => [row.id, row]))
-    const sharedVoucherId = String(input.sharedVoucher?.voucherId || '').trim()
-    const sharedVoucherNo = String(input.sharedVoucher?.voucherNo || '').trim()
     const batchRemark = String(input.remark || '').trim().slice(0, 500)
     const results: Array<Record<string, unknown>> = []
 
@@ -1671,8 +1677,8 @@ export class SettlementService {
         continue
       }
 
-      const voucherId = String(item.voucherId || '').trim() || sharedVoucherId
-      const voucherNo = String(item.voucherNo || '').trim() || sharedVoucherNo
+      const voucherId = String(item.voucherId || '').trim()
+      const voucherNo = String(item.voucherNo || '').trim()
       if (!voucherId || !voucherNo) {
         results.push({
           id,
@@ -1680,7 +1686,7 @@ export class SettlementService {
           ok: false,
           outcome: 'failed',
           reason: 'VOUCHER_REQUIRED',
-          message: '打款凭证与流水号均为必填',
+          message: '每张结算单都必须上传自己的打款凭证并填写流水号',
         })
         continue
       }
@@ -1725,91 +1731,6 @@ export class SettlementService {
       results,
       summary: summarizeTeamTailBatch(results),
     }
-  }
-
-  /**
-   * 共用凭证上传（P3）：一次上传为该批次多张结算单各写一条同文件凭证，
-   * 供批量打款选择「共用同一凭证与流水号」。
-   */
-  async uploadTeamTailSharedVoucher(
-    batchId: string,
-    ids: string[],
-    input: Omit<UploadVoucherInput, 'scope' | 'itemId'>,
-    operator: SettlementOperator
-  ): Promise<{ items: Array<Record<string, unknown>>; insertedCount: number }> {
-    assertAdmin(operator)
-    const targetIds = [...new Set((ids || []).map((id) => String(id || '').trim()).filter(Boolean))]
-    if (targetIds.length === 0) throwBadRequest('请选择需要共用凭证的结算单')
-    if (targetIds.length > MAX_TEAM_TAIL_BATCH) {
-      throwBadRequest(`单次最多为 ${MAX_TEAM_TAIL_BATCH} 张结算单上传共用凭证`)
-    }
-
-    const settlements = await listTeamTailSettlementsByBatch(batchId)
-    const byId = new Map(settlements.map((row) => [row.id, row]))
-    const results: Array<Record<string, unknown>> = []
-    let insertedCount = 0
-
-    for (const id of targetIds) {
-      const settlement = byId.get(id)
-      if (!settlement) {
-        results.push({ id, ok: false, voucherId: '', reused: false, message: '不属于该批次' })
-        continue
-      }
-      if (settlement.status === 'paid' || settlement.status === 'no_payment') {
-        results.push({
-          id,
-          ok: false,
-          voucherId: '',
-          reused: false,
-          message: settlement.status === 'paid' ? '已打款，无需凭证' : '无需打款，无需凭证',
-        })
-        continue
-      }
-
-      const existing = await readSettlementVoucherByHash(
-        'team_tail_payout',
-        settlement.sourceBatchId,
-        id,
-        input.fileHash
-      )
-      if (existing) {
-        results.push({ id, ok: true, voucherId: existing.id, reused: true })
-        continue
-      }
-
-      const voucherId = randomUUID()
-      const result = await insertSettlementVoucher({
-        id: voucherId,
-        scope: 'team_tail_payout',
-        batchId: settlement.sourceBatchId,
-        itemId: id,
-        fileUrl: toVoucherApiUrl(voucherId),
-        storageKey: input.storageKey,
-        fileHash: input.fileHash,
-        fileName: input.fileName.slice(0, 255),
-        mime: input.mime.slice(0, 100),
-        size: input.size,
-        uploadedBy: operator.id,
-      })
-      if (!result.ok) {
-        const replay = await readSettlementVoucherByHash(
-          'team_tail_payout',
-          settlement.sourceBatchId,
-          id,
-          input.fileHash
-        )
-        if (replay) {
-          results.push({ id, ok: true, voucherId: replay.id, reused: true })
-        } else {
-          results.push({ id, ok: false, voucherId: '', reused: false, message: '凭证写入冲突' })
-        }
-        continue
-      }
-      insertedCount += 1
-      results.push({ id, ok: true, voucherId, reused: false })
-    }
-
-    return { items: results, insertedCount }
   }
 
   /**
@@ -2107,6 +2028,7 @@ export class SettlementService {
   /**
    * 团队尾款打款凭证：复用 settlement_vouchers，scope=team_tail_payout。
    * 已打款/无需打款后不再允许上传；同文件哈希幂等返回已有记录。
+   * 上传/替换后立即把该团队「当前生效凭证」指向新行，旧行保留为历史。
    */
   async uploadTeamTailSettlementVoucher(
     id: string,
@@ -2130,6 +2052,7 @@ export class SettlementService {
       input.fileHash
     )
     if (existing) {
+      await updateTeamTailSettlementVoucherId(id, existing.id)
       return { voucher: mapVoucher(existing), reused: true }
     }
 
@@ -2154,9 +2077,13 @@ export class SettlementService {
         id,
         input.fileHash
       )
-      if (replay) return { voucher: mapVoucher(replay), reused: true }
+      if (replay) {
+        await updateTeamTailSettlementVoucherId(id, replay.id)
+        return { voucher: mapVoucher(replay), reused: true }
+      }
       conflict('VOUCHER_CONFLICT', '凭证写入冲突，请重试')
     }
+    await updateTeamTailSettlementVoucherId(id, voucherId)
     const voucher = await readSettlementVoucher(voucherId)
     if (!voucher) throwNotFound('凭证写入后未能读取，请刷新重试')
     return { voucher: mapVoucher(voucher), reused: false }

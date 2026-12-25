@@ -743,6 +743,43 @@
             </template>
           </el-table-column>
           <el-table-column
+            label="付款凭证"
+            width="210"
+          >
+            <template #default="{ row }">
+              <div class="team-voucher-cell">
+                <el-button
+                  v-if="currentTeamVoucher(row)"
+                  link
+                  type="primary"
+                  size="small"
+                  class="team-voucher-name"
+                  :loading="teamVoucherDownloadingId === currentTeamVoucherId(row)"
+                  @click="handleTeamVoucherDownload(currentTeamVoucher(row)!)"
+                >
+                  {{ currentTeamVoucher(row)?.fileName }}
+                </el-button>
+                <span
+                  v-else
+                  class="preview-note"
+                >—</span>
+                <label
+                  v-if="canUploadTeamVoucher(row)"
+                  class="team-voucher-upload"
+                  :class="{ 'is-disabled': teamVoucherUploadingId === row.id }"
+                >
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,application/pdf"
+                    :disabled="teamVoucherUploadingId === row.id"
+                    @change="(event) => handleTeamVoucherUpload(row, event)"
+                  >
+                  {{ teamVoucherUploadingId === row.id ? '上传中…' : (currentTeamVoucher(row) ? '替换' : '上传') }}
+                </label>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column
             label="操作"
             width="380"
             fixed="right"
@@ -1395,8 +1432,8 @@
 
       <section class="detail-card">
         <div class="section-head">
-          <h4>付款凭证</h4>
-          <span class="section-tip">私有存储，仅鉴权下载</span>
+          <h4>经理 → 平台 付款凭证</h4>
+          <span class="section-tip">仅批次级交款凭证；团队打款凭证在团队尾款结算快照中按团队独立上传</span>
         </div>
         <VoucherList :vouchers="vouchers" />
         <div
@@ -1588,6 +1625,7 @@ import {
   reopenTeamTailSettlement,
   reviewFunding,
   saveBlob,
+  uploadTeamTailVoucher,
 } from './api'
 import {
   batchStatusTag,
@@ -1634,6 +1672,7 @@ const reopeningId = ref('')
 const teamTailPayVisible = ref(false)
 const teamTailPayTarget = ref<TeamTailSettlementRecord | null>(null)
 const teamVoucherDownloadingId = ref('')
+const teamVoucherUploadingId = ref('')
 const teamSettlementTableRef = ref()
 const selectedSettlements = ref<TeamTailSettlementRecord[]>([])
 const batchConfirming = ref(false)
@@ -2120,6 +2159,48 @@ const handleAdjustSuccess = async () => {
   }
 }
 
+/** 当前生效凭证；兼容历史数据：voucherId 为空时退回最后一张 */
+const currentTeamVoucher = (
+  row: TeamTailSettlementRecord
+): TeamTailSettlementVoucherRecord | undefined =>
+  row.vouchers?.find((voucher) => voucher.id === row.voucherId) ||
+  row.vouchers?.[row.vouchers.length - 1]
+
+const currentTeamVoucherId = (row: TeamTailSettlementRecord): string =>
+  currentTeamVoucher(row)?.id || ''
+
+/** 已打款/无需打款后不允许再上传；其余状态可上传或替换 */
+const canUploadTeamVoucher = (row: TeamTailSettlementRecord): boolean =>
+  row.status !== 'paid' && row.status !== 'no_payment'
+
+const handleTeamVoucherUpload = async (row: TeamTailSettlementRecord, event: Event) => {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || teamVoucherUploadingId.value) return
+  if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(file.type)) {
+    ElMessage.warning('仅支持 JPG / PNG / WEBP / PDF 格式')
+    return
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    ElMessage.warning('凭证文件不能超过 10MB')
+    return
+  }
+  teamVoucherUploadingId.value = row.id
+  try {
+    await uploadTeamTailVoucher(row.id, file)
+    ElMessage.success(`${row.settlementNo} 凭证已${currentTeamVoucher(row) ? '替换' : '上传'}`)
+    await loadTeamTailSettlements()
+    if (settlementDetailVisible.value && settlementDetail.value?.settlement.id === row.id) {
+      settlementDetail.value = await fetchTeamTailSettlementDetail(row.id)
+    }
+  } catch (error) {
+    showSettlementError(error, '凭证上传失败', 'voucher')
+  } finally {
+    teamVoucherUploadingId.value = ''
+  }
+}
+
 const handleTeamVoucherDownload = async (voucher: TeamTailSettlementVoucherRecord) => {
   if (teamVoucherDownloadingId.value) return
   teamVoucherDownloadingId.value = voucher.id
@@ -2381,6 +2462,44 @@ onMounted(() => {
   padding-top: 10px;
   margin-top: 10px;
   border-top: 1px dashed #ebeef5;
+}
+
+.team-voucher-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.team-voucher-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-voucher-upload {
+  display: inline-flex;
+  padding: 1px 6px;
+  font-size: 12px;
+  color: #409eff;
+  cursor: pointer;
+  border: 1px dashed #c0c4cc;
+  border-radius: 4px;
+
+  input {
+    display: none;
+  }
+
+  &:hover {
+    border-color: #409eff;
+  }
+
+  &.is-disabled {
+    color: #909399;
+    cursor: not-allowed;
+  }
 }
 
 .amount {

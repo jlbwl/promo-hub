@@ -32,7 +32,6 @@ import type {
   TeamTailBatchConfirmResult,
   TeamTailBatchPayResult,
   TeamTailBatchPayInput,
-  TeamTailSharedVoucherResult,
 } from '@promo/shared/types'
 
 export type BatchListResult = PaginatedResponse<SettlementBatch>
@@ -225,7 +224,7 @@ export async function batchConfirmTeamTailSettlements(
   return res.data
 }
 
-/** 批量打款（每单金额等于各自净额；支持每单独立或共用凭证） */
+/** 批量打款（每单金额等于各自净额；每单必须独立凭证与流水号） */
 export async function batchPayTeamTailSettlements(
   batchId: string,
   payload: TeamTailBatchPayInput
@@ -233,22 +232,6 @@ export async function batchPayTeamTailSettlements(
   const res = await post<TeamTailBatchPayResult>(
     `/settlement/batches/${batchId}/team-tail-settlements/batch-pay`,
     payload
-  )
-  return res.data
-}
-
-/** 上传批量打款共用凭证：一次上传，为该批多张结算单各写一条记录 */
-export async function uploadTeamTailSharedVoucher(
-  batchId: string,
-  ids: string[],
-  file: File
-): Promise<TeamTailSharedVoucherResult> {
-  const form = new FormData()
-  form.append('file', file)
-  form.append('ids', JSON.stringify(ids))
-  const res = await post<TeamTailSharedVoucherResult>(
-    `/settlement/batches/${batchId}/team-tail-settlements/shared-voucher`,
-    form
   )
   return res.data
 }

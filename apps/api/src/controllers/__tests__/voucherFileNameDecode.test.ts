@@ -23,7 +23,6 @@ vi.mock('../../utils/settlementVoucherStorage.js', () => ({
 vi.mock('../../services/SettlementService.js', () => ({
   settlementService: {
     uploadTeamTailSettlementVoucher: vi.fn(),
-    uploadTeamTailSharedVoucher: vi.fn(),
     uploadVoucher: vi.fn()
   }
 }))
@@ -39,8 +38,7 @@ import { commissionSettlementService } from '../../services/index.js'
 import { platformReceiptService } from '../../services/PlatformReceiptService.js'
 import {
   uploadSettlementVoucher,
-  uploadTeamTailSettlementVoucher,
-  uploadTeamTailSharedVoucher
+  uploadTeamTailSettlementVoucher
 } from '../settlement.controller.js'
 import { uploadCommissionVoucher } from '../commissionSettlement.controller.js'
 import { uploadPlatformReceiptVoucher } from '../platformReceipt.controller.js'
@@ -99,10 +97,6 @@ describe('结算凭证上传：中文文件名解码', () => {
       reused: false,
       voucher: { id: 'v1' }
     } as never)
-    vi.mocked(settlementService.uploadTeamTailSharedVoucher).mockResolvedValue({
-      insertedCount: 1,
-      items: [{ id: 'v1' }]
-    } as never)
     vi.mocked(commissionSettlementService.uploadSettlementVoucher).mockResolvedValue({
       reused: false,
       voucher: { id: 'v1' }
@@ -123,16 +117,6 @@ describe('结算凭证上传：中文文件名解码', () => {
     await uploadTeamTailSettlementVoucher(makeReq(), makeRes())
     expect(settlementService.uploadTeamTailSettlementVoucher).toHaveBeenCalledWith(
       's_1',
-      expect.objectContaining({ fileName: REAL_NAME }),
-      expect.anything()
-    )
-  })
-
-  it('团队尾款批量共用凭证入库文件名为正确中文', async () => {
-    await uploadTeamTailSharedVoucher(makeReq({ ids: ['s_1'] }), makeRes())
-    expect(settlementService.uploadTeamTailSharedVoucher).toHaveBeenCalledWith(
-      's_1',
-      ['s_1'],
       expect.objectContaining({ fileName: REAL_NAME }),
       expect.anything()
     )

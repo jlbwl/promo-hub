@@ -2,7 +2,7 @@
   <el-dialog
     :model-value="modelValue"
     title="批量打款团队尾款"
-    width="820px"
+    width="860px"
     :close-on-click-modal="false"
     @update:model-value="(value: boolean) => emit('update:modelValue', value)"
   >
@@ -13,49 +13,10 @@
         show-icon
         class="tip"
       >
-        共 {{ settlements.length }} 张结算单，合计 {{ (totalAmountCents / 100).toFixed(2) }} 元；每张金额固定等于各自快照净额，逐单独立事务，单笔失败不影响其他单。
+        共 {{ settlements.length }} 张结算单，合计 {{ (totalAmountCents / 100).toFixed(2) }} 元；每张金额固定等于各自快照净额，逐单独立事务，单笔失败不影响其他单。每张结算单必须上传自己的打款凭证并填写流水号。
       </el-alert>
 
       <el-form label-width="100px">
-        <el-form-item label="凭证方式">
-          <el-radio-group v-model="mode">
-            <el-radio-button value="shared">
-              共用同一凭证
-            </el-radio-button>
-            <el-radio-button value="item">
-              每单单独凭证
-            </el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-
-        <template v-if="mode === 'shared'">
-          <el-form-item
-            label="共用凭证"
-            required
-          >
-            <label class="file-btn">
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp,application/pdf"
-                @change="onSharedFile"
-              />
-              <span>{{ sharedFile ? sharedFile.name : '选择凭证文件' }}</span>
-            </label>
-          </el-form-item>
-          <el-form-item
-            label="流水号"
-            required
-          >
-            <el-input
-              v-model="sharedVoucherNo"
-              maxlength="100"
-              clearable
-              placeholder="必填：本次批量打款的银行/平台流水号"
-              style="width: 320px"
-            />
-          </el-form-item>
-        </template>
-
         <el-form-item label="打款备注">
           <el-input
             v-model="remark"
@@ -70,7 +31,7 @@
         :data="settlements"
         size="small"
         border
-        max-height="360"
+        max-height="380"
       >
         <el-table-column
           prop="settlementNo"
@@ -80,39 +41,47 @@
         <el-table-column
           prop="teamNameSnapshot"
           label="团队"
-          min-width="140"
+          min-width="130"
           show-overflow-tooltip
         />
-        <el-table-column label="应打款(元)" width="130" align="right">
+        <el-table-column
+          label="应打款(元)"
+          width="120"
+          align="right"
+        >
           <template #default="{ row }">
             {{ (row.netAmountCents / 100).toFixed(2) }}
           </template>
         </el-table-column>
-        <template v-if="mode === 'item'">
-          <el-table-column label="凭证" width="190">
-            <template #default="{ row }">
-              <label class="file-btn small">
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
-                  @change="(event) => onItemFile(row, event)"
-                />
-                <span>{{ itemVouchers[row.id]?.fileName || '选择文件' }}</span>
-              </label>
-            </template>
-          </el-table-column>
-          <el-table-column label="流水号" width="180">
-            <template #default="{ row }">
-              <el-input
-                :model-value="itemVouchers[row.id]?.voucherNo || ''"
-                size="small"
-                maxlength="100"
-                placeholder="必填"
-                @update:model-value="(value: string) => setItemVoucherNo(row.id, value)"
-              />
-            </template>
-          </el-table-column>
-        </template>
+        <el-table-column
+          label="打款凭证"
+          width="200"
+        >
+          <template #default="{ row }">
+            <label class="file-btn small">
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                @change="(event) => onItemFile(row, event)"
+              >
+              <span>{{ itemVouchers[row.id]?.fileName || currentVoucherName(row) || '选择文件' }}</span>
+            </label>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="流水号"
+          width="190"
+        >
+          <template #default="{ row }">
+            <el-input
+              :model-value="itemVouchers[row.id]?.voucherNo || ''"
+              size="small"
+              maxlength="100"
+              placeholder="必填"
+              @update:model-value="(value: string) => setItemVoucherNo(row.id, value)"
+            />
+          </template>
+        </el-table-column>
       </el-table>
     </template>
 
@@ -137,7 +106,10 @@
           label="快照单号"
           width="170"
         />
-        <el-table-column label="结果" width="110">
+        <el-table-column
+          label="结果"
+          width="110"
+        >
           <template #default="{ row }">
             <el-tag
               :type="outcomeTag(row.outcome)"
@@ -153,7 +125,11 @@
           min-width="240"
           show-overflow-tooltip
         />
-        <el-table-column label="回写尾款(元)" width="130" align="right">
+        <el-table-column
+          label="回写尾款(元)"
+          width="130"
+          align="right"
+        >
           <template #default="{ row }">
             {{ row.paidTailCents ? (row.paidTailCents / 100).toFixed(2) : '-' }}
           </template>
@@ -195,7 +171,6 @@ import type {
 } from '@promo/shared/types'
 import {
   batchPayTeamTailSettlements,
-  uploadTeamTailSharedVoucher,
   uploadTeamTailVoucher,
 } from '../api'
 import { showSettlementError } from '../utils'
@@ -217,10 +192,6 @@ interface ItemVoucher {
   fileName: string
 }
 
-const mode = ref<'shared' | 'item'>('shared')
-const sharedFile = ref<File | null>(null)
-const sharedVoucherNo = ref('')
-const sharedVoucherMap = ref<Record<string, string>>({})
 const itemVouchers = ref<Record<string, ItemVoucher>>({})
 const remark = ref('')
 const submitting = ref(false)
@@ -242,24 +213,29 @@ const totalAmountCents = computed(() =>
 watch(
   () => props.modelValue,
   (visible) => {
-    if (visible) {
-      mode.value = 'shared'
-      sharedFile.value = null
-      sharedVoucherNo.value = ''
-      sharedVoucherMap.value = {}
-      itemVouchers.value = {}
-      remark.value = ''
-      submitting.value = false
-      results.value = null
+    if (!visible) return
+    // 预填每张结算单当前生效凭证与流水号；如需替换再重新选择文件
+    const map: Record<string, ItemVoucher> = {}
+    for (const row of props.settlements) {
+      const current =
+        row.vouchers?.find((item) => item.id === row.voucherId) ||
+        row.vouchers?.[row.vouchers.length - 1]
+      map[row.id] = {
+        voucherId: current?.id || '',
+        voucherNo: row.voucherNo || '',
+        fileName: current?.fileName || '',
+      }
     }
+    itemVouchers.value = map
+    remark.value = ''
+    submitting.value = false
+    results.value = null
   }
 )
 
-const onSharedFile = (event: Event) => {
-  const input = event.target as HTMLInputElement
-  sharedFile.value = input.files?.[0] || null
-  sharedVoucherMap.value = {}
-}
+/** 已上传过的当前生效凭证（预填展示，仍需重新选择文件才算提交本次凭证） */
+const currentVoucherName = (row: TeamTailSettlementRecord): string =>
+  row.vouchers?.find((item) => item.id === row.voucherId)?.fileName || ''
 
 const ensureItemVoucher = (id: string): ItemVoucher => {
   if (!itemVouchers.value[id]) {
@@ -275,6 +251,7 @@ const setItemVoucherNo = (id: string, value: string) => {
 const onItemFile = async (row: TeamTailSettlementRecord, event: Event) => {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
+  input.value = ''
   if (!file) return
   const entry = ensureItemVoucher(row.id)
   entry.fileName = file.name
@@ -307,54 +284,31 @@ const outcomeTag = (outcome: string): 'success' | 'info' | 'warning' | 'danger' 
   return 'warning'
 }
 
-const ensureSharedVoucher = async (): Promise<Record<string, string>> => {
-  if (Object.keys(sharedVoucherMap.value).length > 0) return sharedVoucherMap.value
-  if (!sharedFile.value) throw new Error('请选择共用凭证文件')
-  const ids = props.settlements.map((row) => row.id)
-  const uploaded = await uploadTeamTailSharedVoucher(props.batchId, ids, sharedFile.value)
-  const map: Record<string, string> = {}
-  for (const item of uploaded.items) {
-    if (item.ok && item.voucherId) map[item.id] = item.voucherId
-  }
-  sharedVoucherMap.value = map
-  return map
-}
-
 const handleSubmit = async () => {
   if (submitting.value || !props.settlements.length) return
-  if (mode.value === 'shared' && !sharedVoucherNo.value.trim()) {
-    ElMessage.warning('请填写共用打款流水号')
+  const missing = props.settlements.filter((row) => {
+    const entry = itemVouchers.value[row.id]
+    return !entry?.voucherId || !entry.voucherNo.trim()
+  })
+  if (missing.length > 0) {
+    ElMessage.warning(
+      `以下结算单缺少独立凭证或流水号：${missing.map((row) => row.settlementNo).join('、')}`
+    )
     return
   }
   submitting.value = true
   try {
-    let sharedMap: Record<string, string> = {}
-    if (mode.value === 'shared') {
-      if (!sharedFile.value) {
-        ElMessage.warning('请选择共用凭证文件')
-        return
-      }
-      sharedMap = await ensureSharedVoucher()
-    }
-
     const payload = {
       remark: remark.value.trim() || undefined,
       items: props.settlements.map((row) => {
-        const itemVoucher = itemVouchers.value[row.id]
+        const entry = itemVouchers.value[row.id]
         return {
           id: row.id,
           amountCents: row.netAmountCents,
-          voucherId:
-            mode.value === 'shared' ? sharedMap[row.id] || '' : itemVoucher?.voucherId || '',
-          voucherNo:
-            mode.value === 'shared'
-              ? sharedVoucherNo.value.trim()
-              : itemVoucher?.voucherNo?.trim() || '',
+          voucherId: entry.voucherId,
+          voucherNo: entry.voucherNo.trim(),
         }
       }),
-      ...(mode.value === 'shared'
-        ? { sharedVoucher: { voucherNo: sharedVoucherNo.value.trim() } }
-        : {}),
     }
 
     const result = await batchPayTeamTailSettlements(props.batchId, payload)
