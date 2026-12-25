@@ -31,6 +31,40 @@ const DEFAULT_CACHE_TTL = 300 // 5分钟
 const DEFAULT_PREFIX = 'promo:'
 /** O5：内存缓存定时清扫间隔（5 分钟） */
 const MEMORY_CLEANUP_INTERVAL_MS = 5 * 60 * 1000
+/** 健康检查写路径自检用的探针键 TTL（秒级，自愈，不残留脏键） */
+const COUNTER_PROBE_TTL_MS = 10_000
+/** 计数通道降级后重新尝试 Redis 的间隔：退避期内读写全部走内存，避免一半 Redis 一半内存 */
+const COUNTER_REDIS_RETRY_MS = 10_000
+/** 计数降级日志节流窗口：同类错误每分钟最多一条，避免刷爆 pm2 日志 */
+const COUNTER_DEGRADED_LOG_INTERVAL_MS = 60_000
+
+/**
+ * 固定窗口计数脚本（Redis 2.6+ 兼容）。
+ *
+ * 历史上这里用 `MULTI / INCR / EXPIRE key ttl NX / PTTL`，但 `EXPIRE ... NX`
+ * 是 Redis 7.0 才有的语法，线上 6.2 直接回 `ERR wrong number of arguments for
+ * 'expire' command`，整条 MULTI 被拒后又静默退回内存，导致所有 Redis 计数限流失效。
+ * 改成单条 Lua：INCR 原子自增；键没有 TTL 时（首次自增或历史脏键）补一次 PEXPIRE；
+ * 一次往返带回计数与剩余 PTTL。窗口内不续期，保持固定窗口语义不变。
+ */
+const COUNTER_LUA_SCRIPT = `
+local current = redis.call('INCR', KEYS[1])
+local pttl = redis.call('PTTL', KEYS[1])
+if pttl < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+  pttl = redis.call('PTTL', KEYS[1])
+end
+return {current, pttl}
+`
+
+/** 解析计数脚本返回值 [count, pttlMs]；结构异常返回 null，由调用方按故障降级 */
+function parseCounterReply(reply: unknown): { count: number; pttlMs: number } | null {
+  if (!Array.isArray(reply)) return null
+  const count = Number(reply[0])
+  if (!Number.isFinite(count) || count <= 0) return null
+  const pttlMs = Number(reply[1])
+  return { count, pttlMs: Number.isFinite(pttlMs) ? pttlMs : -1 }
+}
 
 /**
  * Redis缓存服务类
@@ -45,6 +79,16 @@ export class CacheService {
   private cacheConfig: CacheConfig
   /** O5：内存缓存定时清扫器，避免过期键与登出黑名单常驻 */
   private cleanupTimer: ReturnType<typeof setInterval> | null = null
+  /** 计数通道是否已降级到内存（Redis 声称连接正常但计数命令失败） */
+  private counterDegraded = false
+  /** 进程内累计降级次数与最近一次降级时间，供 /api/health 与排障读取 */
+  private counterDegradedCount = 0
+  private counterDegradedAt: number | null = null
+  /** 降级退避截止时间：到点前读写都走内存，到点后放一次真实请求出去探测恢复 */
+  private counterRedisRetryAt = 0
+  private counterDegradedLoggedAt = 0
+  /** 启动能力探测得到的 Redis 版本（仅用于日志与降级诊断，不对外输出） */
+  private redisVersion: string | null = null
 
   constructor(redisConfig?: RedisConfig, cacheConfig?: Partial<CacheConfig>) {
     this.config = redisConfig || {
@@ -121,10 +165,59 @@ export class CacheService {
 
       await this.client.connect()
       this.isRedisConnected = true
+      // 启动即探版本与计数脚本能力：避免「代码写 Redis 7 语法、服务器是 6.x」再次静默降级
+      await this.probeCapabilities()
     } catch (error) {
       logger.warn('Redis connect failed', { error: (error as Error).message })
       this.isRedisConnected = false
     }
+  }
+
+  /**
+   * 启动能力探测：读取 Redis 版本并判断本服务的计数脚本是否可用。
+   *
+   * 计数走 Lua（INCR + PEXPIRE + PTTL，Redis 2.6+ 全部支持）；
+   * `EXPIRE key ttl NX` 需要 Redis 7.0+，低于 7 时这条命令必然报错，
+   * 这里显式在启动日志里写清楚，禁止再回退到该语法。
+   */
+  async probeCapabilities(): Promise<{ version: string | null; counterScriptSupported: boolean }> {
+    if (!this.client || !this.isRedisConnected) {
+      return { version: null, counterScriptSupported: false }
+    }
+
+    let version: string | null = null
+    try {
+      const info = await this.client.info('server')
+      version = /redis_version:([^\s]+)/.exec(info)?.[1] ?? null
+      this.redisVersion = version
+    } catch (error) {
+      logger.warn('[Cache] 读取 Redis 版本失败，无法校验计数脚本兼容性', {
+        error: (error as Error).message,
+      })
+    }
+
+    const [major, minor] = (version ?? '').split('.').map(Number)
+    const counterScriptSupported =
+      version !== null && Number.isFinite(major) && (major > 2 || (major === 2 && (minor ?? 0) >= 6))
+
+    if (version === null) {
+      logger.warn('[Cache] 未能获取 Redis 版本，计数脚本能力未知（限流降级风险）')
+    } else if (!counterScriptSupported) {
+      logger.error('[Cache] Redis 版本过低，Lua 计数脚本不可用，限流将只能进程内生效', { version })
+    } else {
+      logger.info('[Cache] Redis 能力探测', {
+        version,
+        counterScript: 'lua(INCR+PEXPIRE)',
+        expireOptions: major >= 7,
+      })
+      if (major < 7) {
+        logger.warn('[Cache] Redis < 7.0：不支持 EXPIRE 的 NX/XX/GT/LT 选项，计数请继续使用 Lua 脚本', {
+          version,
+        })
+      }
+    }
+
+    return { version, counterScriptSupported }
   }
 
   /**
@@ -230,7 +323,81 @@ export class CacheService {
   }
 
   /**
-   * 固定窗口计数器自增：首次自增时设置过期时间（EXPIRE NX），窗口内只累加不续期。
+   * 计数读写是否走 Redis。
+   * 未连接、或刚发生过命令失败（退避期内）一律走内存：
+   * 读写必须同源，否则会出现「写进内存、读 Redis 永远为空」的混合态，限流整体失效。
+   */
+  private shouldUseRedisCounter(): boolean {
+    return Boolean(this.client) && this.isRedisConnected && Date.now() >= this.counterRedisRetryAt
+  }
+
+  /** 计数命令失败：切到内存并进入退避期，同时做节流 error 日志与进程内计数 */
+  private markCounterDegraded(error: unknown): void {
+    const now = Date.now()
+    this.counterDegraded = true
+    this.counterDegradedCount += 1
+    this.counterDegradedAt = now
+    this.counterRedisRetryAt = now + COUNTER_REDIS_RETRY_MS
+
+    if (now - this.counterDegradedLoggedAt < COUNTER_DEGRADED_LOG_INTERVAL_MS) return
+    this.counterDegradedLoggedAt = now
+    logger.error('[Cache] 计数通道降级为进程内计数（Redis 命令失败），限流/频控不再跨进程生效', {
+      error: (error as Error)?.message ?? String(error),
+      redisVersion: this.redisVersion,
+      degradedCount: this.counterDegradedCount,
+      retryInMs: COUNTER_REDIS_RETRY_MS,
+    })
+  }
+
+  /** 计数命令恢复正常：解除降级状态（读写一起切回 Redis） */
+  private markCounterRecovered(): void {
+    if (!this.counterDegraded) return
+    this.counterDegraded = false
+    this.counterRedisRetryAt = 0
+    logger.warn('[Cache] 计数通道已恢复使用 Redis', {
+      degradedCount: this.counterDegradedCount,
+      lastDegradedAt: this.counterDegradedAt ? new Date(this.counterDegradedAt).toISOString() : null,
+    })
+  }
+
+  /** 计数通道降级状态（供 /api/health 与排障读取；不含 Redis 版本等对外敏感信息） */
+  getCounterStats(): { degraded: boolean; fallbackCount: number; lastDegradedAt: string | null } {
+    return {
+      degraded: this.counterDegraded,
+      fallbackCount: this.counterDegradedCount,
+      lastDegradedAt: this.counterDegradedAt ? new Date(this.counterDegradedAt).toISOString() : null,
+    }
+  }
+
+  /**
+   * 写路径自检：用探针键真实跑一次计数脚本（含 TTL 设置）。
+   * 仅 PING 不能证明写路径可用——线上正是 PING 正常、计数命令全部失败。
+   */
+  async counterWriteCheck(): Promise<boolean> {
+    if (!this.client || !this.isRedisConnected) return false
+
+    const probeKey = this.buildKey(`health:counter:probe:${process.pid}`)
+    try {
+      const reply = await this.client.eval(COUNTER_LUA_SCRIPT, {
+        keys: [probeKey],
+        arguments: [String(COUNTER_PROBE_TTL_MS)],
+      })
+      const parsed = parseCounterReply(reply)
+      if (!parsed) {
+        this.markCounterDegraded(new Error('unexpected counter probe reply'))
+        return false
+      }
+      this.markCounterRecovered()
+      return true
+    } catch (error) {
+      this.markCounterDegraded(error)
+      return false
+    }
+  }
+
+  /**
+   * 固定窗口计数器自增：首次自增时设置过期时间，窗口内只累加不续期。
+   * Redis 下由单条 Lua 脚本原子完成 INCR + 首次 PEXPIRE + PTTL（兼容 Redis 2.6+）。
    * 返回自增后的计数与窗口重置时间，供限流与发送计数共用。
    */
   async incrementCounter(key: string, ttlSeconds: number): Promise<{ count: number; resetAt: number }> {
@@ -238,23 +405,23 @@ export class CacheService {
     const ttl = Math.max(1, Math.ceil(ttlSeconds))
     const now = Date.now()
 
-    if (this.isRedisConnected && this.client) {
+    if (this.shouldUseRedisCounter()) {
       try {
-        const results = await this.client
-          .multi()
-          .incr(fullKey)
-          .expire(fullKey, ttl, 'NX')
-          .pTTL(fullKey)
-          .exec()
-        const count = Number(results?.[0])
-        const pttl = Number(results?.[2])
-        if (Number.isFinite(count)) {
+        const reply = await this.client!.eval(COUNTER_LUA_SCRIPT, {
+          keys: [fullKey],
+          arguments: [String(ttl * 1000)],
+        })
+        const parsed = parseCounterReply(reply)
+        if (parsed) {
+          // Redis 是唯一来源：清掉可能残留的内存快照，避免下次故障回退读到旧值
           this.memoryCache.delete(fullKey)
-          const remainingMs = Number.isFinite(pttl) && pttl > 0 ? pttl : ttl * 1000
-          return { count, resetAt: now + remainingMs }
+          this.markCounterRecovered()
+          const remainingMs = parsed.pttlMs > 0 ? parsed.pttlMs : ttl * 1000
+          return { count: parsed.count, resetAt: now + remainingMs }
         }
+        this.markCounterDegraded(new Error('unexpected counter reply'))
       } catch (error) {
-        logger.warn('Redis incrementCounter failed, falling back to memory', { key: fullKey, error: (error as Error).message })
+        this.markCounterDegraded(error)
       }
     }
 
@@ -266,23 +433,27 @@ export class CacheService {
     return { count, resetAt: expiry }
   }
 
-  /** 读取计数器当前值与重置时间，不存在返回 null */
+  /** 读取计数器当前值与重置时间，不存在返回 null；数据源与 incrementCounter 保持一致 */
   async getCounter(key: string): Promise<{ count: number; resetAt: number } | null> {
     const fullKey = this.buildKey(key)
     const now = Date.now()
 
-    if (this.isRedisConnected && this.client) {
+    if (this.shouldUseRedisCounter()) {
       try {
-        const results = await this.client.multi().get(fullKey).pTTL(fullKey).exec()
-        const raw = results?.[0]
-        if (raw === null || raw === undefined) return null
+        const raw = await this.client!.get(fullKey)
+        if (raw === null) {
+          // Redis 是当前唯一来源，读不到就是没有计数（不能再回读内存，否则又是混合态）
+          this.markCounterRecovered()
+          return null
+        }
         const count = Number(raw)
         if (!Number.isFinite(count)) return null
-        const pttl = Number(results?.[1])
+        const pttl = Number(await this.client!.pTTL(fullKey))
+        this.markCounterRecovered()
         const remainingMs = Number.isFinite(pttl) && pttl > 0 ? pttl : 0
         return { count, resetAt: now + remainingMs }
       } catch (error) {
-        logger.warn('Redis getCounter failed, falling back to memory', { key: fullKey, error: (error as Error).message })
+        this.markCounterDegraded(error)
       }
     }
 

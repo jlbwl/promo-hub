@@ -2,7 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { Request, Response } from 'express'
 
 const dbMock = vi.hoisted(() => ({ query: vi.fn() }))
-const cacheMock = vi.hoisted(() => ({ healthCheck: vi.fn() }))
+const cacheMock = vi.hoisted(() => ({
+  healthCheck: vi.fn(),
+  counterWriteCheck: vi.fn(),
+  getCounterStats: vi.fn(),
+}))
 const tzMock = vi.hoisted(() => ({ buildTimezoneDiagnostics: vi.fn() }))
 
 vi.mock('../../db.js', () => ({ default: dbMock }))
@@ -50,6 +54,8 @@ beforeEach(() => {
   tzMock.buildTimezoneDiagnostics.mockReturnValue(makeTz())
   dbMock.query.mockResolvedValue([[{ sessionTimeZone: '+08:00' }]])
   cacheMock.healthCheck.mockResolvedValue(true)
+  cacheMock.counterWriteCheck.mockResolvedValue(true)
+  cacheMock.getCounterStats.mockReturnValue({ degraded: false, fallbackCount: 0, lastDegradedAt: null })
 })
 
 describe('health.controller', () => {
@@ -151,5 +157,39 @@ describe('health.controller', () => {
     const body = res.json.mock.calls[0][0]
     expect(body.data.ready).toBe(true)
     expect(body.data.degraded).toBe(true)
+  })
+
+  it('ready：PING 正常但计数写路径失败 -> degraded=true（线上事故回归）', async () => {
+    // 线上就是这种形态：PING 通、INCR/EXPIRE 报错，限流全跑内存却没人发现
+    cacheMock.counterWriteCheck.mockResolvedValue(false)
+    cacheMock.getCounterStats.mockReturnValue({
+      degraded: true,
+      fallbackCount: 7,
+      lastDegradedAt: '2026-12-26T00:00:00.000Z',
+    })
+    const res = makeRes()
+
+    await readyCheckHandler(req, res)
+
+    expect(res.status).toHaveBeenCalledWith(200)
+    const body = res.json.mock.calls[0][0]
+    expect(body.data.ready).toBe(true)
+    expect(body.data.degraded).toBe(true)
+    expect(body.data.checks.redis.ok).toBe(true)
+    expect(body.data.checks.counter.ok).toBe(false)
+    expect(body.data.checks.counter.fallbackCount).toBe(7)
+    expect(body.message).toContain('redis counter write degraded')
+  })
+
+  it('ready：计数写探测抛错按降级处理，不抛 5xx', async () => {
+    cacheMock.counterWriteCheck.mockRejectedValue(new Error('counter timeout'))
+    const res = makeRes()
+
+    await readyCheckHandler(req, res)
+
+    expect(res.status).toHaveBeenCalledWith(200)
+    const body = res.json.mock.calls[0][0]
+    expect(body.data.degraded).toBe(true)
+    expect(body.data.checks.counter.ok).toBe(false)
   })
 })

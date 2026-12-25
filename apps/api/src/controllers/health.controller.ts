@@ -9,6 +9,9 @@
  * 说明：Redis 判「软失败」而不是 503，是因为鉴权层已显式支持内存降级，
  * 仅 refresh token 会随重启失效；把缓存抖动放大成整站 503 得不偿失。
  * 数据库没有降级路径，且时区错位会让 NOW()/自然日过滤整体偏移 8 小时，故判「硬失败」。
+ *
+ * 计数写路径单独自检：PING 通不代表 INCR/EXPIRE 可用（线上曾出现 PING 正常、
+ * 计数命令全部报错，所有 Redis 限流静默跑内存）。这里用探针键真实跑一次计数写入。
  */
 import type { Request, Response } from 'express'
 import { getErrorMessage } from '@promo/shared'
@@ -24,6 +27,7 @@ import {
 
 export const DB_READY_TIMEOUT_MS = 1500
 export const REDIS_READY_TIMEOUT_MS = 1000
+export const COUNTER_READY_TIMEOUT_MS = 1000
 
 interface CheckResult {
   ok: boolean
@@ -32,6 +36,11 @@ interface CheckResult {
 
 interface DbCheckResult extends CheckResult {
   timezone: TimezoneDiagnostics | null
+}
+
+interface CounterCheckResult extends CheckResult {
+  /** 进程内累计降级次数（次数只增不减，便于外部监控发现「一直在一个进程里计数」） */
+  fallbackCount: number
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -79,6 +88,25 @@ async function checkRedis(): Promise<CheckResult> {
   }
 }
 
+/**
+ * 计数写路径自检：真实跑一次 Lua 计数写入（探针键 10s 自动过期）。
+ * 失败意味着限流/短信频控实际在进程内计数，必须让 /api/health 报 degraded。
+ */
+async function checkCounter(): Promise<CounterCheckResult> {
+  const start = Date.now()
+  const cache = getCacheService()
+  try {
+    const ok = await withTimeout(cache.counterWriteCheck(), COUNTER_READY_TIMEOUT_MS, 'counter')
+    if (!ok) {
+      logger.warn('[Health] Redis 计数写路径不可用（限流已降级为进程内计数）')
+    }
+    return { ok, latencyMs: Date.now() - start, fallbackCount: cache.getCounterStats().fallbackCount }
+  } catch (error) {
+    logger.warn('[Health] Redis 计数写路径探测失败（限流已降级为进程内计数）', { error: getErrorMessage(error) })
+    return { ok: false, latencyMs: Date.now() - start, fallbackCount: cache.getCounterStats().fallbackCount }
+  }
+}
+
 /** 存活探针：只看进程是否能响应，恒 200 */
 export function liveCheckHandler(_req: Request, res: Response): void {
   res.json({
@@ -88,16 +116,16 @@ export function liveCheckHandler(_req: Request, res: Response): void {
   })
 }
 
-/** 就绪探针：DB 硬失败 -> 503；会话时区未固定 -> 503；Redis/服务器时区软失败 -> 200 + degraded */
+/** 就绪探针：DB 硬失败 -> 503；会话时区未固定 -> 503；Redis/计数写路径/服务器时区软失败 -> 200 + degraded */
 export async function readyCheckHandler(_req: Request, res: Response): Promise<void> {
-  const [db, redis] = await Promise.all([checkDb(), checkRedis()])
+  const [db, redis, counter] = await Promise.all([checkDb(), checkRedis(), checkCounter()])
   const { timezone, ...dbCheck } = db
   // 会话时区未固定意味着 NOW() 与日期边界可能整体偏移 8 小时，按硬失败处理
   const timezoneOk = timezone?.ok === true
   const environmentAligned =
     timezone !== null && timezone.serverAligned && timezone.clockAligned
   const ready = db.ok && timezoneOk
-  const degraded = !redis.ok || (timezone !== null && !environmentAligned)
+  const degraded = !redis.ok || !counter.ok || (timezone !== null && !environmentAligned)
 
   let message = 'ok'
   if (!ready) {
@@ -107,6 +135,7 @@ export async function readyCheckHandler(_req: Request, res: Response): Promise<v
   } else if (degraded) {
     const reasons: string[] = []
     if (!redis.ok) reasons.push('redis degraded')
+    if (!counter.ok) reasons.push('redis counter write degraded')
     if (timezone !== null && !environmentAligned) reasons.push('server timezone not aligned')
     message = `ok (${reasons.join(', ')})`
   }
@@ -117,7 +146,7 @@ export async function readyCheckHandler(_req: Request, res: Response): Promise<v
     data: {
       ready,
       degraded,
-      checks: { db: dbCheck, redis, timezone },
+      checks: { db: dbCheck, redis, counter, timezone },
       uptime: process.uptime()
     }
   })

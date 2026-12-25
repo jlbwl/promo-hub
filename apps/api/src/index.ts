@@ -22,7 +22,7 @@ import { isPublicUploadPathAllowed } from './utils/uploadGuard.js'
 import { classifyUploadError } from './utils/uploadError.js'
 import { createQrcodeUpload, ensureQrcodeDir } from './utils/qrcodeStorage.js'
 import { logRequest } from './utils/logger.js'
-import { initializeCache, closeCache } from './services/index.js'
+import { initializeCache, closeCache, getCacheService } from './services/index.js'
 import { liveCheckHandler, readyCheckHandler } from './controllers/health.controller.js'
 import { resolve } from './container.js'
 import type { ConfigService } from './services/ConfigService.js'
@@ -423,6 +423,15 @@ async function start() {
   try {
     await initializeCache()
     logger.info('[Cache] Redis缓存服务初始化完成')
+    // 启动即验证计数写路径（Lua）：限流依赖它，失败必须立刻可见，而不是等线上被刷才发现
+    const counterOk = await getCacheService().counterWriteCheck()
+    if (counterOk) {
+      logger.info('[Cache] 计数写路径自检通过（Lua: INCR + 首次 PEXPIRE）')
+    } else {
+      logger.error(
+        '[Cache] 计数写路径自检失败：限流/短信频控已降级为进程内计数（/api/health 将报 degraded），请立即检查 Redis 与版本兼容性'
+      )
+    }
   } catch (err) {
     logger.warn('[Cache] Redis连接失败，将使用内存缓存模式', { error: err })
   }

@@ -12,8 +12,12 @@ import { resolveSmsSendScene } from '../utils/smsScene.js'
  * - 同一号码：1 分钟 1 次、每天 5 次（换 IP 也绕不过）
  * - 同一来源 IP：每天 20 次（抑制批量遍历手机号）
  *
- * 2.1：计数改为 Redis 固定窗口（CacheService.incrementCounter，首次自增设置 EXPIRE NX），
+ * 2.1：计数改为 Redis 固定窗口（CacheService.incrementCounter，INCR + 首次设置 TTL 的 Lua 脚本），
  * 多进程 / 滚动发布共享同一份计数；Redis 不可用时自动降级进程内计数。
+ *
+ * 注意：这里必须「自增后看返回值」判定配额，不能先 getCounter 再 incrementCounter——
+ * 两者一旦不同源（Redis 写失败退回内存、读却只读 Redis），读永远为空，限流会整体失效。
+ * 与 internal/services/smsGateway.ts 的 consumeQuota 保持同一口径。
  */
 
 const MINUTE_SECONDS = 60
@@ -47,27 +51,17 @@ export const smsSendLimiter = async (req: Request, res: Response, next: NextFunc
   const cache = getCacheService()
 
   try {
-    // 先只读检查，避免被拦截的请求白白消耗其它维度配额
-    let blocked: { limit: number; retryAfterMs: number } | null = null
+    // 逐维度自增并立即用返回值判定：计数与判定同源，Redis/内存切换不会漏判。
+    // 顺序从最严格的分钟维度开始，被拦截时不再消耗后面的日维度配额。
     for (const target of targets) {
-      const state = await cache.getCounter(target.key)
-      if (state && state.count >= target.limit) {
-        blocked = { limit: target.limit, retryAfterMs: Math.max(0, state.resetAt - Date.now()) }
-        break
+      const state = await cache.incrementCounter(target.key, target.ttlSeconds)
+      if (state.count > target.limit) {
+        const retryAfterSeconds = Math.max(1, Math.ceil(Math.max(0, state.resetAt - Date.now()) / 1000))
+        res.setHeader('Retry-After', String(retryAfterSeconds))
+        res.setHeader('X-RateLimit-Limit', String(target.limit))
+        sendError(res, '验证码发送过于频繁，请稍后再试', 429)
+        return
       }
-    }
-
-    if (blocked) {
-      const retryAfterSeconds = Math.max(1, Math.ceil(blocked.retryAfterMs / 1000))
-      res.setHeader('Retry-After', String(retryAfterSeconds))
-      res.setHeader('X-RateLimit-Limit', String(blocked.limit))
-      sendError(res, '验证码发送过于频繁，请稍后再试', 429)
-      return
-    }
-
-    // 全部维度都通过后才统一自增
-    for (const target of targets) {
-      await cache.incrementCounter(target.key, target.ttlSeconds)
     }
     next()
   } catch {

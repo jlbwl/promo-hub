@@ -5,7 +5,7 @@ import { getCacheService } from '../services/cache/index.js'
 
 /**
  * 2.1：基于 CacheService 的限流存储。
- * 计数落在 Redis（首次自增设置 EXPIRE NX 固定窗口），多进程 / 滚动发布共享；
+ * 计数落在 Redis（INCR + 首次设置 TTL 的 Lua 脚本，Redis 2.6+ 兼容），多进程 / 滚动发布共享；
  * Redis 不可用时自动降级为进程内计数，与 CacheService 其它能力一致。
  */
 class RedisRateLimitStore implements Store {
