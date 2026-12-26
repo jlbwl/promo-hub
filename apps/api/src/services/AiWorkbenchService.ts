@@ -235,6 +235,8 @@ interface PositionalDocEntry {
   link: string
   /** 正文里的疑似二维码图片地址（仅提示，不入库） */
   linkHints: string[]
+  /** 二维码相关的可读提示（外链图片/矢量图/未识别） */
+  warnings: string[]
   paragraphs: string[]
 }
 
@@ -454,12 +456,17 @@ export class AiWorkbenchService {
         logger.info(`检测到系统重名后缀，已将文件名 [${doc.fileName}] 清洗为 [${cleanedFileName}]`)
       }
       const parsed: DocxTitleParts = parseDocxTitle(doc.fileName)
-      let docx: { paragraphs: string[]; link: string; linkHints: string[] }
+      let docx: { paragraphs: string[]; link: string; linkHints: string[]; warnings: string[] }
       try {
         // .docx 直接解析；旧版 .doc（含 RTF/HTML 伪 .doc）先转 .docx 再解析，
         // 转换保留内嵌图片，二维码识别链路不变
         const word = await readWordContent(doc.buffer)
-        docx = { paragraphs: word.paragraphs, link: word.link, linkHints: word.linkHints }
+        docx = {
+          paragraphs: word.paragraphs,
+          link: word.link,
+          linkHints: word.linkHints,
+          warnings: word.warnings
+        }
         if (word.convertedFromDoc) {
           logger.info('[AI 工作台] 旧版 Word 已转换为 .docx 后解析', {
             fileName: doc.fileName,
@@ -518,6 +525,7 @@ export class AiWorkbenchService {
           label: parsed.productName || parsed.baseName,
           link: docx.link,
           linkHints: docx.linkHints,
+          warnings: docx.warnings,
           paragraphs: docx.paragraphs
         }
         if (match.rowIndex === null) {
@@ -604,7 +612,7 @@ export class AiWorkbenchService {
         action: decision.action,
         code: decision.code,
         reasons: decision.reasons,
-        warnings: decision.warnings,
+        warnings: [...decision.warnings, ...docx.warnings],
         price: decision.price,
         libraryPrice: library ? library.price : null,
         sheetPrice: sheetRow?.price ?? null,
@@ -663,10 +671,13 @@ export class AiWorkbenchService {
       })
 
       const itemWarnings = [...decision.warnings]
-      if (group.docs.some((item) => !item.link)) {
+      const linkMissing = group.docs.filter((item) => !item.link)
+      if (linkMissing.length > 0) {
         itemWarnings.push('部分资料未识别到二维码链接，需人工补充做单链接')
+        // 资料侧的精确提示（外链图片/矢量图/内嵌图未识别）直接透出，省掉经理自己猜原因
+        for (const item of linkMissing) itemWarnings.push(...item.warnings)
       }
-      const hintOnly = group.docs.find((item) => !item.link && item.linkHints.length > 0)
+      const hintOnly = linkMissing.find((item) => item.linkHints.length > 0)
       if (hintOnly) {
         itemWarnings.push(
           `正文含疑似二维码图片地址（${hintOnly.linkHints[0]}），不是做单链接，请人工核对`
@@ -691,7 +702,7 @@ export class AiWorkbenchService {
           action: decision.action,
           code: decision.code,
           reasons: decision.reasons,
-          warnings: itemWarnings,
+          warnings: Array.from(new Set(itemWarnings)),
           price: decision.price,
           libraryPrice: library ? library.price : null,
           sheetPrice: row.price,
@@ -726,9 +737,12 @@ export class AiWorkbenchService {
           reasons: [doc.reason],
           link: doc.link,
           linkDecoded: Boolean(doc.link),
-          warnings: doc.linkHints.length > 0
-            ? [`正文含疑似二维码图片地址（${doc.linkHints[0]}），不是做单链接，请人工核对`]
-            : []
+          warnings: [
+            ...doc.warnings,
+            ...(doc.linkHints.length > 0
+              ? [`正文含疑似二维码图片地址（${doc.linkHints[0]}），不是做单链接，请人工核对`]
+              : [])
+          ]
         })
       )
       warnings.push(`${doc.fileName} 未能匹配到价格单行：${doc.reason}`)

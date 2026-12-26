@@ -11,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import JSZip from 'jszip'
 import docxSample from './fixtures/aiWorkbench/docxSample.json'
+import legacyDocSample from './fixtures/aiWorkbench/legacyDocSample.json'
 import {
   CONVERT_FAILED_MESSAGE,
   CONVERT_UNAVAILABLE_MESSAGE,
@@ -96,8 +97,30 @@ describe('convertDocToDocx 转换链路', () => {
     expect(await leftoverTempDirs(tmpRoot)).toEqual([])
   })
 
-  it('转换器退出非 0 → 明确失败文案，且清理临时目录', async () => {
-    const bin = await writeFakeConverter(tmpRoot, path.join(tmpRoot, 'unused.docx'), 'fail')
+  it('转换后 word/media 为空（链接图片被导出成外链）时，从 .doc 原始缓存图恢复链接', async () => {
+    // 模拟 LibreOffice 的真实行为：只带正文、不带任何图片
+    const source = path.join(tmpRoot, 'no-media.docx')
+    const zip = new JSZip()
+    zip.file(
+      'word/document.xml',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>华泰证券 基金户 建行卡</w:t></w:r></w:p></w:body></w:document>'
+    )
+    await fs.writeFile(source, await zip.generateAsync({ type: 'nodebuffer' }))
+    const bin = await writeFakeConverter(tmpRoot, source, 'ok')
+
+    const content = await readWordContent(Buffer.from(legacyDocSample.base64, 'base64'), {
+      sofficeBin: bin,
+      tmpRoot
+    })
+
+    expect(content.convertedFromDoc).toBe(true)
+    expect(content.format).toBe('doc')
+    expect(content.paragraphs.length).toBeGreaterThan(0)
+    // 关键断言：转换丢失图片后，兜底从 OLE Data 流里的缓存原图解码出链接
+    expect(content.link).toBe(legacyDocSample.expectedLink)
+  })
+
+  it('转换器退出非 0 → 明确失败文案，且清理临时目录', async () => {    const bin = await writeFakeConverter(tmpRoot, path.join(tmpRoot, 'unused.docx'), 'fail')
     await expect(
       convertDocToDocx(Buffer.concat([OLE2_HEAD, Buffer.alloc(64)]), { sofficeBin: bin, tmpRoot })
     ).rejects.toMatchObject({ code: 'FAILED', message: CONVERT_FAILED_MESSAGE })

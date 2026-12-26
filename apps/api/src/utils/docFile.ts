@@ -6,6 +6,10 @@
  * 导致二维码链接识别直接失效。LibreOffice 无头模式（soffice --convert-to docx）会完整保留
  * 段落、表格与内嵌图片，因此转换后可复用现有 docx 解析链路（正文 + word/media 二维码识别）。
  *
+ * 已知限制：券商资料里的二维码多为「链接图片」（INCLUDEPICTURE 指向麦客 PNG），
+ * LibreOffice 会把它导出成外部引用（word/media 为空）。这时回到源 .doc 的 OLE 流里
+ * 取 Word/WPS 缓存的原始图片再解码（见 docx.ts recoverLinkFromSourceDocument）。
+ *
  * 服务器前置条件（详见运维说明）：
  * - 需要 LibreOffice（apt install libreoffice-writer，含 soffice 可执行文件）；
  * - 需要可写临时目录（os.tmpdir()），转换期间会写入 .doc/输出 .docx/独立的用户配置目录；
@@ -21,7 +25,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import logger from './logger.js'
-import { readDocxContent, type DocxContent } from './docx.js'
+import { readDocxContent, recoverLinkFromSourceDocument, type DocxContent } from './docx.js'
 
 export type WordFormat = 'docx' | 'doc' | 'rtf' | 'html' | 'unknown'
 
@@ -304,5 +308,15 @@ export async function readWordContent(
     throw new DocConvertError('INVALID', INVALID_WORD_MESSAGE)
   }
   const converted = await convertDocToDocx(buffer, options)
-  return { ...(await readDocxContent(converted)), convertedFromDoc: true, format }
+  const content = await readDocxContent(converted)
+  if (!content.link) {
+    // LibreOffice 会把「链接图片」导出成外部引用，word/media 没有图；
+    // 此时回到 .doc 的 OLE 流里取 Word/WPS 缓存的原始二维码图片再解一次。
+    const recovered = await recoverLinkFromSourceDocument(buffer, '')
+    if (recovered) {
+      content.link = recovered
+      content.warnings = content.warnings.filter((text) => !text.includes('外链图片'))
+    }
+  }
+  return { ...content, convertedFromDoc: true, format }
 }

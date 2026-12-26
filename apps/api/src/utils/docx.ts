@@ -14,6 +14,7 @@ import sharp from 'sharp'
 import jsQRModule from 'jsqr'
 import type { Options, QRCode } from 'jsqr'
 import { decodeXmlEntities, normalizeCellText } from './aiWorkbench/text.js'
+import { extractLegacyDocImages } from './legacyDocImages.js'
 import logger from './logger.js'
 
 // jsqr 为 CJS（module.exports = 解码函数），Node16 模块解析下默认导入的类型是命名空间，
@@ -37,17 +38,24 @@ export interface DocxContent {
   /** 二维码解码出的链接，未识别到为空串 */
   link: string
   /**
-   * 正文里出现的 http(s) 地址（含 INCLUDEPICTURE 等域代码）。
+   * 正文里出现的 http(s) 地址（含 INCLUDEPICTURE 等域代码、外链图片关系）。
    * 只作提示：真实样本里这类地址是「二维码图片地址」而不是做单链接，绝不能直接入库。
    */
   linkHints: string[]
+  /** 二维码相关的可读提示（矢量图/外链图片等无法自动识别的场景） */
+  warnings: string[]
 }
 
 const PARAGRAPH_PATTERN = /<w:p[ >][\s\S]*?<\/w:p>/g
 const TEXT_PATTERN = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g
 const INSTR_TEXT_PATTERN = /<w:instrText(?:\s[^>]*)?>([\s\S]*?)<\/w:instrText>/g
 const URL_PATTERN = /https?:\/\/[^\s<>"'`]+/gi
-const MEDIA_PATTERN = /^word\/media\/[^/]+\.(png|jpe?g|webp|bmp|gif)$/i
+/** word/media 下所有资源都尝试解码（tif/webp 等 sharp 能读的都覆盖） */
+const MEDIA_PATTERN = /^word\/media\/[^/]+$/i
+/** 矢量图 sharp 读不了，直接跳过并给出提示，不做无谓解码 */
+const VECTOR_MEDIA_PATTERN = /\.(wmf|emf|svg|svgz)$/i
+const RELS_ENTRY = 'word/_rels/document.xml.rels'
+const EXTERNAL_TARGET_PATTERN = /Target="(https?:\/\/[^"]+)"[^>]*TargetMode="External"|TargetMode="External"[^>]*Target="(https?:\/\/[^"]+)"/gi
 
 /** 提取 document.xml 中的段落文本 */
 export function extractParagraphs(documentXml: string): string[] {
@@ -79,6 +87,29 @@ export function extractLinkHints(documentXml: string): string[] {
   for (const match of documentXml.matchAll(INSTR_TEXT_PATTERN)) push(match[1])
   for (const match of documentXml.matchAll(TEXT_PATTERN)) push(match[1])
   return [...found]
+}
+
+/**
+ * 提取外链图片地址：LibreOffice 把「链接图片（INCLUDEPICTURE）」导出成
+ * <a:blip r:link> + TargetMode="External" 的图片关系，此时 word/media 里没有图。
+ */
+export function extractExternalImageTargets(relsXml: string): string[] {
+  const found = new Set<string>()
+  for (const match of relsXml.matchAll(EXTERNAL_TARGET_PATTERN)) {
+    const url = decodeXmlEntities(match[1] || match[2] || '').trim()
+    if (url) found.add(url.replace(/[),.;，。；]+$/, ''))
+  }
+  return [...found]
+}
+
+/** 逐个图片尝试解码，返回第一个成功结果 */
+export async function decodeQrFromImages(images: Buffer[]): Promise<string> {
+  for (const image of images) {
+    if (!image || image.length === 0 || image.length > MAX_MEDIA_BYTES) continue
+    const link = await decodeQrFromImage(image)
+    if (link) return link
+  }
+  return ''
 }
 
 /** 从图片 buffer 解码二维码（原图 → 2x → 3x 放大） */
@@ -117,6 +148,27 @@ export async function decodeQrFromImage(buffer: Buffer): Promise<string> {
 }
 
 /**
+ * 转换后没解出二维码时回到源文件兜底。
+ *
+ * 券商资料里的二维码基本都是「链接图片」（INCLUDEPICTURE 指向麦客 PNG），
+ * LibreOffice 转 .docx 会把它导出成外部引用（word/media 为空），但 Word/WPS 保存的
+ * 缓存原图仍完整躺在 .doc 的 Data 流里，直接从 OLE 流里取原图解码即可。
+ */
+export async function recoverLinkFromSourceDocument(
+  source: Buffer,
+  currentLink: string
+): Promise<string> {
+  if (currentLink) return currentLink
+  const images = extractLegacyDocImages(source)
+  if (images.length === 0) return ''
+  const link = await decodeQrFromImages(images)
+  if (link) {
+    logger.info('[AI 工作台] 已从 .doc 原始缓存图片解码出二维码链接', { images: images.length })
+  }
+  return link
+}
+
+/**
  * 读取 .docx 内容。非 ZIP/缺少 document.xml 时抛错（由调用方按单文件失败处理）。
  */
 export async function readDocxContent(buffer: Buffer): Promise<DocxContent> {
@@ -134,10 +186,32 @@ export async function readDocxContent(buffer: Buffer): Promise<DocxContent> {
   const documentXml = await entry.async('string')
   const paragraphs = extractParagraphs(documentXml)
   const linkHints = extractLinkHints(documentXml)
+  const warnings: string[] = []
+
+  // 外链图片关系：链接图片导出后 word/media 为空，这里补上「图片地址」提示
+  const relsEntry = zip.files[RELS_ENTRY]
+  if (relsEntry && !relsEntry.dir) {
+    try {
+      const relsXml = await relsEntry.async('string')
+      for (const url of extractExternalImageTargets(relsXml)) {
+        if (!linkHints.includes(url)) linkHints.push(url)
+      }
+    } catch (error) {
+      logger.warn('[AI 工作台] 图片关系读取失败', { error: (error as Error)?.message })
+    }
+  }
 
   let link = ''
-  const mediaNames = Object.keys(zip.files).filter((name) => MEDIA_PATTERN.test(name) && !zip.files[name].dir)
+  const mediaNames = Object.keys(zip.files)
+    .filter((name) => MEDIA_PATTERN.test(name) && !zip.files[name].dir)
+    .sort()
+  let vectorMedia = 0
   for (const name of mediaNames) {
+    // 矢量图（EMF/WMF/SVG）sharp 读不了，跳过但记下来，最后给一句明确提示
+    if (VECTOR_MEDIA_PATTERN.test(name)) {
+      vectorMedia += 1
+      continue
+    }
     const file = zip.files[name]
     try {
       const data = Buffer.from(await file.async('uint8array'))
@@ -149,5 +223,15 @@ export async function readDocxContent(buffer: Buffer): Promise<DocxContent> {
     }
   }
 
-  return { paragraphs, link, linkHints }
+  if (!link) {
+    if (mediaNames.length === 0 && linkHints.length > 0) {
+      warnings.push('资料里的二维码是外链图片（未内嵌），无法自动识别，请人工补充做单链接')
+    } else if (vectorMedia > 0 && vectorMedia === mediaNames.length) {
+      warnings.push('资料里的二维码是矢量图（EMF/WMF），无法自动识别，请人工补充做单链接')
+    } else if (mediaNames.length > 0) {
+      warnings.push('资料内嵌图片未识别到二维码，请人工核对做单链接')
+    }
+  }
+
+  return { paragraphs, link, linkHints, warnings }
 }
