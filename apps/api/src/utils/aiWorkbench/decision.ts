@@ -8,7 +8,7 @@
  * - 上架产品的改价/换文件必须二次确认；下架产品更新不需要确认但要写日志（由提交阶段保证）；
  * - 管理员下架产品经理无权改动，一律转人工。
  */
-import type { DecisionInput, DecisionResult, ManualCode, SheetNoteType, SkipCode } from './types.js'
+import type { DecisionInput, DecisionResult, ManualCode, PositionalDecisionInput, SheetNoteType, SkipCode } from './types.js'
 import { collectLinks } from './options.js'
 import { applyPriceDeduction, formatPriceYuan } from './price.js'
 import { optionMatchKey, parseDocxTitle } from './title.js'
@@ -239,6 +239,123 @@ export function decideItem(input: DecisionInput): DecisionResult {
   if (level === 'danger') {
     warnings.push(`单价变动 ${formatPercent(percent as number)}，超过 50%，请重点核对`)
   }
+
+  const action = priceChanged && fileChanged ? 'update_price_file' : priceChanged ? 'update_price' : 'update_file'
+
+  return {
+    ...base,
+    action,
+    code: null,
+    reasons,
+    price: sheetPrice,
+    priceChangePercent: percent,
+    priceChangeLevel: level,
+    fileChanged,
+    republish: status === 'offline',
+    requiresPublishedConfirm: status === 'published'
+  }
+}
+
+/**
+ * 无编号渠道的决策：一个价格单行（可能挂多份资料）→ 建议动作。
+ *
+ * 与 decideItem 共用同一套动作语义，差异只有两处：
+ * - 身份是业务键（券商|户类型|卡种）而不是订单编号；
+ * - 资料可能有多份，任一份链接或份数变化都算「换资料」。
+ */
+export function decidePositionalItem(input: PositionalDecisionInput): DecisionResult {
+  const library = input.library
+  const warnings: string[] = []
+  const reasons: string[] = []
+  const base: DecisionBase = {
+    finalTitle: library?.title || input.title,
+    titleSource: library ? 'library' : 'parsed',
+    warnings,
+    requiresPublishedConfirm: false,
+    republish: false,
+    priceChangePercent: null,
+    priceChangeLevel: 'none',
+    fileChanged: false
+  }
+
+  if (input.priceConflict) {
+    return manual('MANUAL_AMBIGUOUS_ROW', '价格表中同一产品出现多行且单价不一致，请人工确认', base)
+  }
+
+  const deducted =
+    input.sheetPrice === null ? null : applyPriceDeduction(input.sheetPrice, input.priceDeductionCents)
+  if (deducted !== null && deducted.cents <= 0) {
+    return manual(
+      'MANUAL_PRICE_DEDUCTION_INVALID',
+      `产品 ${input.title || '未知'} 扣减后单价为负数（原始 ${formatPriceYuan(deducted.rawCents)} 元，扣减 ${formatPriceYuan(input.priceDeductionCents)} 元），请检查扣减配置`,
+      base
+    )
+  }
+  const sheetPrice = deducted ? deducted.value : null
+
+  // ===== 库内无同业务键产品：新建草稿 =====
+  if (!library) {
+    if (sheetPrice === null) {
+      return manual('MANUAL_PRICE_INVALID', '价格表中该产品未识别到有效单价，请人工核对', base)
+    }
+    if (input.titleTaken) {
+      return manual('MANUAL_TITLE_CONFLICT', `标题「${base.finalTitle}」已被其它产品占用，请人工修改标题`, base)
+    }
+    reasons.push('新建草稿')
+    reasons.push(
+      input.priceDeductionCents > 0 && input.sheetPrice !== null
+        ? `推广费 ${sheetPrice}（原始 ${input.sheetPrice} − 扣减 ${formatPriceYuan(input.priceDeductionCents)}）`
+        : `推广费 ${sheetPrice}`
+    )
+    if (input.docCount > 1) reasons.push(`合并 ${input.docCount} 份资料为同一产品的多个选项`)
+    return {
+      ...base,
+      action: 'create',
+      code: null,
+      reasons,
+      price: sheetPrice,
+      priceChangePercent: null,
+      priceChangeLevel: 'none'
+    }
+  }
+
+  const status = String(library.status || '').toLowerCase()
+  if (status === 'admin_offline') {
+    return manual('MANUAL_ADMIN_OFFLINE', '产品已被管理员下架，经理无权修改', base)
+  }
+  if (sheetPrice === null) {
+    return manual('MANUAL_PRICE_INVALID', '价格表中该产品未识别到有效单价，请人工核对', base)
+  }
+
+  const priceChanged = Math.abs(sheetPrice - library.price) > 1e-6
+  const percent = priceChanged ? priceChangePercent(library.price, sheetPrice) : null
+  const existingLinks = collectLinks(library.options)
+  const linkChanged = input.links.some(
+    (link) => Boolean(link) && !existingLinks.some((existing) => linksEqual(existing, link))
+  )
+  const countChanged = input.docCount !== (library.options ?? []).length
+  const fileChanged = linkChanged || countChanged
+
+  if (priceChanged) {
+    reasons.push(
+      `${sheetPrice > library.price ? '涨价' : '降价'}：单价 ${library.price} → ${sheetPrice}${percent === null ? '' : `（${formatPercent(percent)}）`}`
+    )
+  }
+  if (linkChanged) reasons.push('做单链接变化：替换该资料选项')
+  else if (countChanged) reasons.push(`资料份数变化：${(library.options ?? []).length} → ${input.docCount}`)
+
+  if (!priceChanged && !fileChanged) {
+    return skip('SKIP_NOCHANGE', '价格与资料文件均无变化', base)
+  }
+  if (status === 'offline') {
+    warnings.push('产品当前为下架状态，本次更新后将重新上架')
+    reasons.push('更新后重新上架')
+  }
+  if (status === 'published') warnings.push('产品已上架，提交前需二次确认')
+
+  const level: DecisionResult['priceChangeLevel'] =
+    percent !== null && Math.abs(percent) > PRICE_ALERT_RATIO * 100 ? 'danger' : priceChanged ? 'warn' : 'none'
+  if (level === 'danger') warnings.push(`单价变动 ${formatPercent(percent as number)}，超过 50%，请重点核对`)
 
   const action = priceChanged && fileChanged ? 'update_price_file' : priceChanged ? 'update_price' : 'update_file'
 

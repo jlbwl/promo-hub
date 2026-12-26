@@ -2,8 +2,30 @@
 export * from './types.js'
 export { normalizeTitleText, normalizeDashes, normalizeCellText, smartJoinWords, escapeHtml, decodeXmlEntities, dedupeKey, normalizeLinkKey, linksEqual } from './text.js'
 export { parseDocxTitle, extractOrderNo, extractDatePrefix, optionMatchKey, titleHasOrderNo, stripDuplicateSuffix } from './title.js'
-export { parsePriceSheet, groupBands, classifyNoteText, splitNoteNames, attributeNoteNames, sheetDateHint } from './sheet.js'
+export {
+  parsePriceSheet,
+  parsePositionalSheet,
+  detectPositionalColumns,
+  parsePriceText,
+  groupBands,
+  classifyNoteText,
+  splitNoteNames,
+  attributeNoteNames,
+  sheetDateHint
+} from './sheet.js'
+export {
+  matchDocToRow,
+  businessKeyOfText,
+  buildMatchDicts,
+  normalizeBrokerName,
+  normalizeCardType,
+  normalizeLimitType,
+  positionalBusinessKey,
+  positionalTitle,
+  AUTO_MATCH_MIN_MARGIN,
+  AUTO_MATCH_MIN_SCORE
+} from './match.js'
 export { composeDescription, DESCRIPTION_MAX_LENGTH } from './description.js'
-export { decideItem, PRICE_ALERT_RATIO, noteNameMatchesTitle } from './decision.js'
+export { decideItem, decidePositionalItem, PRICE_ALERT_RATIO, noteNameMatchesTitle } from './decision.js'
 export { applyPriceDeduction, formatPriceYuan, toPriceCents } from './price.js'
-export { planOptions, optionsEqual, collectLinks } from './options.js'
+export { planOptions, planGroupOptions, optionsEqual, collectLinks } from './options.js'

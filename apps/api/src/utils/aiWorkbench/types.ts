@@ -42,9 +42,24 @@ export interface SheetRow {
   settlement: string
   /** 行中心 y 坐标，用于排序/排错 */
   y: number
+  /** 券商（无表头位置布局才有），如「中泰证券」 */
+  broker?: string
+  /** 户类型/户数限制（无表头位置布局才有），如「限制3户」 */
+  limitType?: string
+  /** 卡种（无表头位置布局才有），如「任意卡」 */
+  cardType?: string
+  /** 业务键「券商|户类型|卡种」归一化串，无编号渠道的身份键 */
+  businessKey?: string
 }
 
 export type SheetNoteType = 'price_change' | 'offline' | 'file_replace' | 'new' | 'remark'
+
+/**
+ * 价格表版式：
+ * - standard：带表头（订单名称/单价/要求/结算方式），行内有订单编号；
+ * - positional：无表头，靠列位置与留白切列（序号/券商/户类型/卡种/单价/要求），行内无编号。
+ */
+export type SheetFormat = 'standard' | 'positional'
 
 /** 价格表底部备注（换资料/停单/新增/价格变动等） */
 export interface SheetNote {
@@ -65,6 +80,10 @@ export interface SheetParseResult {
   rows: SheetRow[]
   notes: SheetNote[]
   warnings: string[]
+  /** 价格表版式：standard=带表头标准格式，positional=无表头、有券商的六列格式 */
+  format?: SheetFormat
+  /** 标题带里的排单日期，如「12.26-12.27」；无则缺省 */
+  dateHint?: string
 }
 
 /** 从文件名解析出的标题信息 */
@@ -103,6 +122,10 @@ export type ManualCode =
   | 'MANUAL_ADMIN_OFFLINE'
   | 'MANUAL_TITLE_CONFLICT'
   | 'MANUAL_DOCX_INVALID'
+  /** 无编号渠道：文档无法唯一匹配到价格单行（多个候选打平） */
+  | 'MANUAL_AMBIGUOUS_ROW'
+  /** 无编号渠道：文档完全没有匹配到价格单行 */
+  | 'MANUAL_NO_MATCHED_ROW'
   /** 服务器缺少 .doc 转换组件（LibreOffice），需另存为 .docx */
   | 'MANUAL_DOC_CONVERT_UNAVAILABLE'
   /** .doc 转换失败或文件损坏 */
@@ -131,6 +154,25 @@ export interface DecisionInput {
   /** 库内是否已有其它产品占用解析标题（创建前冲突预判） */
   titleTaken: boolean
   /** 全局单价扣减金额（分）；原始单价 − 该值后 <= 0 转人工 */
+  priceDeductionCents: number
+}
+
+/** 无编号渠道：一个价格单行 + 挂在其下的多份资料 */
+export interface PositionalDecisionInput {
+  /** 业务键「券商|户类型|卡种」 */
+  businessKey: string
+  /** 未命中库内产品时使用的标题（券商-户类型简称-卡种） */
+  title: string
+  /** 价格单原始单价 */
+  sheetPrice: number | null
+  /** 同一业务键在价格表里出现多行且单价不一致 */
+  priceConflict: boolean
+  library: LibraryProduct | null
+  /** 本次资料二维码链接（可能为空串） */
+  links: string[]
+  /** 本次资料份数 */
+  docCount: number
+  titleTaken: boolean
   priceDeductionCents: number
 }
 

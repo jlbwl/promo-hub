@@ -173,6 +173,13 @@
         >
           价格表：{{ preview.sheet.source === 'client' ? '本地识别' : preview.sheet.source === 'aliyun' ? '云端识别' : '未识别' }}
         </el-tag>
+        <el-tag
+          v-if="preview.sheet.format === 'positional'"
+          size="small"
+          type="info"
+        >
+          无编号版式：按「券商-户类型-卡种」匹配
+        </el-tag>
         <span class="meta-text">
           数据行 {{ preview.sheet.rowCount }} · 备注 {{ preview.sheet.noteCount }}
           <template v-if="preview.sheet.dateHint">· 日期 {{ preview.sheet.dateHint }}</template>
@@ -232,10 +239,16 @@
         </el-table-column>
         <el-table-column
           label="编号"
-          width="80"
+          width="110"
         >
           <template #default="{ row }">
             {{ row.orderNo || '—' }}
+            <div
+              v-if="row.businessKey"
+              class="sub-text"
+            >
+              {{ row.businessKey.split('|').filter(Boolean).join('-') }}
+            </div>
           </template>
         </el-table-column>
         <el-table-column
@@ -256,6 +269,9 @@
             </div>
             <div class="sub-text">
               {{ row.productName }} · {{ row.optionLabel }}
+              <template v-if="row.docCount && row.docCount > 1">
+                · 共 {{ row.docCount }} 份资料
+              </template>
             </div>
           </template>
         </el-table-column>
@@ -371,11 +387,11 @@
         <div class="unmatched-list">
           <el-tag
             v-for="row in preview.unmatchedSheetRows"
-            :key="row.orderNo"
+            :key="row.orderNo || row.businessKey || row.productName"
             type="info"
             size="small"
           >
-            {{ row.orderNo }} {{ row.productName }}（{{ row.price ?? '价格未知' }}）
+            {{ row.orderNo || row.businessKey }} {{ row.productName }}（{{ row.price ?? '价格未知' }}）
           </el-tag>
         </div>
       </div>

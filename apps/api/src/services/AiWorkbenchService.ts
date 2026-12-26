@@ -26,15 +26,22 @@ import { withRedisLock } from '../utils/redisLock.js'
 import { isAliyunOcrConfigured, recognizeSheetWords } from './AliyunOcrService.js'
 import logger from '../utils/logger.js'
 import {
+  buildMatchDicts,
+  businessKeyOfText,
   composeDescription,
   decideItem,
+  decidePositionalItem,
+  matchDocToRow,
   noteNameMatchesTitle,
   normalizeTitleText,
   optionMatchKey,
   optionsEqual,
   parseDocxTitle,
   parsePriceSheet,
+  planGroupOptions,
   planOptions,
+  positionalBusinessKey,
+  positionalTitle,
   sheetDateHint,
   stripDuplicateSuffix,
   titleHasOrderNo,
@@ -44,6 +51,7 @@ import {
   type SheetNoteType,
   type SheetOcrPayload,
   type SheetParseResult,
+  type SheetRow,
   type SkipCode
 } from '../utils/aiWorkbench/index.js'
 import type { Request } from 'express'
@@ -75,6 +83,10 @@ export interface AnalyzeInput {
 export interface AiPreviewItem {
   itemKey: string
   orderNo: string
+  /** 无编号渠道的业务键「券商|户类型|卡种」；编号渠道为空 */
+  businessKey?: string
+  /** 该行关联的资料份数（无编号渠道一行可挂多份资料） */
+  docCount?: number
   productName: string
   docxFileName: string
   optionLabel: string
@@ -113,10 +125,19 @@ export interface AiAnalyzeResult {
     rowCount: number
     noteCount: number
     dateHint: string
+    /** 版式：standard=带表头的编号格式，positional=无表头无编号格式 */
+    format: 'standard' | 'positional'
     warnings: string[]
   }
   items: AiPreviewItem[]
-  unmatchedSheetRows: Array<{ orderNo: string; productName: string; price: number | null; requirement: string }>
+  unmatchedSheetRows: Array<{
+    orderNo: string
+    productName: string
+    price: number | null
+    requirement: string
+    /** 无编号渠道的业务键 */
+    businessKey?: string
+  }>
   summary: { total: number; create: number; update: number; offline: number; skip: number; manual: number }
   /** 本批统一扣减的单价金额（元/单） */
   priceDeduction: number
@@ -204,6 +225,54 @@ interface LibraryEntry {
   status: string
   price: number
   options: ProductOption[]
+}
+
+/** 无编号渠道：一份资料（文件名主体 + 二维码链接 + 正文） */
+interface PositionalDocEntry {
+  fileName: string
+  /** 选项名：文件名主体，供经理识别是哪份资料 */
+  label: string
+  link: string
+  /** 正文里的疑似二维码图片地址（仅提示，不入库） */
+  linkHints: string[]
+  paragraphs: string[]
+}
+
+/** 无编号渠道：一个价格单行及其下的多份资料 */
+interface PositionalGroup {
+  businessKey: string
+  row: SheetRow
+  docs: PositionalDocEntry[]
+}
+
+/** 预览行构造器：新分支统一走这里，避免几十个字段重复手写 */
+function previewItem(partial: Partial<AiPreviewItem> & Pick<AiPreviewItem, 'itemKey' | 'action'>): AiPreviewItem {
+  return {
+    orderNo: '',
+    productName: '',
+    docxFileName: '',
+    optionLabel: '',
+    title: '',
+    titleSource: 'parsed',
+    code: null,
+    reasons: [],
+    warnings: [],
+    price: null,
+    libraryPrice: null,
+    sheetPrice: null,
+    priceChangePercent: null,
+    priceChangeLevel: 'none',
+    status: '',
+    productId: null,
+    link: '',
+    linkDecoded: false,
+    description: '',
+    options: [],
+    republish: false,
+    requiresPublishedConfirm: false,
+    noteTypes: [],
+    ...partial
+  }
 }
 
 function previewCacheKey(managerId: string, batchToken: string): string {
@@ -304,8 +373,11 @@ export class AiWorkbenchService {
     const libraryByOrderNo = new Map<string, LibraryEntry>()
     const libraryByTitle = new Map<string, LibraryEntry>()
     const libraryByProductKey = new Map<string, LibraryEntry[]>()
+    const libraryByBusinessKey = new Map<string, LibraryEntry>()
     const libraryEntries: LibraryEntry[] = []
     const titleSet = new Set<string>()
+    // 无编号渠道的词典只取本轮价格表出现过的写法，避免与编号渠道串味
+    const matchDicts = buildMatchDicts(sheet.rows)
     for (const row of libraryRows) {
       titleSet.add(String(row.title ?? '').trim())
       // 同编号匹配只认本经理的产品，标题查重则是全局（products.title 全局唯一）
@@ -339,6 +411,15 @@ export class AiWorkbenchService {
           libraryByOrderNo.set(candidateOrderNo, entry)
         }
       }
+      // 无编号渠道业务键：只收「自身标题/选项也没有编号」的产品，
+      // 这样老渠道带有编号的产品永远不会被新键命中，两边互不干扰。
+      if (orderNoCandidates.some((candidate) => parseDocxTitle(candidate).orderNo)) continue
+      for (const candidate of orderNoCandidates) {
+        const businessKey = businessKeyOfText(candidate, matchDicts)
+        if (businessKey && !libraryByBusinessKey.has(businessKey)) {
+          libraryByBusinessKey.set(businessKey, entry)
+        }
+      }
     }
 
     /**
@@ -360,6 +441,9 @@ export class AiWorkbenchService {
     const items: AiPreviewItem[] = []
     const usedKeys = new Set<string>()
     const docOrderNos = new Set<string>()
+    // 无编号渠道：资料先按价格单行聚类，循环结束后一行一个产品
+    const positionalGroups = new Map<string, PositionalGroup>()
+    const positionalUnmatched: Array<PositionalDocEntry & { reason: string; ambiguous: boolean }> = []
     // 全局扣减配置：原始单价 − 扣减值 才是入库/展示价
     const priceDeductionCents = env.aiWorkbench.priceDeductionCents
 
@@ -370,12 +454,12 @@ export class AiWorkbenchService {
         logger.info(`检测到系统重名后缀，已将文件名 [${doc.fileName}] 清洗为 [${cleanedFileName}]`)
       }
       const parsed: DocxTitleParts = parseDocxTitle(doc.fileName)
-      let docx: { paragraphs: string[]; link: string }
+      let docx: { paragraphs: string[]; link: string; linkHints: string[] }
       try {
         // .docx 直接解析；旧版 .doc（含 RTF/HTML 伪 .doc）先转 .docx 再解析，
         // 转换保留内嵌图片，二维码识别链路不变
         const word = await readWordContent(doc.buffer)
-        docx = { paragraphs: word.paragraphs, link: word.link }
+        docx = { paragraphs: word.paragraphs, link: word.link, linkHints: word.linkHints }
         if (word.convertedFromDoc) {
           logger.info('[AI 工作台] 旧版 Word 已转换为 .docx 后解析', {
             fileName: doc.fileName,
@@ -421,6 +505,33 @@ export class AiWorkbenchService {
       }
 
       if (parsed.orderNo) docOrderNos.add(parsed.orderNo)
+
+      // 无编号渠道：价格单没有编号、文件名也没有编号，改用「券商 + 卡种」把资料挂到价格单行，
+      // 循环结束后按行合并成一个产品的多个选项。
+      if (sheet.format === 'positional' && !parsed.orderNo) {
+        const match = matchDocToRow(
+          [parsed.productName, parsed.baseName, ...docx.paragraphs.slice(0, 2)].join(' '),
+          sheet.rows
+        )
+        const entry: PositionalDocEntry = {
+          fileName: doc.fileName,
+          label: parsed.productName || parsed.baseName,
+          link: docx.link,
+          linkHints: docx.linkHints,
+          paragraphs: docx.paragraphs
+        }
+        if (match.rowIndex === null) {
+          positionalUnmatched.push({ ...entry, reason: match.reason, ambiguous: match.ambiguous })
+        } else {
+          const row = sheet.rows[match.rowIndex]
+          const businessKey = row.businessKey || positionalBusinessKey(row)
+          const group = positionalGroups.get(businessKey) ?? { businessKey, row, docs: [] }
+          group.docs.push(entry)
+          positionalGroups.set(businessKey, group)
+        }
+        continue
+      }
+
       const sheetRow = parsed.orderNo
         ? sheet.rows.find((row) => row.orderNo === parsed.orderNo) ?? null
         : null
@@ -511,6 +622,118 @@ export class AiWorkbenchService {
       })
     }
 
+    // ===== 无编号渠道：一个价格单行 = 一个产品（多份资料 = 多个选项）=====
+    const knownPriceByKey = new Map<string, Set<number>>()
+    for (const row of sheet.rows) {
+      if (!row.businessKey || row.price === null) continue
+      const prices = knownPriceByKey.get(row.businessKey) ?? new Set<number>()
+      prices.add(row.price)
+      knownPriceByKey.set(row.businessKey, prices)
+    }
+    const matchedRowKeys = new Set<string>()
+    for (const group of positionalGroups.values()) {
+      const row = group.row
+      const businessKey = group.businessKey
+      matchedRowKeys.add(businessKey)
+      // 同一业务键在价格单里出现多行且单价不一致：无法判断资料属于哪一行，整组转人工
+      const priceConflict = (knownPriceByKey.get(businessKey)?.size ?? 0) > 1
+      const library = libraryByBusinessKey.get(businessKey) ?? null
+      const title = positionalTitle(row)
+      const link = group.docs.find((item) => item.link)?.link ?? ''
+      const decision = decidePositionalItem({
+        businessKey,
+        title,
+        sheetPrice: row.price,
+        priceConflict,
+        library,
+        links: group.docs.map((item) => item.link),
+        docCount: group.docs.length,
+        titleTaken: !library && titleSet.has(title),
+        priceDeductionCents
+      })
+
+      const optionDocs = group.docs.map((item) => ({ label: item.label, link: item.link }))
+      const options = library
+        ? planGroupOptions(library.options, optionDocs)
+        : optionDocs.map((item) => ({ label: item.label, ...(item.link ? { redirectUrl: item.link } : {}) }))
+      const description = composeDescription({
+        requirement: row.requirement,
+        paragraphs: group.docs.flatMap((item) => item.paragraphs),
+        title
+      })
+
+      const itemWarnings = [...decision.warnings]
+      if (group.docs.some((item) => !item.link)) {
+        itemWarnings.push('部分资料未识别到二维码链接，需人工补充做单链接')
+      }
+      const hintOnly = group.docs.find((item) => !item.link && item.linkHints.length > 0)
+      if (hintOnly) {
+        itemWarnings.push(
+          `正文含疑似二维码图片地址（${hintOnly.linkHints[0]}），不是做单链接，请人工核对`
+        )
+      }
+      if (priceConflict) {
+        warnings.push(`「${title}」在价格表中出现多行且单价不一致，已整组转人工`)
+      }
+
+      const itemKey = `row:${businessKey}`
+      items.push(
+        previewItem({
+          itemKey,
+          businessKey,
+          docCount: group.docs.length,
+          orderNo: '',
+          productName: row.productName,
+          docxFileName: group.docs.map((item) => item.fileName).join('、'),
+          optionLabel: optionDocs[0]?.label ?? '',
+          title: decision.finalTitle,
+          titleSource: decision.titleSource,
+          action: decision.action,
+          code: decision.code,
+          reasons: decision.reasons,
+          warnings: itemWarnings,
+          price: decision.price,
+          libraryPrice: library ? library.price : null,
+          sheetPrice: row.price,
+          priceChangePercent: decision.priceChangePercent,
+          priceChangeLevel: decision.priceChangeLevel,
+          status: library ? library.status : 'draft(new)',
+          productId: library ? library.id : null,
+          link,
+          linkDecoded: Boolean(link),
+          description,
+          options,
+          republish: decision.republish,
+          requiresPublishedConfirm: decision.requiresPublishedConfirm,
+          noteTypes: []
+        })
+      )
+    }
+
+    // 没能挂到任何价格单行的资料：单独一行转人工，避免静默丢失
+    for (const doc of positionalUnmatched) {
+      const itemKey = `doc:${doc.label}`
+      items.push(
+        previewItem({
+          itemKey,
+          orderNo: '',
+          productName: doc.label,
+          docxFileName: doc.fileName,
+          optionLabel: doc.label,
+          title: doc.label,
+          action: 'manual',
+          code: doc.ambiguous ? 'MANUAL_AMBIGUOUS_ROW' : 'MANUAL_NO_MATCHED_ROW',
+          reasons: [doc.reason],
+          link: doc.link,
+          linkDecoded: Boolean(doc.link),
+          warnings: doc.linkHints.length > 0
+            ? [`正文含疑似二维码图片地址（${doc.linkHints[0]}），不是做单链接，请人工核对`]
+            : []
+        })
+      )
+      warnings.push(`${doc.fileName} 未能匹配到价格单行：${doc.reason}`)
+    }
+
     // 停单备注可能点名「不在本批价格表/资料里」的产品（如昨天已下架、今天未出单），
     // 这类产品没有 docx 行，需要按备注名称直接对库内产品生成下架行。
     const offlineNoteNames = Array.from(
@@ -562,12 +785,18 @@ export class AiWorkbenchService {
     }
 
     const unmatchedSheetRows = sheet.rows
-      .filter((row) => row.orderNo && !docOrderNos.has(row.orderNo))
+      .filter((row) => {
+        // 编号渠道：有编号但没有对应资料；无编号渠道：业务键没有任何资料挂上来
+        if (row.orderNo) return !docOrderNos.has(row.orderNo)
+        if (row.businessKey) return !matchedRowKeys.has(row.businessKey)
+        return false
+      })
       .map((row) => ({
         orderNo: row.orderNo,
         productName: row.productName,
         price: row.price,
-        requirement: row.requirement
+        requirement: row.requirement,
+        ...(row.businessKey ? { businessKey: row.businessKey } : {})
       }))
 
     const batchToken = (input.batchToken || '').trim() || randomUUID()
@@ -580,7 +809,8 @@ export class AiWorkbenchService {
         headerFound: sheet.headerFound,
         rowCount: sheet.rows.length,
         noteCount: sheet.notes.length,
-        dateHint: sheetDateHint(sheet.rows),
+        dateHint: sheet.dateHint || sheetDateHint(sheet.rows),
+        format: sheet.format ?? 'standard',
         warnings: sheet.warnings
       },
       items,
@@ -718,6 +948,8 @@ export class AiWorkbenchService {
     const link = normalizeLink(row.redirectUrl ?? preview.link)
     const description = sanitizeRichText(String(row.description ?? preview.description))
     const parsedPrice = normalizePriceInput(row.price ?? preview.price)
+    // 无编号渠道一行可挂多份资料：选项在预览阶段已算好（服务端缓存，客户端不可伪造），提交时直接沿用
+    const options = preview.businessKey ? preview.options : undefined
 
     if (!parsedPrice.ok) {
       return { ...base, code: 'FAIL_PRICE_INVALID', message: '价格需在 0-10000 之间且最多两位小数' }
@@ -725,12 +957,21 @@ export class AiWorkbenchService {
 
     try {
       if (preview.action === 'create') {
-        return await this.createProduct({ title, price: parsedPrice.value, optionLabel, link, description }, input, base)
+        return await this.createProduct(
+          { title, price: parsedPrice.value, optionLabel, link, description, options },
+          input,
+          base
+        )
       }
       if (preview.action === 'offline') {
         return await this.offlineProduct(preview, input, base)
       }
-      return await this.updateProduct(preview, { title, price: parsedPrice.value, optionLabel, link, description }, input, base)
+      return await this.updateProduct(
+        preview,
+        { title, price: parsedPrice.value, optionLabel, link, description, options },
+        input,
+        base
+      )
     } catch (error) {
       logger.error('[AI 工作台] 行执行失败', {
         managerId: input.managerId,
@@ -752,7 +993,14 @@ export class AiWorkbenchService {
   }
 
   private async createProduct(
-    data: { title: string; price: number | null; optionLabel: string; link: string; description: string },
+    data: {
+      title: string
+      price: number | null
+      optionLabel: string
+      link: string
+      description: string
+      options?: ProductOption[]
+    },
     input: CommitInput,
     base: { itemKey: string; orderNo: string; action: AiWorkbenchAction; productId: string | null }
   ): Promise<CommitRowResult> {
@@ -763,11 +1011,10 @@ export class AiWorkbenchService {
       return { ...base, code: 'FAIL_PRICE_INVALID', message: '缺少有效推广费' }
     }
 
-    const options: ProductOption[] = [
-      data.link
-        ? { label: data.optionLabel, redirectUrl: data.link }
-        : { label: data.optionLabel }
-    ]
+    const options: ProductOption[] =
+      data.options && data.options.length > 0
+        ? data.options.map((option) => ({ ...option }))
+        : [data.link ? { label: data.optionLabel, redirectUrl: data.link } : { label: data.optionLabel }]
     const created: Product = await productService.createProduct(
       {
         title: data.title,
@@ -886,7 +1133,14 @@ export class AiWorkbenchService {
 
   private async updateProduct(
     preview: AiPreviewItem,
-    data: { title: string; price: number | null; optionLabel: string; link: string; description: string },
+    data: {
+      title: string
+      price: number | null
+      optionLabel: string
+      link: string
+      description: string
+      options?: ProductOption[]
+    },
     input: CommitInput,
     base: { itemKey: string; orderNo: string; action: AiWorkbenchAction; productId: string | null }
   ): Promise<CommitRowResult> {
@@ -915,7 +1169,10 @@ export class AiWorkbenchService {
       return { ...base, code: 'FAIL_PRICE_INVALID', message: '缺少有效推广费' }
     }
 
-    const nextOptions = planOptions(current.options, data.optionLabel, data.link)
+    const nextOptions =
+      data.options && data.options.length > 0
+        ? data.options.map((option) => ({ ...option }))
+        : planOptions(current.options, data.optionLabel, data.link)
     const priceChanged = Math.abs(Number(current.price ?? 0) - nextPrice) > 1e-6
     const optionsChanged = !optionsEqual(current.options, nextOptions)
     // 仅在「换文件」语义下更新描述：纯改价不覆盖经理手工维护的描述

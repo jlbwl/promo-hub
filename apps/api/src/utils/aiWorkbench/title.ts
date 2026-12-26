@@ -12,6 +12,11 @@ import { normalizeTitleText } from './text.js'
 import type { DocxTitleParts } from './types.js'
 
 const EXTENSION = /\.(docx|doc)$/i
+/**
+ * 文件名中间残留的扩展名：真实样本里有人把「xxx.docx」直接改名成
+ * 「xxx.docx---签约投顾(19).docx」，中间那段 .docx 不清理会污染标题与产品名比对。
+ */
+const INNER_EXTENSION = /\.(docx|doc)(?=$|[-_\s—])/gi
 /** 可选四位年份 + 月.日/月-日/月/日，如 12.24、2026.12.24 */
 const DATE_PREFIX = /^(?:(\d{4})[.\-/])?(\d{1,2})[.\-/](\d{1,2})(?!\d)/
 const ORDER_NO = /(\d{4,6})(?!\d)/g
@@ -87,7 +92,9 @@ function stripOrderNo(segments: string[], orderNo: string): string[] {
 export function parseDocxTitle(fileName: string): DocxTitleParts {
   // 先归一化并清掉系统重名后缀：微信拖拽的「(1)」会污染产品名，导致「编号已匹配，但名称不一致」
   const normalized = stripDuplicateSuffix(normalizeTitleText(String(fileName ?? '')))
-  const baseName = normalizeTitleText(normalized.replace(EXTENSION, ''))
+  const baseName = normalizeTitleText(
+    normalized.replace(EXTENSION, '').replace(INNER_EXTENSION, '')
+  )
   const datePrefix = extractDatePrefix(baseName)
 
   // 先剥日期前缀再取编号，避免 2026 这类年份被当成编号

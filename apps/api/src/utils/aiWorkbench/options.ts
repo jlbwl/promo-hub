@@ -10,6 +10,7 @@
  */
 import type { ProductOption } from '@promo/shared'
 import { optionMatchKey, parseDocxTitle } from './title.js'
+import { linksEqual } from './text.js'
 
 function normalizeLabel(input: string): string {
   return String(input ?? '').trim()
@@ -65,6 +66,46 @@ export function planOptions(
   }
 
   options.push({ label: nextLabel, redirectUrl: nextLink })
+  return options
+}
+
+/** 无编号渠道：一行挂多份资料时的选项计划输入 */
+export interface GroupOptionDoc {
+  /** 资料文件名主体（作为选项名，供经理识别是哪份资料） */
+  label: string
+  /** 二维码链接，空串表示未识别到 */
+  link: string
+}
+
+/**
+ * 无编号渠道的选项计划：一份资料 = 一个选项，多份资料合并进同一个产品。
+ *
+ * 匹配优先级：label 完全一致 → 做单链接等价（同一份资料换了扫码入口）→
+ * 份数一致时按位置替换（同一产品的资料整体刷新）。只增不删，避免误删其它卡种。
+ */
+export function planGroupOptions(
+  existing: ProductOption[] | undefined,
+  docs: GroupOptionDoc[]
+): ProductOption[] {
+  const options = (existing ?? []).map((option) => ({ ...option }))
+  if (docs.length === 0) return options
+  const sameCount = options.length === docs.length
+
+  docs.forEach((doc, index) => {
+    const label = normalizeLabel(doc.label)
+    const link = String(doc.link ?? '').trim()
+    const target =
+      (label ? options.find((option) => normalizeLabel(option.label) === label) : undefined) ??
+      (link ? options.find((option) => linksEqual(String(option.redirectUrl ?? ''), link)) : undefined) ??
+      (sameCount ? options[index] : undefined)
+    if (target) {
+      if (label) target.label = label
+      if (link) target.redirectUrl = link
+      return
+    }
+    if (!label && !link) return
+    options.push({ label, ...(link ? { redirectUrl: link } : {}) })
+  })
   return options
 }
 

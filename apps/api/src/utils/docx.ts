@@ -36,10 +36,17 @@ export interface DocxContent {
   paragraphs: string[]
   /** 二维码解码出的链接，未识别到为空串 */
   link: string
+  /**
+   * 正文里出现的 http(s) 地址（含 INCLUDEPICTURE 等域代码）。
+   * 只作提示：真实样本里这类地址是「二维码图片地址」而不是做单链接，绝不能直接入库。
+   */
+  linkHints: string[]
 }
 
 const PARAGRAPH_PATTERN = /<w:p[ >][\s\S]*?<\/w:p>/g
 const TEXT_PATTERN = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g
+const INSTR_TEXT_PATTERN = /<w:instrText(?:\s[^>]*)?>([\s\S]*?)<\/w:instrText>/g
+const URL_PATTERN = /https?:\/\/[^\s<>"'`]+/gi
 const MEDIA_PATTERN = /^word\/media\/[^/]+\.(png|jpe?g|webp|bmp|gif)$/i
 
 /** 提取 document.xml 中的段落文本 */
@@ -55,6 +62,23 @@ export function extractParagraphs(documentXml: string): string[] {
     if (normalized) paragraphs.push(normalized)
   }
   return paragraphs
+}
+
+/**
+ * 提取正文里的 http(s) 地址（<w:t> 与域代码 <w:instrText> 都看）。
+ * 只用于「疑似二维码图片地址」的提示，不参与做单链接判定。
+ */
+export function extractLinkHints(documentXml: string): string[] {
+  const found = new Set<string>()
+  const push = (raw: string): void => {
+    for (const url of decodeXmlEntities(raw).match(URL_PATTERN) ?? []) {
+      const cleaned = url.replace(/[),.;，。；]+$/, '')
+      if (/^https?:\/\//i.test(cleaned)) found.add(cleaned)
+    }
+  }
+  for (const match of documentXml.matchAll(INSTR_TEXT_PATTERN)) push(match[1])
+  for (const match of documentXml.matchAll(TEXT_PATTERN)) push(match[1])
+  return [...found]
 }
 
 /** 从图片 buffer 解码二维码（原图 → 2x → 3x 放大） */
@@ -109,6 +133,7 @@ export async function readDocxContent(buffer: Buffer): Promise<DocxContent> {
 
   const documentXml = await entry.async('string')
   const paragraphs = extractParagraphs(documentXml)
+  const linkHints = extractLinkHints(documentXml)
 
   let link = ''
   const mediaNames = Object.keys(zip.files).filter((name) => MEDIA_PATTERN.test(name) && !zip.files[name].dir)
@@ -124,5 +149,5 @@ export async function readDocxContent(buffer: Buffer): Promise<DocxContent> {
     }
   }
 
-  return { paragraphs, link }
+  return { paragraphs, link, linkHints }
 }

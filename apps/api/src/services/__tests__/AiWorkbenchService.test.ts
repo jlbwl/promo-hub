@@ -7,6 +7,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import JSZip from 'jszip'
 import sheetWords from '../../utils/__tests__/fixtures/aiWorkbench/sheetWords.json'
+import positionalSheetWords from '../../utils/__tests__/fixtures/aiWorkbench/positionalSheetWords.json'
+import positionalDocs from '../../utils/__tests__/fixtures/aiWorkbench/positionalDocs.json'
 import docxSample from '../../utils/__tests__/fixtures/aiWorkbench/docxSample.json'
 
 const mocks = vi.hoisted(() => ({
@@ -668,5 +670,122 @@ describe('AiWorkbenchService', () => {
     expect(result.results[0].code).toBe('OK_OFFLINE')
     expect(result.results[0].message).toContain('已是下架状态')
     expect(mocks.updateProduct).not.toHaveBeenCalled()
+  })
+})
+
+// ===== 第二组真样本：无表头、无订单编号的券商渠道 =====
+
+/** 把真实资料的正文段落 + 二维码拼成等价 docx（.doc 由 LibreOffice 转换后就是这个形态） */
+async function buildPositionalDocx(doc: {
+  paragraphs: string[]
+  qrPngBase64: string
+}): Promise<Buffer> {
+  const body = doc.paragraphs
+    .map((text) => `<w:p><w:r><w:t>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</w:t></w:r></w:p>`)
+    .join('')
+  const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`
+  const zip = new JSZip()
+  zip.file('word/document.xml', xml)
+  zip.file('word/media/image1.png', Buffer.from(doc.qrPngBase64, 'base64'))
+  return zip.generateAsync({ type: 'nodebuffer' })
+}
+
+describe('AiWorkbenchService 无编号渠道（真样本 12.26-12.27 排单计划 + 两份资料）', () => {
+  let service: InstanceType<typeof AiWorkbenchService>
+
+  beforeEach(() => {
+    cacheStore.clear()
+    vi.clearAllMocks()
+    mocks.query.mockResolvedValue([])
+    service = new AiWorkbenchService()
+  })
+
+  it('分析：价格单 7 行、2 份资料各建一个草稿、5 行无资料', async () => {
+    const result = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: positionalSheetWords,
+      docs: [
+        { fileName: positionalDocs.zhongtai.fileName, buffer: await buildPositionalDocx(positionalDocs.zhongtai) },
+        { fileName: positionalDocs.citic.fileName, buffer: await buildPositionalDocx(positionalDocs.citic) }
+      ]
+    })
+
+    expect(result.sheet.format).toBe('positional')
+    expect(result.sheet.headerFound).toBe(false)
+    // 序号 1-8，其中序号 7 整行空白，不产生产品行
+    expect(result.sheet.rowCount).toBe(7)
+    expect(result.sheet.dateHint).toBe('12.26-12.27')
+
+    expect(result.items).toHaveLength(2)
+    expect(result.items.map((item) => item.action)).toEqual(['create', 'create'])
+    expect(result.items.map((item) => item.title)).toEqual([
+      '中泰证券-限三任意卡',
+      '中信建投-不限三任意卡'
+    ])
+    expect(result.items.map((item) => item.businessKey)).toEqual([
+      '中泰|限制3户|任意卡',
+      '中信建投|不限制3户|任意卡'
+    ])
+    // 原始 18/15，全局扣减 2 元
+    expect(result.items.map((item) => item.price)).toEqual([16, 13])
+    expect(result.items.map((item) => item.link)).toEqual([
+      positionalDocs.zhongtai.qrLink,
+      positionalDocs.citic.qrLink
+    ])
+    expect(result.summary).toMatchObject({ total: 2, create: 2, manual: 0 })
+    expect(result.unmatchedSheetRows.map((row) => row.businessKey)).toEqual([
+      '中信建投|不限制3户|中信卡',
+      '华泰|基金户|任意卡',
+      '华泰|基金户|建行卡',
+      '西南证状|限制3户|任意卡',
+      '招商信用卡|面签|'
+    ])
+  })
+
+  it('提交：无编号渠道按预览里的多选项建品', async () => {
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: positionalSheetWords,
+      docs: [
+        { fileName: positionalDocs.zhongtai.fileName, buffer: await buildPositionalDocx(positionalDocs.zhongtai) }
+      ]
+    })
+    mocks.createProduct.mockResolvedValue({ id: 'p_new', title: preview.items[0].title })
+    mocks.submitForProduct.mockResolvedValue({ id: 'plr_1' })
+
+    const result = await service.commit({
+      managerId: MANAGER_ID,
+      batchToken: preview.batchToken,
+      confirmPublishedChanges: false,
+      items: [{ itemKey: preview.items[0].itemKey }],
+      req: fakeRequest()
+    })
+
+    expect(result.results[0].code).toBe('OK_CREATED')
+    const [payload] = mocks.createProduct.mock.calls[0]
+    expect(payload.title).toBe('中泰证券-限三任意卡')
+    expect(payload.price).toBe(16)
+    expect(payload.options).toEqual([
+      { label: '中泰限三任意卡-手填可搭配三方-签约投顾', redirectUrl: positionalDocs.zhongtai.qrLink }
+    ])
+  })
+
+  it('同一价格单行挂两份资料 → 合并成一个产品两个选项', async () => {
+    const result = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: positionalSheetWords,
+      docs: [
+        { fileName: positionalDocs.zhongtai.fileName, buffer: await buildPositionalDocx(positionalDocs.zhongtai) },
+        {
+          fileName: '11.26中泰限三任意卡-签约投顾步骤.docx',
+          buffer: await buildPositionalDocx(positionalDocs.zhongtai)
+        }
+      ]
+    })
+
+    expect(result.items).toHaveLength(1)
+    expect(result.items[0].docCount).toBe(2)
+    expect(result.items[0].options).toHaveLength(2)
+    expect(result.items[0].reasons.join('')).toContain('合并 2 份资料')
   })
 })

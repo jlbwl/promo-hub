@@ -18,6 +18,10 @@ export type AiAction = 'create' | 'update_price' | 'update_file' | 'update_price
 export interface AiPreviewItem {
   itemKey: string
   orderNo: string
+  /** 无编号渠道的业务键「券商|户类型|卡种」；编号渠道为空 */
+  businessKey?: string
+  /** 该行关联的资料份数 */
+  docCount?: number
   productName: string
   docxFileName: string
   optionLabel: string
@@ -50,6 +54,8 @@ export interface AiSheetSummary {
   rowCount: number
   noteCount: number
   dateHint: string
+  /** 版式：standard=带表头编号格式，positional=无表头无编号格式 */
+  format: 'standard' | 'positional'
   warnings: string[]
 }
 
@@ -58,7 +64,13 @@ export interface AiAnalyzeResult {
   expiresAt: number
   sheet: AiSheetSummary
   items: AiPreviewItem[]
-  unmatchedSheetRows: Array<{ orderNo: string; productName: string; price: number | null; requirement: string }>
+  unmatchedSheetRows: Array<{
+    orderNo: string
+    productName: string
+    price: number | null
+    requirement: string
+    businessKey?: string
+  }>
   summary: { total: number; create: number; update: number; offline: number; skip: number; manual: number }
   /** 本批统一扣减的单价金额（元/单） */
   priceDeduction: number
@@ -102,6 +114,8 @@ const CODE_LABELS: Record<string, string> = {
   MANUAL_ADMIN_OFFLINE: '管理员下架，需管理员处理',
   MANUAL_TITLE_CONFLICT: '标题冲突',
   MANUAL_DOCX_INVALID: '资料文件无法解析',
+  MANUAL_AMBIGUOUS_ROW: '匹配到多行，需人工确认',
+  MANUAL_NO_MATCHED_ROW: '价格表无对应产品',
   MANUAL_DOC_CONVERT_UNAVAILABLE: '服务器缺少 .doc 转换组件，请转存 .docx',
   MANUAL_DOC_CONVERT_FAILED: '.doc 已损坏或格式不标准，请转存 .docx',
   FAIL_CONFIRM_REQUIRED: '未确认上架变更',

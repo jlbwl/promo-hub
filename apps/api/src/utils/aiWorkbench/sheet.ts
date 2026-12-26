@@ -14,6 +14,7 @@
  */
 import { extractDatePrefix, extractOrderNo, parseDocxTitle } from './title.js'
 import { normalizeCellText, smartJoinWords } from './text.js'
+import { positionalBusinessKey, positionalTitle } from './match.js'
 import type {
   OcrWord,
   SheetNote,
@@ -56,6 +57,19 @@ const NOTE_KEYWORDS: Array<{ type: SheetNoteType; keys: string[] }> = [
 ]
 
 const PRICE_PATTERN = /^\d{1,5}(?:\.\d{1,2})?$/
+
+/**
+ * 单价单元格取数：单元格可能带箭头或货币符号（「15 ↑」「￥18」），
+ * 也可能整格返回（阿里云表格模式），因此先剥符号再取前导数字。
+ */
+export function parsePriceText(input: string): number | null {
+  const text = normalizeCellText(input).replace(/[↑↓⬆⬇▲▼元¥￥\s]/g, '')
+  const matched = text.match(/^(\d{1,5}(?:\.\d{1,2})?)(?!\d)/)
+  if (!matched) return null
+  const value = Number(matched[1])
+  if (!Number.isFinite(value) || value < 0 || value > 10000) return null
+  return value
+}
 
 function median(values: number[]): number {
   if (values.length === 0) return 0
@@ -198,12 +212,13 @@ function joinCell(words: OcrWord[], lineHeight: number): string {
 
 function parseCellPrice(words: OcrWord[]): number | null {
   const candidates = [...words]
-    .map((word) => normalizeCellText(word.text).replace(/[元¥￥]/g, ''))
-    .filter((text) => PRICE_PATTERN.test(text))
+    .sort((left, right) => left.x0 - right.x0)
+    .map((word) => ({ value: parsePriceText(word.text), width: word.x1 - word.x0 }))
+    .filter((item): item is { value: number; width: number } => item.value !== null && item.width >= 4)
   if (candidates.length === 0) return null
-  const value = Number(candidates[0])
-  if (!Number.isFinite(value) || value < 0 || value > 10000) return null
-  return value
+  // 价格不会是 1 位数：单价列的「↑」经常被 OCR 成独立的「1」，优先取至少两位的候选
+  const preferred = candidates.find((item) => String(item.value).replace('.', '').length >= 2)
+  return (preferred ?? candidates[0]).value
 }
 
 /** 订单名称列：12.24-财通不限三任意卡-12299 → 编号 + 产品名 */
@@ -317,6 +332,265 @@ function parseFallbackRows(bands: Band[]): SheetRow[] {
   return rows
 }
 
+// ===== 无表头版式（券商渠道：序号/券商/户类型/卡种/单价/要求，无订单编号）=====
+
+type PositionalKey = 'seq' | 'broker' | 'limit' | 'card' | 'price' | 'requirement'
+
+interface PositionalColumn {
+  key: PositionalKey
+  left: number
+  right: number
+}
+
+/** 竖沟最小宽度：至少 24px，且不小于整表宽度的 4%（真实样本竖沟 169-386px） */
+const MIN_GUTTER_PX = 24
+const MIN_GUTTER_RATIO = 0.04
+const SHORT_INT_PATTERN = /^\d{1,3}$/
+/** 标题带的排单日期区间：12.26-12.27 / 12.26-12.27日排单计划 */
+const DATE_RANGE_PATTERN = /(\d{1,2}[.\-/]\d{1,2})\s*[-–—~至到]\s*(\d{1,2}[.\-/]\d{1,2})/
+
+function columnOfPositional(word: OcrWord, columns: PositionalColumn[]): PositionalKey | null {
+  const center = wordCenterX(word)
+  for (const column of columns) {
+    if (center >= column.left && center < column.right) return column.key
+  }
+  return null
+}
+
+/**
+ * 序号列特征：左起一列，几乎全是小整数且按 y 严格递增（首值 ≤2、末值 ≤30）。
+ * 不用「逐行 +1」判定——空行（只有序号、没有单价）会被剔除，序号因此可能跳号。
+ */
+function isSequenceColumn(words: OcrWord[]): boolean {
+  const values = [...words]
+    .filter((word) => SHORT_INT_PATTERN.test(normalizeCellText(word.text)))
+    .sort((left, right) => wordCenterY(left) - wordCenterY(right))
+    .map((word) => Number(normalizeCellText(word.text)))
+  if (values.length < 3) return false
+  if (values[0] > 2 || values[values.length - 1] > 30) return false
+  for (let index = 1; index < values.length; index += 1) {
+    if (values[index] <= values[index - 1]) return false
+  }
+  return true
+}
+
+/**
+ * 无表头版式切列：整表竖沟中点即列边界。
+ * 真实样本 3093x733 共 5 条 169-386px 竖沟，正好切出 6 列。
+ */
+export function detectPositionalColumns(words: OcrWord[]): PositionalColumn[] | null {
+  const maxX = words.reduce((max, word) => Math.max(max, word.x1), 0)
+  if (maxX <= 0) return null
+  const minGap = Math.max(MIN_GUTTER_PX, maxX * MIN_GUTTER_RATIO)
+  const boundaries = xGaps(words)
+    .filter((gap) => gap.end - gap.start >= minGap)
+    .map((gap) => (gap.start + gap.end) / 2)
+    .sort((left, right) => left - right)
+  // 至少 4 列（3 条沟）才值得按位置解析，否则交回整行文本兜底
+  if (boundaries.length < 3) return null
+
+  const columns: PositionalColumn[] = []
+  let left = 0
+  for (const boundary of boundaries) {
+    columns.push({ key: 'seq', left, right: boundary })
+    left = boundary
+  }
+  columns.push({ key: 'seq', left, right: Number.POSITIVE_INFINITY })
+  return classifyPositionalColumns(columns, words)
+}
+
+/** 列语义按内容签名判定，不依赖表头文字 */
+function classifyPositionalColumns(columns: PositionalColumn[], words: OcrWord[]): PositionalColumn[] | null {
+  const buckets = columns.map((column) => ({
+    column,
+    words: words.filter((word) => {
+      const center = wordCenterX(word)
+      return center >= column.left && center < column.right
+    })
+  }))
+  const ratio = (list: OcrWord[], predicate: (text: string) => boolean): number =>
+    list.length === 0 ? 0 : list.filter((word) => predicate(normalizeCellText(word.text))).length / list.length
+
+  const seqIndex = buckets.findIndex(
+    (bucket) => ratio(bucket.words, (text) => SHORT_INT_PATTERN.test(text)) >= 0.6 && isSequenceColumn(bucket.words)
+  )
+
+  // 单价列：除序号列外数字占比最高的一列（并列取更靠右的，价格不会个位数）
+  let priceIndex = -1
+  let priceRatio = 0
+  buckets.forEach((bucket, index) => {
+    if (index === seqIndex) return
+    const numeric = ratio(bucket.words, (text) => parsePriceText(text) !== null)
+    if (numeric < 0.5) return
+    if (numeric >= priceRatio) {
+      priceRatio = numeric
+      priceIndex = index
+    }
+  })
+  if (priceIndex <= 0) return null
+
+  const keys: PositionalKey[] = buckets.map((_, index) => (index === priceIndex ? 'price' : 'seq'))
+  const lastIndex = buckets.length - 1
+  if (lastIndex !== priceIndex && lastIndex !== seqIndex) keys[lastIndex] = 'requirement'
+
+  const middles: number[] = []
+  for (let index = seqIndex >= 0 ? seqIndex + 1 : 0; index < priceIndex; index += 1) {
+    if (keys[index] === 'seq') middles.push(index)
+  }
+  if (middles.length === 0) return null
+  keys[middles[0]] = 'broker'
+
+  const rest = middles.slice(1)
+  if (rest.length > 0) {
+    // 含「卡」比例最高的一列是卡种，其余按顺序当户类型（户数限制/基金户/面签）
+    let cardIndex = rest[0]
+    let cardRatio = -1
+    for (const index of rest) {
+      const value = ratio(buckets[index].words, (text) => text.includes('卡'))
+      if (value > cardRatio) {
+        cardRatio = value
+        cardIndex = index
+      }
+    }
+    for (const index of rest) keys[index] = index === cardIndex ? 'card' : 'limit'
+  }
+
+  return columns.map((column, index) => ({ ...column, key: keys[index] }))
+}
+
+/** 标题带里的排单日期（只做提示，不参与匹配） */
+function positionalDateHint(bands: Band[], firstRowCenter: number, window: number): string {
+  const titleWords = bands
+    .filter((band) => band.center < firstRowCenter - window)
+    .flatMap((band) => [...band.words].sort((left, right) => left.x0 - right.x0).map((word) => word.text))
+  if (titleWords.length === 0) return ''
+  const matched = smartJoinWords(titleWords).match(DATE_RANGE_PATTERN)
+  return matched ? `${matched[1]}-${matched[2]}` : ''
+}
+
+/**
+ * 无表头版式解析：列位置切分 + 单价行锚点聚类 + 底部备注。
+ * 行锚点仍取「单价列能解析出数字的文本带」，空行（只有序号）自动跳过。
+ */
+export function parsePositionalSheet(
+  words: OcrWord[],
+  bands: Band[],
+  lineHeight: number
+): SheetParseResult | null {
+  // 标题带是跨列的合并单元格（如「12.26-12.27日排单计划」），底部备注带又只有左列有字，
+  // 两者都会糊掉真实竖沟；切列与列语义只取「像数据行」的文本带。
+  const dataBands = bands
+    .slice(1)
+    .filter(
+      (band) =>
+        band.words.length >= 3 && band.words.some((word) => parsePriceText(word.text) !== null)
+    )
+  const gutterWords = dataBands.length >= 2 ? dataBands.flatMap((band) => band.words) : words
+  const columns = detectPositionalColumns(gutterWords.length > 0 ? gutterWords : words)
+  if (!columns) return null
+  const priceColumn = columns.find((column) => column.key === 'price')
+  if (!priceColumn) return null
+
+  const anchorBands = bands.filter((band) =>
+    band.words.some(
+      (word) => columnOfPositional(word, columns) === 'price' && parsePriceText(word.text) !== null
+    )
+  )
+  if (anchorBands.length < 2) return null
+
+  const pitches = anchorBands
+    .slice(1)
+    .map((band, index) => band.center - anchorBands[index].center)
+    .filter((gap) => gap > 0)
+  const pitch = pitches.length > 0 ? median(pitches) : lineHeight * 2
+  const window = Math.max(lineHeight * 0.8, pitch * 0.6)
+
+  const assigned = new Map<Band, OcrWord[]>(anchorBands.map((band) => [band, []]))
+  const leftovers: OcrWord[] = []
+  for (const band of bands) {
+    for (const word of band.words) {
+      let nearest: Band | null = null
+      let nearestDistance = Number.POSITIVE_INFINITY
+      for (const anchor of anchorBands) {
+        const distance = Math.abs(wordCenterY(word) - anchor.center)
+        if (distance < nearestDistance) {
+          nearestDistance = distance
+          nearest = anchor
+        }
+      }
+      if (nearest && nearestDistance <= window) assigned.get(nearest)?.push(word)
+      else leftovers.push(word)
+    }
+  }
+
+  const warnings: string[] = []
+  const rows: SheetRow[] = []
+  for (const anchor of anchorBands) {
+    const cells = new Map<PositionalKey, OcrWord[]>()
+    for (const word of assigned.get(anchor) ?? []) {
+      const key = columnOfPositional(word, columns)
+      if (!key) continue
+      const bucket = cells.get(key)
+      if (bucket) bucket.push(word)
+      else cells.set(key, [word])
+    }
+    const broker = joinCell(cells.get('broker') ?? [], lineHeight)
+    const limitType = joinCell(cells.get('limit') ?? [], lineHeight)
+    const cardType = joinCell(cells.get('card') ?? [], lineHeight)
+    const requirement = joinCell(cells.get('requirement') ?? [], lineHeight)
+    const seq = joinCell(cells.get('seq') ?? [], lineHeight)
+    const price = parseCellPrice(cells.get('price') ?? [])
+    if (!broker && !cardType && !limitType) {
+      warnings.push('存在未识别出券商/卡种的数据行')
+      continue
+    }
+    const row: SheetRow = {
+      orderNo: '',
+      productName: '',
+      rawName: '',
+      price,
+      requirement,
+      settlement: '',
+      y: anchor.center,
+      broker,
+      limitType,
+      cardType
+    }
+    row.businessKey = positionalBusinessKey(row)
+    row.productName = positionalTitle(row)
+    row.rawName = [seq, broker, limitType, cardType, price === null ? '' : String(price), requirement]
+      .filter(Boolean)
+      .join(' ')
+    if (price === null) warnings.push(`产品「${row.productName}」未识别到有效单价`)
+    rows.push(row)
+  }
+  if (rows.length === 0) return null
+
+  const noteWords = leftovers.filter((word) => wordCenterY(word) > anchorBands[anchorBands.length - 1].center)
+  const noteBands = groupBands(noteWords, Math.max(6, lineHeight * 0.6))
+  const notes: SheetNote[] = []
+  for (const band of noteBands) {
+    const text = smartJoinWords(
+      [...band.words].sort((left, right) => left.x0 - right.x0).map((word) => word.text)
+    )
+    const note = buildNote(text, rows)
+    if (note) notes.push(note)
+    else warnings.push(`未识别的备注：${text}`)
+  }
+
+  const dateHint = positionalDateHint(bands, anchorBands[0].center, window)
+  warnings.unshift('未识别到表头，已按「序号/券商/户类型/卡种/单价/要求」列位置解析')
+
+  return {
+    headerFound: false,
+    rows,
+    notes,
+    warnings,
+    format: 'positional',
+    ...(dateHint ? { dateHint } : {})
+  }
+}
+
 /**
  * 解析价格表 OCR 结果。
  * 纯函数：相同输入必得相同输出，便于单测固化为回归用例。
@@ -340,12 +614,15 @@ export function parsePriceSheet(payload: SheetOcrPayload): SheetParseResult {
   const header = detectHeader(bands)
 
   if (!header) {
+    // 无表头版式（券商渠道：序号/券商/户类型/卡种/单价/要求，无订单编号）
+    const positional = parsePositionalSheet(words, bands, lineHeight)
+    if (positional) return { ...positional, warnings: [...warnings, ...positional.warnings] }
     const rows = parseFallbackRows(bands)
     if (rows.length === 0) {
       return { headerFound: false, rows: [], notes: [], warnings: ['未识别到价格表表头与数据行'] }
     }
     warnings.push('未识别到表头，已按整行文本解析（要求/结算方式可能为空）')
-    return { headerFound: false, rows, notes: [], warnings }
+    return { headerFound: false, rows, notes: [], warnings, format: 'standard' }
   }
 
   const dataBands = bands.slice(header.index + 1)
@@ -353,14 +630,14 @@ export function parsePriceSheet(payload: SheetOcrPayload): SheetParseResult {
   const anchorBands: Band[] = []
   for (const band of dataBands) {
     const hasPrice = band.words.some(
-      (word) => columnOf(word, ranges) === 'price' && PRICE_PATTERN.test(normalizeCellText(word.text))
+      (word) => columnOf(word, ranges) === 'price' && parsePriceText(word.text) !== null
     )
     if (hasPrice) anchorBands.push(band)
   }
   if (anchorBands.length === 0) {
     const rows = parseFallbackRows(dataBands)
     warnings.push('单价列未识别到数字，已按整行文本解析')
-    return { headerFound: true, rows, notes: [], warnings }
+    return { headerFound: true, rows, notes: [], warnings, format: 'standard' }
   }
 
   const pitches = anchorBands

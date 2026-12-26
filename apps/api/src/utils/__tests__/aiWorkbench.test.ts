@@ -9,23 +9,32 @@
 import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
 import sheetWords from './fixtures/aiWorkbench/sheetWords.json'
+import positionalSheetWords from './fixtures/aiWorkbench/positionalSheetWords.json'
 import docxSample from './fixtures/aiWorkbench/docxSample.json'
 import {
+  AUTO_MATCH_MIN_SCORE,
+  buildMatchDicts,
+  businessKeyOfText,
   classifyNoteText,
   composeDescription,
   decideItem,
+  decidePositionalItem,
   linksEqual,
+  matchDocToRow,
   noteNameMatchesTitle,
   parseDocxTitle,
   parsePriceSheet,
+  planGroupOptions,
   planOptions,
+  positionalBusinessKey,
+  positionalTitle,
   splitNoteNames,
   stripDuplicateSuffix,
   type DecisionInput,
   type LibraryProduct,
   type SheetOcrPayload
 } from '../aiWorkbench/index.js'
-import { extractParagraphs, readDocxContent } from '../docx.js'
+import { extractLinkHints, extractParagraphs, readDocxContent } from '../docx.js'
 
 const QR_LINK = 'https://www.haikebiaodan.com/?id=994301511910998016'
 
@@ -703,5 +712,257 @@ describe('planOptions 换文件原地替换', () => {
   it('未识别到链接时保持原 options', () => {
     const existing = [{ label: '旧资料', redirectUrl: 'https://old' }]
     expect(planOptions(existing, '新资料', '')).toEqual(existing)
+  })
+})
+
+// ===== 第二组真样本：无表头、无订单编号的券商渠道 =====
+
+/** 价格单行（无编号版式） */
+function positionalRows() {
+  return parsePriceSheet(positionalSheetWords as SheetOcrPayload).rows
+}
+
+describe('parsePriceSheet 无表头版式（12.26-12.27 排单计划真实截图）', () => {
+  const sheet = parsePriceSheet(positionalSheetWords as SheetOcrPayload)
+
+  it('识别为 positional 版式：无表头、7 个产品行（序号 7 是空行已跳过）', () => {
+    expect(sheet.format).toBe('positional')
+    expect(sheet.headerFound).toBe(false)
+    // 序号 1-8，但序号 7 整行空白，没有可建品的行，故只有 7 行
+    expect(sheet.rows).toHaveLength(7)
+    expect(sheet.rows.map((row) => row.orderNo)).toEqual(['', '', '', '', '', '', ''])
+  })
+
+  it('六列语义按内容签名还原：券商 / 户类型 / 卡种 / 单价 / 要求', () => {
+    expect(sheet.rows.map((row) => row.broker)).toEqual([
+      '中泰证券',
+      '中信建投',
+      '中信建投',
+      '华泰证券',
+      '华泰证券',
+      '西南证状',
+      '招商信用卡'
+    ])
+    expect(sheet.rows.map((row) => row.limitType)).toEqual([
+      '限制3户',
+      '不限制3户',
+      '不限制3户',
+      '基金户',
+      '基金户',
+      '限制3户',
+      '面签版本'
+    ])
+    expect(sheet.rows.map((row) => row.cardType)).toEqual(['任意卡', '任意卡', '中信卡', '任意卡', '建行卡', '任意卡', ''])
+  })
+
+  it('单价列带箭头也能取准（↑ 被 OCR 成「1」时不能取成 1 元）', () => {
+    expect(sheet.rows.map((row) => row.price)).toEqual([18, 15, 50, 15, 15, 20, 100])
+  })
+
+  it('产品标题按「券商-户类型简称-卡种」，业务键跨批次稳定', () => {
+    expect(sheet.rows.map((row) => row.productName)).toEqual([
+      '中泰证券-限三任意卡',
+      '中信建投-不限三任意卡',
+      '中信建投-不限三中信卡',
+      '华泰证券-基金户任意卡',
+      '华泰证券-基金户建行卡',
+      '西南证状-限三任意卡',
+      '招商信用卡-面签'
+    ])
+    expect(sheet.rows[0].businessKey).toBe('中泰|限制3户|任意卡')
+    expect(sheet.rows[6].businessKey).toBe('招商信用卡|面签|')
+  })
+
+  it('要求列换行不漏字，标题带的排单日期被取到', () => {
+    expect(sheet.rows[0].requirement).toBe('可搭配三方，必须签约投顾')
+    expect(sheet.rows[1].requirement).toBe('基金户任意卡可搭配三方需要登录')
+    expect(sheet.dateHint).toBe('12.26-12.27')
+  })
+
+  it('底部四个空备注标签被分类但不点名任何产品（不会误停单/误改全表）', () => {
+    expect(sheet.notes.map((note) => note.type)).toEqual([
+      'offline',
+      'file_replace',
+      'new',
+      'price_change'
+    ])
+    expect(sheet.notes.every((note) => note.names.length === 0 && note.orderNos.length === 0)).toBe(true)
+    expect(sheet.notes.find((note) => note.type === 'offline')?.appliesToAll).toBe(false)
+  })
+})
+
+describe('matchDocToRow 无编号匹配（真实文件名 + 真实价格单）', () => {
+  const rows = positionalRows()
+
+  it('中泰资料 → 第 1 行（券商+卡种+户类型+要求均命中）', () => {
+    const match = matchDocToRow(
+      '11.26中泰限三任意卡-手填可搭配三方 中泰限三任意卡-数据',
+      rows
+    )
+    expect(match.ambiguous).toBe(false)
+    expect(match.rowIndex).toBe(0)
+    expect(rows[match.rowIndex as number].productName).toBe('中泰证券-限三任意卡')
+    expect(match.score).toBeGreaterThanOrEqual(AUTO_MATCH_MIN_SCORE)
+  })
+
+  it('中信建投资料 → 第 2 行（「中信卡」行被卡种冲突排除）', () => {
+    const match = matchDocToRow('12.1中信建投证券--基金户任意卡 中信建投 基金户 任意卡', rows)
+    expect(match.ambiguous).toBe(false)
+    expect(match.rowIndex).toBe(1)
+    expect(rows[match.rowIndex as number].cardType).toBe('任意卡')
+    expect(match.candidates.some((item) => item.rowIndex === 2)).toBe(false)
+  })
+
+  it('两份真资料命中 2 行，其余 5 行进入「价格表无资料」', () => {
+    const matched = new Set<number>()
+    for (const text of [
+      '11.26中泰限三任意卡-手填可搭配三方 中泰限三任意卡-数据',
+      '12.1中信建投证券--基金户任意卡 中信建投 基金户 任意卡'
+    ]) {
+      const match = matchDocToRow(text, rows)
+      if (match.rowIndex !== null) matched.add(match.rowIndex)
+    }
+    expect([...matched].sort()).toEqual([0, 1])
+    expect(rows.length - matched.size).toBe(5)
+  })
+
+  it('识别不出券商 → 不匹配并给出可读原因', () => {
+    const match = matchDocToRow('某某资料-数据', rows)
+    expect(match.rowIndex).toBeNull()
+    expect(match.reason).toContain('券商')
+  })
+
+  it('卡种写错导致同券商两行打平 → 转人工而不是猜', () => {
+    const duplicated = [
+      { ...rows[0], businessKey: '中泰|限制3户|任意卡' },
+      { ...rows[0], broker: '中泰证券', cardType: '任意卡', requirement: '', businessKey: '中泰|限制3户|任意卡#2' }
+    ]
+    const match = matchDocToRow('中泰证券任意卡-数据', duplicated)
+    expect(match.ambiguous).toBe(true)
+    expect(match.rowIndex).toBeNull()
+    expect(match.reason).toContain('同时匹配多行')
+  })
+})
+
+describe('无编号渠道的标题/业务键归一化', () => {
+  it('户类型同义写法归一（限三 ↔ 限制3户，不限三第一优先）', () => {
+    const row = { broker: '中泰证券', limitType: '限制3户', cardType: '任意卡' }
+    expect(positionalTitle(row)).toBe('中泰证券-限三任意卡')
+    expect(positionalBusinessKey(row)).toBe('中泰|限制3户|任意卡')
+    expect(positionalBusinessKey({ broker: '中泰', limitType: '限三', cardType: '任意' })).toBe(
+      '中泰|限制3户|任意卡'
+    )
+    expect(positionalBusinessKey({ broker: '华泰证券', limitType: '不限三', cardType: '建行卡' })).toBe(
+      '华泰|不限制3户|建行卡'
+    )
+  })
+
+  it('文件名中间残留的 .docx 被清掉，不再污染标题与产品名', () => {
+    const parsed = parseDocxTitle('11.26中泰限三任意卡-手填可搭配三方.docx---签约投顾(19).docx')
+    expect(parsed.baseName).toBe('11.26中泰限三任意卡-手填可搭配三方-签约投顾')
+    expect(parsed.title).toBe('中泰限三任意卡-手填可搭配三方-签约投顾')
+    expect(parsed.orderNo).toBe('')
+  })
+
+  it('两括号后缀 (43)(20) 被整体清掉，且不会把 43/20 当编号', () => {
+    const parsed = parseDocxTitle('12.1中信建投证券--基金户任意卡(43)(20).doc')
+    expect(parsed.baseName).toBe('12.1中信建投证券-基金户任意卡')
+    expect(parsed.orderNo).toBe('')
+  })
+
+  it('库内标题按业务键反查：券商/卡种只认本轮价格表出现过的写法', () => {
+    const dicts = buildMatchDicts(positionalRows())
+    expect(businessKeyOfText('中泰证券-限三任意卡', dicts)).toBe('中泰|限制3户|任意卡')
+    expect(businessKeyOfText('中信建投-不限三任意卡', dicts)).toBe('中信建投|不限制3户|任意卡')
+    // 老渠道标题里的券商不在本轮价格表里 → 不产生业务键，两边互不干扰
+    expect(businessKeyOfText('财通不限三任意卡-数据', dicts)).toBe('')
+  })
+})
+
+describe('decidePositionalItem 无编号决策', () => {
+  const base = {
+    businessKey: '中泰|限制3户|任意卡',
+    title: '中泰证券-限三任意卡',
+    sheetPrice: 18,
+    priceConflict: false,
+    library: null,
+    links: ['https://a'],
+    docCount: 1,
+    titleTaken: false,
+    priceDeductionCents: 200
+  }
+
+  it('库内无同产品 → 新建草稿，单价按全局扣减', () => {
+    const decision = decidePositionalItem(base)
+    expect(decision.action).toBe('create')
+    expect(decision.price).toBe(16)
+  })
+
+  it('同业务键多行且单价不一致 → 整组转人工', () => {
+    const decision = decidePositionalItem({ ...base, priceConflict: true })
+    expect(decision.action).toBe('manual')
+    expect(decision.code).toBe('MANUAL_AMBIGUOUS_ROW')
+  })
+
+  it('库内已上架同产品：链接变化 → 换资料并要求二次确认', () => {
+    const decision = decidePositionalItem({
+      ...base,
+      library: {
+        id: 'p_1',
+        title: '中泰证券-限三任意卡',
+        status: 'published',
+        price: 16,
+        options: [{ label: '中泰限三任意卡', redirectUrl: 'https://old' }]
+      }
+    })
+    expect(decision.action).toBe('update_file')
+    expect(decision.requiresPublishedConfirm).toBe(true)
+    expect(decision.republish).toBe(false)
+  })
+})
+
+describe('planGroupOptions 一行多资料', () => {
+  it('新建：每份资料一个选项', () => {
+    expect(
+      planGroupOptions(undefined, [
+        { label: '中泰限三任意卡-数据', link: 'https://a' },
+        { label: '中泰限三任意卡-签约投顾', link: 'https://b' }
+      ])
+    ).toEqual([
+      { label: '中泰限三任意卡-数据', redirectUrl: 'https://a' },
+      { label: '中泰限三任意卡-签约投顾', redirectUrl: 'https://b' }
+    ])
+  })
+
+  it('已有产品：份数一致时原地替换链接，不新增选项', () => {
+    expect(
+      planGroupOptions([{ label: '旧资料', redirectUrl: 'https://old' }], [
+        { label: '中泰限三任意卡-数据', link: 'https://new' }
+      ])
+    ).toEqual([{ label: '中泰限三任意卡-数据', redirectUrl: 'https://new' }])
+  })
+
+  it('已有产品：份数变多时追加，不删除其它资料', () => {
+    const options = planGroupOptions([{ label: '数据', redirectUrl: 'https://a' }], [
+      { label: '数据', link: 'https://a' },
+      { label: '签约投顾', link: 'https://b' }
+    ])
+    expect(options).toHaveLength(2)
+    expect(options[0].redirectUrl).toBe('https://a')
+    expect(options[1].redirectUrl).toBe('https://b')
+  })
+})
+
+describe('docx 正文里的疑似二维码图片地址', () => {
+  it('INCLUDEPICTURE 域代码里的 URL 被提取为提示，不会当成做单链接', () => {
+    const xml =
+      '<w:p><w:r><w:instrText>INCLUDEPICTURE \\d "https://cn.mikecrm.com/ugc_6_a/form/qr/ahPLQp0.png?v=x" \\* MERGEFORMATINET</w:instrText></w:r></w:p>'
+    expect(extractLinkHints(xml)).toEqual(['https://cn.mikecrm.com/ugc_6_a/form/qr/ahPLQp0.png?v=x'])
+  })
+
+  it('普通段落里的 URL 同样提取，命名空间地址不误报', () => {
+    const xml =
+      '<w:p><w:r><w:t>开户链接：https://jiudingkeji.mikecrm.com/CgqK4YT</w:t></w:r></w:p>'
+    expect(extractLinkHints(xml)).toEqual(['https://jiudingkeji.mikecrm.com/CgqK4YT'])
   })
 })
