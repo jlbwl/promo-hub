@@ -43,10 +43,12 @@ import {
   planOptions,
   positionalBusinessKey,
   positionalTitle,
+  resolveCategory,
   sheetDateHint,
   stripDuplicateSuffix,
   titleHasOrderNo,
   type AiWorkbenchAction,
+  type CategoryMatch,
   type DocxTitleParts,
   type ManualCode,
   type SheetNoteType,
@@ -88,6 +90,12 @@ export interface AiPreviewItem {
   businessKey?: string
   /** 该行关联的资料份数（无编号渠道一行可挂多份资料） */
   docCount?: number
+  /** 本次将写入的产品分类 id（空串表示不写：库内已有分类或未匹配到） */
+  categoryId: string
+  /** 分类名称（用于预览展示） */
+  categoryName: string
+  /** 分类命中依据（命中的关键词 + 来源字段） */
+  categoryReason: string
   productName: string
   docxFileName: string
   optionLabel: string
@@ -218,6 +226,10 @@ interface LibraryRow {
   /** MySQL JSON 列：mysql2 返回数组；兼容历史 JSON 字符串 */
   options: unknown
   managerId: string
+  /** 库内已设置的分类 */
+  categoryId?: string | null
+  category?: string | null
+  categoryNameSnapshot?: string | null
 }
 
 /** 归一化后的库内产品（价格/options 已解析） */
@@ -227,6 +239,9 @@ interface LibraryEntry {
   status: string
   price: number
   options: ProductOption[]
+  /** 库内已设置的分类（已设置时本次不覆盖） */
+  categoryId?: string
+  categoryName?: string
 }
 
 /** 无编号渠道：一份资料（文件名主体 + 二维码链接 + 正文） */
@@ -253,6 +268,9 @@ interface PositionalGroup {
 function previewItem(partial: Partial<AiPreviewItem> & Pick<AiPreviewItem, 'itemKey' | 'action'>): AiPreviewItem {
   return {
     orderNo: '',
+    categoryId: '',
+    categoryName: '',
+    categoryReason: '',
     productName: '',
     docxFileName: '',
     optionLabel: '',
@@ -312,10 +330,55 @@ function parseOptionsJson(raw: unknown): ProductOption[] {
  */
 async function loadLibrary(): Promise<LibraryRow[]> {
   const rows = (await query(
-    'SELECT id, title, status, price, priceCents, options, managerId FROM products',
+    'SELECT id, title, status, price, priceCents, options, managerId, categoryId, category, categoryNameSnapshot FROM products',
     []
   )) as LibraryRow[]
   return rows
+}
+
+interface CategoryRow {
+  id: string
+  name: string
+  value: string
+}
+
+/**
+ * 读取可用产品分类（真实来源 product_categories 表）。
+ * 读取失败返回空数组：此时既不写分类也不转人工，避免把平台故障变成人工积压。
+ */
+async function loadCategories(): Promise<CategoryRow[]> {
+  try {
+    const rows = (await query(
+      "SELECT id, name, value FROM product_categories WHERE status = 'active' ORDER BY sort ASC, id ASC",
+      []
+    )) as CategoryRow[]
+    return rows.filter((row) => Boolean(row?.id && row?.name))
+  } catch (error) {
+    logger.warn('[AI 工作台] 分类读取失败，本次不写入分类', { error: (error as Error)?.message })
+    return []
+  }
+}
+
+/**
+ * 分类冲突（限三 / 不限三 同时命中）时改判人工，其余动作原样返回。
+ * 校验放在决策之后，保证分类只是「附加信号」，不影响价格/上下架主流程。
+ */
+function guardCategoryConflict(
+  decision: ReturnType<typeof decideItem>,
+  category: CategoryMatch | null
+): ReturnType<typeof decideItem> {
+  if (!category?.ambiguous) return decision
+  if (decision.action === 'manual' || decision.action === 'skip' || decision.action === 'offline') {
+    return decision
+  }
+  return {
+    ...decision,
+    action: 'manual',
+    code: 'MANUAL_CATEGORY_AMBIGUOUS',
+    reasons: [category.reason],
+    republish: false,
+    requiresPublishedConfirm: false
+  }
 }
 
 function normalizePriceInput(value: unknown): { ok: boolean; value: number | null } {
@@ -374,6 +437,8 @@ export class AiWorkbenchService {
     }
 
     const libraryRows = await loadLibrary()
+    // 产品分类真实来源：product_categories 表（分类管理维护，非硬编码）
+    const categories = await loadCategories()
     const libraryByOrderNo = new Map<string, LibraryEntry>()
     const libraryByTitle = new Map<string, LibraryEntry>()
     const libraryByProductKey = new Map<string, LibraryEntry[]>()
@@ -399,7 +464,9 @@ export class AiWorkbenchService {
         title: String(row.title ?? ''),
         status: String(row.status ?? ''),
         price,
-        options: parseOptionsJson(row.options)
+        options: parseOptionsJson(row.options),
+        categoryId: String(row.categoryId ?? ''),
+        categoryName: String(row.categoryNameSnapshot ?? row.category ?? '')
       }
       libraryEntries.push(entry)
       libraryByTitle.set(normalizeTitleText(entry.title), entry)
@@ -494,6 +561,9 @@ export class AiWorkbenchService {
         items.push({
           itemKey,
           orderNo: parsed.orderNo,
+          categoryId: '',
+          categoryName: '',
+          categoryReason: '',
           productName: parsed.productName,
           docxFileName: doc.fileName,
           optionLabel: parsed.optionLabel,
@@ -599,6 +669,23 @@ export class AiWorkbenchService {
             }
           ]
 
+      // 分类：库内已有分类则保持不动（不改写经理手工维护的分类）；否则按关键词自动匹配
+      const category = resolveCategory(
+        [
+          { source: '价格单订单名称', text: sheetRow?.productName ?? '', weight: 3 },
+          { source: '价格单要求列', text: sheetRow?.requirement ?? '', weight: 2 },
+          { source: '产品名', text: parsed.productName, weight: 2 },
+          { source: '资料正文', text: docx.paragraphs.slice(0, 2).join(' '), weight: 1 }
+        ],
+        categories
+      )
+      const guardedDecision = guardCategoryConflict(decision, category)
+      const categoryId = library?.categoryId ? '' : category?.categoryId ?? ''
+      const categoryName = library?.categoryId ? library.categoryName || '库内分类' : category?.categoryName ?? ''
+      const categoryReason = library?.categoryId
+        ? '库内已有分类，本次不覆盖'
+        : category?.reason ?? '未读取到产品分类，本次不写入'
+
       let itemKey = parsed.orderNo || `doc:${parsed.baseName}`
       if (usedKeys.has(itemKey)) itemKey = `${itemKey}#${items.length + 1}`
       usedKeys.add(itemKey)
@@ -615,28 +702,31 @@ export class AiWorkbenchService {
       items.push({
         itemKey,
         orderNo: parsed.orderNo,
+        categoryId,
+        categoryName,
+        categoryReason,
         productName: parsed.productName,
         docxFileName: doc.fileName,
         optionLabel: parsed.optionLabel,
         title,
-        titleSource: decision.titleSource,
-        action: decision.action,
-        code: decision.code,
-        reasons: decision.reasons,
-        warnings: [...decision.warnings, ...docx.warnings],
-        price: decision.price,
+        titleSource: guardedDecision.titleSource,
+        action: guardedDecision.action,
+        code: guardedDecision.code,
+        reasons: guardedDecision.reasons,
+        warnings: [...guardedDecision.warnings, ...docx.warnings],
+        price: guardedDecision.price,
         libraryPrice: library ? library.price : null,
         sheetPrice: sheetRow?.price ?? null,
-        priceChangePercent: decision.priceChangePercent,
-        priceChangeLevel: decision.priceChangeLevel,
+        priceChangePercent: guardedDecision.priceChangePercent,
+        priceChangeLevel: guardedDecision.priceChangeLevel,
         status: library ? library.status : 'draft(new)',
         productId: library ? library.id : null,
         link: docx.link,
         linkDecoded: Boolean(docx.link),
         description,
         options,
-        republish: decision.republish,
-        requiresPublishedConfirm: decision.requiresPublishedConfirm,
+        republish: guardedDecision.republish,
+        requiresPublishedConfirm: guardedDecision.requiresPublishedConfirm,
         noteTypes
       })
     }
@@ -705,6 +795,32 @@ export class AiWorkbenchService {
         title
       })
 
+      // 分类关键词覆盖：户类型 / 卡种 / 要求列 / 产品名 / 资料文件名 / 正文首段
+      const category = resolveCategory(
+        [
+          { source: '户类型', text: row.limitType ?? '', weight: 3 },
+          { source: '卡种', text: row.cardType ?? '', weight: 3 },
+          { source: '要求列', text: row.requirement ?? '', weight: 2 },
+          { source: '产品名', text: row.productName, weight: 1 },
+          { source: '资料文件名', text: group.docs.map((item) => item.label).join(' '), weight: 1 },
+          {
+            source: '资料正文',
+            text: group.docs.flatMap((item) => item.paragraphs.slice(0, 2)).join(' '),
+            weight: 1
+          }
+        ],
+        categories
+      )
+      const guardedDecision = guardCategoryConflict(decision, category)
+      if (guardedDecision.code === 'MANUAL_CATEGORY_AMBIGUOUS') {
+        warnings.push(`「${title}」分类冲突：${category?.reason ?? ''}`)
+      }
+      const categoryId = library?.categoryId ? '' : category?.categoryId ?? ''
+      const categoryName = library?.categoryId ? library.categoryName || '库内分类' : category?.categoryName ?? ''
+      const categoryReason = library?.categoryId
+        ? '库内已有分类，本次不覆盖'
+        : category?.reason ?? '未读取到产品分类，本次不写入'
+
       const itemWarnings = [...decision.warnings]
       if (renameNotice) itemWarnings.push(renameNotice)
       const linkMissing = group.docs.filter((item) => !item.link)
@@ -730,28 +846,31 @@ export class AiWorkbenchService {
           businessKey,
           docCount: group.docs.length,
           orderNo: '',
+          categoryId,
+          categoryName,
+          categoryReason,
           productName: row.productName,
           docxFileName: group.docs.map((item) => item.fileName).join('、'),
           optionLabel: optionDocs[0]?.label ?? '',
-          title: decision.finalTitle,
-          titleSource: decision.titleSource,
-          action: decision.action,
-          code: decision.code,
-          reasons: decision.reasons,
+          title: guardedDecision.finalTitle,
+          titleSource: guardedDecision.titleSource,
+          action: guardedDecision.action,
+          code: guardedDecision.code,
+          reasons: guardedDecision.reasons,
           warnings: Array.from(new Set(itemWarnings)),
-          price: decision.price,
+          price: guardedDecision.price,
           libraryPrice: library ? library.price : null,
           sheetPrice: row.price,
-          priceChangePercent: decision.priceChangePercent,
-          priceChangeLevel: decision.priceChangeLevel,
+          priceChangePercent: guardedDecision.priceChangePercent,
+          priceChangeLevel: guardedDecision.priceChangeLevel,
           status: library ? library.status : 'draft(new)',
           productId: library ? library.id : null,
           link,
           linkDecoded: Boolean(link),
           description,
           options,
-          republish: decision.republish,
-          requiresPublishedConfirm: decision.requiresPublishedConfirm,
+          republish: guardedDecision.republish,
+          requiresPublishedConfirm: guardedDecision.requiresPublishedConfirm,
           noteTypes: []
         })
       )
@@ -808,6 +927,9 @@ export class AiWorkbenchService {
       items.push({
         itemKey: `offline:${entry.id}`,
         orderNo,
+        categoryId: '',
+        categoryName: entry.categoryName ?? '',
+        categoryReason: '停单下架，不改动分类',
         productName: info.productName,
         docxFileName: '',
         optionLabel: entry.options[0]?.label ?? '',
@@ -1000,6 +1122,8 @@ export class AiWorkbenchService {
     const parsedPrice = normalizePriceInput(row.price ?? preview.price)
     // 无编号渠道一行可挂多份资料：选项在预览阶段已算好（服务端缓存，客户端不可伪造），提交时直接沿用
     const options = preview.businessKey ? preview.options : undefined
+    // 自动匹配到的分类；为空表示不改写（库内已有分类或未匹配到）
+    const categoryId = preview.categoryId || ''
 
     if (!parsedPrice.ok) {
       return { ...base, code: 'FAIL_PRICE_INVALID', message: '价格需在 0-10000 之间且最多两位小数' }
@@ -1008,7 +1132,7 @@ export class AiWorkbenchService {
     try {
       if (preview.action === 'create') {
         return await this.createProduct(
-          { title, price: parsedPrice.value, optionLabel, link, description, options },
+          { title, price: parsedPrice.value, optionLabel, link, description, options, categoryId },
           input,
           base
         )
@@ -1018,7 +1142,7 @@ export class AiWorkbenchService {
       }
       return await this.updateProduct(
         preview,
-        { title, price: parsedPrice.value, optionLabel, link, description, options },
+        { title, price: parsedPrice.value, optionLabel, link, description, options, categoryId },
         input,
         base
       )
@@ -1050,6 +1174,7 @@ export class AiWorkbenchService {
       link: string
       description: string
       options?: ProductOption[]
+      categoryId?: string
     },
     input: CommitInput,
     base: { itemKey: string; orderNo: string; action: AiWorkbenchAction; productId: string | null }
@@ -1074,7 +1199,10 @@ export class AiWorkbenchService {
         managerId: input.managerId,
         stock: -1,
         options,
-        ...(input.defaultCategoryId ? { categoryId: input.defaultCategoryId } : {})
+        // 自动匹配到的分类优先，其次沿用经理在页面上选的默认分类
+        ...(data.categoryId || input.defaultCategoryId
+          ? { categoryId: data.categoryId || input.defaultCategoryId }
+          : {})
       },
       'manager'
     )
@@ -1190,6 +1318,7 @@ export class AiWorkbenchService {
       link: string
       description: string
       options?: ProductOption[]
+      categoryId?: string
     },
     input: CommitInput,
     base: { itemKey: string; orderNo: string; action: AiWorkbenchAction; productId: string | null }
@@ -1251,6 +1380,8 @@ export class AiWorkbenchService {
         ...(priceChanged ? { price: nextPrice } : {}),
         ...(descriptionChanged ? { description: data.description } : {}),
         ...(optionsChanged ? { options: nextOptions } : {}),
+        // 库内原本没有分类时补写自动匹配结果；已有分类不覆盖
+        ...(data.categoryId && !current.categoryId ? { categoryId: data.categoryId } : {}),
         ...(republish ? { status: 'published', offlineReason: '', offlineAt: null } : {})
       },
       'manager'

@@ -276,6 +276,22 @@
           </template>
         </el-table-column>
         <el-table-column
+          label="分类"
+          width="150"
+        >
+          <template #default="{ row }">
+            <div class="title-text">
+              {{ row.categoryName || '—' }}
+            </div>
+            <div
+              class="sub-text"
+              :title="row.categoryReason"
+            >
+              {{ row.categoryReason }}
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column
           label="扣减后单价"
           width="150"
         >

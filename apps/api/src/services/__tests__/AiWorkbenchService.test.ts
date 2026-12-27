@@ -884,3 +884,121 @@ describe('AiWorkbenchService 无编号渠道的标题生成与全局查重', () 
     expect(preview.items[0].warnings.join('')).not.toContain('占用')
   })
 })
+
+describe('AiWorkbenchService 分类自动匹配', () => {
+  /** 与管理后台「分类管理」实际数据一致（5 条，按排序） */
+  const categoryRows = [
+    { id: 'c_composite', name: '综合', value: 'composite' },
+    { id: 'c_geyang', name: '个养加挂', value: 'geyangjiagua' },
+    { id: 'c_limit3', name: '限三', value: 'limitedothree' },
+    { id: 'c_nolimit3', name: '不限三', value: 'nolimitthree' },
+    { id: 'c_third', name: '三方', value: 'threeparty' }
+  ]
+
+  let service: InstanceType<typeof AiWorkbenchService>
+
+  beforeEach(() => {
+    cacheStore.clear()
+    vi.clearAllMocks()
+    mocks.query.mockImplementation((sql: string) =>
+      Promise.resolve(String(sql).includes('product_categories') ? categoryRows : [])
+    )
+    service = new AiWorkbenchService()
+  })
+
+  it('无编号渠道新建：按户类型/卡种自动带上分类，并随提交写入', async () => {
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: positionalSheetWords,
+      docs: [
+        { fileName: positionalDocs.zhongtai.fileName, buffer: await buildPositionalDocx(positionalDocs.zhongtai) }
+      ]
+    })
+
+    expect(preview.items[0].categoryId).toBe('c_limit3')
+    expect(preview.items[0].categoryName).toBe('限三')
+    expect(preview.items[0].categoryReason).toContain('限制3户')
+    expect(preview.items[0].categoryReason).toContain('户类型')
+
+    mocks.createProduct.mockResolvedValue({ id: 'p_new', title: preview.items[0].title })
+    const result = await service.commit({
+      managerId: MANAGER_ID,
+      batchToken: preview.batchToken,
+      confirmPublishedChanges: false,
+      items: [{ itemKey: preview.items[0].itemKey }],
+      req: fakeRequest()
+    })
+
+    expect(result.results[0].code).toBe('OK_CREATED')
+    expect(mocks.createProduct.mock.calls[0][0].categoryId).toBe('c_limit3')
+  })
+
+  it('基金户命中不限三，正文里的「可搭配三方」不会盖过户类型', async () => {
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: positionalSheetWords,
+      docs: [
+        { fileName: positionalDocs.citic.fileName, buffer: await buildPositionalDocx(positionalDocs.citic) }
+      ]
+    })
+
+    expect(preview.items[0].categoryId).toBe('c_nolimit3')
+    expect(preview.items[0].categoryName).toBe('不限三')
+    expect(preview.items[0].categoryReason).toContain('基金户')
+    expect(preview.items[0].categoryReason).toContain('户类型')
+  })
+
+  it('库内已有分类时不覆盖', async () => {
+    mocks.query.mockImplementation((sql: string) => {
+      if (String(sql).includes('product_categories')) return Promise.resolve(categoryRows)
+      return Promise.resolve([
+        {
+          id: 'p_1',
+          title: '中泰限制3户任意卡-数据',
+          status: 'published',
+          price: 16,
+          priceCents: 1600,
+          options: JSON.stringify([{ label: '中泰限三任意卡-数据', redirectUrl: positionalDocs.zhongtai.qrLink }]),
+          managerId: MANAGER_ID,
+          categoryId: 'c_existing',
+          categoryNameSnapshot: '经理手工分类'
+        }
+      ])
+    })
+
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: positionalSheetWords,
+      docs: [
+        { fileName: positionalDocs.zhongtai.fileName, buffer: await buildPositionalDocx(positionalDocs.zhongtai) }
+      ]
+    })
+
+    expect(preview.items[0].categoryId).toBe('')
+    expect(preview.items[0].categoryName).toBe('经理手工分类')
+    expect(preview.items[0].categoryReason).toContain('不覆盖')
+  })
+
+  it('限三与不限三同等可信度同时命中 → 转人工确认分类', async () => {
+    const words: Array<{ text: string; x0: number; y0: number; x1: number; y1: number }> = []
+    const push = (text: string, x0: number, y0: number): void => {
+      words.push({ text, x0, y0, x1: x0 + text.length * 16, y1: y0 + 18 })
+    }
+    push('订单名称', 40, 0)
+    push('单价', 400, 0)
+    push('要求', 600, 0)
+    push('12.24-限制3户不限三任意卡-12345', 40, 40)
+    push('12', 400, 40)
+    push('直签', 600, 40)
+
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: { width: 1000, height: 90, words },
+      docs: [{ fileName: '12.24-限制3户不限三任意卡-12345.docx', buffer: await buildDocx() }]
+    })
+
+    expect(preview.items[0].action).toBe('manual')
+    expect(preview.items[0].code).toBe('MANUAL_CATEGORY_AMBIGUOUS')
+    expect(preview.items[0].reasons.join('')).toContain('请人工确认')
+  })
+})

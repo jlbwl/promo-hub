@@ -22,6 +22,10 @@ export interface AiPreviewItem {
   businessKey?: string
   /** 该行关联的资料份数 */
   docCount?: number
+  /** 自动匹配到的分类（空串表示本次不写入） */
+  categoryId: string
+  categoryName: string
+  categoryReason: string
   productName: string
   docxFileName: string
   optionLabel: string
@@ -118,6 +122,7 @@ const CODE_LABELS: Record<string, string> = {
   MANUAL_DOCX_INVALID: '资料文件无法解析',
   MANUAL_AMBIGUOUS_ROW: '匹配到多行，需人工确认',
   MANUAL_NO_MATCHED_ROW: '价格表无对应产品',
+  MANUAL_CATEGORY_AMBIGUOUS: '分类关键词冲突，请人工确认',
   MANUAL_DOC_CONVERT_UNAVAILABLE: '服务器缺少 .doc 转换组件，请转存 .docx',
   MANUAL_DOC_CONVERT_FAILED: '.doc 已损坏或格式不标准，请转存 .docx',
   FAIL_CONFIRM_REQUIRED: '未确认上架变更',

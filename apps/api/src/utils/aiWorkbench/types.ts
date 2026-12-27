@@ -128,6 +128,8 @@ export type ManualCode =
   | 'MANUAL_AMBIGUOUS_ROW'
   /** 无编号渠道：文档完全没有匹配到价格单行 */
   | 'MANUAL_NO_MATCHED_ROW'
+  /** 分类关键词同时命中互斥分组（限三 / 不限三），需人工确认 */
+  | 'MANUAL_CATEGORY_AMBIGUOUS'
   /** 服务器缺少 .doc 转换组件（LibreOffice），需另存为 .docx */
   | 'MANUAL_DOC_CONVERT_UNAVAILABLE'
   /** .doc 转换失败或文件损坏 */
