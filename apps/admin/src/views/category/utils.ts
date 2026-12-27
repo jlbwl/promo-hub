@@ -111,6 +111,10 @@ export const addTextToQrCode = async (qrCodeDataUrl: string, topText: string, ce
 // 派单表列名：表格导出与图片导出同源同构（含「更新状态」）
 export const DISPATCH_SHEET_HEADERS = ['产品分类', '产品名称', '推广', '更新状态', '产品描述'] as const
 
+// 「产品描述」列单元格统一填充文案：表格导出与图片导出共用同一常量（同表头做法），
+// 只改导出内容，产品实际描述（数据库、产品编辑页）不动；导出快照仍保存真实描述
+export const DISPATCH_DESCRIPTION_TEXT = '按文件要求做单'
+
 // 表格导出统一使用 Arial：Windows 与 macOS 均自带，中文由系统按脚本自动回退渲染；
 // 不要使用 Microsoft YaHei / Calibri 等仅 Windows（或需装 Office）才有的字体，否则 Numbers 打开会提示替换字体
 export const DISPATCH_FONT_NAME = 'Arial'
@@ -439,7 +443,7 @@ export const createDispatchWorkbook = async (
         product.title,
         product.price,
         diff?.statusById.get(product.productId) || '',
-        product.description
+        DISPATCH_DESCRIPTION_TEXT
       ])
       // 数据行固定行高 25 磅，配合不换行的单行文本，避免行高随内容跳动
       dataRow.height = 25
@@ -495,7 +499,7 @@ export const createDispatchWorkbook = async (
           item.title,
           item.price,
           UPDATE_STATUS.OFFLINE,
-          item.description
+          DISPATCH_DESCRIPTION_TEXT
         ])
         dataRow.height = 25
         dataRows.push(dataRow)
@@ -823,7 +827,7 @@ export const createDispatchImageDataUrl = async (
       row.title,
       formatPrice(row.price),
       row.status,
-      row.description,
+      DISPATCH_DESCRIPTION_TEXT,
     ]
     const cellLines = texts.map((text, index) =>
       wrapText(text, COL_WIDTHS[index] - CELL_PADDING_X * 2)

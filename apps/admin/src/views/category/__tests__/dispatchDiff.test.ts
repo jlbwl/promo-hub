@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Product, ProductCategory } from '@promo/shared/types'
 import {
+  DISPATCH_DESCRIPTION_TEXT,
   DISPATCH_FONT_NAME,
   DISPATCH_SHEET_HEADERS,
   UPDATE_STATUS,
@@ -12,6 +13,7 @@ import {
   buildDispatchRows,
   buildSnapshotItems,
   computeDispatchDiff,
+  createDispatchImageDataUrl,
   createDispatchWorkbook,
   getDispatchDateStr,
 } from '../utils'
@@ -237,6 +239,64 @@ describe('createDispatchWorkbook - 5 列版式', () => {
       pattern: 'solid',
       fgColor: { argb: 'FFF7F7F7' },
     })
+  })
+
+  it('「产品描述」列统一填「按文件要求做单」，产品实际描述与快照不受影响', async () => {
+    const product = makeProduct('p1', { description: '<p>真实产品描述</p>' })
+    const rows = buildDispatchRows([product], categories)
+    // 数据模型与快照仍保留真实描述，导出仅替换单元格文案
+    expect(rows[0].description).toBe('真实产品描述')
+    expect(buildSnapshotItems(rows)[0].description).toBe('真实产品描述')
+
+    const workbook = await createDispatchWorkbook([product], categories, computeDispatchDiff(rows, []), '2026-11-21')
+    const worksheet = workbook.getWorksheet('派单表')!
+    expect(worksheet.getRow(4).getCell(5).value).toBe(DISPATCH_DESCRIPTION_TEXT)
+
+    // 下架灰行同样使用统一文案
+    const baseline = baselineOf([product, makeProduct('p2', { description: '<p>已下架描述</p>' })])
+    const offlineWorkbook = await createDispatchWorkbook(
+      [product],
+      categories,
+      computeDispatchDiff(rows, baseline),
+      '2026-11-21'
+    )
+    expect(offlineWorkbook.getWorksheet('派单表')!.getRow(5).getCell(5).value).toBe(DISPATCH_DESCRIPTION_TEXT)
+  })
+
+  it('图片导出的「产品描述」列绘制同一文案，表头保持不变', async () => {
+    const fillTexts: string[] = []
+    const fakeCtx = {
+      font: '',
+      fillStyle: '',
+      strokeStyle: '',
+      textAlign: 'left',
+      lineWidth: 1,
+      textBaseline: 'middle',
+      measureText: (text: string) => ({ width: Array.from(text).length * 10 }),
+      scale: vi.fn(),
+      fillRect: vi.fn(),
+      fillText: (text: string) => { fillTexts.push(text) },
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+    }
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(fakeCtx as unknown as CanvasRenderingContext2D)
+
+    try {
+      const product = makeProduct('p1', { description: '<p>真实产品描述</p>' })
+      const rows = buildDispatchRows([product], categories)
+      await createDispatchImageDataUrl([product], categories, '', '2026-11-21', computeDispatchDiff(rows, []))
+    } finally {
+      getContextSpy.mockRestore()
+    }
+
+    expect(fillTexts).toContain(DISPATCH_DESCRIPTION_TEXT)
+    expect(fillTexts).not.toContain('真实产品描述')
+    // 表头文字不受影响
+    expect(fillTexts).toContain('产品描述')
   })
 
   it('上架行隔行填斑马纹、下架灰行不参与，网格线弱化为浅灰', async () => {
