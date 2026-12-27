@@ -532,7 +532,7 @@ describe('decideItem 三方信号决策矩阵', () => {
     expect(result.reasons.some((item) => item.includes('按换子产品更新'))).toBe(true)
   })
 
-  it('下架但价格与资料都未变化 → 跳过，不触发重新上架', () => {
+  it('下架（经理自己下架）但价格与资料都未变化 → 重新上架，不按无变化跳过', () => {
     const result = decideItem(
       decisionInput({
         library: library({
@@ -542,8 +542,10 @@ describe('decideItem 三方信号决策矩阵', () => {
         })
       })
     )
-    expect(result.action).toBe('skip')
-    expect(result.republish).toBe(false)
+    expect(result.action).toBe('republish')
+    expect(result.republish).toBe(true)
+    expect(result.price).toBe(12)
+    expect(result.reasons.some((item) => item.includes('重新上架'))).toBe(true)
   })
 
   it('管理员下架的更新仍转人工，不会自动重新上架', () => {
@@ -918,6 +920,39 @@ describe('decidePositionalItem 无编号决策', () => {
     expect(decision.action).toBe('update_file')
     expect(decision.requiresPublishedConfirm).toBe(true)
     expect(decision.republish).toBe(false)
+  })
+
+  it('库内同产品为经理自己下架：价格与链接都没变也重新上架', () => {
+    const decision = decidePositionalItem({
+      ...base,
+      library: {
+        id: 'p_1',
+        title: '中泰证券-限三任意卡',
+        status: 'offline',
+        price: 16,
+        options: [{ label: '中泰限三任意卡', redirectUrl: 'https://a' }]
+      }
+    })
+    expect(decision.action).toBe('republish')
+    expect(decision.republish).toBe(true)
+    expect(decision.price).toBe(16)
+    expect(decision.requiresPublishedConfirm).toBe(false)
+    expect(decision.reasons.some((item) => item.includes('重新上架'))).toBe(true)
+  })
+
+  it('库内同产品为管理员下架：仍转人工，不自动上架', () => {
+    const decision = decidePositionalItem({
+      ...base,
+      library: {
+        id: 'p_1',
+        title: '中泰证券-限三任意卡',
+        status: 'admin_offline',
+        price: 16,
+        options: [{ label: '中泰限三任意卡', redirectUrl: 'https://a' }]
+      }
+    })
+    expect(decision.action).toBe('manual')
+    expect(decision.code).toBe('MANUAL_ADMIN_OFFLINE')
   })
 })
 

@@ -219,6 +219,22 @@ export function decideItem(input: DecisionInput): DecisionResult {
   }
 
   if (!priceChanged && !fileChanged) {
+    // 下架（经理自己下架）的产品被本次价格单/资料命中：应当重新上架，
+    // 不能因为「价格与链接都没变」就当成无变化跳过（否则下架品永远回不来）。
+    if (status === 'offline') {
+      reasons.push('产品当前为下架状态：重新上架')
+      return {
+        ...base,
+        action: 'republish',
+        code: null,
+        reasons,
+        price: library.price,
+        priceChangePercent: null,
+        priceChangeLevel: 'none',
+        fileChanged: false,
+        republish: true
+      }
+    }
     return skip('SKIP_NOCHANGE', '价格与资料文件均无变化', base)
   }
 
@@ -345,6 +361,21 @@ export function decidePositionalItem(input: PositionalDecisionInput): DecisionRe
   else if (countChanged) reasons.push(`资料份数变化：${(library.options ?? []).length} → ${input.docCount}`)
 
   if (!priceChanged && !fileChanged) {
+    // 同 decideItem：经理自己下架的产品被命中时应当重新上架，不按无变化跳过
+    if (status === 'offline') {
+      reasons.push('产品当前为下架状态：重新上架')
+      return {
+        ...base,
+        action: 'republish',
+        code: null,
+        reasons,
+        price: library.price,
+        priceChangePercent: null,
+        priceChangeLevel: 'none',
+        fileChanged: false,
+        republish: true
+      }
+    }
     return skip('SKIP_NOCHANGE', '价格与资料文件均无变化', base)
   }
   if (status === 'offline') {

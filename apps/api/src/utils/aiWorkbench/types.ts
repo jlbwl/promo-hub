@@ -107,6 +107,8 @@ export type AiWorkbenchAction =
   | 'update_price'
   | 'update_file'
   | 'update_price_file'
+  /** 经理自己下架的产品被本次价格单/资料命中：只做重新上架（价格与资料可能都没变） */
+  | 'republish'
   | 'offline'
   | 'skip'
   | 'manual'

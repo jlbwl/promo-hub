@@ -568,6 +568,7 @@ const clearDocs = (): void => {
 
 const actionTagType = (action: AiAction): 'success' | 'primary' | 'warning' | 'info' | 'danger' => {
   if (action === 'create') return 'success'
+  if (action === 'republish') return 'success'
   if (action === 'offline') return 'warning'
   if (action === 'skip') return 'info'
   if (action === 'manual') return 'danger'

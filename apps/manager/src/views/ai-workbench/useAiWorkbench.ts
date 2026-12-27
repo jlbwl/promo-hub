@@ -13,7 +13,7 @@ import { logger } from '@promo/shared/utils/logger'
 import type { ProductCategory, ProductOption } from '@promo/shared/types'
 import { recognizeSheetLocally } from './sheetOcr'
 
-export type AiAction = 'create' | 'update_price' | 'update_file' | 'update_price_file' | 'offline' | 'skip' | 'manual'
+export type AiAction = 'create' | 'update_price' | 'update_file' | 'update_price_file' | 'republish' | 'offline' | 'skip' | 'manual'
 
 export interface AiPreviewItem {
   itemKey: string
@@ -98,12 +98,14 @@ const ACTION_LABELS: Record<AiAction, string> = {
   update_price: '改价',
   update_file: '换资料',
   update_price_file: '改价+换资料',
+  republish: '重新上架',
   offline: '停单下架',
   skip: '跳过',
   manual: '需人工'
 }
 
 const CODE_LABELS: Record<string, string> = {
+  OK_REPUBLISHED: '已重新上架',
   SKIP_USER: '已取消',
   SKIP_NOCHANGE: '无变化',
   SKIP_ALREADY_OFFLINE: '非上架状态',

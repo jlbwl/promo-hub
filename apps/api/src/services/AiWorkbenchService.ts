@@ -171,6 +171,7 @@ export type CommitResultCode =
   | 'OK_FILE_REPLACED'
   | 'OK_PRICE_FILE_UPDATED'
   | 'OK_OFFLINE'
+  | 'OK_REPUBLISHED'
   | SkipCode
   | ManualCode
   | 'FAIL_NOT_FOUND'
@@ -333,7 +334,7 @@ function summarize(items: AiPreviewItem[]): AiAnalyzeResult['summary'] {
   return {
     total: items.length,
     create: items.filter((item) => item.action === 'create').length,
-    update: items.filter((item) => item.action.startsWith('update_')).length,
+    update: items.filter((item) => item.action.startsWith('update_') || item.action === 'republish').length,
     offline: items.filter((item) => item.action === 'offline').length,
     skip: items.filter((item) => item.action === 'skip').length,
     manual: items.filter((item) => item.action === 'manual').length
@@ -1170,6 +1171,10 @@ export class AiWorkbenchService {
     if (status === 'admin_offline') {
       return { ...base, code: 'MANUAL_ADMIN_OFFLINE', message: '产品已被管理员下架，经理无权修改' }
     }
+    // 「重新上架」的意图就是让产品回到上架态，已经是上架态时直接算完成，不要求二次确认
+    if (preview.action === 'republish' && status === 'published') {
+      return { ...base, code: 'OK_REPUBLISHED', message: '产品已是上架状态，无需重复上架' }
+    }
     if (status === 'published' && !input.confirmPublishedChanges) {
       return {
         ...base,
@@ -1194,13 +1199,15 @@ export class AiWorkbenchService {
     const descriptionChanged =
       descriptionEligible && data.description !== '' && data.description !== String(current.description ?? '')
 
-    if (!priceChanged && !optionsChanged && !descriptionChanged) {
-      return { ...base, code: 'SKIP_NOCHANGE', message: '价格与资料文件均无变化' }
-    }
-
     // 下架产品的本次更新（换子产品/改价）按业务约定恢复上架；
     // 管理员下架已在上方转人工，草稿仍走上架审核，均不会走到这里。
     const republish = status === 'offline'
+
+    if (!priceChanged && !optionsChanged && !descriptionChanged && !republish) {
+      return { ...base, code: 'SKIP_NOCHANGE', message: '价格与资料文件均无变化' }
+    }
+    // 价格/资料都没变、只是把经理自己下架的产品重新上架（描述差异不算「有变化」）
+    const republishOnly = republish && !priceChanged && !optionsChanged
 
     await productService.updateProduct(
       current.id,
@@ -1236,7 +1243,11 @@ export class AiWorkbenchService {
       targetId: current.id,
       targetName: current.title,
       detail: buildAuditDetail({
-        summary: republish ? 'AI 工作台更新产品并重新上架' : `AI 工作台更新产品（${status || 'unknown'}）`,
+        summary: republishOnly
+          ? 'AI 工作台重新上架产品'
+          : republish
+            ? 'AI 工作台更新产品并重新上架'
+            : `AI 工作台更新产品（${status || 'unknown'}）`,
         meta: { orderNo: base.orderNo, batchToken: input.batchToken, source: 'ai-workbench', status, republish: republish ? 'true' : 'false' },
         changes
       })
@@ -1247,13 +1258,19 @@ export class AiWorkbenchService {
       ? 'OK_PRICE_FILE_UPDATED'
       : priceChanged
         ? 'OK_PRICE_UPDATED'
-        : 'OK_FILE_REPLACED'
+        : republishOnly
+          ? 'OK_REPUBLISHED'
+          : optionsChanged || descriptionChanged
+            ? 'OK_FILE_REPLACED'
+            : 'OK_REPUBLISHED'
     const republishSuffix = republish ? '，已重新上架' : ''
-    const message = priceChanged && optionsChanged
-      ? `已更新价格与资料（${Number(current.price ?? 0)} → ${nextPrice}，${priceTrend}）${republishSuffix}`
-      : priceChanged
-        ? `已更新价格（${Number(current.price ?? 0)} → ${nextPrice}，${priceTrend}）${republishSuffix}`
-        : `已替换资料文件${republishSuffix}`
+    const message = republishOnly
+      ? '价格与资料未变化，已重新上架'
+      : priceChanged && optionsChanged
+        ? `已更新价格与资料（${Number(current.price ?? 0)} → ${nextPrice}，${priceTrend}）${republishSuffix}`
+        : priceChanged
+          ? `已更新价格（${Number(current.price ?? 0)} → ${nextPrice}，${priceTrend}）${republishSuffix}`
+          : `已替换资料文件${republishSuffix}`
     return { ...base, code, message }
   }
 }
