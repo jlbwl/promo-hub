@@ -13,3 +13,34 @@ export function escapeLikePattern(value: string): string {
 export function likeContains(value: string): string {
   return `%${escapeLikePattern(value)}%`
 }
+
+/**
+ * 否定前缀（P3-2）
+ *
+ * 产品标题里的「不限三」「不限制3户」与「限三」「限制3户」互为反义，
+ * 朴素的包含匹配会让「限三」把「不限三」一起搜出来。这里统一约定：
+ * 无否定前缀的关键词，匹配前先把「不 + 关键词」整段剔除。
+ *
+ * 反向不成立：关键词本身以「不」开头（如「不限三」）时按原样匹配，
+ * 否则会把自身写法也剔除掉，永远搜不到。
+ */
+const NEGATION_PREFIX = '不'
+
+/** 需要从待匹配文本中剔除的否定写法；关键词本身已带否定前缀时返回 null */
+export function negatedFormOf(keyword: string): string | null {
+  if (!keyword || keyword.startsWith(NEGATION_PREFIX)) return null
+  return `${NEGATION_PREFIX}${keyword}`
+}
+
+/**
+ * 文本内存匹配（文件存储降级链路）
+ * 先剔除否定写法再判断包含，与 SQL 侧
+ * `REPLACE(字段, '不<keyword>', '') LIKE '%<keyword>%'` 保持同一口径。
+ */
+export function matchesKeyword(text: string | null | undefined, keyword: string): boolean {
+  if (!text || !keyword) return false
+  const target = keyword.toLowerCase()
+  const negated = negatedFormOf(keyword)
+  const haystack = (negated ? text.split(negated.toLowerCase()).join('') : text).toLowerCase()
+  return haystack.includes(target)
+}

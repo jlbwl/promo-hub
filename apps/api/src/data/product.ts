@@ -6,7 +6,7 @@ import { query, queryOne } from '../db.js'
 import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { deserialize, serialize, formatMySQLDateTime, columnExists } from './utils.js'
 import { stockFromRow } from '../utils/stock.js'
-import { likeContains } from '../utils/like.js'
+import { likeContains, matchesKeyword, negatedFormOf } from '../utils/like.js'
 import { isSaleOrderStatus } from '../utils/orderSales.js'
 import { readYuan, toCents } from '../utils/moneyDualWrite.js'
 import { hasProductTeamScopeColumn } from './productTeamScope.js'
@@ -308,9 +308,19 @@ export async function getProductsPaginated(params: {
     }
 
     if (params.keyword) {
-      whereConditions.push("(title LIKE ? ESCAPE '!' OR description LIKE ? ESCAPE '!')")
       const like = likeContains(params.keyword)
-      values.push(like, like)
+      // 「限三」不命中「不限三」：先剔除「不 + 关键词」的否定写法再做包含匹配；
+      // 关键词本身以「不」开头（如「不限三」）时退化为普通包含匹配。
+      const negated = negatedFormOf(params.keyword)
+      if (negated) {
+        whereConditions.push(
+          "(REPLACE(title, ?, '') LIKE ? ESCAPE '!' OR REPLACE(description, ?, '') LIKE ? ESCAPE '!')"
+        )
+        values.push(negated, like, negated, like)
+      } else {
+        whereConditions.push("(title LIKE ? ESCAPE '!' OR description LIKE ? ESCAPE '!')")
+        values.push(like, like)
+      }
     }
 
     // 用户端团队可见性：全部团队可见（默认/存量）或指定团队集合里含当前团队才可见。
@@ -409,10 +419,11 @@ export async function getProductsPaginated(params: {
         products = products.filter(p => p.status === 'published')
       }
       if (params.keyword) {
-        const keyword = params.keyword.toLowerCase()
+        const keyword = params.keyword
+        // 与 SQL 侧同口径：剔除否定写法后匹配，「限三」不命中「不限三」
         products = products.filter(p =>
-          p.title?.toLowerCase().includes(keyword) ||
-          p.description?.toLowerCase().includes(keyword)
+          matchesKeyword(p.title, keyword) ||
+          matchesKeyword(p.description, keyword)
         )
       }
       // teamKey 不做过滤：文件存储里的产品不含订单资源分配信息，

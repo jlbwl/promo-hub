@@ -334,8 +334,34 @@ describe('data/product.ts', () => {
 
       const countSql = String(mockQueryOne.mock.calls[0]?.[0])
       const countParams = (mockQueryOne.mock.calls[0]?.[1] || []) as unknown[]
-      expect(countSql).toContain("title LIKE ? ESCAPE '!'")
+      expect(countSql).toContain("REPLACE(title, ?, '') LIKE ? ESCAPE '!'")
       expect(countParams).toContain('%50!%!_off!!%')
+    })
+
+    it('搜「限三」先剔除「不限三」再匹配，不命中否定写法', async () => {
+      mockQueryOne.mockResolvedValue({ total: 0 } as never)
+      mockQuery.mockResolvedValue([])
+
+      await getProductsPaginated({ keyword: '限三', status: 'published', page: 1, pageSize: 10 })
+
+      const countSql = String(mockQueryOne.mock.calls[0]?.[0])
+      const countParams = (mockQueryOne.mock.calls[0]?.[1] || []) as unknown[]
+      expect(countSql).toContain("REPLACE(title, ?, '') LIKE ? ESCAPE '!'")
+      expect(countSql).toContain("REPLACE(description, ?, '') LIKE ? ESCAPE '!'")
+      expect(countParams).toEqual(['published', '不限三', '%限三%', '不限三', '%限三%'])
+    })
+
+    it('搜「不限三」保持原样包含匹配，仍能命中带否定前缀的产品', async () => {
+      mockQueryOne.mockResolvedValue({ total: 0 } as never)
+      mockQuery.mockResolvedValue([])
+
+      await getProductsPaginated({ keyword: '不限三', status: 'published', page: 1, pageSize: 10 })
+
+      const countSql = String(mockQueryOne.mock.calls[0]?.[0])
+      const countParams = (mockQueryOne.mock.calls[0]?.[1] || []) as unknown[]
+      expect(countSql).toContain("title LIKE ? ESCAPE '!'")
+      expect(countSql).not.toContain('REPLACE(')
+      expect(countParams).toEqual(['published', '%不限三%', '%不限三%'])
     })
 
     it('销量只统计已通过/待发放/已结算订单', async () => {
@@ -407,6 +433,19 @@ describe('data/product.ts', () => {
         '[产品查询] 数据库错误:',
         expect.objectContaining({ fallback: 'memory' })
       )
+    })
+
+    it('降级到内存存储时同样不把「不限三」算进「限三」', async () => {
+      mockQueryOne.mockRejectedValueOnce(new Error('db down'))
+      vi.mocked(memReadProducts).mockResolvedValueOnce([
+        { id: 'p1', title: '不限三养老年金', description: '', status: 'published', price: 100 },
+        { id: 'p2', title: '限三养老年金', description: '', status: 'published', price: 100 },
+        { id: 'p3', title: '不限制3户产品', description: '', status: 'published', price: 100 },
+      ] as never)
+
+      const result = await getProductsPaginated({ keyword: '限三', page: 1, pageSize: 10 })
+
+      expect(result.list.map((product) => product.id)).toEqual(['p2'])
     })
   })
 })
