@@ -13,6 +13,7 @@ import positionalSheetWords from './fixtures/aiWorkbench/positionalSheetWords.js
 import docxSample from './fixtures/aiWorkbench/docxSample.json'
 import {
   AUTO_MATCH_MIN_SCORE,
+  allocatePositionalTitle,
   buildMatchDicts,
   businessKeyOfText,
   classifyNoteText,
@@ -761,15 +762,15 @@ describe('parsePriceSheet 无表头版式（12.26-12.27 排单计划真实截图
     expect(sheet.rows.map((row) => row.price)).toEqual([18, 15, 50, 15, 15, 20, 100])
   })
 
-  it('产品标题按「券商-户类型简称-卡种」，业务键跨批次稳定', () => {
+  it('产品标题按「券商+户类型+卡种-数据」，业务键跨批次稳定', () => {
     expect(sheet.rows.map((row) => row.productName)).toEqual([
-      '中泰证券-限三任意卡',
-      '中信建投-不限三任意卡',
-      '中信建投-不限三中信卡',
-      '华泰证券-基金户任意卡',
-      '华泰证券-基金户建行卡',
-      '西南证状-限三任意卡',
-      '招商信用卡-面签'
+      '中泰限制3户任意卡-数据',
+      '中信建投不限制3户任意卡-数据',
+      '中信建投不限制3户中信卡-数据',
+      '华泰基金户任意卡-数据',
+      '华泰基金户建行卡-数据',
+      '西南证状限制3户任意卡-数据',
+      '招商信用卡面签-数据'
     ])
     expect(sheet.rows[0].businessKey).toBe('中泰|限制3户|任意卡')
     expect(sheet.rows[6].businessKey).toBe('招商信用卡|面签|')
@@ -803,7 +804,7 @@ describe('matchDocToRow 无编号匹配（真实文件名 + 真实价格单）',
     )
     expect(match.ambiguous).toBe(false)
     expect(match.rowIndex).toBe(0)
-    expect(rows[match.rowIndex as number].productName).toBe('中泰证券-限三任意卡')
+    expect(rows[match.rowIndex as number].productName).toBe('中泰限制3户任意卡-数据')
     expect(match.score).toBeGreaterThanOrEqual(AUTO_MATCH_MIN_SCORE)
   })
 
@@ -849,7 +850,7 @@ describe('matchDocToRow 无编号匹配（真实文件名 + 真实价格单）',
 describe('无编号渠道的标题/业务键归一化', () => {
   it('户类型同义写法归一（限三 ↔ 限制3户，不限三第一优先）', () => {
     const row = { broker: '中泰证券', limitType: '限制3户', cardType: '任意卡' }
-    expect(positionalTitle(row)).toBe('中泰证券-限三任意卡')
+    expect(positionalTitle(row)).toBe('中泰限制3户任意卡-数据')
     expect(positionalBusinessKey(row)).toBe('中泰|限制3户|任意卡')
     expect(positionalBusinessKey({ broker: '中泰', limitType: '限三', cardType: '任意' })).toBe(
       '中泰|限制3户|任意卡'
@@ -875,9 +876,25 @@ describe('无编号渠道的标题/业务键归一化', () => {
   it('库内标题按业务键反查：券商/卡种只认本轮价格表出现过的写法', () => {
     const dicts = buildMatchDicts(positionalRows())
     expect(businessKeyOfText('中泰证券-限三任意卡', dicts)).toBe('中泰|限制3户|任意卡')
+    expect(businessKeyOfText('中泰限制3户任意卡-数据', dicts)).toBe('中泰|限制3户|任意卡')
     expect(businessKeyOfText('中信建投-不限三任意卡', dicts)).toBe('中信建投|不限制3户|任意卡')
     // 老渠道标题里的券商不在本轮价格表里 → 不产生业务键，两边互不干扰
     expect(businessKeyOfText('财通不限三任意卡-数据', dicts)).toBe('')
+  })
+
+  it('全局重名规避：按 ~ ! # 依次换标识符，用完再追加序号，仍冲突返回 null', () => {
+    const base = '中泰限制3户任意卡-数据'
+    expect(allocatePositionalTitle(base, () => false)).toBe(base)
+    expect(allocatePositionalTitle(base, (title) => title === base)).toBe('中泰限制3户任意卡~数据')
+    expect(
+      allocatePositionalTitle(base, (title) => title === base || title === '中泰限制3户任意卡~数据')
+    ).toBe('中泰限制3户任意卡!数据')
+    expect(
+      allocatePositionalTitle(base, (title) => title === base || /[~!]/.test(title))
+    ).toBe('中泰限制3户任意卡#数据')
+    const taken = new Set([base, '中泰限制3户任意卡~数据', '中泰限制3户任意卡!数据', '中泰限制3户任意卡#数据'])
+    expect(allocatePositionalTitle(base, (title) => taken.has(title))).toBe('中泰限制3户任意卡~2数据')
+    expect(allocatePositionalTitle(base, () => true)).toBeNull()
   })
 })
 

@@ -30,15 +30,6 @@ const LIMIT_RULES: Array<{ pattern: RegExp; value: string }> = [
   { pattern: /双开/, value: '双开' }
 ]
 
-/** 标题里户类型的简称：限制3户 → 限三（与业务方给的标题样例「中泰证券-限三任意卡」一致） */
-const LIMIT_SHORT: Record<string, string> = {
-  限制3户: '限三',
-  不限制3户: '不限三',
-  基金户: '基金户',
-  面签: '面签',
-  双开: '双开'
-}
-
 /** 卡种：先认「双开任意卡」「任意卡」，其余取「两字 + 卡」 */
 export function normalizeCardType(input: string): string {
   const text = normalizeCellText(input)
@@ -64,15 +55,50 @@ export function normalizeLimitType(input: string): string {
   return ''
 }
 
-/** 无编号渠道的产品标题：券商 + 户类型简称 + 卡种，如「中泰证券-限三任意卡」 */
+/** 无编号渠道标题里统一的产品后缀（与原有渠道「xxx-数据」的叫法保持一致） */
+export const POSITIONAL_TITLE_SUFFIX = '-数据'
+/** 与其它渠道经理重名时依次替换的标识符（替换掉 -数据 前的连字符） */
+export const TITLE_SEPARATORS = ['~', '!', '#'] as const
+
+/**
+ * 无编号渠道的产品标题：券商 + 户类型 + 卡种 + -数据，中间不加连字符。
+ * 例：中泰 + 限制3户 + 任意卡 → 「中泰限制3户任意卡-数据」
+ */
 export function positionalTitle(row: Pick<SheetRow, 'broker' | 'limitType' | 'cardType'>): string {
-  const broker = normalizeCellText(row.broker ?? '')
-  const limitKey = normalizeLimitType(row.limitType ?? '')
-  const limit = LIMIT_SHORT[limitKey] ?? normalizeCellText(row.limitType ?? '')
-  const card = normalizeCellText(row.cardType ?? '')
-  const body = `${limit}${card}`
-  if (!body) return broker
-  return broker ? `${broker}-${body}` : body
+  const parts = [
+    normalizeBrokerName(row.broker ?? ''),
+    normalizeLimitType(row.limitType ?? ''),
+    normalizeCardType(row.cardType ?? '')
+  ].filter(Boolean)
+  return `${parts.join('')}${POSITIONAL_TITLE_SUFFIX}`
+}
+
+/**
+ * 全局重名规避（提交前算好，不靠撞 409 重试）。
+ *
+ * 本渠道经理自己的同名产品由调用方先认领（归为同一产品，改名无意义），
+ * 这里只处理「标题被其它渠道经理占用」：按 ~ ! # 依次替换 -数据 前的连字符，
+ * 三个都用完仍冲突时再追加序号，仍冲突返回 null 由调用方转人工。
+ */
+export function allocatePositionalTitle(
+  base: string,
+  isTaken: (candidate: string) => boolean
+): string | null {
+  if (!isTaken(base)) return base
+  const stem = base.endsWith(POSITIONAL_TITLE_SUFFIX)
+    ? base.slice(0, -POSITIONAL_TITLE_SUFFIX.length)
+    : base
+  for (const separator of TITLE_SEPARATORS) {
+    const candidate = `${stem}${separator}数据`
+    if (!isTaken(candidate)) return candidate
+  }
+  for (let index = 2; index <= 9; index += 1) {
+    for (const separator of TITLE_SEPARATORS) {
+      const candidate = `${stem}${separator}${index}数据`
+      if (!isTaken(candidate)) return candidate
+    }
+  }
+  return null
 }
 
 /** 无编号渠道的业务键：券商|户类型|卡种（同一产品跨批次稳定） */

@@ -740,8 +740,8 @@ describe('AiWorkbenchService 无编号渠道（真样本 12.26-12.27 排单计�
     expect(result.items).toHaveLength(2)
     expect(result.items.map((item) => item.action)).toEqual(['create', 'create'])
     expect(result.items.map((item) => item.title)).toEqual([
-      '中泰证券-限三任意卡',
-      '中信建投-不限三任意卡'
+      '中泰限制3户任意卡-数据',
+      '中信建投不限制3户任意卡-数据'
     ])
     expect(result.items.map((item) => item.businessKey)).toEqual([
       '中泰|限制3户|任意卡',
@@ -784,7 +784,7 @@ describe('AiWorkbenchService 无编号渠道（真样本 12.26-12.27 排单计�
 
     expect(result.results[0].code).toBe('OK_CREATED')
     const [payload] = mocks.createProduct.mock.calls[0]
-    expect(payload.title).toBe('中泰证券-限三任意卡')
+    expect(payload.title).toBe('中泰限制3户任意卡-数据')
     expect(payload.price).toBe(16)
     expect(payload.options).toEqual([
       { label: '中泰限三任意卡-手填可搭配三方-签约投顾', redirectUrl: positionalDocs.zhongtai.qrLink }
@@ -808,5 +808,79 @@ describe('AiWorkbenchService 无编号渠道（真样本 12.26-12.27 排单计�
     expect(result.items[0].docCount).toBe(2)
     expect(result.items[0].options).toHaveLength(2)
     expect(result.items[0].reasons.join('')).toContain('合并 2 份资料')
+  })
+})
+
+describe('AiWorkbenchService 无编号渠道的标题生成与全局查重', () => {
+  let service: InstanceType<typeof AiWorkbenchService>
+
+  beforeEach(() => {
+    cacheStore.clear()
+    vi.clearAllMocks()
+    mocks.query.mockResolvedValue([])
+    service = new AiWorkbenchService()
+  })
+
+  function libraryRow(overrides: Record<string, unknown>): Record<string, unknown> {
+    return {
+      id: 'p_x',
+      title: '中泰限制3户任意卡-数据',
+      status: 'published',
+      price: 16,
+      priceCents: 1600,
+      options: JSON.stringify([{ label: '中泰限三任意卡-数据', redirectUrl: positionalDocs.zhongtai.qrLink }]),
+      managerId: 'm2',
+      ...overrides
+    }
+  }
+
+  it('本渠道经理已有同名产品 → 归为同一产品，不新建', async () => {
+    mocks.query.mockResolvedValue([
+      libraryRow({ id: 'p_own', managerId: MANAGER_ID, status: 'offline', price: 16, priceCents: 1600 })
+    ])
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: positionalSheetWords,
+      docs: [
+        { fileName: positionalDocs.zhongtai.fileName, buffer: await buildPositionalDocx(positionalDocs.zhongtai) }
+      ]
+    })
+
+    expect(preview.items[0].title).toBe('中泰限制3户任意卡-数据')
+    expect(preview.items[0].productId).toBe('p_own')
+    // 经理自己下架的同名产品 → 重新上架，而不是新建一个同名产品
+    expect(preview.items[0].action).toBe('republish')
+    expect(preview.summary.create).toBe(0)
+  })
+
+  it('同名产品在其它渠道经理库内 → 按 ~ ! # 依序换标识符，提交前就定好标题', async () => {
+    mocks.query.mockResolvedValue([
+      libraryRow({ id: 'p_m2', managerId: 'm2' }),
+      libraryRow({ id: 'p_m3', managerId: 'm3', title: '中泰限制3户任意卡~数据' })
+    ])
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: positionalSheetWords,
+      docs: [
+        { fileName: positionalDocs.zhongtai.fileName, buffer: await buildPositionalDocx(positionalDocs.zhongtai) }
+      ]
+    })
+
+    expect(preview.items[0].action).toBe('create')
+    expect(preview.items[0].title).toBe('中泰限制3户任意卡!数据')
+    expect(preview.items[0].warnings.join('')).toContain('已被其它渠道的产品占用')
+  })
+
+  it('标题完全没被占用 → 直接用「券商+户类型+卡种-数据」', async () => {
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: positionalSheetWords,
+      docs: [
+        { fileName: positionalDocs.zhongtai.fileName, buffer: await buildPositionalDocx(positionalDocs.zhongtai) }
+      ]
+    })
+
+    expect(preview.items[0].title).toBe('中泰限制3户任意卡-数据')
+    expect(preview.items[0].warnings.join('')).not.toContain('占用')
   })
 })

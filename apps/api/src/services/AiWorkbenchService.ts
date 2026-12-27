@@ -26,6 +26,7 @@ import { withRedisLock } from '../utils/redisLock.js'
 import { isAliyunOcrConfigured, recognizeSheetWords } from './AliyunOcrService.js'
 import logger from '../utils/logger.js'
 import {
+  allocatePositionalTitle,
   buildMatchDicts,
   businessKeyOfText,
   composeDescription,
@@ -379,10 +380,17 @@ export class AiWorkbenchService {
     const libraryByBusinessKey = new Map<string, LibraryEntry>()
     const libraryEntries: LibraryEntry[] = []
     const titleSet = new Set<string>()
+    /** 全局标题占用（归一化后，含其它渠道经理） */
+    const globalTitleSet = new Set<string>()
+    /** 本渠道经理自己的标题 → 库内产品（同名即同一产品，不改名） */
+    const ownTitleIndex = new Map<string, LibraryEntry>()
     // 无编号渠道的词典只取本轮价格表出现过的写法，避免与编号渠道串味
     const matchDicts = buildMatchDicts(sheet.rows)
     for (const row of libraryRows) {
-      titleSet.add(String(row.title ?? '').trim())
+      const rawTitle = String(row.title ?? '').trim()
+      titleSet.add(rawTitle)
+      const normalizedTitle = normalizeTitleText(rawTitle)
+      if (normalizedTitle) globalTitleSet.add(normalizedTitle)
       // 同编号匹配只认本经理的产品，标题查重则是全局（products.title 全局唯一）
       if (row.managerId !== input.managerId) continue
       const price = Number(readYuan(row.priceCents, row.price)) || 0
@@ -395,6 +403,8 @@ export class AiWorkbenchService {
       }
       libraryEntries.push(entry)
       libraryByTitle.set(normalizeTitleText(entry.title), entry)
+      // 本经理的同名产品：无编号渠道命中标题即视为同一产品
+      if (normalizedTitle) ownTitleIndex.set(normalizedTitle, entry)
       const productKey = optionMatchKey(entry.title)
       if (productKey) {
         const list = libraryByProductKey.get(productKey) ?? []
@@ -640,14 +650,38 @@ export class AiWorkbenchService {
       knownPriceByKey.set(row.businessKey, prices)
     }
     const matchedRowKeys = new Set<string>()
+    /** 本批次已分配的标题，避免同一批里两行撞名 */
+    const reservedTitles = new Set<string>()
     for (const group of positionalGroups.values()) {
       const row = group.row
       const businessKey = group.businessKey
       matchedRowKeys.add(businessKey)
       // 同一业务键在价格单里出现多行且单价不一致：无法判断资料属于哪一行，整组转人工
       const priceConflict = (knownPriceByKey.get(businessKey)?.size ?? 0) > 1
-      const library = libraryByBusinessKey.get(businessKey) ?? null
-      const title = positionalTitle(row)
+      const baseTitle = positionalTitle(row)
+      // 归属：先按业务键，再按「本经理同名标题」——本经理已有同名产品即视为同一产品，不改名
+      const library =
+        libraryByBusinessKey.get(businessKey) ?? ownTitleIndex.get(normalizeTitleText(baseTitle)) ?? null
+      let title = library ? library.title : baseTitle
+      let renameNotice = ''
+      let titleExhausted = false
+      if (!library) {
+        // products.title 是全局唯一（不带 managerId），所以在提交前就把重名规避算好，
+        // 不依赖撞 409 再重试：被其它渠道经理占用时按 ~ ! # 依次换标识符。
+        const allocated = allocatePositionalTitle(baseTitle, (candidate) => {
+          const key = normalizeTitleText(candidate)
+          return globalTitleSet.has(key) || reservedTitles.has(key)
+        })
+        if (allocated === null) {
+          titleExhausted = true
+        } else {
+          title = allocated
+          reservedTitles.add(normalizeTitleText(allocated))
+          if (allocated !== baseTitle) {
+            renameNotice = `标题「${baseTitle}」已被其它渠道的产品占用，本批使用「${allocated}」`
+          }
+        }
+      }
       const link = group.docs.find((item) => item.link)?.link ?? ''
       const decision = decidePositionalItem({
         businessKey,
@@ -657,7 +691,7 @@ export class AiWorkbenchService {
         library,
         links: group.docs.map((item) => item.link),
         docCount: group.docs.length,
-        titleTaken: !library && titleSet.has(title),
+        titleTaken: titleExhausted,
         priceDeductionCents
       })
 
@@ -672,6 +706,7 @@ export class AiWorkbenchService {
       })
 
       const itemWarnings = [...decision.warnings]
+      if (renameNotice) itemWarnings.push(renameNotice)
       const linkMissing = group.docs.filter((item) => !item.link)
       if (linkMissing.length > 0) {
         itemWarnings.push('部分资料未识别到二维码链接，需人工补充做单链接')

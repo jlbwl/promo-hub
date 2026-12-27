@@ -22,6 +22,9 @@ export {
   normalizeLimitType,
   positionalBusinessKey,
   positionalTitle,
+  allocatePositionalTitle,
+  POSITIONAL_TITLE_SUFFIX,
+  TITLE_SEPARATORS,
   AUTO_MATCH_MIN_MARGIN,
   AUTO_MATCH_MIN_SCORE
 } from './match.js'

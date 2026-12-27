@@ -247,7 +247,7 @@
               v-if="row.businessKey"
               class="sub-text"
             >
-              {{ row.businessKey.split('|').filter(Boolean).join('-') }}
+              {{ row.businessKey.split('|').filter(Boolean).join('') }}
             </div>
           </template>
         </el-table-column>
