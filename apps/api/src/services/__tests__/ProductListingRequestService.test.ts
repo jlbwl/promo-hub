@@ -16,10 +16,26 @@ const dataMock = vi.hoisted(() => ({
   insertOperationLog: vi.fn(async () => undefined),
 }))
 
-const cacheMock = vi.hoisted(() => ({
-  delete: vi.fn(async () => undefined),
-  deletePattern: vi.fn(async () => undefined),
-}))
+const cacheMock = vi.hoisted(() => {
+  const store = new Map<string, unknown>()
+  return {
+    store,
+    delete: vi.fn(async () => undefined),
+    deletePattern: vi.fn(async () => undefined),
+    // 发布锁依赖：带真实 SET NX 语义，单测里按进程内互斥处理
+    setIfAbsent: vi.fn(async (key: string, value: unknown) => {
+      if (store.has(key)) return false
+      store.set(key, value)
+      return true
+    }),
+    releaseIfMatch: vi.fn(async (key: string, value: unknown) => {
+      if (store.get(key) !== value) return false
+      store.delete(key)
+      return true
+    }),
+    clearLocks: () => store.clear(),
+  }
+})
 
 vi.mock('../../data/index.js', () => dataMock)
 

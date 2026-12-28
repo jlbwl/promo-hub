@@ -16,6 +16,21 @@
         </el-icon>
       </button>
       <span class="mobile-page-title">{{ currentTitle }}</span>
+      <router-link
+        to="/notifications"
+        class="mobile-icon-btn notification-entry"
+        aria-label="消息中心"
+      >
+        <el-badge
+          :value="unreadBadgeText"
+          :hidden="managerUnreadCount === 0"
+          :max="99"
+        >
+          <el-icon :size="20">
+            <Bell />
+          </el-icon>
+        </el-badge>
+      </router-link>
       <span class="mobile-manager-name">{{ managerName }}</span>
     </header>
 
@@ -143,6 +158,21 @@
           <span class="page-title">{{ currentTitle }}</span>
         </div>
         <div class="header-right">
+          <router-link
+            to="/notifications"
+            class="notification-entry"
+            aria-label="消息中心"
+          >
+            <el-badge
+              :value="unreadBadgeText"
+              :hidden="managerUnreadCount === 0"
+              :max="99"
+            >
+              <el-icon :size="18">
+                <Bell />
+              </el-icon>
+            </el-badge>
+          </router-link>
           <span class="manager-name">{{ managerName }}</span>
           <el-button
             type="danger"
@@ -181,11 +211,18 @@ import {
   User,
   Fold,
   Expand,
-  SwitchButton
+  SwitchButton,
+  Bell
 } from '@element-plus/icons-vue'
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import { useSwipeBack } from '../composables/useSwipeBack'
+import {
+  managerUnreadCount,
+  refreshManagerUnread,
+  startManagerUnreadPolling,
+  stopManagerUnreadPolling,
+} from '../composables/useManagerUnread'
 
 const route = useRoute()
 const router = useRouter()
@@ -215,6 +252,11 @@ const menuItems = [
 
 // 顶栏渠道名称：桌面/移动共用 managerProfile，管理端改名后由轮询在 5s 内同步
 const managerName = computed(() => managerProfile.teamName || managerProfile.name || '经理')
+
+// 消息角标：>99 显示 99+，未读为 0 时不渲染角标
+const unreadBadgeText = computed(() =>
+  managerUnreadCount.value > 99 ? '99+' : String(managerUnreadCount.value)
+)
 
 const readManagerSnapshot = (): Record<string, string> => {
   try {
@@ -344,6 +386,8 @@ onMounted(() => {
   void fetchLatestProfile()
   startProfileSync()
   document.addEventListener('visibilitychange', handleVisibilityChange)
+  // 消息未读角标：进入后台即拉一次并开始分钟级轮询
+  startManagerUnreadPolling()
 })
 
 onUnmounted(() => {
@@ -354,6 +398,11 @@ onUnmounted(() => {
 
 // 每次切换页面重新同步，进入新页面时立即拿到最新名称
 watch(() => route.path, fetchLatestProfile)
+
+// 离开消息页时刷新一次角标，保证已读后顶栏立刻同步
+watch(() => route.path, (path) => {
+  if (path !== '/notifications') void refreshManagerUnread()
+})
 
 // 当前激活菜单
 const activeMenu = computed(() => route.path)
@@ -378,6 +427,8 @@ const handleLogout = async () => {
     syncStopped = true
     stopProfileSync()
     resetManagerProfile()
+    // 停止消息角标轮询并清零，避免把上一个账号的未读数带到下次登录
+    stopManagerUnreadPolling()
 
     // 服务端吊销 refresh token，并清除本端全部登录态
     const refreshToken = localStorage.getItem('manager_refresh_token')
@@ -522,6 +573,21 @@ const handleLogout = async () => {
 
   &:active {
     background-color: #f0f2f5;
+  }
+}
+
+/* 消息入口：移动端复用 icon 按钮样式，桌面端顶栏右侧图标 */
+.notification-entry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #606266;
+  text-decoration: none;
+
+  &:hover,
+  &:focus {
+    color: #409eff;
+    text-decoration: none;
   }
 }
 

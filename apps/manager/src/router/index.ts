@@ -21,6 +21,7 @@ const CommissionListView = () => import('@/views/commission/CommissionListView.v
 const SettlementListView = () => import('@/views/settlement/SettlementListView.vue')
 const SettlementDetailView = () => import('@/views/settlement/SettlementDetailView.vue')
 const ProfileView = () => import('@/views/ProfileView.vue')
+const NotificationsView = () => import('@/views/notifications/NotificationsView.vue')
 
 // 路由配置
 const routes: RouteRecordRaw[] = [
@@ -82,6 +83,12 @@ const routes: RouteRecordRaw[] = [
         name: 'SettlementDetail',
         component: SettlementDetailView,
         meta: { title: '结算批次详情' }
+      },
+      {
+        path: 'notifications',
+        name: 'Notifications',
+        component: NotificationsView,
+        meta: { title: '消息中心' }
       },
       {
         path: 'profile',

@@ -611,6 +611,39 @@ export interface NotificationReconcileResult {
   unreconciledCount: number
 }
 
+// ============ 渠道经理站内消息 ============
+
+/** 经理端消息类型：产品被同链接高价产品替代下架 / 系统提示 */
+export type ManagerNotificationType = 'product_offline' | 'system'
+
+/** 经理端单条消息 */
+export interface ManagerNotificationItem {
+  id: string
+  type: ManagerNotificationType
+  title: string
+  content: string
+  isRead: boolean
+  /** ISO 8601 瞬时字符串 */
+  createdAt: string
+}
+
+export interface ManagerNotificationListResult extends PaginatedResponse<ManagerNotificationItem> {
+  /** 本人未读消息数（顶栏角标同口径） */
+  unreadCount: number
+}
+
+export interface ManagerNotificationUnreadCount {
+  /** 未读消息条数 */
+  unreadCount: number
+}
+
+export interface ManagerNotificationReadResult {
+  /** 本次实际标记为已读的条数 */
+  updated: number
+  /** 标记后的未读条数（角标即时更新） */
+  unreadCount: number
+}
+
 // ============ 通用 ============
 export interface PaginatedResponse<T> {
   list: T[]

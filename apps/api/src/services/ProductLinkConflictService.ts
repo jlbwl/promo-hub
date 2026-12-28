@@ -18,11 +18,19 @@
 import { AppError, ErrorCode, HttpStatus, getErrorMessage, type ProductOption } from '@promo/shared'
 import { insertOperationLog, readManager, readPublishedProductsForLinkCheck, updateProduct } from '../data/index.js'
 import { normalizeLinkKey } from '../utils/aiWorkbench/text.js'
+import { LockTimeoutError, withRedisLock } from '../utils/redisLock.js'
+import { notifyProductReplacedOffline } from './ManagerNotificationService.js'
 import { CacheKeys, getCacheService } from './cache/index.js'
 import logger from '../utils/logger.js'
 
 /** 金额比较容差：避免浮点误差把「同价」判成「高价/低价」 */
 const PRICE_EPSILON = 1e-6
+
+/** 上架锁：只覆盖「校验 + 写入 + 强制下架」，粒度按归一化后的做单链接 */
+const PUBLISH_LOCK_PREFIX = 'product:publish:link:'
+const PUBLISH_LOCK_TTL_SECONDS = 15
+const PUBLISH_LOCK_RETRIES = 20
+const PUBLISH_LOCK_RETRY_DELAY_MS = 50
 
 /** 系统自动下架操作在操作日志里的操作人标识 */
 const SYSTEM_OPERATOR = { adminId: 'system', adminPhone: '', adminName: '系统' }
@@ -55,6 +63,13 @@ export interface PublishLinkCheckResult {
   replaced: LinkConflictItem[]
 }
 
+/** 加锁上架的结果：写入结果 + 面向本次上架人的提示 */
+export interface GuardedPublishResult<T> {
+  result: T
+  /** 已自动下架的低价产品说明；无需提示时为 null */
+  notice: string | null
+}
+
 function formatPrice(price: number): string {
   return `${(Number(price) || 0).toFixed(2)} 元`
 }
@@ -77,6 +92,65 @@ function collectLinkKeys(options?: ProductOption[]): Map<string, string> {
 }
 
 export class ProductLinkConflictService {
+  /**
+   * 按做单链接加锁的上架入口：**所有**能进入「已上架」的写入都应走这里，
+   * 而不是自己组合 assertCanPublish + 写入 + forceOfflineReplaced。
+   *
+   * 锁粒度 = 归一化后的做单链接（多链接产品按字典序依次加锁，避免互等死锁），
+   * 因此无关产品不会互相等待；同一链接的并发上架被串行化，后到的一方会在锁内
+   * 重新校验并被 409 拦下，不会出现双方都通过。
+   *
+   * 锁内只做「校验 + 写入 + 强制下架」，不开启长事务、不做耗时外部调用。
+   */
+  async guardPublish<T>(
+    input: PublishLinkCheckInput,
+    write: () => Promise<T>
+  ): Promise<GuardedPublishResult<T>> {
+    const run = async (): Promise<GuardedPublishResult<T>> => {
+      // 必须在锁内校验：等锁期间旧产品可能已被别的上架操作下架/改价
+      const check = await this.assertCanPublish(input)
+      const result = await write()
+      await this.forceOfflineReplaced(check.replaced, {
+        productTitle: input.productTitle,
+        managerId: input.managerId,
+        price: input.price,
+      })
+      return { result, notice: this.buildNotice(check) }
+    }
+
+    const keys = Array.from(collectLinkKeys(input.options).keys()).sort()
+    if (keys.length === 0) return run()
+
+    try {
+      return await this.withLinkLocks(keys, run)
+    } catch (error) {
+      if (!(error instanceof LockTimeoutError)) throw error
+      // 锁等待超时：给出可读提示（409），不是 500
+      throw new AppError(
+        '该做单链接正在被其他上架操作占用，请稍后重试',
+        ErrorCode.PRODUCT_LINK_BUSY,
+        HttpStatus.CONFLICT,
+        { reason: 'PRODUCT_LINK_BUSY', link: keys.join(',') }
+      )
+    }
+  }
+
+  /** 依次抢占多个链接锁（按调用方排好序），锁内再执行最后的链接 */
+  private async withLinkLocks<T>(keys: string[], task: () => Promise<T>): Promise<T> {
+    const [head, ...rest] = keys
+    if (!head) return task()
+    return withRedisLock(
+      `${PUBLISH_LOCK_PREFIX}${head}`,
+      () => this.withLinkLocks(rest, task),
+      {
+        ttlSeconds: PUBLISH_LOCK_TTL_SECONDS,
+        retries: PUBLISH_LOCK_RETRIES,
+        retryDelayMs: PUBLISH_LOCK_RETRY_DELAY_MS,
+        failOnTimeout: true,
+      }
+    )
+  }
+
   /**
    * 上架前置校验：只要同链接已存在「价格不低于本产品」的已上架产品就直接抛 409 阻止上架
    * （同价也算冲突）；只有价格严格高于全部旧价时才放行，并返回需要一并下架的旧产品。
@@ -137,7 +211,7 @@ export class ProductLinkConflictService {
   }
 
   /**
-   * 强制下架被高价产品替代的旧产品：写入下架原因 + 清理产品缓存 + 写操作日志。
+   * 强制下架被高价产品替代的旧产品：写入下架原因 + 清理产品缓存 + 给原渠道经理发站内消息 + 写操作日志。
    * 单条失败不阻断其它产品，也不回滚已成功的上架（日志里保留失败明细便于排查）。
    */
   async forceOfflineReplaced(
@@ -188,7 +262,20 @@ export class ProductLinkConflictService {
           productId: item.productId,
           error: getErrorMessage(error),
         })
+        // 下架没成功就不发「已被下架」的消息，避免误导经理
+        continue
       }
+
+      // 站内消息：失败只记日志（notify* 内部已兜底），绝不影响下架/上架结果
+      await notifyProductReplacedOffline({
+        managerId: item.managerId,
+        productTitle: item.title,
+        productPrice: item.price,
+        link,
+        replacementTitle: replacement.productTitle,
+        replacementPrice: replacement.price,
+        replacementManagerName: replacementManager,
+      })
     }
   }
 

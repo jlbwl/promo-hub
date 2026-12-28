@@ -27,6 +27,26 @@ export interface RedisLockOptions {
   retries?: number
   /** 每次重试间隔（毫秒） */
   retryDelayMs?: number
+  /**
+   * 抢锁重试耗尽时的行为：
+   * - false（默认）：降级为无锁执行，由调用方的唯一索引 / 业务窗口兜底；
+   * - true：抛出 LockTimeoutError，由调用方转成可读的业务提示。
+   *   「并发必须互斥」的场景（如按链接串行化上架校验）必须置 true，
+   *   否则降级等于放行两条并发写入。
+   */
+  failOnTimeout?: boolean
+}
+
+/** 抢锁超时（failOnTimeout 模式下抛出），调用方据此返回业务提示而不是 500 */
+export class LockTimeoutError extends Error {
+  public readonly code = 'LOCK_TIMEOUT'
+  public readonly key: string
+
+  constructor(key: string) {
+    super('系统繁忙，请稍后重试')
+    this.name = 'LockTimeoutError'
+    this.key = key
+  }
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -58,7 +78,12 @@ export async function withRedisLock<T>(
     if (attempt < retries) await sleep(retryDelayMs)
   }
 
-  // 抢锁超时：退化执行，由调用方的唯一索引 / 窗口查询兜底
+  // 抢锁超时：默认退化执行，由调用方的唯一索引 / 窗口查询兜底；
+  // 明确要求互斥（failOnTimeout）时抛错，避免并发双方同时进入临界区
+  if (options.failOnTimeout) {
+    logger.warn('[Lock] 抢锁重试耗尽，按互斥要求拒绝本次执行', { key, retries })
+    throw new LockTimeoutError(key)
+  }
   logger.warn('[Lock] 抢锁重试耗尽，降级为无锁执行（由数据库唯一索引/业务窗口兜底）', { key, retries })
   return task()
 }

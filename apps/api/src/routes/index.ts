@@ -20,6 +20,7 @@ import leadSourceRoutes from './leadSource.routes.js'
 import kbAdminRoutes from './kbAdmin.routes.js'
 import marketingLinkRoutes from './marketingLink.routes.js'
 import notificationRoutes from './notification.routes.js'
+import managerNotificationRoutes from './managerNotification.routes.js'
 import aiWorkbenchRoutes from './aiWorkbench.routes.js'
 
 const router: Router = Router()
@@ -54,6 +55,8 @@ router.use(kbAdminRoutes)
 router.use(marketingLinkRoutes)
 // 用户端站内通知：资金状态变更消息（预付款/结算款已打款）
 router.use(notificationRoutes)
+// 渠道经理站内消息：产品被同链接高价产品替代下架等运营通知
+router.use(managerNotificationRoutes)
 // 渠道经理 AI 工作台：价格表 + 资料文件识别预览与变更提交
 router.use(aiWorkbenchRoutes)
 

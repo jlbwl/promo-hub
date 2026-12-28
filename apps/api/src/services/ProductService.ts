@@ -337,35 +337,35 @@ export class ProductServiceImpl implements ProductService {
       updatedAt: now,
     }
 
-    // 同做单链接冲突校验：集中在此实现，经理端「新建即发布」也必须过这一关
-    const linkCheck =
-      finalStatus === 'published'
-        ? await productLinkConflictService.assertCanPublish({
-            productTitle: title,
-            managerId,
-            price: Number(product.price ?? 0),
-            options: product.options,
-          })
-        : null
-
-    await insertProduct(product as Product)
-
-    if (linkCheck) {
-      await productLinkConflictService.forceOfflineReplaced(linkCheck.replaced, {
-        productTitle: title,
-        managerId,
-        price: Number(product.price ?? 0),
-      })
+    const persist = async (): Promise<Product | null> => {
+      await insertProduct(product as Product)
+      const saved = await readProduct(product.id)
+      // 安全：禁止使用 cache.flush()，它会执行 Redis FLUSHDB，连带清空 refresh token、
+      // access token 黑名单、管理员单点登录令牌所在键空间；此处只做产品域精准失效。
+      await this.cache.delete(CacheKeys.PRODUCT_DETAIL(product.id))
+      await this.cache.deletePattern('product:list:*')
+      return saved
     }
 
-    const savedProduct = await readProduct(product.id)
+    // 同做单链接冲突校验 + 按链接加锁：集中在此实现，经理端「新建即发布」也必须过这一关
+    let savedProduct: Product | null
+    let notice: string | null = null
+    if (finalStatus === 'published') {
+      const guarded = await productLinkConflictService.guardPublish(
+        {
+          productTitle: title,
+          managerId,
+          price: Number(product.price ?? 0),
+          options: product.options,
+        },
+        persist
+      )
+      savedProduct = guarded.result
+      notice = guarded.notice
+    } else {
+      savedProduct = await persist()
+    }
 
-    // 安全：禁止使用 cache.flush()，它会执行 Redis FLUSHDB，连带清空 refresh token、
-    // access token 黑名单、管理员单点登录令牌所在键空间；此处只做产品域精准失效。
-    await this.cache.delete(CacheKeys.PRODUCT_DETAIL(product.id))
-    await this.cache.deletePattern('product:list:*')
-
-    const notice = linkCheck ? productLinkConflictService.buildNotice(linkCheck) : null
     if (savedProduct && notice) {
       ;(savedProduct as Product & { linkConflictNotice?: string }).linkConflictNotice = notice
     }
@@ -479,30 +479,33 @@ export class ProductServiceImpl implements ProductService {
       !wasPublished ||
       Math.abs(resultingPrice - existingPrice) > 1e-6 ||
       !optionsEqual(existingOptions, resultingOptions)
-    const linkCheck =
-      resultingStatus === 'published' && publishTouched
-        ? await productLinkConflictService.assertCanPublish({
-            productId: id,
-            productTitle: (updatedFields.title || existing.title || '').trim(),
-            managerId: existing.managerId || managerId,
-            price: resultingPrice,
-            options: resultingOptions,
-          })
-        : null
 
-    await updateProduct(id, updatedFields)
-    const updated = await readProduct(id)
+    const persist = async (): Promise<Product | null> => {
+      await updateProduct(id, updatedFields)
+      return readProduct(id)
+    }
 
-    if (linkCheck) {
-      await productLinkConflictService.forceOfflineReplaced(linkCheck.replaced, {
-        productTitle: (updatedFields.title || existing.title || '').trim(),
-        managerId: existing.managerId || managerId,
-        price: resultingPrice,
-      })
-      const notice = productLinkConflictService.buildNotice(linkCheck)
-      if (updated && notice) {
-        ;(updated as Product & { linkConflictNotice?: string }).linkConflictNotice = notice
-      }
+    let updated: Product | null
+    let linkConflictNotice: string | null = null
+    if (resultingStatus === 'published' && publishTouched) {
+      const guarded = await productLinkConflictService.guardPublish(
+        {
+          productId: id,
+          productTitle: (updatedFields.title || existing.title || '').trim(),
+          managerId: existing.managerId || managerId,
+          price: resultingPrice,
+          options: resultingOptions,
+        },
+        persist
+      )
+      updated = guarded.result
+      linkConflictNotice = guarded.notice
+    } else {
+      updated = await persist()
+    }
+
+    if (updated && linkConflictNotice) {
+      ;(updated as Product & { linkConflictNotice?: string }).linkConflictNotice = linkConflictNotice
     }
 
     if (listingReviewSubmitted) {

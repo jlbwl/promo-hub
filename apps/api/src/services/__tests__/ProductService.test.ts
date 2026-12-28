@@ -36,6 +36,17 @@ const cacheMock = vi.hoisted(() => {
     flush: vi.fn(async () => {
       store.clear()
     }),
+    // 发布锁依赖：带真实 SET NX 语义，单测里按进程内互斥处理
+    setIfAbsent: vi.fn(async (key: string, value: unknown) => {
+      if (store.has(full(key))) return false
+      store.set(full(key), value)
+      return true
+    }),
+    releaseIfMatch: vi.fn(async (key: string, value: unknown) => {
+      if (store.get(full(key)) !== value) return false
+      store.delete(full(key))
+      return true
+    }),
     connect: vi.fn().mockResolvedValue(undefined),
     disconnect: vi.fn().mockResolvedValue(undefined),
     getStats: vi.fn(() => ({ redisConnected: false, memoryCacheSize: store.size, memoryCacheKeys: [] })),

@@ -193,36 +193,31 @@ export class ProductListingRequestService {
         throwConflict('商品当前状态不支持审核上架，请刷新后重试')
       }
 
-      // 同做单链接冲突校验：审核通过即上架，与管理端/经理端/AI 工作台共用同一套比较逻辑。
-      // 价格低于已上架的同链接产品时直接 409 阻止审核通过（疑似二手单）。
-      const linkCheck =
-        product.status !== 'published'
-          ? await productLinkConflictService.assertCanPublish({
-              productId: product.id,
-              productTitle: product.title,
-              price: readYuan(product.priceCents, product.price),
-              options: deserialize<ProductOption>(product.options),
-            })
-          : null
-
+      // 同做单链接冲突校验 + 按链接加锁：审核通过即上架，与管理端/经理端/AI 工作台共用同一套逻辑。
+      // 价格不高于已上架的同链接产品时直接 409 阻止审核通过。
+      let linkConflictNotice: string | null = null
       if (product.status !== 'published') {
-        await updateProduct(product.id, {
-          status: 'published',
-          offlineReason: '',
-          offlineAt: null,
-          publishedAt: product.publishedAt || new Date(),
-        })
-        await invalidateProductCache(product.id)
-        if (linkCheck) {
-          await productLinkConflictService.forceOfflineReplaced(linkCheck.replaced, {
+        const guarded = await productLinkConflictService.guardPublish(
+          {
+            productId: product.id,
             productTitle: product.title,
             managerId: request.managerId,
             price: readYuan(product.priceCents, product.price),
-          })
-        }
+            options: deserialize<ProductOption>(product.options),
+          },
+          async () => {
+            await updateProduct(product.id, {
+              status: 'published',
+              offlineReason: '',
+              offlineAt: null,
+              publishedAt: product.publishedAt || new Date(),
+            })
+            await invalidateProductCache(product.id)
+            return true
+          }
+        )
+        linkConflictNotice = guarded.notice
       }
-
-      const linkConflictNotice = linkCheck ? productLinkConflictService.buildNotice(linkCheck) : null
 
       const approved = await reviewProductListingRequest(id, 'approved', adminRemark, adminName)
       if (!approved) throwNotFound('上架审核工单不存在', ErrorCode.NOT_FOUND)

@@ -51,6 +51,8 @@ const mountLayout = () => shallowMount(ManagerLayout, {
       'el-icon': true,
       'el-drawer': true,
       'el-button': true,
+      'el-badge': true,
+      'router-link': true,
       'router-view': true,
     },
   },
@@ -66,6 +68,13 @@ const profile = (teamName: string) => ({
 })
 
 const readSnapshot = () => JSON.parse(localStorage.getItem('manager_info') || '{}')
+
+/**
+ * 只统计「渠道资料」请求次数。
+ * 布局里还有消息未读角标轮询（同样走 get），混在一起统计会让断言随轮询节奏漂移。
+ */
+const profileCalls = () =>
+  vi.mocked(get).mock.calls.filter(([url]) => url === '/managers/m_1').length
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -93,7 +102,7 @@ describe('顶栏渠道名称自动同步', () => {
     const wrapper = mountLayout()
     await flushPromises()
 
-    expect(get).toHaveBeenCalledTimes(1)
+    expect(profileCalls()).toBe(1)
     expect(get).toHaveBeenCalledWith(
       '/managers/m_1',
       { _t: expect.any(Number) },
@@ -140,9 +149,9 @@ describe('顶栏渠道名称自动同步', () => {
     expect(wrapper.text()).toContain('旧渠道名')
     expect(routerPush).not.toHaveBeenCalled()
 
-    const callsAfter401 = vi.mocked(get).mock.calls.length
+    const callsAfter401 = profileCalls()
     await vi.advanceTimersByTimeAsync(12000)
-    expect(vi.mocked(get).mock.calls.length).toBe(callsAfter401)
+    expect(profileCalls()).toBe(callsAfter401)
 
     wrapper.unmount()
   })
@@ -155,21 +164,21 @@ describe('顶栏渠道名称自动同步', () => {
 
     const wrapper = mountLayout()
     await vi.advanceTimersByTimeAsync(0)
-    expect(get).toHaveBeenCalledTimes(1)
+    expect(profileCalls()).toBe(1)
 
     await vi.advanceTimersByTimeAsync(30000)
-    expect(get).toHaveBeenCalledTimes(2)
+    expect(profileCalls()).toBe(2)
 
     hidden = true
     document.dispatchEvent(new Event('visibilitychange'))
     await vi.advanceTimersByTimeAsync(60000)
-    expect(get).toHaveBeenCalledTimes(2)
+    expect(profileCalls()).toBe(2)
 
     hidden = false
     vi.mocked(get).mockResolvedValue(okResponse(profile('恢复后新名')))
     document.dispatchEvent(new Event('visibilitychange'))
     await vi.advanceTimersByTimeAsync(0)
-    expect(get).toHaveBeenCalledTimes(3)
+    expect(profileCalls()).toBe(3)
     expect(wrapper.text()).toContain('恢复后新名')
 
     wrapper.unmount()
@@ -199,11 +208,11 @@ describe('顶栏渠道名称自动同步', () => {
 
     const wrapper = mountLayout()
     await vi.advanceTimersByTimeAsync(0)
-    const callsBeforeUnmount = vi.mocked(get).mock.calls.length
+    const callsBeforeUnmount = profileCalls()
 
     wrapper.unmount()
     await vi.advanceTimersByTimeAsync(20000)
 
-    expect(vi.mocked(get).mock.calls.length).toBe(callsBeforeUnmount)
+    expect(profileCalls()).toBe(callsBeforeUnmount)
   })
 })

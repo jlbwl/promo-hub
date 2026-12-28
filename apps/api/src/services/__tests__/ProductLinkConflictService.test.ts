@@ -5,12 +5,35 @@ const dataMock = vi.hoisted(() => ({
   updateProduct: vi.fn(async () => undefined),
   insertOperationLog: vi.fn(async () => undefined),
   readManager: vi.fn(async () => null),
+  insertManagerNotifications: vi.fn(async () => 1),
 }))
 
-const cacheMock = vi.hoisted(() => ({
-  delete: vi.fn(async () => undefined),
-  deletePattern: vi.fn(async () => undefined),
-}))
+/** 带真实 SET NX 语义的假缓存：让发布锁在单测里真的互斥 */
+const cacheMock = vi.hoisted(() => {
+  const store = new Map<string, unknown>()
+  return {
+    store,
+    setIfAbsent: vi.fn(async (key: string, value: unknown) => {
+      if (store.has(key)) return false
+      store.set(key, value)
+      return true
+    }),
+    releaseIfMatch: vi.fn(async (key: string, value: unknown) => {
+      if (store.get(key) !== value) return false
+      store.delete(key)
+      return true
+    }),
+    delete: vi.fn(async (key: string) => {
+      store.delete(key)
+    }),
+    deletePattern: vi.fn(async (pattern: string) => {
+      const prefix = pattern.replace(/\*$/, '')
+      for (const key of Array.from(store.keys())) {
+        if (key.startsWith(prefix)) store.delete(key)
+      }
+    }),
+  }
+})
 
 vi.mock('../../data/index.js', () => dataMock)
 vi.mock('../cache/index.js', () => ({
@@ -45,6 +68,7 @@ const publishedProduct = (overrides: Partial<{
 describe('ProductLinkConflictService', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    cacheMock.store.clear()
   })
 
   it('没有任何做单链接时不查库直接放行', async () => {
@@ -218,6 +242,51 @@ describe('ProductLinkConflictService', () => {
     expect(log.operationType).toBe('offline')
     expect(log.targetId).toBe('p_old')
     expect(log.reason).toContain('疑似二手单')
+
+    // 站内消息：写给被下架产品所属渠道经理，内容含双方产品信息与处理建议
+    expect(dataMock.insertManagerNotifications).toHaveBeenCalledTimes(1)
+    const notice = dataMock.insertManagerNotifications.mock.calls[0][0] as Array<{
+      managerId: string
+      type: string
+      title: string
+      content: string
+    }>
+    expect(notice[0].managerId).toBe('m2')
+    expect(notice[0].type).toBe('product_offline')
+    expect(notice[0].title).toContain('低价产品')
+    expect(notice[0].content).toContain('低价产品')
+    expect(notice[0].content).toContain(LINK)
+    expect(notice[0].content).toContain('高价一手单')
+    expect(notice[0].content).toContain('王经理')
+    expect(notice[0].content).toContain('重新上架')
+  })
+
+  it('消息写入失败只记日志，下架结果不回滚也不抛错', async () => {
+    dataMock.readManager.mockResolvedValueOnce({ name: '王经理' } as never)
+    dataMock.insertManagerNotifications.mockRejectedValueOnce(new Error('notification table down'))
+
+    await expect(
+      productLinkConflictService.forceOfflineReplaced(
+        [
+          {
+            productId: 'p_old',
+            title: '低价产品',
+            managerId: 'm2',
+            managerName: '李经理',
+            price: 98,
+            link: LINK,
+          },
+        ],
+        { productTitle: '高价产品', managerId: 'm1', price: 168 }
+      )
+    ).resolves.toBeUndefined()
+
+    // 下架与日志已经完成，通知失败不影响它们
+    expect(dataMock.updateProduct).toHaveBeenCalledWith(
+      'p_old',
+      expect.objectContaining({ status: 'offline' })
+    )
+    expect(dataMock.insertOperationLog).toHaveBeenCalledTimes(1)
   })
 
   it('下架写入失败不影响其它产品，也不抛出异常', async () => {
@@ -248,5 +317,96 @@ describe('ProductLinkConflictService', () => {
     ).resolves.toBeUndefined()
 
     expect(dataMock.updateProduct).toHaveBeenCalledTimes(2)
+  })
+
+  describe('publish lock', () => {
+    it('同一做单链接并发上架：只有一方成功，另一方在锁内重新校验后被 409 拦下', async () => {
+      // 模拟真实库：已上架列表随写入变化
+      const publishedRows: Array<{
+        id: string
+        title: string
+        managerId: string
+        managerName: string
+        price: number
+        options: Array<{ label: string; redirectUrl: string }>
+      }> = []
+      dataMock.readPublishedProductsForLinkCheck.mockImplementation(async () => [...publishedRows])
+
+      // 让第一个请求的写入慢一点，制造并发窗口
+      let releaseFirstWrite: (() => void) | undefined
+      const firstWriteBlocked = new Promise<void>((resolve) => {
+        releaseFirstWrite = resolve
+      })
+
+      const high = productLinkConflictService.guardPublish(
+        { productTitle: '高价产品', managerId: 'm1', price: 168, options: [{ label: '资料A', redirectUrl: LINK }] },
+        async () => {
+          await firstWriteBlocked
+          publishedRows.push({
+            id: 'p_high',
+            title: '高价产品',
+            managerId: 'm1',
+            managerName: '王经理',
+            price: 168,
+            options: [{ label: '资料A', redirectUrl: LINK }],
+          })
+          return 'created-high'
+        }
+      )
+
+      const low = productLinkConflictService.guardPublish(
+        { productTitle: '低价产品', managerId: 'm2', price: 98, options: [{ label: '资料A', redirectUrl: LINK }] },
+        async () => {
+          publishedRows.push({
+            id: 'p_low',
+            title: '低价产品',
+            managerId: 'm2',
+            managerName: '李经理',
+            price: 98,
+            options: [{ label: '资料A', redirectUrl: LINK }],
+          })
+          return 'created-low'
+        }
+      )
+
+      // 等第二个请求进入等锁状态后再放行第一个
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      releaseFirstWrite?.()
+
+      await expect(high).resolves.toMatchObject({ result: 'created-high' })
+      const lowError = await low.catch((err) => err as { code: number; statusCode: number })
+      expect(lowError.code).toBe(3007)
+      expect(lowError.statusCode).toBe(409)
+
+      // 只落库了高价产品，锁全部释放
+      expect(publishedRows.map((row) => row.id)).toEqual(['p_high'])
+      expect(cacheMock.store.size).toBe(0)
+    })
+
+    it('抢锁超时返回可读的 409 提示，而不是 500', async () => {
+      // 一直抢不到锁
+      cacheMock.setIfAbsent.mockResolvedValue(false)
+
+      const error = await productLinkConflictService
+        .guardPublish(
+          { productTitle: '新品', managerId: 'm1', price: 100, options: [{ label: '资料A', redirectUrl: LINK }] },
+          async () => 'created'
+        )
+        .catch((err) => err as { code: number; statusCode: number; message: string })
+
+      expect(error.code).toBe(3008)
+      expect(error.statusCode).toBe(409)
+      expect(error.message).toContain('稍后重试')
+    })
+
+    it('无做单链接时不加锁，也不产生锁键', async () => {
+      const guarded = await productLinkConflictService.guardPublish(
+        { productTitle: '无链接产品', managerId: 'm1', price: 10, options: [{ label: '资料A' }] },
+        async () => 'created'
+      )
+
+      expect(guarded.result).toBe('created')
+      expect(cacheMock.setIfAbsent).not.toHaveBeenCalled()
+    })
   })
 })
