@@ -89,5 +89,11 @@ export async function adminReviewProductListingRequest(
     }),
   })
 
-  sendSuccess(res, result.request, approved ? '审核通过，商品已上架' : '已驳回上架申请')
+  sendSuccess(
+    res,
+    result.request,
+    approved
+      ? `审核通过，商品已上架${result.linkConflictNotice ? `；${result.linkConflictNotice}` : ''}`
+      : '已驳回上架申请'
+  )
 }

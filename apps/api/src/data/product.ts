@@ -25,6 +25,16 @@ type ProductRow = Omit<Product, 'price' | 'originalPrice' | 'prepayRatio' | 'sto
   requirePhone?: number | boolean | null
 }
 
+/** 同链接冲突校验用的已上架产品行（已解析价格与选项） */
+export interface PublishedProductLinkRow {
+  id: string
+  title: string
+  managerId: string
+  managerName: string
+  price: number
+  options: ProductOption[]
+}
+
 /** DECIMAL 列在 mysql2 下返回字符串；空值统一为 null，0 原样保留 */
 function dbPrepayRatio(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null
@@ -231,6 +241,48 @@ export async function updateProduct(id: string, fields: object): Promise<void> {
   sets.push('updatedAt = NOW()')
   values.push(id)
   await query(`UPDATE products SET ${sets.join(', ')} WHERE id = ?`, values)
+}
+
+/**
+ * 已上架产品的做单链接清单（同链接冲突校验专用）。
+ *
+ * 只取「已上架」产品：草稿、已下架、管理员下架都不占用做单链接。
+ * 附带渠道经理名称，供冲突提示与强制下架原因直接展示，避免逐条再查。
+ */
+export async function readPublishedProductsForLinkCheck(
+  excludeProductId?: string
+): Promise<PublishedProductLinkRow[]> {
+  const conditions = ["p.status = 'published'", 'p.options IS NOT NULL']
+  const values: unknown[] = []
+  if (excludeProductId) {
+    conditions.push('p.id <> ?')
+    values.push(excludeProductId)
+  }
+
+  const rows = (await query(
+    `SELECT p.id, p.title, p.managerId, p.price, p.priceCents, p.options, m.name AS managerName
+       FROM products p
+       LEFT JOIN managers m ON m.id = p.managerId
+      WHERE ${conditions.join(' AND ')}`,
+    values
+  )) as Array<{
+    id: string
+    title?: string | null
+    managerId?: string | null
+    price?: number | string | null
+    priceCents?: number | string | null
+    options?: string | ProductOption[] | null
+    managerName?: string | null
+  }>
+
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title || '',
+    managerId: row.managerId || '',
+    managerName: row.managerName || '',
+    price: readYuan(row.priceCents, row.price),
+    options: deserialize<ProductOption>(row.options),
+  }))
 }
 
 export async function deleteProduct(id: string): Promise<void> {

@@ -10,6 +10,10 @@ const dataMock = vi.hoisted(() => ({
   countProductListingRequests: vi.fn(),
   countPendingListingRequests: vi.fn(),
   reviewProductListingRequest: vi.fn(),
+  // 同链接冲突校验依赖：默认无同链接已上架产品
+  readPublishedProductsForLinkCheck: vi.fn(async () => []),
+  readManager: vi.fn(async () => null),
+  insertOperationLog: vi.fn(async () => undefined),
 }))
 
 const cacheMock = vi.hoisted(() => ({
@@ -134,6 +138,76 @@ describe('ProductListingRequestService', () => {
       '管理员'
     )
     expect(result.action).toBe('reject')
+  })
+
+  it('审核通过时同链接已存在更高价产品：阻止上架、商品保持原状态', async () => {
+    dataMock.findProductListingRequestById.mockResolvedValue(pendingRequest)
+    dataMock.queryOne.mockResolvedValueOnce({
+      id: 'p1',
+      title: '低价二手单',
+      status: 'admin_offline',
+      publishedAt: null,
+      price: 98,
+      options: JSON.stringify([{ label: '资料A', redirectUrl: 'https://form.example.com/do?id=1' }]),
+    })
+    dataMock.readPublishedProductsForLinkCheck.mockResolvedValueOnce([
+      {
+        id: 'p_old',
+        title: '一手单产品',
+        managerId: 'm2',
+        managerName: '李经理',
+        price: 168,
+        options: [{ label: '资料A', redirectUrl: 'https://form.example.com/do?id=1' }],
+      },
+    ])
+
+    const error = await productListingRequestService
+      .review('plr_1', 'approve', '', '管理员')
+      .catch((err) => err as { code: number; message: string })
+
+    expect(error.code).toBe(3007)
+    expect(error.message).toContain('疑似二手单')
+    expect(dataMock.updateProduct).not.toHaveBeenCalled()
+    expect(dataMock.reviewProductListingRequest).not.toHaveBeenCalled()
+  })
+
+  it('审核通过且同链接已上架产品价格更低：放行并自动下架低价产品', async () => {
+    dataMock.findProductListingRequestById.mockResolvedValue(pendingRequest)
+    dataMock.queryOne.mockResolvedValueOnce({
+      id: 'p1',
+      title: '高价一手单',
+      status: 'admin_offline',
+      publishedAt: null,
+      price: 168,
+      options: JSON.stringify([{ label: '资料A', redirectUrl: 'https://form.example.com/do?id=1' }]),
+    })
+    dataMock.readPublishedProductsForLinkCheck.mockResolvedValueOnce([
+      {
+        id: 'p_old',
+        title: '低价产品',
+        managerId: 'm2',
+        managerName: '李经理',
+        price: 98,
+        options: [{ label: '资料A', redirectUrl: 'https://form.example.com/do?id=1' }],
+      },
+    ])
+    dataMock.updateProduct.mockResolvedValue(undefined)
+    dataMock.reviewProductListingRequest.mockResolvedValue({
+      ...pendingRequest,
+      status: 'approved',
+    })
+
+    const result = await productListingRequestService.review('plr_1', 'approve', '', '管理员')
+
+    expect(dataMock.updateProduct).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({ status: 'published' })
+    )
+    expect(dataMock.updateProduct).toHaveBeenCalledWith(
+      'p_old',
+      expect.objectContaining({ status: 'offline', offlineReason: expect.stringContaining('疑似二手单') })
+    )
+    expect(result.linkConflictNotice).toContain('已自动下架低价产品')
   })
 
   it('已处理的工单不能重复审核', async () => {

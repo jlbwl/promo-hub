@@ -1373,7 +1373,7 @@ export class AiWorkbenchService {
     // 价格/资料都没变、只是把经理自己下架的产品重新上架（描述差异不算「有变化」）
     const republishOnly = republish && !priceChanged && !optionsChanged
 
-    await productService.updateProduct(
+    const writeResult = await productService.updateProduct(
       current.id,
       input.managerId,
       {
@@ -1437,7 +1437,9 @@ export class AiWorkbenchService {
         : priceChanged
           ? `已更新价格（${Number(current.price ?? 0)} → ${nextPrice}，${priceTrend}）${republishSuffix}`
           : `已替换资料文件${republishSuffix}`
-    return { ...base, code, message }
+    // 同链接冲突提示（已自动下架低价二手单）由产品服务统一产出，这里原样透出
+    const linkConflictNotice = (writeResult as (Product & { linkConflictNotice?: string }) | null)?.linkConflictNotice
+    return { ...base, code, message: linkConflictNotice ? `${message}；${linkConflictNotice}` : message }
   }
 }
 

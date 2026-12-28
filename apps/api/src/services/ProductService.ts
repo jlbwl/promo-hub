@@ -14,8 +14,10 @@ import {
   getProductsPaginated,
   queryOne,
 } from '../data/index.js'
+import { deserialize } from '../data/utils.js'
 import { CacheService, CacheKeys, CacheTTL, getCacheService as getGlobalCacheService } from './cache/index.js'
 import { productListingRequestService } from './ProductListingRequestService.js'
+import { productLinkConflictService } from './ProductLinkConflictService.js'
 import { DatabaseService } from './DatabaseService.js'
 import { ErrorCode, throwNotFound, throwBadRequest, throwForbidden, throwConflict, type Product, type ProductOption } from '@promo/shared'
 import {
@@ -24,6 +26,7 @@ import {
   validateProductFields,
 } from '../utils/productFields.js'
 import { normalizeStockInput } from '../utils/stock.js'
+import { readYuan } from '../utils/moneyDualWrite.js'
 import { PREPAY_RATIO_CAP, parsePrepayRatio } from '../utils/commissionSnapshot.js'
 import { likeContains } from '../utils/like.js'
 import { isSaleOrderStatus } from '../utils/orderSales.js'
@@ -33,6 +36,7 @@ import {
   parseOptionLimit,
 } from '../utils/optionQuota.js'
 import { formatBeijingDateTime } from '../utils/timezone.js'
+import { optionsEqual } from '../utils/aiWorkbench/options.js'
 
 /** 携带做单量的产品（列表场景） */
 export type ProductWithSales = Product & { sales: number }
@@ -152,6 +156,9 @@ interface ProductExistingRow {
   status?: string
   title?: string
   publishedAt?: string | Date | null
+  price?: number | string | null
+  priceCents?: number | string | null
+  options?: string | null
 }
 
 export type ProductActorRole = 'admin' | 'manager' | 'user'
@@ -330,7 +337,26 @@ export class ProductServiceImpl implements ProductService {
       updatedAt: now,
     }
 
+    // 同做单链接冲突校验：集中在此实现，经理端「新建即发布」也必须过这一关
+    const linkCheck =
+      finalStatus === 'published'
+        ? await productLinkConflictService.assertCanPublish({
+            productTitle: title,
+            managerId,
+            price: Number(product.price ?? 0),
+            options: product.options,
+          })
+        : null
+
     await insertProduct(product as Product)
+
+    if (linkCheck) {
+      await productLinkConflictService.forceOfflineReplaced(linkCheck.replaced, {
+        productTitle: title,
+        managerId,
+        price: Number(product.price ?? 0),
+      })
+    }
 
     const savedProduct = await readProduct(product.id)
 
@@ -338,6 +364,11 @@ export class ProductServiceImpl implements ProductService {
     // access token 黑名单、管理员单点登录令牌所在键空间；此处只做产品域精准失效。
     await this.cache.delete(CacheKeys.PRODUCT_DETAIL(product.id))
     await this.cache.deletePattern('product:list:*')
+
+    const notice = linkCheck ? productLinkConflictService.buildNotice(linkCheck) : null
+    if (savedProduct && notice) {
+      ;(savedProduct as Product & { linkConflictNotice?: string }).linkConflictNotice = notice
+    }
 
     return savedProduct as Product
   }
@@ -431,8 +462,48 @@ export class ProductServiceImpl implements ProductService {
     }
     updatedFields.publishedAt = updatedFields.status === 'published' && !existing.publishedAt ? nowStr : existing.publishedAt
 
+    // 同做单链接冲突校验：
+    // - 本次是「上架动作」（草稿/已下架/管理员下架 → 已上架），或
+    // - 已上架产品的推广费/做单链接发生变化（改价、换文件）
+    // 都按写入后的价格与选项比对；仅改标题/描述/库存的已上架产品不再重复校验，
+    // 避免历史脏数据导致经理连正常编辑都被拦住。
+    const resultingStatus = String(updatedFields.status ?? existing.status ?? '').toLowerCase().trim()
+    const existingPrice = readYuan(existing.priceCents, existing.price)
+    const existingOptions = deserialize<ProductOption>(existing.options)
+    const resultingPrice = updatedFields.price !== undefined ? Number(updatedFields.price) : existingPrice
+    const resultingOptions: ProductOption[] | undefined = Object.prototype.hasOwnProperty.call(updateData, 'options')
+      ? (updatedFields.options as ProductOption[] | undefined)
+      : existingOptions
+    const wasPublished = String(existing.status || '').toLowerCase().trim() === 'published'
+    const publishTouched =
+      !wasPublished ||
+      Math.abs(resultingPrice - existingPrice) > 1e-6 ||
+      !optionsEqual(existingOptions, resultingOptions)
+    const linkCheck =
+      resultingStatus === 'published' && publishTouched
+        ? await productLinkConflictService.assertCanPublish({
+            productId: id,
+            productTitle: (updatedFields.title || existing.title || '').trim(),
+            managerId: existing.managerId || managerId,
+            price: resultingPrice,
+            options: resultingOptions,
+          })
+        : null
+
     await updateProduct(id, updatedFields)
     const updated = await readProduct(id)
+
+    if (linkCheck) {
+      await productLinkConflictService.forceOfflineReplaced(linkCheck.replaced, {
+        productTitle: (updatedFields.title || existing.title || '').trim(),
+        managerId: existing.managerId || managerId,
+        price: resultingPrice,
+      })
+      const notice = productLinkConflictService.buildNotice(linkCheck)
+      if (updated && notice) {
+        ;(updated as Product & { linkConflictNotice?: string }).linkConflictNotice = notice
+      }
+    }
 
     if (listingReviewSubmitted) {
       await productListingRequestService.submitForProduct({

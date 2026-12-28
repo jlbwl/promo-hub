@@ -4,6 +4,7 @@ import {
   throwBadRequest,
   throwConflict,
   throwNotFound,
+  type ProductOption,
   type ProductTeamScopeMode,
 } from '@promo/shared'
 import {
@@ -19,12 +20,15 @@ import {
   type ProductListingRequestSource,
   type ProductListingRequestStatus,
 } from '../data/index.js'
+import { deserialize } from '../data/utils.js'
 import { CacheKeys, getCacheService } from './cache/index.js'
+import { productLinkConflictService } from './ProductLinkConflictService.js'
 import {
   normalizeProductTeamScopeInput,
   productTeamScopeService,
   type ProductTeamScopeInput,
 } from './ProductTeamScopeService.js'
+import { readYuan } from '../utils/moneyDualWrite.js'
 import logger from '../utils/logger.js'
 
 const STATUSES: ProductListingRequestStatus[] = ['pending', 'approved', 'rejected']
@@ -37,6 +41,10 @@ interface ProductRowForReview {
   title: string
   status: string
   publishedAt?: string | Date | null
+  /** 审核上架时用于同链接冲突比价 */
+  price?: number | string | null
+  priceCents?: number | string | null
+  options?: string | null
 }
 
 export interface ProductListingReviewResult {
@@ -46,6 +54,8 @@ export interface ProductListingReviewResult {
   action: ProductListingReviewAction
   /** 本次审核写入的订单资源分配；未提交分配时为空（保持产品原有分配） */
   teamScope?: { mode: ProductTeamScopeMode; teamNames: string[] }
+  /** 同链接冲突提示（已自动下架低价产品），无需提示时为空 */
+  linkConflictNotice?: string
 }
 
 function readText(value: unknown, label: string, maxLength: number): string {
@@ -167,7 +177,7 @@ export class ProductListingRequestService {
     }
 
     const product = await queryOne<ProductRowForReview>(
-      'SELECT id, title, status, publishedAt FROM products WHERE id = ?',
+      'SELECT id, title, status, publishedAt, price, priceCents, options FROM products WHERE id = ?',
       [request.productId]
     )
     if (!product) {
@@ -183,6 +193,18 @@ export class ProductListingRequestService {
         throwConflict('商品当前状态不支持审核上架，请刷新后重试')
       }
 
+      // 同做单链接冲突校验：审核通过即上架，与管理端/经理端/AI 工作台共用同一套比较逻辑。
+      // 价格低于已上架的同链接产品时直接 409 阻止审核通过（疑似二手单）。
+      const linkCheck =
+        product.status !== 'published'
+          ? await productLinkConflictService.assertCanPublish({
+              productId: product.id,
+              productTitle: product.title,
+              price: readYuan(product.priceCents, product.price),
+              options: deserialize<ProductOption>(product.options),
+            })
+          : null
+
       if (product.status !== 'published') {
         await updateProduct(product.id, {
           status: 'published',
@@ -191,7 +213,16 @@ export class ProductListingRequestService {
           publishedAt: product.publishedAt || new Date(),
         })
         await invalidateProductCache(product.id)
+        if (linkCheck) {
+          await productLinkConflictService.forceOfflineReplaced(linkCheck.replaced, {
+            productTitle: product.title,
+            managerId: request.managerId,
+            price: readYuan(product.priceCents, product.price),
+          })
+        }
       }
+
+      const linkConflictNotice = linkCheck ? productLinkConflictService.buildNotice(linkCheck) : null
 
       const approved = await reviewProductListingRequest(id, 'approved', adminRemark, adminName)
       if (!approved) throwNotFound('上架审核工单不存在', ErrorCode.NOT_FOUND)
@@ -215,6 +246,7 @@ export class ProductListingRequestService {
         productTitle: product.title,
         action: reviewAction,
         ...(appliedScope ? { teamScope: appliedScope } : {}),
+        ...(linkConflictNotice ? { linkConflictNotice } : {}),
       }
     }
 

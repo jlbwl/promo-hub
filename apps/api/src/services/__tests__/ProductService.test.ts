@@ -79,7 +79,11 @@ vi.mock('../../data/index.js', () => ({
   insertProduct: vi.fn(),
   updateProduct: vi.fn(),
   deleteProduct: vi.fn(),
-  getProductsPaginated: vi.fn()
+  getProductsPaginated: vi.fn(),
+  // 同链接冲突校验依赖：默认无同链接已上架产品
+  readPublishedProductsForLinkCheck: vi.fn(async () => []),
+  readManager: vi.fn(async () => null),
+  insertOperationLog: vi.fn(async () => undefined)
 }))
 
 import {
@@ -90,7 +94,8 @@ import {
   insertProduct,
   updateProduct,
   deleteProduct,
-  getProductsPaginated
+  getProductsPaginated,
+  readPublishedProductsForLinkCheck
 } from '../../data/index.js'
 
 describe('ProductService', () => {
@@ -320,6 +325,77 @@ describe('ProductService', () => {
       expect(cacheMock.deletePattern).toHaveBeenCalledWith('product:list:*')
       expect(cacheMock.has('product:p_other')).toBe(true)
     })
+
+    it('同做单链接已存在更高价的已上架产品时阻止上架（疑似二手单）', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(queryOne).mockResolvedValueOnce(null)
+      // 已上架的一手单：同链接、价格更高
+      vi.mocked(readPublishedProductsForLinkCheck).mockResolvedValueOnce([
+        {
+          id: 'p_old',
+          title: '一手单产品',
+          managerId: 'm2',
+          managerName: '李经理',
+          price: 168,
+          options: [{ label: '资料A', redirectUrl: 'https://form.example.com/do?id=1' }],
+        },
+      ])
+
+      await expect(
+        productService.createProduct(
+          {
+            title: '低价二手单',
+            price: 98,
+            managerId: 'm1',
+            status: 'published',
+            // 协议大小写 / www / 末尾斜杠差异都应判定为同链接
+            options: [{ label: '资料A', redirectUrl: 'HTTPS://www.form.example.com/do/?id=1' }],
+          },
+          'manager'
+        )
+      ).rejects.toThrow(/疑似二手单/)
+
+      // 阻止必须发生在落库之前
+      expect(insertProduct).not.toHaveBeenCalled()
+    })
+
+    it('同链接新品价格更高时放行，并强制下架低价产品且写入二手单原因', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(queryOne).mockResolvedValueOnce(null)
+      vi.mocked(readPublishedProductsForLinkCheck).mockResolvedValueOnce([
+        {
+          id: 'p_old',
+          title: '低价产品',
+          managerId: 'm2',
+          managerName: '李经理',
+          price: 98,
+          options: [{ label: '资料A', redirectUrl: 'https://form.example.com/do?id=1' }],
+        },
+      ])
+      vi.mocked(insertProduct).mockResolvedValue(undefined)
+      vi.mocked(updateProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p_new', title: '高价产品' })
+
+      const result = await productService.createProduct(
+        {
+          title: '高价产品',
+          price: 168,
+          managerId: 'm1',
+          status: 'published',
+          options: [{ label: '资料A', redirectUrl: 'https://form.example.com/do?id=1' }],
+        },
+        'manager'
+      )
+
+      expect(updateProduct).toHaveBeenCalledWith(
+        'p_old',
+        expect.objectContaining({
+          status: 'offline',
+          offlineReason: expect.stringContaining('疑似二手单'),
+        })
+      )
+      expect((result as { linkConflictNotice?: string }).linkConflictNotice).toContain('已自动下架低价产品')
+    })
   })
 
   describe('updateProduct', () => {
@@ -386,8 +462,54 @@ describe('ProductService', () => {
       expect(patch.publishedBy).toBeUndefined()
     })
 
-    it('管理员可以恢复 admin_offline 商品', async () => {
-      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'p1', managerId: 'm1', status: 'admin_offline' })
+    it('已上架产品仅改标题时不重复做同链接校验（历史脏数据不影响正常编辑）', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({
+        id: 'p1',
+        managerId: 'm1',
+        status: 'published',
+        title: '原产品',
+        price: 100,
+        priceCents: 10000,
+        options: JSON.stringify([{ label: '资料A', redirectUrl: 'https://form.example.com/do?id=1' }]),
+      })
+      vi.mocked(updateProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p1' } as never)
+
+      await productService.updateProduct('p1', 'm1', { title: '新标题' }, 'manager')
+
+      expect(readPublishedProductsForLinkCheck).not.toHaveBeenCalled()
+      expect(updateProduct).toHaveBeenCalledWith('p1', expect.objectContaining({ title: '新标题' }))
+    })
+
+    it('已上架产品下调推广费触发同链接校验：存在更高价同链接产品时阻止改价', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({
+        id: 'p1',
+        managerId: 'm1',
+        status: 'published',
+        title: '原产品',
+        price: 168,
+        priceCents: 16800,
+        options: JSON.stringify([{ label: '资料A', redirectUrl: 'https://form.example.com/do?id=1' }]),
+      })
+      vi.mocked(readPublishedProductsForLinkCheck).mockResolvedValueOnce([
+        {
+          id: 'p_other',
+          title: '更高价产品',
+          managerId: 'm2',
+          managerName: '李经理',
+          price: 200,
+          options: [{ label: '资料A', redirectUrl: 'https://form.example.com/do?id=1' }],
+        },
+      ])
+
+      await expect(
+        productService.updateProduct('p1', 'm1', { price: 98 }, 'manager')
+      ).rejects.toThrow(/疑似二手单/)
+
+      expect(updateProduct).not.toHaveBeenCalled()
+    })
+
+    it('管理员可以恢复 admin_offline 商品', async () => {      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'p1', managerId: 'm1', status: 'admin_offline' })
       vi.mocked(updateProduct).mockResolvedValue({ id: 'p1' } as never)
 
       await productService.updateProduct('p1', '', { status: 'published' }, 'admin')

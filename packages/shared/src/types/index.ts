@@ -63,6 +63,11 @@ export interface Product {
    * 不落库，普通列表/详情接口不会返回。
    */
   listingReviewSubmitted?: boolean
+  /**
+   * 仅上架写入响应临时携带的同链接冲突提示（同价放行 / 已自动下架低价二手单）。
+   * 不落库，普通列表/详情接口不会返回。
+   */
+  linkConflictNotice?: string
   requireName?: boolean
   requirePhone?: boolean
   createdAt: string

@@ -211,7 +211,7 @@
             {{ statusText(row.status) }}
           </el-tag>
           <el-button
-            v-if="row.status === 'admin_offline' && row.offlineReason"
+            v-if="(row.status === 'admin_offline' || row.status === 'offline') && row.offlineReason"
             type="info"
             text
             size="small"
@@ -384,7 +384,7 @@
                     {{ statusText(row.status) }}
                   </el-tag>
                   <el-button
-                    v-if="row.status === 'admin_offline' && row.offlineReason"
+                    v-if="(row.status === 'admin_offline' || row.status === 'offline') && row.offlineReason"
                     type="info"
                     link
                     size="small"
@@ -760,9 +760,10 @@ const handleToggleStatus = async (row: Product, newStatus: ProductStatus) => {
   }
 }
 
-// 查看管理员下架理由
+// 查看下架理由：管理员下架与系统同链接冲突强制下架都写下架原因
 const showOfflineReason = (row: Product) => {
-  ElMessageBox.alert(row.offlineReason || '未提供理由', '管理员下架理由', {
+  const title = row.status === 'admin_offline' ? '管理员下架理由' : '下架理由'
+  ElMessageBox.alert(row.offlineReason || '未提供理由', title, {
     confirmButtonText: '知道了',
     type: 'warning',
   })

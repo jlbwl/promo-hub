@@ -219,7 +219,9 @@ export const createProduct = async (req: Request, res: Response): Promise<void> 
 
     const savedProduct = await productService.createProduct(productData as never, user?.role)
     logger.info('[ProductController] 产品创建成功', { productId: savedProduct.id })
-    sendSuccess(res, savedProduct, '创建成功')
+    // 同链接冲突提示（已自动下架低价二手单）随成功文案一起返回
+    const notice = (savedProduct as Product & { linkConflictNotice?: string }).linkConflictNotice
+    sendSuccess(res, savedProduct, notice ? `创建成功；${notice}` : '创建成功')
   } catch (error) {
     logger.error('[ProductController] 创建产品失败', {
       error: getErrorMessage(error)
@@ -262,8 +264,11 @@ export const updateProductById = async (req: Request, res: Response): Promise<vo
     const listingReviewSubmitted = Boolean(
       (updated as (Product & { listingReviewSubmitted?: boolean }) | null)?.listingReviewSubmitted
     )
+    // 同链接冲突提示（已自动下架低价二手单）随成功文案一起返回
+    const linkConflictNotice = (updated as (Product & { linkConflictNotice?: string }) | null)?.linkConflictNotice
     logger.info('[ProductController] 产品更新成功', { productId: id, listingReviewSubmitted })
-    sendSuccess(res, updated, listingReviewSubmitted ? '已提交上架审核，请等待管理员审核' : '更新成功')
+    const baseMessage = listingReviewSubmitted ? '已提交上架审核，请等待管理员审核' : '更新成功'
+    sendSuccess(res, updated, linkConflictNotice ? `${baseMessage}；${linkConflictNotice}` : baseMessage)
   } catch (error) {
     logger.error('[ProductController] 更新产品失败', {
       productId: id,
