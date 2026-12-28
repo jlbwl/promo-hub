@@ -58,8 +58,8 @@ export interface AiSheetSummary {
   rowCount: number
   noteCount: number
   dateHint: string
-  /** 版式：standard=带表头编号格式，positional=无表头无编号格式 */
-  format: 'standard' | 'positional'
+  /** 版式：standard=带表头编号格式，positional=无表头无编号格式，tagged=项目名称/交单格式/备注版式 */
+  format: 'standard' | 'positional' | 'tagged'
   warnings: string[]
 }
 
@@ -122,6 +122,8 @@ const CODE_LABELS: Record<string, string> = {
   MANUAL_DOCX_INVALID: '资料文件无法解析',
   MANUAL_AMBIGUOUS_ROW: '匹配到多行，需人工确认',
   MANUAL_NO_MATCHED_ROW: '价格表无对应产品',
+  MANUAL_OCR_ROW_UNRELIABLE: '价格表该行识别不可靠',
+  MANUAL_OCR_LOW_QUALITY: '价格表截图识别质量过低',
   MANUAL_CATEGORY_AMBIGUOUS: '分类关键词冲突，请人工确认',
   MANUAL_DOC_CONVERT_UNAVAILABLE: '服务器缺少 .doc 转换组件，请转存 .docx',
   MANUAL_DOC_CONVERT_FAILED: '.doc 已损坏或格式不标准，请转存 .docx',

@@ -48,8 +48,17 @@ export interface SheetRow {
   limitType?: string
   /** 卡种（无表头位置布局才有），如「任意卡」 */
   cardType?: string
-  /** 业务键「券商|户类型|卡种」归一化串，无编号渠道的身份键 */
+  /**
+   * 限定语：名称里的括号内容与高危尾缀（订阅版/开通otc/基金户/农行…）。
+   * 同一「券商+户类型+卡种」下靠它区分不同产品（中泰不限三任意卡（订阅版）vs（开通otc））。
+   */
+  qualifier?: string
+  /** 业务键「券商|户类型|卡种」或「券商|户类型|卡种|限定语」，无编号渠道的身份键 */
   businessKey?: string
+  /** OCR 不可靠（名称疑似乱码/单元格置信度低）：该行禁止用于写库，只能转人工 */
+  unreliable?: boolean
+  /** 不可靠的具体原因，直接展示给渠道经理 */
+  unreliableReason?: string
 }
 
 export type SheetNoteType = 'price_change' | 'offline' | 'file_replace' | 'new' | 'remark'
@@ -57,9 +66,20 @@ export type SheetNoteType = 'price_change' | 'offline' | 'file_replace' | 'new' 
 /**
  * 价格表版式：
  * - standard：带表头（订单名称/单价/要求/结算方式），行内有订单编号；
- * - positional：无表头，靠列位置与留白切列（序号/券商/户类型/卡种/单价/要求），行内无编号。
+ * - positional：无表头，靠列位置与留白切列（序号/券商/户类型/卡种/单价/要求），行内无编号；
+ * - tagged：带表头但列名是「项目名称/单价/交单格式/备注」，无编号，靠券商+限定语匹配。
  */
-export type SheetFormat = 'standard' | 'positional'
+export type SheetFormat = 'standard' | 'positional' | 'tagged'
+
+/**
+ * 分组横幅（立返证券 / 数据证券 / 限三数据 / 建行数据 …）。
+ * 只作区块标记：不产出行，也不报警告，仅用于预览展示与排错。
+ */
+export interface SheetSection {
+  text: string
+  /** 横幅中心 y 坐标，用于保持原文顺序 */
+  y: number
+}
 
 /** 价格表底部备注（换资料/停单/新增/价格变动等） */
 export interface SheetNote {
@@ -80,10 +100,14 @@ export interface SheetParseResult {
   rows: SheetRow[]
   notes: SheetNote[]
   warnings: string[]
-  /** 价格表版式：standard=带表头标准格式，positional=无表头、有券商的六列格式 */
+  /** 价格表版式：standard=带表头标准格式，positional=无表头、有券商的六列格式，tagged=项目名称/交单格式/备注版式 */
   format?: SheetFormat
   /** 标题带里的排单日期，如「12.26-12.27」；无则缺省 */
   dateHint?: string
+  /** 分组横幅（区块标记）：不产出行、不报警告 */
+  sections?: SheetSection[]
+  /** 整表 OCR 质量：low=词级置信度过低，本表数据整体不可信 */
+  ocrQuality?: 'ok' | 'low'
 }
 
 /** 从文件名解析出的标题信息 */
@@ -128,6 +152,10 @@ export type ManualCode =
   | 'MANUAL_AMBIGUOUS_ROW'
   /** 无编号渠道：文档完全没有匹配到价格单行 */
   | 'MANUAL_NO_MATCHED_ROW'
+  /** 价格表该行 OCR 不可靠（名称疑似乱码/单元格置信度低），禁止用错字名称或价格写库 */
+  | 'MANUAL_OCR_ROW_UNRELIABLE'
+  /** 整张价格表截图识别质量过低（未解析出任何可信数据行） */
+  | 'MANUAL_OCR_LOW_QUALITY'
   /** 分类关键词同时命中互斥分组（限三 / 不限三），需人工确认 */
   | 'MANUAL_CATEGORY_AMBIGUOUS'
   /** 服务器缺少 .doc 转换组件（LibreOffice），需另存为 .docx */

@@ -21,6 +21,94 @@ import type { SheetRow } from './types.js'
 /** 券商后缀（比较时剥掉，让「中泰」与「中泰证券」等价） */
 const BROKER_SUFFIX = /(证券|期货|股份|有限公司|有限责任)/g
 
+/**
+ * 内置券商/银行前缀词典：第三种版式（项目名称/单价/交单格式/备注）没有独立券商列，
+ * 券商只能从「项目名称」前缀切出来。按长度倒序匹配，保证「中信建投」不被「中信」抢走。
+ */
+const BROKER_DICTIONARY = [
+  '中信建投', '中信建设', '国泰君安', '申万宏源', '东方财富', '中信', '中泰', '中金', '中银', '中邮', '中航',
+  '华泰', '华兴', '华福', '华林', '华源', '华西', '华安', '华宝', '华鑫', '华创',
+  '国信', '国金', '国联', '国海', '国投', '国泰', '招商', '银河', '广发', '海通',
+  '万联', '西南', '兴业', '建投', '财通', '东吴', '浙商', '天风', '长城', '东北',
+  '平安', '东方', '光大', '民生', '方正', '长江', '山西', '太平洋', '首创', '信达',
+  '英大', '渤海', '恒泰', '红塔', '西部', '财达', '大同', '世纪', '万和', '中山',
+  '开源', '湘财', '江海', '东海', '工行', '建行', '农行', '中行', '交行', '邮储', '招行'
+].sort((left, right) => right.length - left.length)
+
+/** 名称前缀 → 券商（识别不出返回空串，不臆造） */
+export function splitBrokerPrefix(input: string): { broker: string; rest: string } {
+  const text = normalizeCellText(input)
+  if (!text) return { broker: '', rest: '' }
+  const broker = BROKER_DICTIONARY.find((name) => text.startsWith(name)) ?? ''
+  return { broker, rest: broker ? text.slice(broker.length) : text }
+}
+
+/**
+ * 高危限定尾缀：不在括号里、但足以区分同名产品的写法。
+ * 「传图/传截图」这类动作词不算（同一产品不同批次叫法会变，纳入会让匹配全崩）。
+ * 已被券商/户类型/卡种解释掉的尾缀会被跳过（见 extractQualifier 的 skipText）。
+ */
+const QUALIFIER_SUFFIXES = [
+  '订阅版', '开通otc', '企业微信', '企微', '手填', '基金户', '二类户', '一类户', '一拖n',
+  '养老金', '农行', '工行', '建行', '中行', '交行', '邮储', '招行'
+]
+const QUALIFIER_PAREN = /[（(]([^（）()]{1,24})[）)]/g
+
+/** 限定语比较键：去空白/连字符/括号，限制↔限、新开↔开通、企业微信↔企微 归一，ASCII 小写 */
+export function normalizeQualifier(input: string): string {
+  return normalizeCellText(input)
+    .replace(/[（）()]/g, '')
+    .replace(/[\s\-_—]/g, '')
+    .replace(/限制/g, '限')
+    .replace(/新开/g, '开通')
+    .replace(/企业微信/g, '企微')
+    .toLowerCase()
+}
+
+/**
+ * 从产品名称/文件名里提取限定语：先取括号内容，再补高危尾缀。
+ *
+ * skipText 传入「券商+户类型+卡种」已解释过的文本，避免把卡种里的「建行」重复算成限定语
+ * （否则第二种版式的业务键/标题都会被改写）。
+ */
+export function extractQualifier(input: string, skipText = ''): string {
+  return qualifierParts(input, skipText).join('')
+}
+
+/** 限定语的各个组成部分（名称校验需要逐段剥离，不能只拿拼接后的整串） */
+export function qualifierParts(input: string, skipText = ''): string[] {
+  const text = normalizeCellText(input)
+  if (!text) return []
+  const lower = text.toLowerCase()
+  // 券商前缀本身不是限定语（否则「工行养老金」会被拼成「工行养老金」而不是「养老金」）
+  const { broker } = splitBrokerPrefix(text)
+  const skipKey = normalizeQualifier(`${skipText}${broker}`)
+  const found: Array<{ value: string; index: number }> = []
+  const push = (value: string, index: number): void => {
+    const cleaned = normalizeCellText(value).replace(/\s+/g, '')
+    if (!cleaned) return
+    const key = normalizeQualifier(cleaned)
+    if (!key) return
+    if (found.some((item) => normalizeQualifier(item.value).includes(key))) return
+    found.push({ value: cleaned, index })
+  }
+  for (const match of text.matchAll(QUALIFIER_PAREN)) {
+    const inner = match[1]
+    // 括号里是纯数字/日期（如「（23）」「（10.20）」）的不算限定语
+    if (/^[\d.\-/()\s]+$/.test(inner)) continue
+    push(inner, match.index ?? 0)
+  }
+  for (const suffix of QUALIFIER_SUFFIXES) {
+    const index = lower.indexOf(suffix)
+    if (index < 0) continue
+    if (skipKey && skipKey.includes(normalizeQualifier(suffix))) continue
+    // 取原文切片而不是词典里的写法，标题保留原始大小写（一拖N / 开通OTC）
+    push(text.slice(index, index + suffix.length), index)
+  }
+  // 按在名称里出现的先后拼，保证标题可读（建行基金户 而不是 基金户建行）
+  return found.sort((left, right) => left.index - right.index).map((item) => item.value)
+}
+
 /** 户类型同义写法：价格单写「限制3户」，文件名常写「限三」 */
 const LIMIT_RULES: Array<{ pattern: RegExp; value: string }> = [
   { pattern: /不限(?:制)?\s*[3三]\s*户?/, value: '不限制3户' },
@@ -63,14 +151,18 @@ export const TITLE_SEPARATORS = ['~', '!', '#'] as const
 /**
  * 无编号渠道的产品标题：券商 + 户类型 + 卡种 + -数据，中间不加连字符。
  * 例：中泰 + 限制3户 + 任意卡 → 「中泰限制3户任意卡-数据」
+ * 有限定语时并入括号，避免同组内两行撞名后被误改名成「~数据」：
+ * 中泰 + 限制3户 + 订阅版农行 → 「中泰限制3户（订阅版农行）-数据」
  */
-export function positionalTitle(row: Pick<SheetRow, 'broker' | 'limitType' | 'cardType'>): string {
+export function positionalTitle(row: Pick<SheetRow, 'broker' | 'limitType' | 'cardType' | 'qualifier'>): string {
   const parts = [
     normalizeBrokerName(row.broker ?? ''),
     normalizeLimitType(row.limitType ?? ''),
     normalizeCardType(row.cardType ?? '')
   ].filter(Boolean)
-  return `${parts.join('')}${POSITIONAL_TITLE_SUFFIX}`
+  const qualifier = normalizeCellText(row.qualifier ?? '')
+  const stem = qualifier ? `${parts.join('')}（${qualifier}）` : parts.join('')
+  return `${stem}${POSITIONAL_TITLE_SUFFIX}`
 }
 
 /**
@@ -101,15 +193,22 @@ export function allocatePositionalTitle(
   return null
 }
 
-/** 无编号渠道的业务键：券商|户类型|卡种（同一产品跨批次稳定） */
+/**
+ * 无编号渠道的业务键：券商|户类型|卡种（同一产品跨批次稳定）。
+ * 限定语非空时追加第四段：「券商|户类型|卡种|限定语」——同一券商同一户型同一卡种下
+ * 常有多行不同产品（中泰不限三任意卡（订阅版）vs（开通otc）），三段键会把它们合并。
+ * 限定语为空时仍返回三段，保证第二种版式的键与历史数据一字不差。
+ */
 export function positionalBusinessKey(
-  row: Pick<SheetRow, 'broker' | 'limitType' | 'cardType'>
+  row: Pick<SheetRow, 'broker' | 'limitType' | 'cardType' | 'qualifier'>
 ): string {
-  return [
+  const base = [
     normalizeBrokerName(row.broker ?? ''),
     normalizeLimitType(row.limitType ?? ''),
     normalizeCardType(row.cardType ?? '')
   ].join('|')
+  const qualifier = normalizeQualifier(row.qualifier ?? '')
+  return qualifier ? `${base}|${qualifier}` : base
 }
 
 export interface MatchDicts {
@@ -135,8 +234,11 @@ export function businessKeyOfText(input: string, dicts: MatchDicts): string {
   if (!text) return ''
   const broker = dicts.brokers.find((item) => item && text.includes(item)) ?? ''
   if (!broker) return ''
+  const limit = normalizeLimitType(text)
   const card = dicts.cards.find((item) => item && text.includes(item)) ?? ''
-  return [broker, normalizeLimitType(text), card].join('|')
+  const base = [broker, limit, card].join('|')
+  const qualifier = normalizeQualifier(extractQualifier(text, `${broker}${limit}${card}`))
+  return qualifier ? `${base}|${qualifier}` : base
 }
 
 /** 要求列分词：按标点/空白切块 */
@@ -193,8 +295,15 @@ function requirementHits(text: string, requirement: string): number {
 /**
  * 文档（文件名主体 + 正文首段）匹配到价格单行。
  * 返回 rowIndex=null 时由调用方转人工，reason 直接展示给经理。
+ *
+ * options.qualifier 是「文件名」里的限定语（括号内容+高危尾缀）。正文是通用模板
+ * （真实样本正文里就写了「尤其是兴业」），因此限定语只能由调用方从文件名传入。
  */
-export function matchDocToRow(input: string, rows: SheetRow[]): RowMatch {
+export function matchDocToRow(
+  input: string,
+  rows: SheetRow[],
+  options: { qualifier?: string } = {}
+): RowMatch {
   const text = squeeze(input)
   const empty: RowMatch = { rowIndex: null, ambiguous: false, score: 0, candidates: [], reason: '' }
   if (!text) return { ...empty, reason: '文件名为空，无法匹配价格单' }
@@ -207,7 +316,9 @@ export function matchDocToRow(input: string, rows: SheetRow[]): RowMatch {
   }
 
   const cards = rows.map((row) => normalizeCardType(row.cardType ?? ''))
+  const qualifiers = rows.map((row) => normalizeQualifier(row.qualifier ?? ''))
   const textLimit = normalizeLimitType(text)
+  const docQualifier = normalizeQualifier(options.qualifier ?? '')
   const candidates: RowMatchCandidate[] = []
 
   rows.forEach((row, index) => {
@@ -221,11 +332,15 @@ export function matchDocToRow(input: string, rows: SheetRow[]): RowMatch {
       )
       if (conflicted) return
     }
+    // 限定语冲突：资料写的是「（开通otc）」，本行是「（订阅版）」→ 直接判不匹配，不参与打分
+    const qualifier = qualifiers[index]
+    if (qualifier && docQualifier && qualifier !== docQualifier) return
 
     let score = 4
     if (card && text.includes(card)) score += 3
     const limit = normalizeLimitType(row.limitType ?? '')
     if (limit && textLimit === limit) score += 2
+    if (qualifier && docQualifier === qualifier) score += 2
     score += requirementHits(text, row.requirement ?? '')
 
     candidates.push({ rowIndex: index, score, label: positionalTitle(row) })

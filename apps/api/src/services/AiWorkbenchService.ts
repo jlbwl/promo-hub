@@ -32,6 +32,7 @@ import {
   composeDescription,
   decideItem,
   decidePositionalItem,
+  extractQualifier,
   matchDocToRow,
   noteNameMatchesTitle,
   normalizeTitleText,
@@ -52,6 +53,7 @@ import {
   type DocxTitleParts,
   type ManualCode,
   type SheetNoteType,
+  type SheetFormat,
   type SheetOcrPayload,
   type SheetParseResult,
   type SheetRow,
@@ -66,6 +68,9 @@ import { env } from '../config/env.js'
 const PREVIEW_TTL_SECONDS = 1800
 /** 单次最多处理的资料文件数 */
 export const MAX_DOCS = 20
+
+/** 整表 OCR 质量过低时给经理的明确原因（沿用 manual code 的文案口径） */
+const OCR_LOW_QUALITY_REASON = '价格表截图识别质量过低，未解析出任何可信数据行，请换更清晰的截图或人工录入价格'
 
 export interface AnalyzeDocInput {
   fileName: string
@@ -134,8 +139,8 @@ export interface AiAnalyzeResult {
     rowCount: number
     noteCount: number
     dateHint: string
-    /** 版式：standard=带表头的编号格式，positional=无表头无编号格式 */
-    format: 'standard' | 'positional'
+    /** 版式：standard=带表头的编号格式，positional=无表头无编号格式，tagged=项目名称/交单格式/备注版式 */
+    format: SheetFormat
     warnings: string[]
   }
   items: AiPreviewItem[]
@@ -262,6 +267,13 @@ interface PositionalGroup {
   businessKey: string
   row: SheetRow
   docs: PositionalDocEntry[]
+}
+
+/** 无编号渠道：没挂上任何价格单行的资料（转人工的具体原因与结果码） */
+interface PositionalUnmatchedDoc extends PositionalDocEntry {
+  reason: string
+  ambiguous: boolean
+  code?: ManualCode
 }
 
 /** 预览行构造器：新分支统一走这里，避免几十个字段重复手写 */
@@ -523,9 +535,15 @@ export class AiWorkbenchService {
     const docOrderNos = new Set<string>()
     // 无编号渠道：资料先按价格单行聚类，循环结束后一行一个产品
     const positionalGroups = new Map<string, PositionalGroup>()
-    const positionalUnmatched: Array<PositionalDocEntry & { reason: string; ambiguous: boolean }> = []
+    const positionalUnmatched: PositionalUnmatchedDoc[] = []
     // 全局扣减配置：原始单价 − 扣减值 才是入库/展示价
     const priceDeductionCents = env.aiWorkbench.priceDeductionCents
+    // 整表不可读：一行都没解析出来，或解析出来的行全被判定不可靠，且整表置信度偏低
+    const sheetUnreadable =
+      sheet.ocrQuality === 'low' && (sheet.rows.length === 0 || sheet.rows.every((row) => row.unreliable))
+    if (sheetUnreadable) {
+      warnings.push('价格表截图识别质量过低，本批资料均无法自动匹配，请换更清晰的截图重试或人工录入价格')
+    }
 
     for (const doc of input.docs) {
       // 微信拖拽常带「(1)」重名后缀，先清掉再解析，避免编号命中而名称对不上
@@ -594,12 +612,15 @@ export class AiWorkbenchService {
 
       if (parsed.orderNo) docOrderNos.add(parsed.orderNo)
 
-      // 无编号渠道：价格单没有编号、文件名也没有编号，改用「券商 + 卡种」把资料挂到价格单行，
+      // 无编号渠道（positional=无表头六列 / tagged=项目名称·交单格式·备注版式）：
+      // 价格单没有编号、文件名也没有编号，改用「券商+户类型+卡种+限定语」把资料挂到价格单行，
       // 循环结束后按行合并成一个产品的多个选项。
-      if (sheet.format === 'positional' && !parsed.orderNo) {
+      if ((sheet.format === 'positional' || sheet.format === 'tagged') && !parsed.orderNo) {
         const match = matchDocToRow(
           [parsed.productName, parsed.baseName, ...docx.paragraphs.slice(0, 2)].join(' '),
-          sheet.rows
+          sheet.rows,
+          // 限定语只从文件名取：正文是渠道通用模板（真实样本正文里就写了「尤其是兴业」）
+          { qualifier: extractQualifier(parsed.productName) }
         )
         const entry: PositionalDocEntry = {
           fileName: doc.fileName,
@@ -610,13 +631,31 @@ export class AiWorkbenchService {
           paragraphs: docx.paragraphs
         }
         if (match.rowIndex === null) {
-          positionalUnmatched.push({ ...entry, reason: match.reason, ambiguous: match.ambiguous })
+          positionalUnmatched.push({
+            ...entry,
+            reason: match.reason,
+            ambiguous: match.ambiguous,
+            // 整张价格表没解析出任何行、且 OCR 质量过低：给明确原因，避免经理以为是自己传错资料
+            ...(sheetUnreadable
+              ? { code: 'MANUAL_OCR_LOW_QUALITY' as ManualCode, reason: OCR_LOW_QUALITY_REASON }
+              : {})
+          })
         } else {
           const row = sheet.rows[match.rowIndex]
-          const businessKey = row.businessKey || positionalBusinessKey(row)
-          const group = positionalGroups.get(businessKey) ?? { businessKey, row, docs: [] }
-          group.docs.push(entry)
-          positionalGroups.set(businessKey, group)
+          if (row.unreliable) {
+            // 宁可不出行也不写错：名称/单价不可靠的行一律转人工，不带入产品
+            positionalUnmatched.push({
+              ...entry,
+              ambiguous: false,
+              code: 'MANUAL_OCR_ROW_UNRELIABLE',
+              reason: `价格表中「${row.rawName || row.productName}」识别不可靠：${row.unreliableReason ?? '请人工核对'}`
+            })
+          } else {
+            const businessKey = row.businessKey || positionalBusinessKey(row)
+            const group = positionalGroups.get(businessKey) ?? { businessKey, row, docs: [] }
+            group.docs.push(entry)
+            positionalGroups.set(businessKey, group)
+          }
         }
         continue
       }
@@ -630,7 +669,7 @@ export class AiWorkbenchService {
       const noteTypes = Array.from(new Set(notes.map((note) => note.type)))
       const library = resolveLibrary(parsed)
 
-      const decision = decideItem({
+      let decision = decideItem({
         baseName: parsed.baseName,
         parsedTitle: parsed.title,
         orderNo: parsed.orderNo,
@@ -642,6 +681,12 @@ export class AiWorkbenchService {
         titleTaken: !library && titleSet.has(parsed.title),
         priceDeductionCents
       })
+
+      // 整张价格表没解析出任何行、且截图识别质量过低：把「价格表无此编号」换成明确原因，
+      // 否则经理会以为是价格表真的缺这条产品，而不是截图看不清。
+      if (sheetUnreadable && decision.code === 'MANUAL_NO_SHEET_ROW') {
+        decision = { ...decision, code: 'MANUAL_OCR_LOW_QUALITY', reasons: [OCR_LOW_QUALITY_REASON] }
+      }
 
       if (decision.code === 'MANUAL_PRICE_DEDUCTION_INVALID') {
         logger.warn(`[AI 工作台] ${decision.reasons.join('；')}`, {
@@ -888,7 +933,7 @@ export class AiWorkbenchService {
           optionLabel: doc.label,
           title: doc.label,
           action: 'manual',
-          code: doc.ambiguous ? 'MANUAL_AMBIGUOUS_ROW' : 'MANUAL_NO_MATCHED_ROW',
+          code: doc.code ?? (doc.ambiguous ? 'MANUAL_AMBIGUOUS_ROW' : 'MANUAL_NO_MATCHED_ROW'),
           reasons: [doc.reason],
           link: doc.link,
           linkDecoded: Boolean(doc.link),

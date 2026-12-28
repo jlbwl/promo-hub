@@ -174,11 +174,11 @@
           价格表：{{ preview.sheet.source === 'client' ? '本地识别' : preview.sheet.source === 'aliyun' ? '云端识别' : '未识别' }}
         </el-tag>
         <el-tag
-          v-if="preview.sheet.format === 'positional'"
+          v-if="preview.sheet.format === 'positional' || preview.sheet.format === 'tagged'"
           size="small"
           type="info"
         >
-          无编号版式：按「券商-户类型-卡种」匹配
+          无编号版式：按「券商-户类型-卡种-限定语」匹配
         </el-tag>
         <span class="meta-text">
           数据行 {{ preview.sheet.rowCount }} · 备注 {{ preview.sheet.noteCount }}

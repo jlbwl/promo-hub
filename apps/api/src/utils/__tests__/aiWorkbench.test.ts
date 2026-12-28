@@ -10,6 +10,9 @@ import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
 import sheetWords from './fixtures/aiWorkbench/sheetWords.json'
 import positionalSheetWords from './fixtures/aiWorkbench/positionalSheetWords.json'
+import taggedSheetWords from './fixtures/aiWorkbench/taggedSheetWords.json'
+import taggedSheetLowQualityWords from './fixtures/aiWorkbench/taggedSheetLowQualityWords.json'
+import taggedSheetUpscaledWords from './fixtures/aiWorkbench/taggedSheetUpscaledWords.json'
 import docxSample from './fixtures/aiWorkbench/docxSample.json'
 import {
   AUTO_MATCH_MIN_SCORE,
@@ -20,6 +23,7 @@ import {
   composeDescription,
   decideItem,
   decidePositionalItem,
+  extractQualifier,
   linksEqual,
   matchDocToRow,
   noteNameMatchesTitle,
@@ -1016,5 +1020,170 @@ describe('docx 正文里的疑似二维码图片地址', () => {
     const xml =
       '<w:p><w:r><w:t>开户链接：https://jiudingkeji.mikecrm.com/CgqK4YT</w:t></w:r></w:p>'
     expect(extractLinkHints(xml)).toEqual(['https://jiudingkeji.mikecrm.com/CgqK4YT'])
+  })
+})
+
+describe('parsePriceSheet 第三种版式（项目名称/单价/交单格式/备注 + 分组横幅）', () => {
+  const sheet = parsePriceSheet(taggedSheetWords as SheetOcrPayload)
+
+  it('识别为 tagged 版式：17 行数据、3 处重复表头不重复出行', () => {
+    expect(sheet.headerFound).toBe(true)
+    expect(sheet.format).toBe('tagged')
+    expect(sheet.rows).toHaveLength(17)
+    expect(sheet.rows.every((row) => row.orderNo === '')).toBe(true)
+    expect(sheet.ocrQuality).toBeUndefined()
+  })
+
+  it('交单格式进要求列、备注列进结算列（语义对齐老版式，列名不同也能取到）', () => {
+    expect(sheet.rows[0].requirement).toBe('按文件交单')
+    expect(sheet.rows[0].settlement).toBe('出数据结算')
+    expect(sheet.rows[1].requirement).toBe('下号短信')
+    expect(sheet.rows[1].settlement).toBe('立返')
+    // 单价含小数，不被箭头/单位干扰
+    expect(sheet.rows[4].price).toBe(5.5)
+    expect(sheet.rows.map((row) => row.price)).toEqual([16, 20, 20, 13, 5.5, 13, 17, 20, 16, 14, 19, 10, 12, 10, 16, 11, 18])
+  })
+
+  it('左侧标签列（私聊/换/新增）不混进项目名称', () => {
+    expect(sheet.rows.map((row) => row.rawName)).not.toContain('私聊')
+    expect(sheet.rows.every((row) => !/^私聊|^换|^新增/.test(row.rawName))).toBe(true)
+  })
+
+  it('项目名称切成券商/户类型/卡种/限定语，四段业务键两两不同', () => {
+    expect(sheet.rows[1].broker).toBe('中泰')
+    expect(sheet.rows[1].limitType).toBe('限制3户')
+    expect(sheet.rows[1].qualifier).toBe('农行订阅版')
+    expect(sheet.rows[13].qualifier).toBe('开通otc')
+    const keys = sheet.rows.map((row) => row.businessKey)
+    expect(new Set(keys).size).toBe(17)
+    // 老的三段键写法在无限定语时保持原样
+    expect(sheet.rows[6].businessKey).toBe('中泰|限制3户|任意卡')
+    expect(sheet.rows[13].businessKey).toBe('中泰|不限制3户|任意卡|开通otc')
+  })
+
+  it('分组横幅记为区块标记：既不产出行，也不产生警告', () => {
+    expect(sheet.sections?.map((section) => section.text)).toEqual([
+      '立返证券',
+      '数据证券',
+      '限三数据',
+      '数据不限三任意卡',
+      '建行数据'
+    ])
+    expect(sheet.rows.some((row) => sheet.sections?.some((section) => section.text === row.rawName))).toBe(false)
+    expect(sheet.warnings).toEqual([])
+  })
+
+  it('表内整行注释（在倒数第二行之前）被捕获为备注，不是被丢掉', () => {
+    expect(sheet.notes).toHaveLength(1)
+    expect(sheet.notes[0].type).toBe('remark')
+    expect(sheet.notes[0].text).toBe('养老金开户加挂（养老金开户需有五大行一类卡）')
+    expect(sheet.notes[0].appliesToAll).toBe(false)
+  })
+
+  it('标题按「券商+户类型+卡种（限定语）-数据」，17 个标题唯一、无需 ~数据 改名', () => {
+    expect(sheet.rows[10].productName).toBe('兴业不限制3户任意卡（限制苹果手机）-数据')
+    const taken = new Set<string>()
+    let renamed = 0
+    for (const row of sheet.rows) {
+      const base = positionalTitle(row)
+      const allocated = allocatePositionalTitle(base, (candidate) => taken.has(candidate))
+      expect(allocated).not.toBeNull()
+      if (allocated !== base) renamed += 1
+      taken.add(allocated as string)
+    }
+    expect(renamed).toBe(0)
+    expect(taken.size).toBe(17)
+  })
+})
+
+describe('三种版式互不干扰', () => {
+  it('标准版式仍是 standard、编号与列语义不变', () => {
+    const sheet = parsePriceSheet(sheetWords as SheetOcrPayload)
+    expect(sheet.format).toBe('standard')
+    expect(sheet.headerFound).toBe(true)
+    expect(sheet.rows.every((row) => row.orderNo.length > 0)).toBe(true)
+    expect(sheet.sections).toBeUndefined()
+  })
+
+  it('无表头版式仍是 positional、业务键仍是三段', () => {
+    const sheet = parsePriceSheet(positionalSheetWords as SheetOcrPayload)
+    expect(sheet.format).toBe('positional')
+    expect(sheet.headerFound).toBe(false)
+    expect(sheet.rows[0].businessKey).toBe('中泰|限制3户|任意卡')
+    expect(sheet.rows[0].qualifier).toBeUndefined()
+    expect(sheet.rows[0].broker).toBe('中泰证券')
+  })
+
+  it('同一份词表不会同时被判成两种版式', () => {
+    expect(parsePriceSheet(sheetWords as SheetOcrPayload).format).toBe('standard')
+    expect(parsePriceSheet(positionalSheetWords as SheetOcrPayload).format).toBe('positional')
+    expect(parsePriceSheet(taggedSheetWords as SheetOcrPayload).format).toBe('tagged')
+  })
+})
+
+describe('matchDocToRow 限定语（真实文件名 + 真实价格单）', () => {
+  const rows = parsePriceSheet(taggedSheetWords as SheetOcrPayload).rows
+  const matchByFileName = (fileName: string) => {
+    const parsed = parseDocxTitle(fileName)
+    return matchDocToRow([parsed.productName, parsed.baseName].join(' '), rows, {
+      qualifier: extractQualifier(parsed.productName)
+    })
+  }
+
+  it('兴业资料 → 兴业（限制苹果手机）传图（限苹果手机 ↔ 限制苹果手机 视为同一限定语）', () => {
+    const match = matchByFileName('6.23 兴业不限三任意卡传截图（限苹果手机）(23).docx')
+    expect(match.rowIndex).not.toBeNull()
+    expect(rows[match.rowIndex as number].rawName).toBe('兴业不限三任意卡（限制苹果手机）传图')
+    expect(match.ambiguous).toBe(false)
+  })
+
+  it('中泰（新开OTC）→ 开通otc 行，不会被订阅版行抢走', () => {
+    const match = matchByFileName('12.29 中泰不限三任意卡（新开OTC）.doc')
+    expect(match.rowIndex).not.toBeNull()
+    expect(rows[match.rowIndex as number].qualifier).toBe('开通otc')
+  })
+
+  it('限定语冲突的行被直接排除，不参与打分', () => {
+    const conflict = matchDocToRow('12.29 中泰不限三任意卡（手填）', rows, { qualifier: '手填' })
+    const labels = conflict.candidates.map((candidate) => candidate.label)
+    expect(labels.some((label) => label.includes('订阅版'))).toBe(false)
+    expect(labels.some((label) => label.includes('开通otc'))).toBe(false)
+    // 不写限定语的同组行仍可作候选，避免价格单没写括号时把真资料误杀
+    expect(labels.some((label) => label.includes('任意卡-数据'))).toBe(true)
+  })
+
+  it('华泰建行基金户不再与华泰任意卡打平', () => {
+    const match = matchByFileName('12.19 华泰不限三建行基金户.docx')
+    expect(match.rowIndex).not.toBeNull()
+    expect(rows[match.rowIndex as number].rawName).toBe('华泰不限三建行基金户')
+    expect(match.ambiguous).toBe(false)
+  })
+})
+
+describe('低质量 OCR 不产出错误数据', () => {
+  it('本地 tesseract 原图词表：整表为 0 行，并标记 ocrQuality=low', () => {
+    const sheet = parsePriceSheet(taggedSheetLowQualityWords as SheetOcrPayload)
+    expect(sheet.rows).toHaveLength(0)
+    expect(sheet.headerFound).toBe(false)
+    expect(sheet.ocrQuality).toBe('low')
+    expect(sheet.warnings).toEqual(['未识别到价格表表头与数据行'])
+  })
+
+  it('放大后 tesseract 词表：结构能识别，但每一行都被判不可靠并给出可读原因', () => {
+    const sheet = parsePriceSheet(taggedSheetUpscaledWords as SheetOcrPayload)
+    expect(sheet.format).toBe('tagged')
+    expect(sheet.rows.length).toBeGreaterThan(0)
+    expect(sheet.rows.every((row) => row.unreliable === true)).toBe(true)
+    expect(sheet.rows.every((row) => Boolean(row.unreliableReason))).toBe(true)
+    // 服务层据此转人工；整表警告里说明有多少行被拦下
+    expect(sheet.warnings.some((warning) => warning.includes('识别不可靠'))).toBe(true)
+  })
+
+  it('名称被读错（中信建投…作意卡…）时即使置信度不低也判不可靠', () => {
+    const sheet = parsePriceSheet(taggedSheetUpscaledWords as SheetOcrPayload)
+    const broken = sheet.rows.find((row) => row.rawName.includes('作意卡'))
+    expect(broken).toBeDefined()
+    expect(broken?.unreliable).toBe(true)
+    expect(broken?.unreliableReason).toContain('无法识别的内容')
   })
 })

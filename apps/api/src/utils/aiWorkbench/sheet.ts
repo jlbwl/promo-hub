@@ -14,14 +14,24 @@
  */
 import { extractDatePrefix, extractOrderNo, parseDocxTitle } from './title.js'
 import { normalizeCellText, smartJoinWords } from './text.js'
-import { positionalBusinessKey, positionalTitle } from './match.js'
+import {
+  extractQualifier,
+  normalizeCardType,
+  normalizeLimitType,
+  positionalBusinessKey,
+  positionalTitle,
+  qualifierParts,
+  splitBrokerPrefix
+} from './match.js'
 import type {
   OcrWord,
+  SheetFormat,
   SheetNote,
   SheetNoteType,
   SheetOcrPayload,
   SheetParseResult,
-  SheetRow
+  SheetRow,
+  SheetSection
 } from './types.js'
 
 type ColumnKey = 'name' | 'price' | 'requirement' | 'settlement'
@@ -46,6 +56,29 @@ const HEADER_TOKENS: Array<{ key: ColumnKey; pattern: RegExp }> = [
   { key: 'requirement', pattern: /要求|要|求/ },
   { key: 'settlement', pattern: /结算|方式|结/ }
 ]
+
+/**
+ * 第三种版式（康华项目表）专用表头词：项目名称 / 单价 / 交单格式 / 备注。
+ * 只在标准表头**没有**要求列与结算列时才启用，保证前两种版式的列语义一字不变。
+ * 语义对应：交单格式 = 要求（按文件交单 / 下号短信），备注列实际写的是结算方式（立返 / 出数据结算）。
+ */
+const TAGGED_HEADER_TOKENS: Array<{ key: ColumnKey; pattern: RegExp }> = [
+  { key: 'requirement', pattern: /交单格式|交单/ },
+  { key: 'settlement', pattern: /备注|说明/ }
+]
+
+/** 分组横幅关键词：整带无单价且短文本，视为区块标记（立返证券 / 数据证券 / 限三数据 / 建行数据） */
+const SECTION_PATTERN = /立返|数据|限三|不限三|建行|排单/
+/** 横幅文本长度上限：超过这条线的多是整表注释而不是区块标题 */
+const SECTION_MAX_CHARS = 12
+/** 重复表头特征词：同一张表出现多次表头时不能当备注 */
+const HEADER_NAME_WORDS = /项目名称|订单名称|单价/
+const HEADER_TAIL_WORDS = /备注|交单格式|要求|结算方式/
+
+/** 单元格文本的 OCR 置信度下限：低于此值视为不可靠，禁止写库 */
+const MIN_CELL_CONFIDENCE = 50
+/** 名称里非中文/字母数字的字符比例上限（超过即判定为 OCR 乱码） */
+const MAX_GARBLED_RATIO = 0.34
 
 /** 备注关键字 → 备注类型（取行内最靠前的关键字分类） */
 const NOTE_KEYWORDS: Array<{ type: SheetNoteType; keys: string[] }> = [
@@ -112,27 +145,43 @@ interface ColumnAnchor {
   right: number
 }
 
-/** 表头带 + 各列表头锚点 */
-function detectHeader(bands: Band[]): { index: number; anchors: Map<ColumnKey, ColumnAnchor> } | null {
+/** 表头带 + 各列表头锚点（anchors 只用标准表头词；tagged 另存，避免改动老版式列语义） */
+function detectHeader(bands: Band[]): {
+  index: number
+  anchors: Map<ColumnKey, ColumnAnchor>
+  tagged: Map<ColumnKey, ColumnAnchor>
+} | null {
   for (let index = 0; index < bands.length; index += 1) {
     const band = bands[index]
     const anchors = new Map<ColumnKey, ColumnAnchor>()
+    const tagged = new Map<ColumnKey, ColumnAnchor>()
     for (const word of band.words) {
       const text = normalizeCellText(word.text)
       if (!text) continue
       const token = HEADER_TOKENS.find((item) => item.pattern.test(text))
-      if (!token) continue
-      const current = anchors.get(token.key)
-      if (current) {
-        current.left = Math.min(current.left, word.x0)
-        current.right = Math.max(current.right, word.x1)
+      if (token) {
+        const existing = anchors.get(token.key)
+        if (existing) {
+          existing.left = Math.min(existing.left, word.x0)
+          existing.right = Math.max(existing.right, word.x1)
+        } else {
+          anchors.set(token.key, { left: word.x0, right: word.x1 })
+        }
+        continue
+      }
+      const taggedToken = TAGGED_HEADER_TOKENS.find((item) => item.pattern.test(text))
+      if (!taggedToken) continue
+      const existing = tagged.get(taggedToken.key)
+      if (existing) {
+        existing.left = Math.min(existing.left, word.x0)
+        existing.right = Math.max(existing.right, word.x1)
       } else {
-        anchors.set(token.key, { left: word.x0, right: word.x1 })
+        tagged.set(taggedToken.key, { left: word.x0, right: word.x1 })
       }
     }
     if (!anchors.has('name') || !anchors.has('price')) continue
     if (anchors.size < 2) continue
-    return { index, anchors }
+    return { index, anchors, tagged }
   }
   return null
 }
@@ -591,6 +640,130 @@ export function parsePositionalSheet(
   }
 }
 
+// ===== 第三种版式（项目名称/单价/交单格式/备注 + 分组横幅，无编号）=====
+
+/** 名称里允许出现但不算「未解释文字」的固定词（户类型/动作/常见噪声） */
+const NAME_NOISE =
+  /不限制|不限三|不限3|限制3户|限制三户|限三|限3|基金户|面签|双开|入金|养老金|任意卡|任意|信用卡|传图|传截图|截图|数据|结算|立返|证券|银行|开户|账户|一类户|二类户|三方|存管|一拖|订阅版|开通|企业微信|企微|手填|版|卡|户|[A-Za-z0-9]/g
+
+/**
+ * 名称里「无法用已知词解释」的中文片段：把券商/户类型/卡种/限定语与固定噪声词全部剥掉，
+ * 剩下仍有 2 个以上连续中文，说明 OCR 把字读错了（如「中信建设不限三作意卡基人户」）。
+ * 宁可多判不可漏判：解释不了的名字一律转人工，绝不写进产品。
+ */
+function unexplainedNameRun(name: string, known: string[]): string {
+  let rest = name.toLowerCase()
+  for (const token of known) {
+    const needle = token.toLowerCase()
+    if (needle) rest = rest.split(needle).join(' ')
+  }
+  rest = rest.replace(NAME_NOISE, ' ')
+  return (rest.match(/[\u4e00-\u9fa5]{2,}/g) ?? []).join('/')
+}
+
+/** 名称里非中文/字母数字的字符比例（OCR 乱码判定） */
+function garbledRatio(input: string): number {
+  const chars = [...normalizeCellText(input)].filter((char) => char.trim())
+  if (chars.length === 0) return 1
+  const bad = chars.filter((char) => !/[\u4e00-\u9fa5A-Za-z0-9]/.test(char)).length
+  return bad / chars.length
+}
+
+/** 单元格词的平均置信度；没有置信度信息返回 null（视为未知，不据此判不可靠） */
+function cellConfidence(words: OcrWord[]): number | null {
+  const values = words
+    .map((word) => word.confidence)
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+  if (values.length === 0) return null
+  return values.reduce((sum, value) => sum + value, 0) / values.length
+}
+
+/** 整表 OCR 质量：词级置信度中位数低于下限时判 low（词太少时不判，避免误伤） */
+function sheetOcrQuality(words: OcrWord[]): 'ok' | 'low' {
+  const values = words
+    .map((word) => word.confidence)
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+  if (values.length < 10) return 'ok'
+  return median(values) < MIN_CELL_CONFIDENCE ? 'low' : 'ok'
+}
+
+/**
+ * 第三种版式的行：从「项目名称」切出券商/户类型/卡种/限定语，并判定 OCR 可靠性。
+ * 可靠性不达标（认不出券商、名称乱码、置信度过低、单价缺失）时标 unreliable，
+ * 由服务层转人工——宁可不出行，也不把错字名称或错误价格写进产品。
+ */
+function applyTaggedRowFields(row: SheetRow, nameWords: OcrWord[], priceWords: OcrWord[]): void {
+  const name = row.rawName
+  const { broker, rest } = splitBrokerPrefix(name)
+  row.broker = broker
+  row.limitType = normalizeLimitType(rest)
+  row.cardType = normalizeCardType(rest)
+  row.qualifier = extractQualifier(name, `${broker}${row.limitType}${row.cardType}`)
+  row.businessKey = positionalBusinessKey(row)
+  row.productName = positionalTitle(row)
+
+  const reasons: string[] = []
+  if (!broker) reasons.push('未能从项目名称识别出券商')
+  if (garbledRatio(name) > MAX_GARBLED_RATIO) reasons.push(`项目名称疑似识别错误（「${name}」）`)
+  const unexplained = unexplainedNameRun(name, [
+    broker,
+    row.limitType,
+    row.cardType,
+    ...qualifierParts(name, `${broker}${row.limitType}${row.cardType}`)
+  ])
+  if (unexplained) reasons.push(`项目名称含无法识别的内容（「${unexplained}」）`)
+  const nameConfidence = cellConfidence(nameWords)
+  if (nameConfidence !== null && nameConfidence < MIN_CELL_CONFIDENCE) {
+    reasons.push(`项目名称识别置信度过低（${Math.round(nameConfidence)}）`)
+  }
+  if (row.price === null) {
+    reasons.push('未识别到有效单价')
+  } else {
+    const priceConfidence = cellConfidence(priceWords)
+    if (priceConfidence !== null && priceConfidence < MIN_CELL_CONFIDENCE) {
+      reasons.push(`单价识别置信度过低（${Math.round(priceConfidence)}）`)
+    }
+  }
+  if (reasons.length > 0) {
+    row.unreliable = true
+    row.unreliableReason = reasons.join('；')
+  }
+}
+
+/**
+ * 第三种版式的表内文本带分类：重复表头 / 分组横幅 / 备注。
+ * 横幅只记区块标记（不产出行、不报警告）；表内整行注释（可能在任何两行之间）按备注收下。
+ */
+function collectTaggedExtras(
+  leftovers: OcrWord[],
+  rows: SheetRow[],
+  lineHeight: number
+): { sections: SheetSection[]; notes: SheetNote[]; warnings: string[] } {
+  const sections: SheetSection[] = []
+  const notes: SheetNote[] = []
+  const warnings: string[] = []
+  for (const band of groupBands(leftovers, Math.max(6, lineHeight * 0.6))) {
+    const text = smartJoinWords(
+      [...band.words].sort((left, right) => left.x0 - right.x0).map((word) => word.text)
+    )
+    if (!text) continue
+    // 同一张表按区块重复出现表头：属于结构，不是行也不是备注
+    if (HEADER_NAME_WORDS.test(text) && HEADER_TAIL_WORDS.test(text)) continue
+    // 整带没有任何单价才可能是横幅/备注；带单价的说明是没能归行的数据，必须提示
+    if (band.words.some((word) => parsePriceText(word.text) !== null)) {
+      warnings.push(`存在未归属的数据行：${text}`)
+      continue
+    }
+    if (text.length <= SECTION_MAX_CHARS && SECTION_PATTERN.test(text)) {
+      sections.push({ text, y: band.center })
+      continue
+    }
+    // 第三种版式的整表注释常常没有「备注/停单」这类关键字，未命中关键字时按普通备注收下
+    notes.push(buildNote(text, rows) ?? { type: 'remark', text, names: [], orderNos: [], appliesToAll: false })
+  }
+  return { sections, notes, warnings }
+}
+
 /**
  * 解析价格表 OCR 结果。
  * 纯函数：相同输入必得相同输出，便于单测固化为回归用例。
@@ -612,21 +785,39 @@ export function parsePriceSheet(payload: SheetOcrPayload): SheetParseResult {
   const lineHeight = median(words.map((word) => Math.abs(word.y1 - word.y0))) || 20
   const bands = groupBands(words, Math.max(6, lineHeight * 0.6))
   const header = detectHeader(bands)
+  const quality = sheetOcrQuality(words)
+  const qualityFlag = quality === 'low' ? { ocrQuality: 'low' as const } : {}
 
   if (!header) {
     // 无表头版式（券商渠道：序号/券商/户类型/卡种/单价/要求，无订单编号）
     const positional = parsePositionalSheet(words, bands, lineHeight)
-    if (positional) return { ...positional, warnings: [...warnings, ...positional.warnings] }
+    if (positional) {
+      return { ...positional, ...qualityFlag, warnings: [...warnings, ...positional.warnings] }
+    }
     const rows = parseFallbackRows(bands)
     if (rows.length === 0) {
-      return { headerFound: false, rows: [], notes: [], warnings: ['未识别到价格表表头与数据行'] }
+      return {
+        headerFound: false,
+        rows: [],
+        notes: [],
+        warnings: ['未识别到价格表表头与数据行'],
+        ...qualityFlag
+      }
     }
     warnings.push('未识别到表头，已按整行文本解析（要求/结算方式可能为空）')
-    return { headerFound: false, rows, notes: [], warnings, format: 'standard' }
+    return { headerFound: false, rows, notes: [], warnings, format: 'standard', ...qualityFlag }
   }
 
+  // 版式判定：标准表头已带「要求/结算」列 → standard（老行为）；
+  // 只有标准表头缺这两列、且出现「交单格式/备注」这类第三种版式词时才判 tagged。
+  const taggedHeader = !header.anchors.has('requirement') && !header.anchors.has('settlement') && header.tagged.size > 0
+  const format: SheetFormat = taggedHeader ? 'tagged' : 'standard'
+  const headerAnchors: Map<ColumnKey, ColumnAnchor> = taggedHeader
+    ? new Map<ColumnKey, ColumnAnchor>([...header.anchors, ...header.tagged])
+    : header.anchors
+
   const dataBands = bands.slice(header.index + 1)
-  const ranges = computeRanges(header.anchors, dataBands.flatMap((band) => band.words))
+  const ranges = computeRanges(headerAnchors, dataBands.flatMap((band) => band.words))
   const anchorBands: Band[] = []
   for (const band of dataBands) {
     const hasPrice = band.words.some(
@@ -680,35 +871,60 @@ export function parsePriceSheet(payload: SheetOcrPayload): SheetParseResult {
       if (bucket) bucket.push(word)
       else columns.set(key, [word])
     }
-    const rawName = joinCell(columns.get('name') ?? [], lineHeight)
-    const price = parseCellPrice(columns.get('price') ?? [])
+    const nameWords = columns.get('name') ?? []
+    const priceWords = columns.get('price') ?? []
+    const rawName = joinCell(nameWords, lineHeight)
+    const price = parseCellPrice(priceWords)
     const requirement = joinCell(columns.get('requirement') ?? [], lineHeight)
     const settlement = joinCell(columns.get('settlement') ?? [], lineHeight)
     if (!rawName) {
       warnings.push('存在未识别到订单名称的数据行')
       continue
     }
-    if (price === null) {
+    // 第三种版式单价不可用时不写警告，交给 unreliable → 单行转人工（提示更具体）
+    if (price === null && format !== 'tagged') {
       warnings.push(`订单「${rawName}」未识别到有效单价`)
     }
-    rows.push(makeRow(rawName, price, requirement, settlement, anchor.center))
+    const row = makeRow(rawName, price, requirement, settlement, anchor.center)
+    if (format === 'tagged') applyTaggedRowFields(row, nameWords, priceWords)
+    rows.push(row)
   }
 
-  const noteWords = leftovers.filter((word) => wordCenterY(word) > anchorBands[anchorBands.length - 1].center)
-  const noteBands = groupBands(noteWords, Math.max(6, lineHeight * 0.6))
-  const notes: SheetNote[] = []
-  for (const band of noteBands) {
-    const text = smartJoinWords(
-      [...band.words].sort((a, b) => a.x0 - b.x0).map((word) => word.text)
-    )
-    const note = buildNote(text, rows)
-    if (note) notes.push(note)
-    else warnings.push(`未识别的备注：${text}`)
+  let notes: SheetNote[] = []
+  let sections: SheetSection[] = []
+  if (format === 'tagged') {
+    const extras = collectTaggedExtras(leftovers, rows, lineHeight)
+    notes = extras.notes
+    sections = extras.sections
+    warnings.push(...extras.warnings)
+    const broken = rows.filter((row) => row.unreliable)
+    if (broken.length > 0) {
+      warnings.push(`${broken.length} 行识别不可靠（名称或单价存疑），已转人工确认，不会写入产品`)
+    }
+  } else {
+    const noteWords = leftovers.filter((word) => wordCenterY(word) > anchorBands[anchorBands.length - 1].center)
+    const noteBands = groupBands(noteWords, Math.max(6, lineHeight * 0.6))
+    for (const band of noteBands) {
+      const text = smartJoinWords(
+        [...band.words].sort((a, b) => a.x0 - b.x0).map((word) => word.text)
+      )
+      const note = buildNote(text, rows)
+      if (note) notes.push(note)
+      else warnings.push(`未识别的备注：${text}`)
+    }
   }
 
   if (rows.length === 0) warnings.push('价格表未解析出任何数据行')
 
-  return { headerFound: true, rows, notes, warnings }
+  return {
+    headerFound: true,
+    rows,
+    notes,
+    warnings,
+    format,
+    ...(sections.length > 0 ? { sections } : {}),
+    ...qualityFlag
+  }
 }
 
 /** 供 UI 展示的日期前缀（价格表首行日期），无则空串 */
