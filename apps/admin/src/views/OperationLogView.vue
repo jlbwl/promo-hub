@@ -288,125 +288,125 @@
           v-else
           class="table-scroll"
         >
-        <el-table
-          v-loading="loading"
-          :data="tableData"
-          border
-          size="small"
-          max-height="500"
-        >
-          <el-table-column
-            prop="createdAt"
-            label="操作时间"
-            width="170"
+          <el-table
+            v-loading="loading"
+            :data="tableData"
+            border
+            size="small"
+            max-height="500"
           >
-            <template #default="{ row }">
-              {{ formatLogTime(row.createdAt) }}
-            </template>
-          </el-table-column>
-          <el-table-column
-            prop="operationType"
-            label="操作类型"
-            width="100"
-          >
-            <template #default="{ row }">
-              <el-tag
-                v-if="row.operationType === 'delete'"
-                type="danger"
-              >
-                删除
-              </el-tag>
-              <el-tag
-                v-else-if="row.operationType === 'offline'"
-                type="warning"
-              >
-                下架
-              </el-tag>
-              <span v-else>{{ operationTypeLabel(row.operationType) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column
-            label="操作对象"
-            min-width="280"
-          >
-            <template #default="{ row }">
-              <div class="target-cell">
-                <div class="target-main">
-                  <span class="target-type">{{ targetTypeLabel(row.targetType) }}</span>
-                  <button
-                    v-if="canJumpTarget(row)"
-                    type="button"
-                    class="target-link"
-                    :title="`前往${targetModuleLabel(row.targetType)}`"
-                    @click="jumpToTarget(row)"
-                  >
-                    {{ row.targetName || row.targetId }}
-                  </button>
-                  <span
-                    v-else
-                    class="target-name"
-                  >{{ row.targetName || '-' }}</span>
-                </div>
-                <div
-                  v-if="row.targetId"
-                  class="target-id"
-                  :title="row.targetId"
+            <el-table-column
+              prop="createdAt"
+              label="操作时间"
+              width="170"
+            >
+              <template #default="{ row }">
+                {{ formatLogTime(row.createdAt) }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              prop="operationType"
+              label="操作类型"
+              width="100"
+            >
+              <template #default="{ row }">
+                <el-tag
+                  v-if="row.operationType === 'delete'"
+                  type="danger"
                 >
-                  {{ shortenId(row.targetId) }}
+                  删除
+                </el-tag>
+                <el-tag
+                  v-else-if="row.operationType === 'offline'"
+                  type="warning"
+                >
+                  下架
+                </el-tag>
+                <span v-else>{{ operationTypeLabel(row.operationType) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="操作对象"
+              min-width="280"
+            >
+              <template #default="{ row }">
+                <div class="target-cell">
+                  <div class="target-main">
+                    <span class="target-type">{{ targetTypeLabel(row.targetType) }}</span>
+                    <button
+                      v-if="canJumpTarget(row)"
+                      type="button"
+                      class="target-link"
+                      :title="`前往${targetModuleLabel(row.targetType)}`"
+                      @click="jumpToTarget(row)"
+                    >
+                      {{ row.targetName || row.targetId }}
+                    </button>
+                    <span
+                      v-else
+                      class="target-name"
+                    >{{ row.targetName || '-' }}</span>
+                  </div>
+                  <div
+                    v-if="row.targetId"
+                    class="target-id"
+                    :title="row.targetId"
+                  >
+                    {{ shortenId(row.targetId) }}
+                  </div>
                 </div>
-              </div>
-            </template>
-          </el-table-column>
-          <el-table-column
-            prop="adminName"
-            label="操作人"
-            width="120"
-          />
-          <el-table-column
-            prop="reason"
-            label="操作原因"
-            min-width="160"
-            show-overflow-tooltip
-          >
-            <template #default="{ row }">
-              {{ row.reason || '-' }}
-            </template>
-          </el-table-column>
-          <el-table-column
-            label="详情"
-            width="90"
-          >
-            <template #default="{ row }">
-              <el-button
-                link
-                type="primary"
-                @click="showDetail(row)"
-              >
-                查看详情
-              </el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </div>
+              </template>
+            </el-table-column>
+            <el-table-column
+              prop="adminName"
+              label="操作人"
+              width="120"
+            />
+            <el-table-column
+              prop="reason"
+              label="操作原因"
+              min-width="160"
+              show-overflow-tooltip
+            >
+              <template #default="{ row }">
+                {{ row.reason || '-' }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              label="详情"
+              width="90"
+            >
+              <template #default="{ row }">
+                <el-button
+                  link
+                  type="primary"
+                  @click="showDetail(row)"
+                >
+                  查看详情
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
 
-      <div class="pagination-container">
-        <span
-          v-if="isMobile"
-          class="pagination-total"
-        >共 {{ pagination.total }} 条</span>
-        <el-pagination
-          v-model:current-page="pagination.page"
-          v-model:page-size="pagination.pageSize"
-          :page-sizes="[10, 20, 50]"
-          :total="pagination.total"
-          :layout="paginationLayout"
-          :pager-count="isMobile ? 5 : 7"
-          :size="isMobile ? 'small' : 'default'"
-          background
-          @size-change="handleSearch"
-          @current-change="fetchLogs"
-        />
-      </div>
+        <div class="pagination-container">
+          <span
+            v-if="isMobile"
+            class="pagination-total"
+          >共 {{ pagination.total }} 条</span>
+          <el-pagination
+            v-model:current-page="pagination.page"
+            v-model:page-size="pagination.pageSize"
+            :page-sizes="[10, 20, 50]"
+            :total="pagination.total"
+            :layout="paginationLayout"
+            :pager-count="isMobile ? 5 : 7"
+            :size="isMobile ? 'small' : 'default'"
+            background
+            @size-change="handleSearch"
+            @current-change="fetchLogs"
+          />
+        </div>
       </template>
     </el-card>
 
