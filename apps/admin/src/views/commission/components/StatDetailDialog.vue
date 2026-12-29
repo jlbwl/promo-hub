@@ -45,61 +45,92 @@
           </el-popover>
         </div>
       </div>
-      <div class="detail-filters">
-        <span class="filter-label">渠道名称</span>
-        <el-select
-          v-model="filters.managerId"
-          size="small"
-          clearable
-          placeholder="全部渠道"
-          style="width: 150px;"
-        >
-          <el-option
-            v-for="opt in channelOptions"
-            :key="opt.value"
-            :label="opt.label"
-            :value="opt.value"
-          />
-        </el-select>
-        <span class="filter-label">团队名称</span>
-        <el-select
-          v-model="filters.teamName"
-          size="small"
-          clearable
-          placeholder="全部团队"
-          style="width: 150px;"
-        >
-          <el-option
-            v-for="name in teamOptions"
-            :key="name"
-            :label="name"
-            :value="name"
-          />
-        </el-select>
-        <span
+      <div
+        class="detail-filters"
+        :class="{ 'is-mobile': isMobile }"
+      >
+        <div class="filter-field">
+          <span class="filter-label">渠道名称</span>
+          <el-select
+            v-model="filters.managerId"
+            size="small"
+            clearable
+            placeholder="全部渠道"
+            class="filter-select"
+          >
+            <el-option
+              v-for="opt in channelOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+        </div>
+        <div class="filter-field">
+          <span class="filter-label">团队名称</span>
+          <el-select
+            v-model="filters.teamName"
+            size="small"
+            clearable
+            placeholder="全部团队"
+            class="filter-select"
+          >
+            <el-option
+              v-for="name in teamOptions"
+              :key="name"
+              :label="name"
+              :value="name"
+            />
+          </el-select>
+        </div>
+        <div
           v-if="currentStatus !== 'rejected'"
-          class="filter-label"
-        >{{ isMergedView ? '结算/审核时间' : '结算时间' }}</span>
-        <el-date-picker
-          v-if="currentStatus !== 'rejected'"
-          v-model="filters.dateRange"
-          type="daterange"
-          size="small"
-          value-format="YYYY-MM-DD"
-          start-placeholder="开始日期"
-          end-placeholder="结束日期"
-          class="date-range-picker"
-        />
+          class="filter-field"
+        >
+          <span class="filter-label">{{ isMergedView ? '结算/审核时间' : '结算时间' }}</span>
+          <!-- 桌面端保留区间面板；移动端拆成两个单日选择器，避免 646px 区间面板在窄屏溢出 -->
+          <el-date-picker
+            v-if="!isMobile"
+            v-model="filters.dateRange"
+            type="daterange"
+            size="small"
+            value-format="YYYY-MM-DD"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            class="date-range-picker"
+          />
+          <MobileDateRangeField
+            v-else
+            v-model:start="mobileStartDate"
+            v-model:end="mobileEndDate"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+          />
+        </div>
         <el-button
           size="small"
           text
+          class="filter-reset"
           @click="resetFilters"
         >
           重置
         </el-button>
       </div>
-      <!-- 移动端全屏弹窗内：表格横向滚动容器，避免 900px 最小宽度被 overflow:hidden 裁切 -->
-      <div class="table-scroll">
+      <!-- 移动端：单列卡片，避免弹窗内再横向滚动 -->
+      <StatDetailCardList
+        v-if="isMobile"
+        :orders="pagedOrders"
+        :managers="managers"
+        :visible-columns="visibleColumns"
+        :current-status="currentStatus"
+        :start-index="(detailPage - 1) * DETAIL_PAGE_SIZE"
+        :loading="loading"
+      />
+      <!-- 桌面端：表格横向滚动容器，避免宽表撑破弹窗 -->
+      <div
+        v-else
+        class="table-scroll"
+      >
         <el-table
           :data="filteredOrders"
           border
@@ -234,6 +265,22 @@
           </el-table-column>
         </el-table>
       </div>
+      <!-- 移动端分页：明细为客户端全量拉取，卡片流按页渲染，避免一次性渲染上千张卡片 -->
+      <div
+        v-if="isMobile && filteredOrders.length > DETAIL_PAGE_SIZE"
+        class="detail-pagination"
+      >
+        <span class="pagination-total">共 {{ filteredOrders.length }} 条</span>
+        <el-pagination
+          v-model:current-page="detailPage"
+          :page-size="DETAIL_PAGE_SIZE"
+          :total="filteredOrders.length"
+          :pager-count="5"
+          size="small"
+          background
+          layout="prev, pager, next"
+        />
+      </div>
       <div class="payment-actions">
         <el-button @click="visible = false">
           关闭
@@ -244,19 +291,30 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive } from 'vue'
+import { ref, computed, reactive, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { get } from '@promo/shared/utils/request'
 import { maskPhone, formatTime, getManagerTeamName, displayProductPrice, sumDisplayProductPrice, auditResultText } from '../utils'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
+import MobileDateRangeField from '../../../components/MobileDateRangeField.vue'
+import StatDetailCardList from './StatDetailCardList.vue'
 import type { Manager, Order, PaginatedResponse } from '@promo/shared/types'
 
 const props = defineProps<{
   managers: Manager[]
 }>()
 
+const { isMobile } = useIsMobile()
+
+// 移动端卡片每页条数：与列表页默认口径一致
+const DETAIL_PAGE_SIZE = 20
+const detailPage = ref(1)
+
 const visible = ref(false)
 const title = ref('')
 const orders = ref<Order[]>([])
+// 明细加载中：移动端卡片流展示骨架屏，避免空态与加载态混淆
+const loading = ref(false)
 // 当前弹窗对应的订单状态（用于区分审核结果/驳回理由列）
 const currentStatus = ref('')
 // 多状态合并视图（如已发放并入已驳回）
@@ -267,6 +325,13 @@ const filters = reactive<{ managerId: string; teamName: string; dateRange: strin
   managerId: '',
   teamName: '',
   dateRange: null,
+})
+
+// 移动端日期拆成起止两个单日选择；起止都选中才参与筛选，与列表页筛选语义一致
+const mobileStartDate = ref('')
+const mobileEndDate = ref('')
+watch([mobileStartDate, mobileEndDate], ([start, end]) => {
+  filters.dateRange = start && end ? [start, end] : null
 })
 
 // 渠道下拉选项（渠道名称由经理信息推导，按 managerId 去重）
@@ -298,11 +363,25 @@ const filteredOrders = computed(() => orders.value.filter(o => {
 // 合计口径：驳回单推广费按 0 计，避免并入已发放后金额变大
 const total = computed(() => sumDisplayProductPrice(filteredOrders.value).toFixed(2))
 
+// 移动端当前页数据；桌面端仍由表格内部滚动展示全量
+const pagedOrders = computed(() => {
+  if (!isMobile.value) return filteredOrders.value
+  const start = (detailPage.value - 1) * DETAIL_PAGE_SIZE
+  return filteredOrders.value.slice(start, start + DETAIL_PAGE_SIZE)
+})
+
+// 筛选条件变化后回到第 1 页，避免停留在无数据的页码
+watch(filteredOrders, () => {
+  detailPage.value = 1
+})
+
 // 清空筛选条件
 const resetFilters = () => {
   filters.managerId = ''
   filters.teamName = ''
   filters.dateRange = null
+  mobileStartDate.value = ''
+  mobileEndDate.value = ''
 }
 
 // 列显示/隐藏配置（序号列固定显示，不提供开关）
@@ -356,6 +435,9 @@ const open = async (status: string, t: string) => {
   currentStatus.value = status
   resetFilters()
   visible.value = true
+  loading.value = true
+  // 清空上一次的明细，避免加载期间展示上一次的条数与卡片
+  orders.value = []
   const statuses = status && status !== 'all' ? status.split(',') : []
   try {
     // H16：后端 pageSize 上限为 100，改为循环分页拉全量，避免明细截断导致合计失真
@@ -383,6 +465,8 @@ const open = async (status: string, t: string) => {
   } catch {
     ElMessage.error('获取数据失败')
     visible.value = false
+  } finally {
+    loading.value = false
   }
 }
 
@@ -398,7 +482,12 @@ defineExpose({ open })
   :deep(.el-checkbox) { margin-right: 0; }
 }
 .detail-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px;
-  .filter-label { font-size: 13px; color: #606266; }
+  .filter-field { display: flex; align-items: center; gap: 8px; }
+  .filter-label { font-size: 13px; color: #606266; white-space: nowrap; }
+  .filter-select { width: 150px; }
+}
+.detail-pagination { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 12px;
+  .pagination-total { font-size: 12px; color: #909399; }
 }
 .payment-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px; padding-top: 16px; border-top: 1px solid #ebeef5; }
 
@@ -410,6 +499,31 @@ defineExpose({ open })
 
     .payment-total {
       font-size: 14px;
+    }
+  }
+
+  /* 移动端筛选：标签在上、控件占满整行，避免 360px 下控件被挤窄 */
+  .detail-filters.is-mobile {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+
+    .filter-field {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
+    }
+
+    .filter-select {
+      width: 100%;
+    }
+
+    :deep(.el-date-editor) {
+      width: 100%;
+    }
+
+    .filter-reset {
+      align-self: flex-end;
     }
   }
 
