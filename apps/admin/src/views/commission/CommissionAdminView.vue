@@ -31,6 +31,21 @@
       @export="exportAll"
     />
 
+    <!-- 筛选结果数量：取自列表分页 total（同一套筛选口径），用于确认筛选是否生效 -->
+    <div
+      v-if="!loading || pagination.total > 0"
+      class="filter-result-tip"
+      :class="{ 'is-empty': hasActiveFilter && pagination.total === 0 }"
+    >
+      <template v-if="hasActiveFilter">
+        <span v-if="pagination.total > 0">筛选结果 <strong>{{ pagination.total }}</strong> 条</span>
+        <span v-else>筛选结果 0 条，当前筛选条件下没有订单</span>
+      </template>
+      <template v-else>
+        <span>共 <strong>{{ pagination.total }}</strong> 条订单</span>
+      </template>
+    </div>
+
     <!-- 加载失败：无数据时整块失败态，有旧数据时顶部提示可重试 -->
     <LoadFailed
       v-if="loadError && tableData.length === 0"
@@ -94,7 +109,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import StatCards from './components/StatCards.vue'
 import FilterBar from './components/FilterBar.vue'
 import OrderTable from './components/OrderTable.vue'
@@ -130,6 +145,17 @@ const {
   exportAll,
 } = useCommissionAdmin()
 
+// 是否存在生效中的筛选条件：决定结果提示用「筛选结果」还是「共 N 条」
+const hasActiveFilter = computed(() =>
+  Boolean(
+    filterStatus.value ||
+    filterManager.value ||
+    filterTeam.value ||
+    filterKeyword.value ||
+    filterReviewDate.value?.length
+  )
+)
+
 // 移动端下拉刷新：复用 fetchData（桌面端不注册手势）
 const pageRef = ref<HTMLElement | null>(null)
 const { offset, hintText } = usePullToRefresh(() => fetchData(), pageRef)
@@ -164,7 +190,40 @@ const openMergedOrders = (row: Order) => {
   }
 }
 
+/* 筛选结果提示：桌面与移动端同一位置、同一文案，数字取列表分页 total */
+.filter-result-tip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #606266;
+
+  strong {
+    font-size: 14px;
+    color: #303133;
+  }
+
+  &.is-empty {
+    color: #e6a23c;
+
+    strong {
+      color: #e6a23c;
+    }
+  }
+}
+
 @media (max-width: 768px) {
+  .filter-result-tip {
+    margin-bottom: 8px;
+    font-size: 12px;
+
+    strong {
+      font-size: 13px;
+    }
+  }
+
   .pull-refresh {
     display: flex;
     align-items: center;

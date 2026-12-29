@@ -29,6 +29,21 @@
       @reset="handleReset"
     />
 
+    <!-- 筛选结果数量：取自列表分页 total（同一套筛选口径），用于确认筛选是否生效 -->
+    <div
+      v-if="!loading || pagination.total > 0"
+      class="filter-result-tip"
+      :class="{ 'is-empty': hasActiveFilter && pagination.total === 0 }"
+    >
+      <template v-if="hasActiveFilter">
+        <span v-if="pagination.total > 0">筛选结果 <strong>{{ pagination.total }}</strong> 条</span>
+        <span v-else>筛选结果 0 条，当前筛选条件下没有订单</span>
+      </template>
+      <template v-else>
+        <span>共 <strong>{{ pagination.total }}</strong> 条订单</span>
+      </template>
+    </div>
+
     <!-- 数据表格与分页 -->
     <OrderTable
       v-model:page="pagination.page"
@@ -69,7 +84,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import StatCards from './components/StatCards.vue'
 import FilterBar from './components/FilterBar.vue'
@@ -104,6 +119,17 @@ const {
   handleReject,
   handleAddToPayment,
 } = useCommissionList()
+
+// 是否存在生效中的筛选条件：决定结果提示用「筛选结果」还是「共 N 条」
+const hasActiveFilter = computed(() =>
+  Boolean(
+    filterStatus.value ||
+    filterKeyword.value ||
+    filterReviewDateRange.value?.length ||
+    filterCreatedDateRange.value?.length ||
+    filterOnlyDuplicate.value
+  )
+)
 
 const paymentDialogRef = ref<{ open: () => void } | null>(null)
 const statDetailDialogRef = ref<{ open: (status: string, title: string) => void; refresh: () => Promise<void> } | null>(null)
@@ -184,3 +210,40 @@ const {
   hintText: pullHint,
 } = usePullToRefresh(handleRefresh, pageRef)
 </script>
+
+<style lang="scss" scoped>
+/* 筛选结果提示：桌面与移动端同一位置、同一文案，数字取列表分页 total */
+.filter-result-tip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #606266;
+
+  strong {
+    font-size: 14px;
+    color: #303133;
+  }
+
+  &.is-empty {
+    color: #e6a23c;
+
+    strong {
+      color: #e6a23c;
+    }
+  }
+}
+
+@media (max-width: 768px) {
+  .filter-result-tip {
+    margin-bottom: 8px;
+    font-size: 12px;
+
+    strong {
+      font-size: 13px;
+    }
+  }
+}
+</style>

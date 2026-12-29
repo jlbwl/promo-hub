@@ -262,7 +262,7 @@ import { getErrorMessage } from '@promo/shared/utils/errors'
 import { maskPhone, formatTime } from '../utils'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import BottomActionBar from '@/components/BottomActionBar.vue'
-import { createBatch, fetchCandidates } from '@/views/settlement/api'
+import { createBatch, fetchCandidates } from '../../settlement/api'
 import type { SettlementCandidate } from '@promo/shared/types'
 
 // 单批次上限与结算服务保持一致，超出部分提示用户分批处理
