@@ -212,12 +212,39 @@ export const normalizeOptions = (options?: ProductOption[]): DispatchSnapshotOpt
     redirectUrl: String(option.redirectUrl ?? '').trim(),
   }))
 
+/** 分类完全无法解析时的兜底文案（仅在 id / value / 快照都拿不到名称后使用） */
+export const UNCATEGORIZED_CATEGORY_NAME = '未分类'
+
+/**
+ * 分类名解析，口径与用户端一致并额外利用外键：
+ * 1. categoryId → 分类表 id（AI 工作台按 id 写入，历史产品 category 可能为空）；
+ * 2. category（value）→ 分类表 value（经理端表单按 value 写入）；
+ * 3. categoryNameSnapshot（分类名快照，分类被归档后仍能解析）。
+ * 都不命中才返回空串，由调用方兜底；不把英文 value 当名称输出。
+ */
+export const resolveProductCategoryName = (product: Product, categories: ProductCategory[]): string => {
+  if (product.categoryId) {
+    const byId = categories.find(category => category.id === product.categoryId)
+    if (byId?.name) return byId.name
+  }
+  if (product.category) {
+    const byValue = categories.find(category => category.value === product.category)
+    if (byValue?.name) return byValue.name
+  }
+  return (product.categoryNameSnapshot || '').trim()
+}
+
+/** 未能解析出分类名的产品标题：导出前提示管理员，避免「未分类」掩盖数据问题 */
+export const listUnresolvedCategoryTitles = (products: Product[], categories: ProductCategory[]): string[] =>
+  products
+    .filter(product => !resolveProductCategoryName(product, categories))
+    .map(product => product.title)
+
 export const buildDispatchRows = (products: Product[], categories: ProductCategory[]): DispatchRow[] => {
-  const categoryMap = new Map(categories.map(c => [c.value, c.name]))
   return products
     .map((product: Product) => ({
       productId: product.id,
-      categoryName: categoryMap.get(product.category) || product.category || '未分类',
+      categoryName: resolveProductCategoryName(product, categories) || UNCATEGORIZED_CATEGORY_NAME,
       title: product.title,
       price: product.price,
       description: stripHtmlTags(product.description || ''),

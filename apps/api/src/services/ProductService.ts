@@ -385,6 +385,9 @@ export class ProductServiceImpl implements ProductService {
       options: normalizeProductOptions(productData.options),
       managerId: managerId,
       stock,
+      // 分类三字段必须同时补齐：只按 categoryId 创建时（AI 工作台批量导入）
+      // 若 category 留空，用户端靠快照仍能展示分类，但导出等按 value 取数的链路会丢分类
+      category: productData.category || categoryInfo?.value || '',
       categoryId: categoryInfo?.id || productData.categoryId || '',
       categoryNameSnapshot: categoryInfo?.name || productData.categoryNameSnapshot || '',
       status: finalStatus,

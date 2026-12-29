@@ -12,6 +12,7 @@ import {
   createDispatchWorkbook,
   downloadWorkbook,
   getDispatchDateStr,
+  listUnresolvedCategoryTitles,
 } from '../utils'
 import type { DispatchSnapshotItem, QrCodeItem } from '../utils'
 import type { PaginatedResponse, Product, ProductCategory } from '@promo/shared/types'
@@ -105,6 +106,17 @@ export function useCategoryAdmin() {
     return true
   }
 
+  // 导出前提示分类解析失败的产品：兜底「未分类」可用，但不能让数据问题静默发生
+  const warnUnresolvedCategories = (products: Product[], categoryList: ProductCategory[]) => {
+    const titles = listUnresolvedCategoryTitles(products, categoryList)
+    if (titles.length === 0) return
+    logger.warn('[派单导出] 以下产品未能解析分类，将按「未分类」导出:', titles)
+    const preview = titles.slice(0, 3).join('、')
+    ElMessage.warning(
+      `${titles.length} 个产品未能匹配到分类（${preview}${titles.length > 3 ? ' 等' : ''}），已按「未分类」导出，请检查产品分类数据`
+    )
+  }
+
   // 一键派单导出Excel（fallbackQrDataUrl 为默认二维码获取失败时的回退图片；dateStr 为选定派单日期）
   const exportProducts = async (fallbackQrDataUrl: string, dateStr: string = getDispatchDateStr('next')) => {
     try {
@@ -113,6 +125,7 @@ export function useCategoryAdmin() {
 
       const categories = await get<{ list: ProductCategory[] }>('/categories')
       const categoryList = categories.data?.list || []
+      warnUnresolvedCategories(products, categoryList)
 
       // 上一次导出的快照作为对比基线；读取失败不阻断导出，状态列留空且本次不推进基线
       let baselineItems: DispatchSnapshotItem[] = []
@@ -183,6 +196,7 @@ export function useCategoryAdmin() {
 
       const categories = await get<{ list: ProductCategory[] }>('/categories')
       const categoryList = categories.data?.list || []
+      warnUnresolvedCategories(products, categoryList)
 
       // 上一次导出的快照作为对比基线；读取失败时状态列留空，不影响图片导出
       let baselineItems: DispatchSnapshotItem[] = []

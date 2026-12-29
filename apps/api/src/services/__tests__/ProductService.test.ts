@@ -264,6 +264,29 @@ describe('ProductService', () => {
       )
     })
 
+    it('只传 categoryId 创建时补齐分类 value 与名称快照（AI 工作台口径）', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' }) // 经理验证
+      vi.mocked(queryOne).mockResolvedValueOnce(null) // 产品标题验证
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'cat_nl3', name: '不限三', value: 'nolimitthree' }) // 按 id 查分类
+      vi.mocked(insertProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p_new' } as never)
+
+      await productService.createProduct({
+        title: 'AI 分类产品',
+        price: 10,
+        managerId: 'm1',
+        categoryId: 'cat_nl3',
+      })
+
+      expect(insertProduct).toHaveBeenCalledWith(
+        expect.objectContaining({
+          category: 'nolimitthree',
+          categoryId: 'cat_nl3',
+          categoryNameSnapshot: '不限三',
+        })
+      )
+    })
+
     it('单选框组内的选项名称允许重复', async () => {
       vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
       vi.mocked(queryOne).mockResolvedValueOnce(null)

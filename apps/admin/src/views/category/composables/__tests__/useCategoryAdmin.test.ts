@@ -15,6 +15,7 @@ const {
   createDispatchImageDataUrl,
   downloadWorkbook,
   getDispatchDateStr,
+  listUnresolvedCategoryTitles,
   msgSuccess,
   msgError,
   msgInfo,
@@ -30,6 +31,7 @@ const {
   createDispatchImageDataUrl: vi.fn(),
   downloadWorkbook: vi.fn(),
   getDispatchDateStr: vi.fn(() => '2026-11-21'),
+  listUnresolvedCategoryTitles: vi.fn(),
   msgSuccess: vi.fn(),
   msgError: vi.fn(),
   msgInfo: vi.fn(),
@@ -53,6 +55,7 @@ vi.mock('../../utils', () => ({
   createDispatchImageDataUrl,
   downloadWorkbook,
   getDispatchDateStr,
+  listUnresolvedCategoryTitles,
 }))
 
 import { useCategoryAdmin } from '../useCategoryAdmin'
@@ -96,6 +99,7 @@ beforeEach(() => {
   buildDispatchRows.mockReturnValue([])
   buildSnapshotItems.mockReturnValue([])
   computeDispatchDiff.mockReturnValue({ statusById: new Map(), offlineRows: [] })
+  listUnresolvedCategoryTitles.mockReturnValue([])
   post.mockResolvedValue(ok({ id: 1 }))
 })
 
@@ -186,6 +190,17 @@ describe('useCategoryAdmin - exportProducts', () => {
 
     expect(downloadWorkbook).toHaveBeenCalledTimes(1)
     expect(msgWarning).toHaveBeenCalledWith(expect.stringContaining('对比基线保存失败'))
+  })
+
+  it('仍有产品无法解析分类时明确提示，不静默显示「未分类」', async () => {
+    mockProducts(2)
+    listUnresolvedCategoryTitles.mockReturnValue(['产品1'])
+
+    const { exportProducts } = useCategoryAdmin()
+    await exportProducts('fallback-qr')
+
+    expect(msgWarning).toHaveBeenCalledWith(expect.stringContaining('未能匹配到分类'))
+    expect(msgWarning).toHaveBeenCalledWith(expect.stringContaining('产品1'))
   })
 })
 

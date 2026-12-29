@@ -75,6 +75,54 @@ describe('buildDispatchImageRows - 图片导出取数', () => {
   })
 })
 
+describe('buildDispatchRows - 分类名解析', () => {
+  const tableCategories: ProductCategory[] = [
+    { id: 'cat_l3', value: 'limitedtothree', name: '限三' },
+    { id: 'cat_nl3', value: 'nolimitthree', name: '不限三' },
+  ] as ProductCategory[]
+
+  it('category 为空但 categoryId 有值时按 id 解析（AI 工作台创建口径）', () => {
+    const rows = buildDispatchRows([
+      makeProduct('p1', { category: '', categoryId: 'cat_nl3', categoryNameSnapshot: '不限三' }),
+    ], tableCategories)
+    expect(rows[0].categoryName).toBe('不限三')
+  })
+
+  it('经理端按分类 value 写入时按 value 解析', () => {
+    const rows = buildDispatchRows([
+      makeProduct('p1', { category: 'limitedtothree', categoryId: 'cat_l3' }),
+    ], tableCategories)
+    expect(rows[0].categoryName).toBe('限三')
+  })
+
+  it('分类表里查不到（已归档/已删除）时退回产品上的分类名快照', () => {
+    const rows = buildDispatchRows([
+      makeProduct('p1', { category: 'gone', categoryId: 'cat_gone', categoryNameSnapshot: '三方' }),
+    ], tableCategories)
+    expect(rows[0].categoryName).toBe('三方')
+  })
+
+  it('分类表已无该 value 时不再把英文 value 当分类名输出', () => {
+    const rows = buildDispatchRows([
+      makeProduct('p1', { category: 'gone', categoryId: 'cat_gone', categoryNameSnapshot: '' }),
+    ], tableCategories)
+    expect(rows[0].categoryName).toBe('未分类')
+  })
+
+  it('id / value / 快照都为空时才兜底「未分类」', () => {
+    const rows = buildDispatchRows([
+      makeProduct('p1', { category: '', categoryId: '', categoryNameSnapshot: '' }),
+    ], tableCategories)
+    expect(rows[0].categoryName).toBe('未分类')
+  })
+
+  it('图片导出的分类与表格同源：同一产品解析结果一致', () => {
+    const product = makeProduct('p1', { category: '', categoryId: 'cat_nl3', categoryNameSnapshot: '' })
+    const rows = buildDispatchRows([product], tableCategories)
+    expect(buildDispatchImageRows(rows)[0].categoryName).toBe('不限三')
+  })
+})
+
 describe('computeDispatchDiff', () => {
   it('首次导出无基线：所有状态留空，不产生下架行', () => {
     const rows = buildDispatchRows([makeProduct('p1'), makeProduct('p2')], categories)
