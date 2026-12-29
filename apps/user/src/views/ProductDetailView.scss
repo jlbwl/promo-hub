@@ -139,6 +139,27 @@
   color: var(--mast-muted);
 }
 
+// 收藏操作：与「转发分享」同尺寸的底部操作位，已收藏时整块转为金色，点击有轻微缩放反馈
+.fav-action {
+  transition: color var(--duration) var(--ease);
+
+  &.is-active {
+    color: var(--gold);
+
+    :deep(.van-icon) {
+      color: var(--gold);
+    }
+  }
+
+  :deep(.van-action-bar-icon__icon) {
+    transition: transform var(--duration) var(--ease);
+  }
+
+  &:active:not(.van-action-bar-icon--disabled) :deep(.van-action-bar-icon__icon) {
+    transform: scale(0.88);
+  }
+}
+
 // 主体卡片区
 .detail-body {
   display: flex;

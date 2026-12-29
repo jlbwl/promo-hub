@@ -108,6 +108,10 @@ vi.mock('@promo/user/composables/useProductDetail', () => {
       fetchProductDetail: detailState.fetchProductDetail,
       initDetail: detailState.initDetail,
       handleShare: vi.fn(),
+      inCart: ref(false),
+      favoritePending: ref(false),
+      favoriteAvailable: ref(true),
+      toggleFavorite: vi.fn(),
     }),
   }
 })

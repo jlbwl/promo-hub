@@ -164,6 +164,17 @@
         text="转发分享"
         @click="handleShare"
       />
+      <!-- 收藏：与产品大厅 / 收藏页共用同一套收藏接口，未登录点击引导登录 -->
+      <van-action-bar-icon
+        class="fav-action"
+        :class="{ 'is-active': inCart }"
+        :icon="inCart ? 'star' : 'star-o'"
+        :text="inCart ? '已收藏' : '收藏'"
+        :aria-label="inCart ? '取消收藏' : '收藏'"
+        :aria-pressed="inCart"
+        :disabled="!favoriteAvailable || favoritePending"
+        @click="handleToggleFavorite"
+      />
       <van-action-bar-button
         type="primary"
         text="去做单"
@@ -462,6 +473,10 @@ const {
   initDetail,
   buildShareUrl,
   handleShare,
+  inCart,
+  favoritePending,
+  favoriteAvailable,
+  toggleFavorite,
 } = useProductDetail(route)
 
 // 复制推荐语：优先 Clipboard API，不可用或非安全上下文时回退 execCommand
@@ -726,6 +741,30 @@ const requireLogin = async (action: string): Promise<boolean> => {
 // 访客点击被脱敏的价格：复用既有登录引导，不新增「无权限」措辞
 const handlePriceLogin = () => {
   void requireLogin('查看价格')
+}
+
+/**
+ * 收藏 / 取消收藏：收藏归属账号，未登录时先引导登录而不是静默失败；
+ * 已登录用户由 useProductDetail 做乐观更新 + 失败回滚。
+ * 不用 requireLogin：分享模式下它会把访客直接放行，而收藏必须带登录态。
+ */
+const handleToggleFavorite = async () => {
+  if (!isLoggedIn()) {
+    try {
+      await showDialog({
+        title: '提示',
+        message: '登录后才能收藏产品，是否前往登录？',
+        showCancelButton: true,
+        confirmButtonText: '去登录',
+        cancelButtonText: '取消',
+      })
+      router.push({ name: 'Login', query: { redirect: route.fullPath } })
+    } catch {
+      // 取消登录：停留在详情页继续浏览
+    }
+    return
+  }
+  await toggleFavorite()
 }
 
 // 去做单

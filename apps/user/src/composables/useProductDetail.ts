@@ -4,11 +4,11 @@
  */
 import { logger } from '@promo/shared/utils/logger'
 import { getErrorMessage } from '@promo/shared/utils/errors'
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { showToast } from 'vant'
-import { get } from '@promo/shared/utils/request'
+import { del, get, post } from '@promo/shared/utils/request'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
-import type { Product, ProductOption } from '@promo/shared/types'
+import type { CartItem, Product, ProductOption } from '@promo/shared/types'
 import QRCode from 'qrcode'
 import { useUser } from '@/composables/useLocalStorage'
 
@@ -43,10 +43,99 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
     stock: -1,
     sales: '0',
     rate: '-',
+    status: '',
     images: [] as string[],
     description: '',
     options: [] as ProductOption[]
   })
+
+  // ============ 收藏（与产品大厅 / 收藏页共用同一套 /cart 接口与同步口径） ============
+  /** 是否已收藏：进入详情时由 GET /cart 校正，点击时先乐观翻转 */
+  const inCart = ref(false)
+  /** 已收藏时对应的 /cart 条目 id：取消收藏（DELETE /cart/:id）凭此定位 */
+  const cartItemId = ref('')
+  /** 收藏请求进行中：避免重复点击产生并发请求 */
+  const favoritePending = ref(false)
+
+  /**
+   * 收藏是否可用：与大厅 / 收藏页口径一致，只对能正常打开详情的在售产品开放。
+   * 已下架 / 已删除产品详情本身加载失败（product.id 为空），按钮置灰；
+   * 极端情况下服务端仍会以「该产品已下架」拒绝，前端按接口结果回滚。
+   */
+  const favoriteAvailable = computed(
+    () => !!product.id && (!product.status || product.status === 'published')
+  )
+
+  /** 读取当前产品在购物车中的条目（全量 /cart，与大厅 checkCartStatus 同一数据源） */
+  const fetchCartEntry = async (userId: string): Promise<{ inCart: boolean; cartItemId: string }> => {
+    const res = await get<CartItem[]>('/cart', { userId })
+    const entry = (res.data || []).find(item => item.productId === product.id)
+    return { inCart: !!entry, cartItemId: entry?.id || '' }
+  }
+
+  /** 同步收藏态：进入详情 / 同组件切换产品后，一律以服务端为准 */
+  const loadFavoriteStatus = async () => {
+    const userId = getUserId()
+    if (!userId || !product.id) {
+      inCart.value = false
+      cartItemId.value = ''
+      return
+    }
+    try {
+      const entry = await fetchCartEntry(userId)
+      inCart.value = entry.inCart
+      cartItemId.value = entry.cartItemId
+    } catch (error) {
+      // 收藏态取不到不影响浏览与做单，保持默认未收藏
+      logger.error('[产品详情] 获取收藏状态失败:', error)
+    }
+  }
+
+  /**
+   * 收藏 / 取消收藏：先乐观翻转，接口成功后保留、失败回滚并提示；
+   * 返回是否成功，便于视图侧决定后续处理
+   */
+  const toggleFavorite = async (): Promise<boolean> => {
+    const userId = getUserId()
+    if (!userId || !product.id || !favoriteAvailable.value || favoritePending.value) return false
+
+    const wasInCart = inCart.value
+    const prevCartItemId = cartItemId.value
+    favoritePending.value = true
+    // 乐观更新：移动端点击即时反馈，接口失败再回滚
+    inCart.value = !wasInCart
+
+    try {
+      if (wasInCart) {
+        // 条目 id 缺失（旧会话 / 收藏态未同步）时先补一次同步，避免删错条目
+        let itemId = prevCartItemId
+        if (!itemId) itemId = (await fetchCartEntry(userId)).cartItemId
+        if (!itemId) throw new Error('收藏记录不存在，请刷新后重试')
+        await del(`/cart/${itemId}`)
+        cartItemId.value = ''
+        showToast('已取消收藏')
+      } else {
+        // 产品信息由服务端按 productId 从数据库回填，前端不再上送价格/名称
+        const res = await post<{ id: string }>('/cart', {
+          userId,
+          productId: product.id,
+          optionLabel: '',
+          redirectUrl: '',
+        })
+        cartItemId.value = res.data?.id || ''
+        showToast('已收藏')
+      }
+      return true
+    } catch (error) {
+      inCart.value = wasInCart
+      cartItemId.value = prevCartItemId
+      logger.error('[产品详情] 收藏切换失败:', error)
+      showToast(getErrorMessage(error, '操作失败'))
+      return false
+    } finally {
+      favoritePending.value = false
+    }
+  }
 
   // 分享弹窗
   const shareVisible = ref(false)
@@ -77,6 +166,7 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
         product.price = masked ? '' : String(p.price || 0)
         product.stock = p.stock ?? -1
         product.sales = String(p.sales || 0)
+        product.status = p.status || ''
         product.images = p.images && p.images.length > 0 ? p.images : (p.coverImage ? [p.coverImage] : [])
         product.description = p.description || ''
         product.options = p.options || []
@@ -96,6 +186,8 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
         } else {
           selectedOption.value = -1
         }
+        // 详情就位后再同步收藏态：登录用户以服务端 /cart 为准，访客直接保持未收藏
+        void loadFavoriteStatus()
       }
     } catch (error) {
       logger.error('获取产品详情失败:', error)
@@ -154,5 +246,10 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
     initDetail,
     buildShareUrl,
     handleShare,
+    inCart,
+    favoritePending,
+    favoriteAvailable,
+    loadFavoriteStatus,
+    toggleFavorite,
   }
 }
