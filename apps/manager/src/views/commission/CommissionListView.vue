@@ -60,7 +60,11 @@
       ref="paymentDialogRef"
       @success="refreshAll"
     />
-    <StatDetailDialog ref="statDetailDialogRef" />
+    <StatDetailDialog
+      ref="statDetailDialogRef"
+      @approve="handleStatApprove"
+      @reject="handleStatReject"
+    />
   </div>
 </template>
 
@@ -102,7 +106,7 @@ const {
 } = useCommissionList()
 
 const paymentDialogRef = ref<{ open: () => void } | null>(null)
-const statDetailDialogRef = ref<{ open: (status: string, title: string) => void } | null>(null)
+const statDetailDialogRef = ref<{ open: (status: string, title: string) => void; refresh: () => Promise<void> } | null>(null)
 
 // 合并前原始记录弹窗（只读，不做任何审核/删除/还原操作）
 const mergedDialogVisible = ref(false)
@@ -146,6 +150,15 @@ watch(filterStatus, (status) => {
 
 // 打开统计明细弹窗
 const openStatDetail = (status: string, title: string) => statDetailDialogRef.value?.open(status, title)
+
+// 明细弹窗内的审核/驳回复用页面既有逻辑，完成后刷新弹窗当前页
+const handleStatApprove = async (row: Order) => {
+  if (await handleApprove(row)) await statDetailDialogRef.value?.refresh()
+}
+
+const handleStatReject = async (row: Order) => {
+  if (await handleReject(row)) await statDetailDialogRef.value?.refresh()
+}
 
 // 打开「待发放 · 生成结算批次」弹窗；是否可入批由弹窗按结算候选实时判断
 const openPaymentDialog = () => {

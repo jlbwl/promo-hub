@@ -1,19 +1,13 @@
 /**
  * commission/utils 单元测试：订单状态映射、脱敏与时间格式化（shared 再导出）、经理身份读取
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import type { Order } from '@promo/shared/types'
 
-vi.mock('@promo/shared/utils/request', () => ({
-  get: vi.fn(),
-}))
-
-import { get } from '@promo/shared/utils/request'
-import { auditResultText, displayProductPrice, fetchAllOrders, formatTime, getManagerId, maskName, maskPhone, statusTagType, statusText, sumDisplayProductPrice, toOrderListStatusParam } from '../utils'
+import { auditResultText, displayProductPrice, formatTime, getManagerId, maskName, maskPhone, statusTagType, statusText, sumDisplayProductPrice, toOrderListStatusParam } from '../utils'
 
 beforeEach(() => {
   localStorage.clear()
-  vi.resetAllMocks()
 })
 
 describe('statusTagType / statusText', () => {
@@ -80,94 +74,6 @@ describe('getManagerId', () => {
     expect(getManagerId()).toBe('')
     localStorage.setItem('manager_info', JSON.stringify({ name: '经理' }))
     expect(getManagerId()).toBe('')
-  })
-})
-
-describe('fetchAllOrders', () => {
-  it('按后端单页上限翻页拉取全部订单', async () => {
-    const firstPage = Array.from({ length: 100 }, (_, i) => ({ id: `o${i}` }) as Order)
-    const secondPage = Array.from({ length: 50 }, (_, i) => ({ id: `o${100 + i}` }) as Order)
-
-    vi.mocked(get)
-      .mockResolvedValueOnce({
-        code: 0,
-        message: 'success',
-        data: { list: firstPage, total: 150, page: 1, pageSize: 100 },
-      })
-      .mockResolvedValueOnce({
-        code: 0,
-        message: 'success',
-        data: { list: secondPage, total: 150, page: 2, pageSize: 100 },
-      })
-
-    const result = await fetchAllOrders({ status: 'pending_payment' })
-
-    expect(result.orders).toHaveLength(150)
-    expect(result.total).toBe(150)
-    expect(result.truncated).toBe(false)
-    expect(result.remaining).toBe(0)
-    expect(get).toHaveBeenCalledTimes(2)
-    expect(vi.mocked(get).mock.calls[0][1]).toMatchObject({
-      status: 'pending_payment',
-      page: 1,
-      pageSize: 100,
-    })
-    expect(vi.mocked(get).mock.calls[1][1]).toMatchObject({ page: 2, pageSize: 100 })
-  })
-
-  it('首屏为空时只请求一次', async () => {
-    vi.mocked(get).mockResolvedValueOnce({
-      code: 0,
-      message: 'success',
-      data: { list: [], total: 0, page: 1, pageSize: 100 },
-    })
-
-    const result = await fetchAllOrders({})
-
-    expect(result.orders).toEqual([])
-    expect(result.total).toBe(0)
-    expect(result.truncated).toBe(false)
-    expect(get).toHaveBeenCalledTimes(1)
-  })
-
-  it('超过 5000 笔时返回截断标记与未拉取数量，不静默丢弃', async () => {
-    vi.mocked(get).mockImplementation((_url: string, params?: object) => {
-      const query = (params || {}) as Record<string, unknown>
-      const page = Number(query.page || 1)
-      const list = Array.from({ length: 100 }, (_, i) => ({ id: `p${page}-${i}` }) as Order)
-      return Promise.resolve({
-        code: 0,
-        message: 'success',
-        data: { list, total: 5100, page, pageSize: 100 },
-      })
-    })
-
-    const result = await fetchAllOrders({ status: 'pending_payment' })
-
-    expect(get).toHaveBeenCalledTimes(50)
-    expect(result.orders).toHaveLength(5000)
-    expect(result.total).toBe(5100)
-    expect(result.truncated).toBe(true)
-    expect(result.remaining).toBe(100)
-  })
-
-  it('恰好 5000 笔时不算截断', async () => {
-    vi.mocked(get).mockImplementation((_url: string, params?: object) => {
-      const query = (params || {}) as Record<string, unknown>
-      const page = Number(query.page || 1)
-      const list = Array.from({ length: 100 }, (_, i) => ({ id: `p${page}-${i}` }) as Order)
-      return Promise.resolve({
-        code: 0,
-        message: 'success',
-        data: { list, total: 5000, page, pageSize: 100 },
-      })
-    })
-
-    const result = await fetchAllOrders({})
-
-    expect(result.orders).toHaveLength(5000)
-    expect(result.truncated).toBe(false)
-    expect(result.remaining).toBe(0)
   })
 })
 

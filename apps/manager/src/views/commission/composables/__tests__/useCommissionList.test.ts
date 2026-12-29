@@ -94,8 +94,9 @@ describe('useCommissionList 复合码重单确认', () => {
       .mockResolvedValueOnce({} as never)
 
     const api = useCommissionList()
-    await api.handleApprove({ id: 'o1', productName: '中行三方-数据', productPrice: 9 } as never)
+    const approved = await api.handleApprove({ id: 'o1', productName: '中行三方-数据', productPrice: 9 } as never)
 
+    expect(approved).toBe(true)
     expect(ElMessageBox.confirm).toHaveBeenNthCalledWith(
       2,
       expect.stringContaining('选项：中行三方一拖三数据单 / 券商备注：国泰'),
@@ -103,6 +104,17 @@ describe('useCommissionList 复合码重单确认', () => {
       expect.objectContaining({ confirmButtonText: '仍要通过' })
     )
     expect(put).toHaveBeenNthCalledWith(2, '/orders/o1/review', { action: 'approve', force: true })
+  })
+
+  it('用户取消确认时返回 false，明细弹窗据此不刷新', async () => {
+    vi.mocked(get).mockResolvedValue(okResponse as never)
+    vi.mocked(ElMessageBox.confirm).mockRejectedValue('cancel' as never)
+
+    const api = useCommissionList()
+    const approved = await api.handleApprove({ id: 'o1', productName: '中行三方-数据', productPrice: 9 } as never)
+
+    expect(approved).toBe(false)
+    expect(put).not.toHaveBeenCalled()
   })
 })
 

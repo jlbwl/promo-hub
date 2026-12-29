@@ -158,8 +158,8 @@ export function useCommissionList() {
     fetchData()
   }
 
-  // 审核通过
-  const handleApprove = async (row: Order) => {
+  // 审核通过；返回是否成功，供统计明细弹窗决定是否刷新当前页
+  const handleApprove = async (row: Order): Promise<boolean> => {
     const statusLabels: Record<string, string> = {
       approved: '已通过',
       pending_payment: '待发放',
@@ -202,6 +202,7 @@ export function useCommissionList() {
       ElMessage.success('已确认记录有效，记录待发放')
       fetchStats()
       fetchData()
+      return true
     } catch (error) {
       if (error !== 'cancel') {
         const message = getErrorMessage(error, '')
@@ -209,11 +210,12 @@ export function useCommissionList() {
           ElMessage.error(message)
         }
       }
+      return false
     }
   }
 
-  // 驳回申请
-  const handleReject = async (row: Order) => {
+  // 驳回申请；返回是否成功，供统计明细弹窗决定是否刷新当前页
+  const handleReject = async (row: Order): Promise<boolean> => {
     try {
       const { value: reason } = await ElMessageBox.prompt(
         '请输入驳回原因',
@@ -233,6 +235,7 @@ export function useCommissionList() {
       ElMessage.success('已驳回，库存已退回')
       fetchStats()
       fetchData()
+      return true
     } catch (error) {
       if (error !== 'cancel') {
         const message = getErrorMessage(error, '')
@@ -240,6 +243,7 @@ export function useCommissionList() {
           ElMessage.error(message)
         }
       }
+      return false
     }
   }
 
