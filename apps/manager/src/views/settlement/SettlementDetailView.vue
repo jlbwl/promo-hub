@@ -314,10 +314,10 @@
         </el-table>
       </section>
 
-      <!-- 移动端底部操作区 -->
-      <div
+      <!-- 移动端底部操作区：挂在布局层，随骨架排在 Tabbar 之上 -->
+      <MobileActionBar
         v-if="showMobileBar"
-        class="mobile-detail-bar"
+        stretch
       >
         <el-button
           :loading="exporting"
@@ -341,7 +341,7 @@
         >
           登记付款
         </el-button>
-      </div>
+      </MobileActionBar>
     </template>
 
     <FundingDialog
@@ -367,6 +367,7 @@ import type {
 import VoucherField from './components/VoucherField.vue'
 import VoucherList from './components/VoucherList.vue'
 import FundingDialog from './components/FundingDialog.vue'
+import MobileActionBar from '@/components/MobileActionBar.vue'
 import { cancelBatch, exportBatchCsv, fetchBatchDetail, saveBlob } from './api'
 import {
   batchStatusTag,
@@ -702,26 +703,7 @@ onMounted(() => {
   color: #909399;
 }
 
-/* 移动端底部操作区：抬到 Tabbar（56px）之上 + 44px */
-.mobile-detail-bar {
-  position: fixed;
-  right: 0;
-  bottom: calc(56px + env(safe-area-inset-bottom));
-  left: 0;
-  z-index: 20;
-  display: flex;
-  gap: 10px;
-  padding: 10px 16px;
-  background: #ffffff;
-  box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.06);
-
-  :deep(.el-button) {
-    flex: 1;
-    min-height: 44px;
-    margin-left: 0;
-  }
-}
-
+/* 移动端底部操作区由 MobileActionBar 渲染到布局层，这里只保留内容区留白 */
 .has-mobile-bar {
   padding-bottom: 80px;
 }

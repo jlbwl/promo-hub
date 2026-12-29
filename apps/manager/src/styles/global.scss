@@ -144,6 +144,16 @@ a {
   .el-message-box {
     width: auto;
     max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 96px);
+    max-height: calc(100dvh - 96px);
+    overflow-y: auto;
+  }
+
+  /* 兜底：所有非全屏弹窗（含 720/560/480px 这类固定宽度）在窄屏都不超出视口。
+     max-width 不参与与 width 的优先级竞争，不会覆盖各弹窗自己的宽度设置 */
+  .el-dialog:not(.is-fullscreen) {
+    max-width: calc(100vw - 24px);
+    margin: 12px auto;
   }
 
   /* 日期面板：宽度收敛到视口，日格加大到适合触控 */
@@ -161,6 +171,30 @@ a {
     width: 32px;
     height: 32px;
     line-height: 32px;
+  }
+
+  /*
+   * 单日日期面板：抽屉/滚动区内容里锚定到输入框下方会超出视口，
+   * 固定在视口居中，保证面板完整可见、不被底部操作栏或 Tabbar 遮挡
+   */
+  .mobile-date-popper {
+    position: fixed !important;
+    top: 50% !important;
+    left: 50% !important;
+    right: auto !important;
+    bottom: auto !important;
+    width: min(320px, calc(100vw - 16px));
+    margin: 0 !important;
+    transform: translate(-50%, -50%) !important;
+
+    .el-popper__arrow {
+      display: none;
+    }
+
+    .el-picker-panel {
+      width: 100%;
+      box-sizing: border-box;
+    }
   }
 
   /* 结算弹层（生成批次 / 登记付款 / 登记打款）：内部滚动，按钮始终可见 */

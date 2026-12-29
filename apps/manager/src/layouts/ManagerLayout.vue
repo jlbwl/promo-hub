@@ -34,6 +34,14 @@
       <span class="mobile-manager-name">{{ managerName }}</span>
     </header>
 
+    <!-- 页面贴底操作栏挂载点（MobileActionBar 的 teleport 目标）：
+         必须早于 router-view 创建，视觉顺序由 flex order 控制，
+         渲染在滚动区 .mobile-main 之外，避免 iOS fixed 包含块问题 -->
+    <div
+      id="mobile-action-host"
+      class="mobile-action-host"
+    />
+
     <main class="mobile-main">
       <div class="mobile-main-content">
         <router-view />
@@ -613,12 +621,23 @@ const handleLogout = async () => {
 }
 
 .mobile-main {
+  order: 1;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+}
+
+/* 页面贴底操作栏容器：位于滚动区之外，空时不占高度 */
+.mobile-action-host {
+  order: 2;
+  flex: none;
+
+  &:empty {
+    display: none;
+  }
 }
 
 /* 内容区撑满剩余高度：内容不满一页时把备案号推到底部，超过一页时随内容滚动 */
@@ -634,6 +653,7 @@ const handleLogout = async () => {
 }
 
 .mobile-tabbar {
+  order: 3;
   flex: none;
   display: flex;
   background-color: #ffffff;

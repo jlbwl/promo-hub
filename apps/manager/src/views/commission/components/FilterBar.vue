@@ -199,7 +199,7 @@
               placeholder="开始日期"
               class="date-field"
               :editable="false"
-              popper-class="filter-date-popper"
+              popper-class="mobile-date-popper"
             />
             <span class="date-sep">至</span>
             <el-date-picker
@@ -209,7 +209,7 @@
               placeholder="结束日期"
               class="date-field"
               :editable="false"
-              popper-class="filter-date-popper"
+              popper-class="mobile-date-popper"
             />
           </div>
         </div>
@@ -225,7 +225,7 @@
               placeholder="开始日期"
               class="date-field"
               :editable="false"
-              popper-class="filter-date-popper"
+              popper-class="mobile-date-popper"
             />
             <span class="date-sep">至</span>
             <el-date-picker
@@ -235,7 +235,7 @@
               placeholder="结束日期"
               class="date-field"
               :editable="false"
-              popper-class="filter-date-popper"
+              popper-class="mobile-date-popper"
             />
           </div>
         </div>
@@ -580,30 +580,6 @@ const handleSheetReset = () => {
     height: 100%;
     padding: 0;
     overflow: hidden;
-  }
-}
-
-/*
- * 移动端日期面板：抽屉内容区在 75% 高度内滚动，锚定到输入框下方会超出视口，
- * 这里固定在视口居中，保证面板完整可见、不被底部操作栏或 Tabbar 遮挡
- */
-.filter-date-popper {
-  position: fixed !important;
-  top: 50% !important;
-  left: 50% !important;
-  right: auto !important;
-  bottom: auto !important;
-  width: min(320px, calc(100vw - 16px));
-  margin: 0 !important;
-  transform: translate(-50%, -50%) !important;
-
-  .el-popper__arrow {
-    display: none;
-  }
-
-  .el-picker-panel {
-    width: 100%;
-    box-sizing: border-box;
   }
 }
 </style>

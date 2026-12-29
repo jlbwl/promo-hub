@@ -100,7 +100,34 @@
             @keyup.enter="handleBatchFilterChange"
             @clear="handleBatchFilterChange"
           />
+          <!-- 窄屏：双月区间面板固定 646px 会溢出，改为两个单日选择器 -->
+          <div
+            v-if="isMobile"
+            class="toolbar-date-fields"
+          >
+            <el-date-picker
+              :model-value="batchDateRange?.[0] || ''"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="开始日期"
+              class="toolbar-date-field"
+              :editable="false"
+              popper-class="mobile-date-popper"
+              @update:model-value="(value: string | null) => setBatchPeriod(0, value)"
+            />
+            <el-date-picker
+              :model-value="batchDateRange?.[1] || ''"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="结束日期"
+              class="toolbar-date-field"
+              :editable="false"
+              popper-class="mobile-date-popper"
+              @update:model-value="(value: string | null) => setBatchPeriod(1, value)"
+            />
+          </div>
           <el-date-picker
+            v-else
             v-model="batchDateRange"
             type="daterange"
             value-format="YYYY-MM-DD"
@@ -140,11 +167,8 @@
       </el-tab-pane>
     </el-tabs>
 
-    <!-- 移动端底部操作区：44px 触控 + 安全区 -->
-    <div
-      v-if="showMobileBar"
-      class="mobile-batch-bar"
-    >
+    <!-- 移动端底部操作区：挂在布局层，随骨架排在 Tabbar 之上 -->
+    <MobileActionBar v-if="showMobileBar">
       <div class="mobile-batch-summary">
         <span>已选 {{ selectedIds.length }} 笔</span>
         <strong>{{ formatCentsWithSymbol(selectedTotalCents) }}</strong>
@@ -162,7 +186,7 @@
       >
         生成批次
       </el-button>
-    </div>
+    </MobileActionBar>
 
     <CreateBatchDialog
       v-model="createVisible"
@@ -183,6 +207,7 @@ import CandidateTable from './components/CandidateTable.vue'
 import BatchTable from './components/BatchTable.vue'
 import CreateBatchDialog from './components/CreateBatchDialog.vue'
 import ReceiptList from './components/ReceiptList.vue'
+import MobileActionBar from '@/components/MobileActionBar.vue'
 import { fetchBatches as fetchBatchesApi, fetchCandidates as fetchCandidatesApi } from './api'
 import { showSettlementError } from './utils'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
@@ -297,6 +322,14 @@ const handleBatchFilterChange = () => {
   fetchBatches()
 }
 
+// 移动端两个单日选择器共用一个区间：两端都空时清空筛选
+const setBatchPeriod = (index: 0 | 1, value: string | null) => {
+  const current = batchDateRange.value ? [...batchDateRange.value] : ['', '']
+  current[index] = value || ''
+  batchDateRange.value = current[0] || current[1] ? current : null
+  handleBatchFilterChange()
+}
+
 // ===== 交互 =====
 const createVisible = ref(false)
 
@@ -396,34 +429,13 @@ onMounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
-/* 移动端底部操作区：贴底 + 安全区 + 44px 触控
-   移动端布局里 Tabbar 在文档流底部（56px），操作区抬到它上方，避免遮挡 */
-.mobile-batch-bar {
-  position: fixed;
-  right: 0;
-  bottom: calc(56px + env(safe-area-inset-bottom));
-  left: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 16px;
-  background: #ffffff;
-  box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.06);
-
-  :deep(.el-button) {
-    flex: none;
-    min-width: 110px;
-    min-height: 44px;
-    margin-left: 0;
-  }
-}
-
+/* 移动端底部操作区：由 MobileActionBar 渲染到布局层，这里只保留摘要样式 */
 .mobile-batch-summary {
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
   font-size: 12px;
   color: #909399;
 
@@ -441,13 +453,27 @@ onMounted(() => {
 @media (max-width: 768px) {
   .settlement-toolbar {
     flex-wrap: wrap;
+    align-items: stretch;
   }
 
   .toolbar-search,
   .toolbar-select,
-  .toolbar-date {
+  .toolbar-date,
+  .toolbar-date-field {
     max-width: none;
     width: 100%;
+  }
+
+  /* 起止日期上下排列，避免两个日期框在 360px 下互相挤压 */
+  .toolbar-date-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .settlement-toolbar .el-button {
+    margin-left: 0;
   }
 
   .toolbar-tip {

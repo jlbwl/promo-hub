@@ -15,7 +15,35 @@
           :value="option.value"
         />
       </el-select>
+      <!-- 窄屏：双月区间面板固定 646px 会溢出，改为两个单日选择器 -->
+      <div
+        v-if="isMobile"
+        class="receipt-date-fields"
+      >
+        <el-date-picker
+          :model-value="periodRange?.[0] || ''"
+          type="date"
+          value-format="YYYY-MM-DD"
+          placeholder="周期开始"
+          class="receipt-date-field"
+          :editable="false"
+          popper-class="mobile-date-popper"
+          @update:model-value="(value: string | null) => setPeriod(0, value)"
+        />
+        <span class="receipt-date-sep">至</span>
+        <el-date-picker
+          :model-value="periodRange?.[1] || ''"
+          type="date"
+          value-format="YYYY-MM-DD"
+          placeholder="周期结束"
+          class="receipt-date-field"
+          :editable="false"
+          popper-class="mobile-date-popper"
+          @update:model-value="(value: string | null) => setPeriod(1, value)"
+        />
+      </div>
       <el-date-picker
+        v-else
         v-model="periodRange"
         type="daterange"
         value-format="YYYY-MM-DD"
@@ -122,107 +150,134 @@
     <el-dialog
       v-model="detailVisible"
       title="应缴平台详情"
-      width="560px"
-      class="mobile-fullscreen-dialog"
+      :width="isMobile ? '100%' : '560px'"
+      :fullscreen="isMobile"
+      class="receipt-dialog"
+      body-class="receipt-dialog-body"
       append-to-body
     >
-      <div
-        v-if="detail"
-        v-loading="detailLoading"
-        class="receipt-detail"
-      >
-        <el-descriptions
-          :column="1"
-          border
-          size="small"
-        >
-          <el-descriptions-item label="收款单号">
-            {{ detail.receipt.receiptNo }}
-          </el-descriptions-item>
-          <el-descriptions-item label="状态">
-            <el-tag
-              size="small"
-              :type="statusTag(detail.receipt.status)"
-            >
-              {{ detail.receipt.statusText }}
-            </el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="周期">
-            {{ detail.receipt.periodStart }} 至 {{ detail.receipt.periodEnd }}
-          </el-descriptions-item>
-          <el-descriptions-item label="推广费全额">
-            {{ formatCents(detail.receipt.grossAmountCents) }}
-          </el-descriptions-item>
-          <el-descriptions-item label="退款冲减">
-            {{ formatCents(detail.receipt.refundAmountCents) }}
-          </el-descriptions-item>
-          <el-descriptions-item label="冲正冲减">
-            {{ formatCents(detail.receipt.reversalAmountCents) }}
-          </el-descriptions-item>
-          <el-descriptions-item label="抵扣冲减">
-            {{ formatCents(detail.receipt.offsetAmountCents) }}
-          </el-descriptions-item>
-          <el-descriptions-item label="应缴金额">
-            {{ formatCents(detail.receipt.dueAmountCents) }}
-          </el-descriptions-item>
-          <el-descriptions-item label="已登记付款">
-            {{
-              detail.receipt.paidAmountCents === null
-                ? '—'
-                : formatCents(detail.receipt.paidAmountCents)
-            }}
-          </el-descriptions-item>
-          <el-descriptions-item label="付款账户">
-            {{ detail.receipt.paidAccount || '—' }}
-          </el-descriptions-item>
-          <el-descriptions-item label="复核备注">
-            {{ detail.receipt.reviewRemark || '—' }}
-          </el-descriptions-item>
-        </el-descriptions>
-
-        <h4 class="receipt-section-title">
-          金额调整留痕
-        </h4>
-        <div
-          v-if="detail.adjustments.length === 0"
-          class="receipt-empty"
-        >
-          暂无调整
-        </div>
-        <div
-          v-for="item in detail.adjustments"
-          :key="item.id"
-          class="receipt-adjust-row"
-        >
-          <span>{{ formatDate(item.createdAt, 'YYYY-MM-DD HH:mm') }} · {{ item.source === 'recalculate' ? '系统重算' : '人工调整' }}</span>
-          <span>{{ formatCents(item.fromAmountCents) }} → {{ formatCents(item.toAmountCents) }}</span>
-        </div>
-
-        <h4 class="receipt-section-title">
-          收款凭证
-        </h4>
-        <div
-          v-if="detail.vouchers.length === 0"
-          class="receipt-empty"
-        >
-          暂无凭证
-        </div>
-        <div
-          v-for="voucher in detail.vouchers"
-          :key="voucher.id"
-          class="receipt-voucher-row"
-        >
-          <button
-            type="button"
-            class="receipt-voucher-link"
-            @click="handleDownloadVoucher(voucher)"
+      <div class="receipt-dialog-content">
+        <div class="receipt-dialog-scroll">
+          <div
+            v-if="detail"
+            v-loading="detailLoading"
+            class="receipt-detail"
           >
-            {{ voucher.fileName }}
-          </button>
-          <span>{{ formatDate(voucher.uploadedAt, 'YYYY-MM-DD HH:mm') }}</span>
+            <el-descriptions
+              :column="1"
+              border
+              size="small"
+            >
+              <el-descriptions-item label="收款单号">
+                {{ detail.receipt.receiptNo }}
+              </el-descriptions-item>
+              <el-descriptions-item label="状态">
+                <el-tag
+                  size="small"
+                  :type="statusTag(detail.receipt.status)"
+                >
+                  {{ detail.receipt.statusText }}
+                </el-tag>
+              </el-descriptions-item>
+              <el-descriptions-item label="周期">
+                {{ detail.receipt.periodStart }} 至 {{ detail.receipt.periodEnd }}
+              </el-descriptions-item>
+              <el-descriptions-item label="推广费全额">
+                {{ formatCents(detail.receipt.grossAmountCents) }}
+              </el-descriptions-item>
+              <el-descriptions-item label="退款冲减">
+                {{ formatCents(detail.receipt.refundAmountCents) }}
+              </el-descriptions-item>
+              <el-descriptions-item label="冲正冲减">
+                {{ formatCents(detail.receipt.reversalAmountCents) }}
+              </el-descriptions-item>
+              <el-descriptions-item label="抵扣冲减">
+                {{ formatCents(detail.receipt.offsetAmountCents) }}
+              </el-descriptions-item>
+              <el-descriptions-item label="应缴金额">
+                {{ formatCents(detail.receipt.dueAmountCents) }}
+              </el-descriptions-item>
+              <el-descriptions-item label="已登记付款">
+                {{
+                  detail.receipt.paidAmountCents === null
+                    ? '—'
+                    : formatCents(detail.receipt.paidAmountCents)
+                }}
+              </el-descriptions-item>
+              <el-descriptions-item label="付款账户">
+                {{ detail.receipt.paidAccount || '—' }}
+              </el-descriptions-item>
+              <el-descriptions-item label="复核备注">
+                {{ detail.receipt.reviewRemark || '—' }}
+              </el-descriptions-item>
+            </el-descriptions>
+
+            <h4 class="receipt-section-title">
+              金额调整留痕
+            </h4>
+            <div
+              v-if="detail.adjustments.length === 0"
+              class="receipt-empty"
+            >
+              暂无调整
+            </div>
+            <div
+              v-for="item in detail.adjustments"
+              :key="item.id"
+              class="receipt-adjust-row"
+            >
+              <span>{{ formatDate(item.createdAt, 'YYYY-MM-DD HH:mm') }} · {{ item.source === 'recalculate' ? '系统重算' : '人工调整' }}</span>
+              <span>{{ formatCents(item.fromAmountCents) }} → {{ formatCents(item.toAmountCents) }}</span>
+            </div>
+
+            <h4 class="receipt-section-title">
+              收款凭证
+            </h4>
+            <div
+              v-if="detail.vouchers.length === 0"
+              class="receipt-empty"
+            >
+              暂无凭证
+            </div>
+            <div
+              v-for="voucher in detail.vouchers"
+              :key="voucher.id"
+              class="receipt-voucher-row"
+            >
+              <button
+                type="button"
+                class="receipt-voucher-link"
+                @click="handleDownloadVoucher(voucher)"
+              >
+                {{ voucher.fileName }}
+              </button>
+              <span>{{ formatDate(voucher.uploadedAt, 'YYYY-MM-DD HH:mm') }}</span>
+            </div>
+          </div>
         </div>
+
+        <!-- 移动端：贴底操作区，滚动区之外始终可见 -->
+        <BottomActionBar
+          v-if="isMobile"
+          fixed
+          align="end"
+        >
+          <el-button @click="detailVisible = false">
+            关闭
+          </el-button>
+          <el-button
+            v-if="detail && detail.receipt.status === 'unregistered'"
+            type="primary"
+            @click="openPay(detail.receipt)"
+          >
+            登记付款
+          </el-button>
+        </BottomActionBar>
       </div>
-      <template #footer>
+      <template
+        v-if="!isMobile"
+        #footer
+      >
         <el-button @click="detailVisible = false">
           关闭
         </el-button>
@@ -240,51 +295,81 @@
     <el-dialog
       v-model="payVisible"
       title="登记向平台付款"
-      width="480px"
-      class="mobile-fullscreen-dialog"
+      :width="isMobile ? '100%' : '480px'"
+      :fullscreen="isMobile"
+      class="receipt-dialog"
+      body-class="receipt-dialog-body"
       append-to-body
     >
-      <el-form label-width="96px">
-        <el-form-item label="应缴金额">
-          <span>{{ payReceipt ? formatCents(payReceipt.dueAmountCents) : '—' }}</span>
-        </el-form-item>
-        <el-form-item
-          label="付款金额"
-          required
-        >
-          <el-input
-            v-model="payForm.amount"
-            placeholder="元，须等于应缴金额（一次付清）"
-          />
-          <div class="receipt-pay-hint">
-            须一次付清，登记金额必须等于当前应缴金额，不支持分批累加。
-          </div>
-        </el-form-item>
-        <el-form-item
-          label="付款账户"
-          required
-        >
-          <el-input
-            v-model="payForm.paidAccount"
-            placeholder="如：招商银行 6222****1234"
-          />
-        </el-form-item>
-        <el-form-item label="凭证号">
-          <el-input
-            v-model="payForm.paidVoucherNo"
-            placeholder="银行流水号 / 回单号（可选）"
-          />
-        </el-form-item>
-        <el-form-item label="凭证文件">
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp,application/pdf"
-            class="receipt-file-input"
-            @change="handleFileChange"
+      <div class="receipt-dialog-content">
+        <div class="receipt-dialog-scroll">
+          <el-form
+            :label-position="isMobile ? 'top' : 'right'"
+            :label-width="isMobile ? undefined : '96px'"
           >
-        </el-form-item>
-      </el-form>
-      <template #footer>
+            <el-form-item label="应缴金额">
+              <span>{{ payReceipt ? formatCents(payReceipt.dueAmountCents) : '—' }}</span>
+            </el-form-item>
+            <el-form-item
+              label="付款金额"
+              required
+            >
+              <el-input
+                v-model="payForm.amount"
+                placeholder="元，须等于应缴金额（一次付清）"
+              />
+              <div class="receipt-pay-hint">
+                须一次付清，登记金额必须等于当前应缴金额，不支持分批累加。
+              </div>
+            </el-form-item>
+            <el-form-item
+              label="付款账户"
+              required
+            >
+              <el-input
+                v-model="payForm.paidAccount"
+                placeholder="如：招商银行 6222****1234"
+              />
+            </el-form-item>
+            <el-form-item label="凭证号">
+              <el-input
+                v-model="payForm.paidVoucherNo"
+                placeholder="银行流水号 / 回单号（可选）"
+              />
+            </el-form-item>
+            <el-form-item label="凭证文件">
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                class="receipt-file-input"
+                @change="handleFileChange"
+              >
+            </el-form-item>
+          </el-form>
+        </div>
+
+        <!-- 移动端：贴底操作区，键盘弹起时仍在滚动区之外 -->
+        <BottomActionBar
+          v-if="isMobile"
+          fixed
+        >
+          <el-button @click="payVisible = false">
+            取消
+          </el-button>
+          <el-button
+            type="primary"
+            :loading="submitting"
+            @click="handleSubmitPayment"
+          >
+            提交登记
+          </el-button>
+        </BottomActionBar>
+      </div>
+
+      <template
+        v-if="!isMobile"
+        #footer
+      >
         <el-button @click="payVisible = false">
           取消
         </el-button>
@@ -319,6 +404,10 @@ import {
 } from '../api'
 import { formatCents, showSettlementError } from '../utils'
 import { formatDate } from '@promo/shared/utils/helpers'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
+import BottomActionBar from '@/components/BottomActionBar.vue'
+
+const { isMobile } = useIsMobile()
 
 const STATUS_OPTIONS: Array<{ value: PlatformReceiptStatus; label: string }> = [
   { value: 'unregistered', label: '应缴未登记' },
@@ -367,6 +456,14 @@ async function fetchList(): Promise<void> {
 const reload = () => {
   page.value = 1
   fetchList()
+}
+
+// 移动端两个单日选择器共用一个区间：任一为空即视为未选择该端，两端都空时清空筛选
+const setPeriod = (index: 0 | 1, value: string | null) => {
+  const current = periodRange.value ? [...periodRange.value] : ['', '']
+  current[index] = value || ''
+  periodRange.value = current[0] || current[1] ? current : null
+  reload()
 }
 
 // ===== 详情 =====
@@ -663,5 +760,93 @@ onMounted(fetchList)
   font-size: 12px;
   color: #909399;
   line-height: 1.4;
+}
+
+.receipt-dialog-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.receipt-dialog-scroll {
+  min-height: 0;
+}
+
+@media (max-width: 768px) {
+  .receipt-toolbar {
+    align-items: stretch;
+
+    .receipt-status {
+      width: 100%;
+    }
+
+    .el-button {
+      margin-left: 0;
+    }
+  }
+
+  /* 起止日期上下排列，避免两个日期框在 360px 下互相挤压 */
+  .receipt-date-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .receipt-date-field {
+    width: 100%;
+  }
+
+  .receipt-date-sep {
+    display: none;
+  }
+
+  /* 自定义按钮补足 44px 触控高度（全局规则只覆盖 .el-button） */
+  .receipt-action-btn {
+    min-height: 44px;
+  }
+
+  .receipt-voucher-link {
+    min-height: 44px;
+  }
+}
+</style>
+
+<style lang="scss">
+/* 全屏弹窗由 teleport 渲染，容器结构用全局样式控制 */
+.receipt-dialog.is-fullscreen {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 0;
+}
+
+.receipt-dialog.is-fullscreen .receipt-dialog-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 12px 14px 0;
+}
+
+.receipt-dialog.is-fullscreen .receipt-dialog-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.receipt-dialog.is-fullscreen .receipt-dialog-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.receipt-dialog.is-fullscreen .el-dialog__footer {
+  display: none;
 }
 </style>

@@ -2,122 +2,156 @@
   <el-dialog
     :model-value="modelValue"
     title="批量添加：上传海报自动识别"
-    width="720px"
+    :width="isMobile ? '100%' : '720px'"
+    :fullscreen="isMobile"
+    class="poster-dialog"
+    body-class="poster-dialog-body"
     :close-on-click-modal="false"
+    append-to-body
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <!-- 批量上传区域（识别进行中也可继续追加图片，队列自动排队） -->
-    <el-upload
-      drag
-      multiple
-      :auto-upload="false"
-      :show-file-list="false"
-      accept=".jpg,.jpeg,.png,image/jpeg,image/png"
-      :on-change="handleFileChange"
-    >
-      <el-icon class="el-icon--upload">
-        <UploadFilled />
-      </el-icon>
-      <div class="el-upload__text">
-        拖拽海报图片到此处，或 <em>点击选择图片</em>
-      </div>
-      <template #tip>
-        <div class="el-upload__tip">
-          支持 JPG / PNG，可一次选择多张；系统将自动识别二维码跳转链接与顶部券商名称，仅当识别到「证券/期货」名称时才生成选项行
-        </div>
-      </template>
-    </el-upload>
-
-    <!-- 识别进度与结果列表 -->
-    <div
-      v-if="items.length"
-      class="poster-list"
-    >
-      <div class="poster-list-header">
-        <span>识别列表（{{ doneCount }}/{{ items.length }}）</span>
-        <el-button
-          v-if="!processing && items.length"
-          text
-          size="small"
-          @click="clearItems"
+    <div class="poster-dialog-content">
+      <div class="poster-dialog-scroll">
+        <!-- 批量上传区域（识别进行中也可继续追加图片，队列自动排队） -->
+        <el-upload
+          drag
+          multiple
+          :auto-upload="false"
+          :show-file-list="false"
+          accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+          :on-change="handleFileChange"
         >
-          清空列表
-        </el-button>
-      </div>
-      <div
-        v-for="item in items"
-        :key="item.uid"
-        class="poster-item"
-      >
-        <img
-          class="poster-thumb"
-          :src="item.previewUrl"
-          alt=""
-        >
-        <div class="poster-info">
-          <div
-            class="poster-name"
-            :title="item.name"
-          >
-            {{ item.name }}
+          <el-icon class="el-icon--upload">
+            <UploadFilled />
+          </el-icon>
+          <div class="el-upload__text">
+            <template v-if="isMobile">
+              <em>点击选择图片</em>
+            </template>
+            <template v-else>
+              拖拽海报图片到此处，或 <em>点击选择图片</em>
+            </template>
           </div>
-
-          <template v-if="item.status === 'pending'">
-            <div class="poster-status">
-              等待识别
+          <template #tip>
+            <div class="el-upload__tip">
+              支持 JPG / PNG，可一次选择多张；系统将自动识别二维码跳转链接与顶部券商名称，仅当识别到「证券/期货」名称时才生成选项行
             </div>
           </template>
+        </el-upload>
 
-          <template v-else-if="item.status === 'processing'">
-            <el-progress
-              :percentage="item.percent"
-              :stroke-width="6"
-            />
-            <div class="poster-status processing">
-              {{ item.statusText }}
-            </div>
-          </template>
-
-          <template v-else-if="item.status === 'done'">
-            <div class="poster-result">
-              <span class="lbl">选项</span>
-              <span
-                v-if="item.result?.brokerName"
-              >{{ item.result.brokerName }}</span>
-              <span
-                v-else
-                class="missing"
-              >未识别到「证券/期货」名称，已跳过该行，请手动添加</span>
-            </div>
-            <div
-              v-if="item.result?.redirectUrl"
-              class="poster-result"
-            >
-              <span class="lbl">跳转</span>
-              <span
-                class="url"
-                :title="item.result.redirectUrl"
-              >{{ item.result.redirectUrl }}</span>
-            </div>
-          </template>
-
-          <template v-else>
-            <div class="poster-status failed">
-              识别失败：{{ item.statusText }}，已跳过该行，请手动添加
-            </div>
-          </template>
-        </div>
-        <el-tag
-          size="small"
-          :type="statusTagType(item.status)"
+        <!-- 识别进度与结果列表 -->
+        <div
+          v-if="items.length"
+          class="poster-list"
         >
-          {{ statusText(item.status) }}
-        </el-tag>
+          <div class="poster-list-header">
+            <span>识别列表（{{ doneCount }}/{{ items.length }}）</span>
+            <el-button
+              v-if="!processing && items.length"
+              text
+              size="small"
+              @click="clearItems"
+            >
+              清空列表
+            </el-button>
+          </div>
+          <div
+            v-for="item in items"
+            :key="item.uid"
+            class="poster-item"
+          >
+            <img
+              class="poster-thumb"
+              :src="item.previewUrl"
+              alt=""
+            >
+            <div class="poster-info">
+              <div
+                class="poster-name"
+                :title="item.name"
+              >
+                {{ item.name }}
+              </div>
+
+              <template v-if="item.status === 'pending'">
+                <div class="poster-status">
+                  等待识别
+                </div>
+              </template>
+
+              <template v-else-if="item.status === 'processing'">
+                <el-progress
+                  :percentage="item.percent"
+                  :stroke-width="6"
+                />
+                <div class="poster-status processing">
+                  {{ item.statusText }}
+                </div>
+              </template>
+
+              <template v-else-if="item.status === 'done'">
+                <div class="poster-result">
+                  <span class="lbl">选项</span>
+                  <span
+                    v-if="item.result?.brokerName"
+                  >{{ item.result.brokerName }}</span>
+                  <span
+                    v-else
+                    class="missing"
+                  >未识别到「证券/期货」名称，已跳过该行，请手动添加</span>
+                </div>
+                <div
+                  v-if="item.result?.redirectUrl"
+                  class="poster-result"
+                >
+                  <span class="lbl">跳转</span>
+                  <span
+                    class="url"
+                    :title="item.result.redirectUrl"
+                  >{{ item.result.redirectUrl }}</span>
+                </div>
+              </template>
+
+              <template v-else>
+                <div class="poster-status failed">
+                  识别失败：{{ item.statusText }}，已跳过该行，请手动添加
+                </div>
+              </template>
+            </div>
+            <el-tag
+              size="small"
+              :type="statusTagType(item.status)"
+            >
+              {{ statusText(item.status) }}
+            </el-tag>
+          </div>
+        </div>
+
+        <p
+          v-if="isMobile"
+          class="poster-mobile-tip"
+        >
+          识别结果已实时填入下方选项表格，可随时关闭并手动微调
+        </p>
       </div>
+
+      <!-- 移动端：贴底操作区，滚动区之外始终可见 -->
+      <BottomActionBar
+        v-if="isMobile"
+        fixed
+        align="end"
+      >
+        <el-button @click="emit('update:modelValue', false)">
+          关闭
+        </el-button>
+      </BottomActionBar>
     </div>
 
     <template #footer>
-      <div class="footer-wrap">
+      <div
+        v-if="!isMobile"
+        class="footer-wrap"
+      >
         <span class="footer-summary">识别结果已实时填入下方选项表格，可随时关闭并手动微调</span>
         <el-button @click="emit('update:modelValue', false)">
           关闭
@@ -132,6 +166,8 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, type UploadFile } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
+import BottomActionBar from '@/components/BottomActionBar.vue'
 import { recognizePosterFile, type PosterRecognitionResult } from '../utils/posterRecognizer'
 
 /**
@@ -162,6 +198,8 @@ interface PosterTask {
 }
 
 const MAX_FILE_SIZE = 30 * 1024 * 1024
+
+const { isMobile } = useIsMobile()
 
 const items = ref<PosterTask[]>([])
 const processing = ref(false)
@@ -264,6 +302,16 @@ onBeforeUnmount(() => {
 </script>
 
 <style lang="scss" scoped>
+.poster-dialog-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.poster-dialog-scroll {
+  min-height: 0;
+}
+
 .poster-list {
   margin-top: 14px;
   max-height: 360px;
@@ -374,5 +422,60 @@ onBeforeUnmount(() => {
     font-size: 12px;
     color: #909399;
   }
+}
+
+.poster-mobile-tip {
+  margin: 10px 2px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #909399;
+}
+
+/* 移动端全屏：列表交给外层滚动，避免弹窗内再套一层滚动区 */
+@media (max-width: 768px) {
+  .poster-list {
+    max-height: none;
+    overflow-y: visible;
+  }
+}
+</style>
+
+<style lang="scss">
+/* 全屏弹窗由 teleport 渲染，容器结构用全局样式控制 */
+.poster-dialog.is-fullscreen {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 0;
+}
+
+.poster-dialog.is-fullscreen .poster-dialog-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 12px 14px 0;
+}
+
+.poster-dialog.is-fullscreen .poster-dialog-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.poster-dialog.is-fullscreen .poster-dialog-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 移动端底部按钮已由 BottomActionBar 承载，隐藏原 footer 避免重复占位 */
+.poster-dialog.is-fullscreen .el-dialog__footer {
+  display: none;
 }
 </style>
