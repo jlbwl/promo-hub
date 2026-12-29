@@ -81,7 +81,7 @@
             <template v-else>
               <div class="doc-placeholder">
                 <div class="doc-title">
-                  点击或拖拽上传营业执照
+                  {{ uploadTitle('营业执照') }}
                 </div>
                 <div class="doc-tip">
                   支持 JPG / PNG / WEBP，单张不超过 10MB
@@ -113,7 +113,7 @@
             <template v-else>
               <div class="doc-placeholder">
                 <div class="doc-title">
-                  点击或拖拽上传法人身份证头像页
+                  {{ uploadTitle('法人身份证头像页') }}
                 </div>
                 <div class="doc-tip">
                   支持 JPG / PNG / WEBP，单张不超过 10MB
@@ -164,6 +164,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import { ElMessage, type FormInstance, type FormRules, type UploadFile } from 'element-plus'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { DEFAULT_ICP_NUMBER, PHONE_PATTERN } from '@promo/shared/utils/constants'
@@ -172,6 +173,7 @@ import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 import { submitJoinApplication } from './api'
 
 const router = useRouter()
+const { isMobile } = useIsMobile()
 const icpNumber = import.meta.env.VITE_ICP_NUMBER || DEFAULT_ICP_NUMBER
 
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
@@ -186,6 +188,9 @@ const rules: FormRules = {
   ],
   teamName: [{ max: 200, message: '渠道名称最多 200 个字符', trigger: 'blur' }]
 }
+
+/** 移动端没有拖拽，文案只提示点击 */
+const uploadTitle = (label: string): string => (isMobile.value ? `点击上传${label}` : `点击或拖拽上传${label}`)
 
 const licenseFile = ref<File | null>(null)
 const idCardFile = ref<File | null>(null)
@@ -286,14 +291,13 @@ onBeforeUnmount(() => {
   width: 100%;
   min-height: 100vh;
   min-height: 100dvh;
-  padding: 16px 0;
+  padding: 16px 0 calc(16px + env(safe-area-inset-bottom));
   box-sizing: border-box;
   background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
 }
 
 .join-card {
-  width: 520px;
-  max-width: 100%;
+  width: min(520px, calc(100% - 32px));
   margin: auto;
   padding: 32px 36px;
   background: #fff;
@@ -387,6 +391,15 @@ onBeforeUnmount(() => {
 @media (max-width: 768px) {
   .join-card {
     padding: 24px 20px;
+  }
+
+  /* 表单较长，提交按钮贴住视口底部，滚到任意位置都能提交 */
+  .submit-btn {
+    position: sticky;
+    bottom: 12px;
+    z-index: 2;
+    width: 100%;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
   }
 }
 </style>

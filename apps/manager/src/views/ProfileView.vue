@@ -73,6 +73,22 @@
           <ArrowRight />
         </el-icon>
       </button>
+      <!-- 退出登录：移动端不经过抽屉菜单也能直接退出 -->
+      <button
+        type="button"
+        class="mobile-feature-card is-danger"
+        @click="handleLogout"
+      >
+        <span class="feature-icon">
+          <el-icon :size="18">
+            <SwitchButton />
+          </el-icon>
+        </span>
+        <span class="feature-name">退出登录</span>
+        <el-icon class="feature-arrow">
+          <ArrowRight />
+        </el-icon>
+      </button>
     </section>
 
     <!-- 修改密码：表单与接口行为与桌面端一致，仅改为居中弹窗 -->
@@ -340,7 +356,8 @@ import {
   ArrowRight,
   InfoFilled,
   Lock,
-  Service
+  Service,
+  SwitchButton
 } from '@element-plus/icons-vue'
 import { get, post, clearAuthStorage } from '@promo/shared/utils/request'
 import { formatDate, getManagerId } from '@promo/shared/utils/helpers'
@@ -348,9 +365,15 @@ import { PHONE_PATTERN } from '@promo/shared/utils/constants'
 import type { Manager } from '@promo/shared/types'
 import { version as appVersion } from '../../package.json'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
+import { useManagerLogout } from '../composables/useManagerLogout'
 import { applyManagerProfile, managerProfile } from '../composables/useManagerProfile'
 
 const { isMobile } = useIsMobile()
+const { confirmAndLogout } = useManagerLogout()
+
+const handleLogout = (): void => {
+  void confirmAndLogout()
+}
 
 // 客服信息与用户端个人中心保持一致（apps/user/src/views/ProfileView.vue）
 const SERVICE_WECHAT = 'jlyc415'
@@ -729,6 +752,11 @@ onMounted(() => {
     flex: none;
     color: #c0c4cc;
   }
+
+  /* 退出登录：与普通功能项区分，用危险色 */
+  &.is-danger .feature-name {
+    color: #f56c6c;
+  }
 }
 
 .mobile-password-form {
@@ -878,7 +906,7 @@ onMounted(() => {
   .el-dialog__body {
     flex: 1 1 auto;
     min-height: 0;
-    padding: 4px 20px 20px;
+    padding: 4px 20px calc(20px + env(safe-area-inset-bottom));
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;

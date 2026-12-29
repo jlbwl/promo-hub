@@ -126,7 +126,7 @@ const goStatus = (): void => {
   width: 100%;
   min-height: 100vh;
   min-height: 100dvh;
-  padding: 24px 16px 0;
+  padding: 24px 16px calc(8px + env(safe-area-inset-bottom));
   box-sizing: border-box;
   background: linear-gradient(160deg, #f8f5ef 0%, #f5ebd9 55%, #efe0c6 100%);
 }

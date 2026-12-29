@@ -226,14 +226,13 @@ onMounted(() => {
   width: 100%;
   min-height: 100vh;
   min-height: 100dvh;
-  padding: 16px 0;
+  padding: 16px 0 calc(16px + env(safe-area-inset-bottom));
   box-sizing: border-box;
   background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
 }
 
 .status-card {
-  width: 520px;
-  max-width: 100%;
+  width: min(520px, calc(100% - 32px));
   margin: auto;
   padding: 32px 36px;
   background: #fff;

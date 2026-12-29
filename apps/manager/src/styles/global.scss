@@ -98,6 +98,14 @@ a {
 
 /* ===== 移动端（≤768px）：统一触控热区与基础交互 ===== */
 @media (max-width: 768px) {
+  /* 左滑操作区宽度：与 @promo/shared/utils/ui-tokens 的 SWIPE.actionWidth(72) /
+     actionWidthLong(88) 一致；此处不定义会让 SwipeActionCell 落到 auto，
+     导致「申请上架」比「删除」宽出十几像素 */
+  :root {
+    --swipe-action-width: 72px;
+    --swipe-action-width-long: 88px;
+  }
+
   html {
     -webkit-text-size-adjust: 100%;
   }

@@ -311,4 +311,38 @@ onMounted(() => {
   justify-content: center;
   padding: 8px 0 4px;
 }
+
+@media (max-width: 768px) {
+  /* 头部改纵向：标题一行、副标题两行、按钮右对齐，避免窄屏挤压换行 */
+  .notifications-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .notifications-title {
+    font-size: 16px;
+  }
+
+  .notifications-subtitle {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  .notifications-head :deep(.el-button) {
+    align-self: flex-end;
+  }
+
+  /* 标题最多两行，长标题不再被单行截断成「看不全也看不明白」 */
+  .notification-card__title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    white-space: normal;
+    line-height: 1.4;
+  }
+}
 </style>

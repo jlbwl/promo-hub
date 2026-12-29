@@ -1,5 +1,8 @@
 <template>
-  <div class="login-page">
+  <div
+    class="login-page"
+    :style="{ '--keyboard-inset': `${keyboardInset}px` }"
+  >
     <div class="login-container">
       <div class="login-header">
         <h2>渠道经理后台</h2>
@@ -84,7 +87,10 @@
                 size="large"
                 maxlength="6"
               >
-                <template #append>
+                <template
+                  v-if="!isMobile"
+                  #append
+                >
                   <el-button
                     :disabled="smsCooldown > 0"
                     @click="handleSendSms"
@@ -93,6 +99,15 @@
                   </el-button>
                 </template>
               </el-input>
+              <!-- 窄屏：验证码按钮不再挤在输入框右侧，改为独立一行 -->
+              <el-button
+                v-if="isMobile"
+                class="sms-code-btn"
+                :disabled="smsCooldown > 0"
+                @click="handleSendSms"
+              >
+                {{ smsCooldown > 0 ? `${smsCooldown}s 后可重发` : '获取验证码' }}
+              </el-button>
             </el-form-item>
             <el-form-item>
               <el-button
@@ -129,18 +144,30 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { post } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import { DEFAULT_ICP_NUMBER, PHONE_PATTERN } from '@promo/shared/utils/constants'
 import { resolveAppRedirect } from '@promo/shared/utils/navigation'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import type { Manager } from '@promo/shared/types'
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 
 const router = useRouter()
 const route = useRoute()
+const { isMobile } = useIsMobile()
+
+// 软键盘弹起时可视视口变矮：把差值垫到页面底部，让「登录」按钮不被键盘盖住
+const keyboardInset = ref(0)
+
+const syncKeyboardInset = (): void => {
+  const viewport = window.visualViewport
+  if (!viewport) return
+  const covered = window.innerHeight - viewport.height - viewport.offsetTop
+  keyboardInset.value = covered > 80 ? Math.round(covered) : 0
+}
 
 // ICP 备案号：环境变量未配置时使用三端统一兜底值
 const icpNumber = import.meta.env.VITE_ICP_NUMBER || DEFAULT_ICP_NUMBER
@@ -238,6 +265,17 @@ onMounted(() => {
   if (typeof ticket === 'string' && ticket) {
     void consumeImpersonateTicket(ticket)
   }
+
+  syncKeyboardInset()
+  window.addEventListener('resize', syncKeyboardInset)
+  window.visualViewport?.addEventListener('resize', syncKeyboardInset)
+  window.visualViewport?.addEventListener('scroll', syncKeyboardInset)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', syncKeyboardInset)
+  window.visualViewport?.removeEventListener('resize', syncKeyboardInset)
+  window.visualViewport?.removeEventListener('scroll', syncKeyboardInset)
 })
 
 const handlePasswordLogin = async () => {
@@ -368,7 +406,7 @@ const goJoinStatus = (): void => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 16px 0;
+  padding: 16px 0 calc(16px + var(--keyboard-inset, 0px) + env(safe-area-inset-bottom));
   box-sizing: border-box;
   background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
 }
@@ -382,8 +420,7 @@ const goJoinStatus = (): void => {
 }
 
 .login-container {
-  width: 400px;
-  max-width: 100%;
+  width: min(400px, calc(100% - 32px));
   margin: auto;
   padding: 40px;
   background: #fff;
@@ -432,5 +469,17 @@ const goJoinStatus = (): void => {
   flex: none;
   width: 100%;
   margin-top: 16px;
+}
+
+@media (max-width: 768px) {
+  .login-container {
+    padding: 24px 20px;
+  }
+
+  /* 验证码按钮独占一行，避免把输入框挤到只剩一半 */
+  .sms-code-btn {
+    width: 100%;
+    margin: 8px 0 0;
+  }
 }
 </style>

@@ -204,12 +204,11 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ElMessageBox, ElMessage } from 'element-plus'
-import { post, clearAuthStorage, get } from '@promo/shared/utils/request'
+import { useRoute } from 'vue-router'
+import { get } from '@promo/shared/utils/request'
 import { DEFAULT_ICP_NUMBER } from '@promo/shared/utils/constants'
 import type { Manager } from '@promo/shared/types'
-import { applyManagerProfile, managerProfile, resetManagerProfile } from '../composables/useManagerProfile'
+import { applyManagerProfile, managerProfile } from '../composables/useManagerProfile'
 import {
   Odometer,
   Goods,
@@ -225,16 +224,16 @@ import {
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import { useSwipeBack } from '../composables/useSwipeBack'
+import { useManagerLogout } from '../composables/useManagerLogout'
 import {
   managerUnreadCount,
   refreshManagerUnread,
   startManagerUnreadPolling,
-  stopManagerUnreadPolling,
 } from '../composables/useManagerUnread'
 
 const route = useRoute()
-const router = useRouter()
 const { isMobile } = useIsMobile()
+const { confirmAndLogout } = useManagerLogout()
 
 // 从环境变量读取 ICP 备案号，未配置时使用三端统一兜底值
 const icpNumber = import.meta.env.VITE_ICP_NUMBER || DEFAULT_ICP_NUMBER
@@ -423,34 +422,13 @@ const currentTitle = computed(() => {
   return (route.meta.title as string) || '渠道经理后台'
 })
 
-// 退出登录
+// 退出登录：清理逻辑与个人中心共用，避免两处漂移
 const handleLogout = async () => {
-  try {
-    await ElMessageBox.confirm('确定要退出登录吗？', '提示', {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'warning'
-    })
+  await confirmAndLogout(() => {
     // 停止资料轮询并清空共享资料，避免退出后继续请求或把旧名称带入下次登录
     syncStopped = true
     stopProfileSync()
-    resetManagerProfile()
-    // 停止消息角标轮询并清零，避免把上一个账号的未读数带到下次登录
-    stopManagerUnreadPolling()
-
-    // 服务端吊销 refresh token，并清除本端全部登录态
-    const refreshToken = localStorage.getItem('manager_refresh_token')
-    try {
-      await post('/auth/logout', refreshToken ? { refreshToken } : {})
-    } catch {
-      // 网络异常不阻塞本地登出
-    }
-    clearAuthStorage()
-    ElMessage.success('已退出登录')
-    router.push('/login')
-  } catch {
-    // 用户取消操作
-  }
+  })
 }
 </script>
 
