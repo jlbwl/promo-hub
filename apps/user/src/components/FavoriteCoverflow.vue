@@ -87,33 +87,34 @@
         </div>
 
         <article
-          v-for="(item, index) in items"
-          :key="item.id"
+          v-for="slide in slides"
+          :key="slide.key"
           class="fav-card fav-slide"
           :class="{
-            'is-active': index === current,
-            'is-side': Math.abs(index - current) === 1,
-            'is-far': Math.abs(index - current) > 1,
+            'is-active': slide.slot === 0,
+            'is-side': Math.abs(slide.slot) === 1,
+            'is-hidden': !isVisibleSlot(slide.slot),
+            'is-snapping': snapping,
           }"
-          :style="slideStyle(index)"
-          :aria-label="item.productName || '收藏产品'"
-          :aria-hidden="index === current ? undefined : 'true'"
-          :tabindex="index === current ? 0 : -1"
+          :style="slideStyle(slide.slot)"
+          :aria-label="slide.item.productName || '收藏产品'"
+          :aria-hidden="slide.slot === 0 ? undefined : 'true'"
+          :tabindex="slide.slot === 0 ? 0 : -1"
           role="button"
-          @click="handleSelect(item)"
-          @keydown.enter="handleSelect(item)"
-          @keydown.space.prevent="handleSelect(item)"
+          @click="handleSelect(slide.item)"
+          @keydown.enter="handleSelect(slide.item)"
+          @keydown.space.prevent="handleSelect(slide.item)"
         >
           <div class="fav-card__content">
             <div class="fav-card__media">
               <img
-                v-if="item.coverImage && !brokenCovers.has(item.id)"
+                v-if="slide.item.coverImage && !brokenCovers.has(slide.item.id)"
                 class="fav-card__cover"
-                :src="item.coverImage"
-                :alt="item.productName || '收藏产品'"
+                :src="slide.item.coverImage"
+                :alt="slide.item.productName || '收藏产品'"
                 loading="lazy"
                 decoding="async"
-                @error="markCoverBroken(item.id)"
+                @error="markCoverBroken(slide.item.id)"
               >
               <div
                 v-else
@@ -125,14 +126,14 @@
             </div>
             <div class="fav-card__info">
               <h3 class="fav-card__name">
-                {{ item.productName || '未命名产品' }}
+                {{ slide.item.productName || '未命名产品' }}
               </h3>
               <p class="fav-card__price">
                 <template v-if="maskPrice">
                   <span class="fav-card__price-hidden">价格已隐藏</span>
                 </template>
                 <template v-else>
-                  <span class="cur">¥</span><b>{{ formatPrice(item.productPrice) }}</b>
+                  <span class="cur">¥</span><b>{{ formatPrice(slide.item.productPrice) }}</b>
                 </template>
               </p>
             </div>
@@ -145,7 +146,7 @@
 
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { get } from '@promo/shared/utils/request'
 import type { CartItem } from '@promo/shared/types'
 import { useUser } from '../composables/useLocalStorage'
@@ -183,6 +184,14 @@ const AUTOPLAY_DELAY = 3600
 const SWIPE_THRESHOLD = 36
 /** 相邻卡片中心间距占卡片宽度的比例：留出与改造前一致的卡片间隙 */
 const SIDE_OFFSET_PERCENT = 105
+/** 单次切换的过渡时长（ms），归一化时刻比它略晚，确保动画已结束 */
+const TRANSITION_MS = 520
+/**
+ * 虚拟卡片份数：三份同序卡片刻在一条虚拟轨道上，
+ * 切到边界后把游标平移 n 位（视觉完全等价），即可实现首尾相接的无限循环，
+ * 不会出现回退跳帧、重复卡或索引错位
+ */
+const COPIES = 3
 
 const { getUserId } = useUser()
 
@@ -195,11 +204,36 @@ type LoadState = 'loading' | 'ready' | 'empty' | 'error'
 
 const items = ref<FavoriteSlide[]>([])
 const state = ref<LoadState>('loading')
-const current = ref(0)
+/** 虚拟轨道游标：指向当前居中卡片在 3 份卡片中的下标，始终保持在 [n, 2n) 区间内 */
+const pos = ref(0)
+/** 归一化瞬间关闭过渡，把游标平移 n 位时不产生可见跳动 */
+const snapping = ref(false)
 const brokenCovers = ref(new Set<string>())
 
 let requestSeq = 0
 let autoplayTimer: number | null = null
+let normalizeTimer: number | null = null
+
+/**
+ * 仅 ±1 槽位可见：三张卡片（居中 + 左右各一张）
+ * 收藏只有 1–2 件时不显示邻卡，避免同一产品在两侧重复出现
+ */
+const maxSlot = computed(() => (items.value.length >= 3 ? 1 : 0))
+
+/** 虚拟轨道上的全部卡片段（3 份），slot 即相对居中卡的位置 */
+const slides = computed(() => {
+  const n = items.value.length
+  if (n === 0) return []
+  return Array.from({ length: COPIES }).flatMap((_, copy) =>
+    items.value.map((item, index) => ({
+      key: `${copy}-${item.id}`,
+      item,
+      slot: copy * n + index - pos.value,
+    }))
+  )
+})
+
+const isVisibleSlot = (slot: number) => Math.abs(slot) <= maxSlot.value
 
 /**
  * 加载真实收藏：只有首次（无数据）才进入骨架 / 失败态，
@@ -231,10 +265,11 @@ const load = async (): Promise<boolean> => {
     items.value = list
     state.value = list.length > 0 ? 'ready' : 'empty'
     // 首屏落在第二张：左右两侧同时有邻卡，一开始就能看到环形景深；
-    // 刷新后只在原有下标越界时收敛，避免下拉刷新把用户正在看的卡片重置
-    if (list.length === 0) current.value = 0
-    else if (isFirstLoad && list.length > 1) current.value = 1
-    else current.value = Math.min(current.value, list.length - 1)
+    // 刷新时重算游标（保持当前居中产品），避免旧下标越界
+    const n = list.length
+    if (n === 0) pos.value = 0
+    else if (isFirstLoad) pos.value = n + (n > 1 ? 1 : 0)
+    else pos.value = n + Math.min(Math.max(pos.value - n, 0), n - 1)
     if (state.value === 'ready') startAutoplay()
     else stopAutoplay()
     return true
@@ -251,26 +286,28 @@ const load = async (): Promise<boolean> => {
 
 /**
  * 单张卡片的 3D 位置：中心卡正对屏幕，两侧卡片后移、翻转、缩小并做景深模糊，
- * 再外侧的卡片淡出，形成批量卡片环绕的观感（transform 由 CSS 过渡补间）
+ * 再外侧的卡片隐藏，形成卡片环绕的观感（transform 由 CSS 过渡补间）
  */
-const slideStyle = (index: number): Record<string, string> => {
-  const delta = index - current.value
-  const abs = Math.abs(delta)
-  if (abs > 2) {
+const slideStyle = (slot: number): Record<string, string> => {
+  const abs = Math.abs(slot)
+  if (!isVisibleSlot(slot)) {
+    // 未进入视野的卡片停在自己那一侧的更远处（限幅到 ±3 槽，避免无意义的大位移），
+    // 这样它升入 ±1 槽时是从屏幕外滑进来，而不是从中间凭空冒出来
+    const hiddenSlot = Math.sign(slot || 1) * Math.min(abs, 3)
     return {
-      transform: 'translateX(-50%) translateZ(-320px) scale(0.72)',
+      transform: `translateX(calc(-50% + ${hiddenSlot * SIDE_OFFSET_PERCENT}%)) translateZ(-320px) scale(0.72)`,
       opacity: '0',
       filter: 'blur(3px)',
       zIndex: '0',
       pointerEvents: 'none',
     }
   }
-  const translateX = delta * SIDE_OFFSET_PERCENT
+  const translateX = slot * SIDE_OFFSET_PERCENT
   const translateZ = -abs * 150
-  const rotateY = delta * 28
+  const rotateY = slot * 28
   const scale = 1 - abs * 0.14
-  const opacity = abs === 0 ? 1 : abs === 1 ? 0.94 : 0.55
-  const blur = abs === 0 ? 0 : abs === 1 ? 1.6 : 2.8
+  const opacity = abs === 0 ? 1 : 0.94
+  const blur = abs === 0 ? 0 : 1.6
   return {
     transform: `translateX(calc(-50% + ${translateX}%)) translateZ(${translateZ}px) rotateY(${rotateY}deg) scale(${scale})`,
     opacity: String(opacity),
@@ -280,14 +317,50 @@ const slideStyle = (index: number): Record<string, string> => {
   }
 }
 
-const goTo = (index: number) => {
-  const total = items.value.length
-  if (total === 0) return
-  current.value = ((index % total) + total) % total
+/**
+ * 循环归一化：游标越出 [n, 2n) 时平移 n 位。
+ * 平移前后可见卡片是同一批产品、同一槽位，所以这一帧关闭过渡即可无感跳回，
+ * 视觉上永远朝同一方向继续滚动（自动播放与手动横滑都适用）
+ */
+const normalizePos = () => {
+  const n = items.value.length
+  if (n === 0) return
+  let next = pos.value
+  while (next >= 2 * n) next -= n
+  while (next < n) next += n
+  if (next === pos.value) return
+  snapping.value = true
+  pos.value = next
+  void nextTick().then(() => {
+    // 连续两帧后再恢复过渡：保证「关闭过渡 + 等价布局」这一帧真正被绘制出来，
+    // 否则类名在同一帧内被移除，位移仍会走过渡而露出跳帧
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        snapping.value = false
+      })
+    })
+  })
 }
 
-const goNext = () => goTo(current.value + 1)
-const goPrev = () => goTo(current.value - 1)
+const scheduleNormalize = () => {
+  if (normalizeTimer !== null) window.clearTimeout(normalizeTimer)
+  normalizeTimer = window.setTimeout(() => {
+    normalizeTimer = null
+    normalizePos()
+  }, TRANSITION_MS + 30)
+}
+
+/** 游标步进：正数向后、负数向前，首尾自然相接，不存在回退 */
+const moveBy = (step: number) => {
+  const n = items.value.length
+  // 单张收藏没有可切换的邻卡，滑动与自动播放都不产生位移
+  if (n <= 1) return
+  pos.value += step
+  scheduleNormalize()
+}
+
+const goNext = () => moveBy(1)
+const goPrev = () => moveBy(-1)
 
 const stopAutoplay = () => {
   if (autoplayTimer !== null) {
@@ -367,6 +440,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopAutoplay()
   if (suppressTimer !== null) window.clearTimeout(suppressTimer)
+  if (normalizeTimer !== null) window.clearTimeout(normalizeTimer)
 })
 
 defineExpose({ load })
@@ -563,6 +637,11 @@ defineExpose({ load })
   &:focus-visible {
     outline: 2px solid var(--brand);
     outline-offset: 2px;
+  }
+
+  // 循环归一化的一帧：游标平移 n 位，关闭过渡让等价布局瞬间就位，避免可见跳动
+  &.is-snapping {
+    transition: none;
   }
 }
 
