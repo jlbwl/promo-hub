@@ -195,7 +195,7 @@ export async function buildManagerInvitePoster(
   ctx.font = `400 26px ${POSTER_FONT}`
   const subtitleLines = wrapText(
     ctx,
-    '提交资料通过审核后，用法人实名手机号登录后台接单',
+    '提交资料通过审核后，用法人实名手机号登录后台放单',
     POSTER_WIDTH - 120,
     2
   )

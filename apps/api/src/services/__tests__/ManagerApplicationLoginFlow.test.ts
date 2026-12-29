@@ -69,6 +69,11 @@ vi.mock('../../data/index.js', () => ({
     async (phone: string) =>
       store.applications.find((item) => item.phone === phone && item.status === 'pending') || null
   ),
+  // 进度查询取同一手机号最新一条申请
+  findLatestManagerApplicationByPhone: vi.fn(async (phone: string) => {
+    const matched = store.applications.filter((item) => item.phone === phone)
+    return matched[matched.length - 1] || null
+  }),
   insertManagerApplication: vi.fn(async (input: Record<string, unknown>) => {
     const row: ApplicationRow = {
       id: `ma_${store.applications.length + 1}`,
@@ -173,12 +178,13 @@ vi.mock('../../services/cache/index.js', () => ({
 }))
 
 import { generateTokens } from '../../middleware/auth.js'
-import { verifySmsCode } from '../../utils/sms.js'
+import { verifySmsCode, sendSmsCode } from '../../utils/sms.js'
 import { managerApplicationService } from '../ManagerApplicationService.js'
-import { managerSmsLogin } from '../../controllers/manager.controller.js'
+import { managerSmsLogin, sendManagerSmsCode } from '../../controllers/manager.controller.js'
 
 const mockGenerateTokens = vi.mocked(generateTokens)
 const mockVerifySmsCode = vi.mocked(verifySmsCode)
+const mockSendSmsCode = vi.mocked(sendSmsCode)
 
 const makeRes = () => {
   const res = { status: vi.fn(), json: vi.fn(), setHeader: vi.fn() }
@@ -252,19 +258,21 @@ describe('入驻审核与短信登录', () => {
     )
   })
 
-  it('未审核的手机号不能登录', async () => {
+  it('未审核的手机号不能登录，并明确提示未通过入驻审核', async () => {
     seedPendingApplication('13900139000')
 
     const res = makeRes()
     await managerSmsLogin(loginReq('13900139000'), res)
     const body = responseBody(res)
 
-    expect(res.status).toHaveBeenCalledWith(400)
-    expect(body.message).toBe('验证码错误或已过期')
+    expect(res.status).toHaveBeenCalledWith(403)
+    expect(body.message).toBe('暂未通过入驻审核，请稍后再试')
     expect(body.data).toBeNull()
+    // 未通过审核不校验验证码
+    expect(mockVerifySmsCode).not.toHaveBeenCalled()
   })
 
-  it('已驳回的手机号不能登录', async () => {
+  it('已驳回的手机号不能登录，并明确提示未通过入驻审核', async () => {
     const application = seedPendingApplication('13900139000')
     await managerApplicationService.review({
       id: application.id,
@@ -276,8 +284,66 @@ describe('入驻审核与短信登录', () => {
     const res = makeRes()
     await managerSmsLogin(loginReq('13900139000'), res)
 
-    expect(res.status).toHaveBeenCalledWith(400)
-    expect(responseBody(res).message).toBe('验证码错误或已过期')
+    expect(res.status).toHaveBeenCalledWith(403)
+    expect(responseBody(res).message).toBe('暂未通过入驻审核，请稍后再试')
+  })
+
+  it('未通过审核的手机号请求发码被拒绝，且不发送短信', async () => {
+    const application = seedPendingApplication('13900139000')
+    await managerApplicationService.review({
+      id: application.id,
+      action: 'reject',
+      rejectReason: '证照不清晰',
+      handledBy: '管理员',
+    })
+
+    const res = makeRes()
+    await sendManagerSmsCode(loginReq('13900139000'), res)
+
+    expect(res.status).toHaveBeenCalledWith(403)
+    expect(responseBody(res).message).toBe('暂未通过入驻审核，请稍后再试')
+    expect(mockSendSmsCode).not.toHaveBeenCalled()
+  })
+
+  it('进度查询：待审核、通过、驳回分别返回对应状态', async () => {
+    const application = seedPendingApplication('13900139000')
+
+    const pending = await managerApplicationService.progress('13900139000')
+    expect(pending).toMatchObject({ found: true, status: 'pending', rejectReason: '' })
+
+    await managerApplicationService.review({
+      id: application.id,
+      action: 'reject',
+      rejectReason: '证照不清晰',
+      handledBy: '管理员',
+    })
+    const rejected = await managerApplicationService.progress('13900139000')
+    expect(rejected).toMatchObject({ found: true, status: 'rejected', rejectReason: '证照不清晰' })
+  })
+
+  it('进度查询：审核通过后返回已通过与渠道名称', async () => {
+    const application = seedPendingApplication('13900139000')
+    await managerApplicationService.review({
+      id: application.id,
+      action: 'approve',
+      teamName: '新渠道A',
+      handledBy: '管理员',
+    })
+
+    const progress = await managerApplicationService.progress('13900139000')
+    expect(progress).toMatchObject({ found: true, status: 'approved', teamName: '新渠道A' })
+  })
+
+  it('进度查询：无申请记录返回 none，历史启用态渠道也视为已通过', async () => {
+    const none = await managerApplicationService.progress('13900139100')
+    expect(none).toMatchObject({ found: false, status: 'none' })
+
+    store.managers.push({
+      id: 'm_old', username: '老渠道', password: '', name: '老渠道', phone: '13900139200',
+      teamName: '老渠道', role: 'manager', status: 'active',
+    })
+    const legacy = await managerApplicationService.progress('13900139200')
+    expect(legacy).toMatchObject({ found: true, status: 'approved', teamName: '老渠道' })
   })
 
   it('审核通过创建的账号为启用态且不再保留明文密码', async () => {

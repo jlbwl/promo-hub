@@ -38,6 +38,12 @@ const IMPERSONATE_TICKET_PATTERN = /^[a-f0-9]{48}$/
 /** 经理状态展示文案 */
 const managerStatusLabel = (status?: string): string => (status === 'active' ? '启用' : status ? '禁用' : '-')
 
+/**
+ * 入驻审核未通过（待审核 / 已驳回 / 无启用态渠道账号）时短信登录的统一提示。
+ * 产品要求明确告知申请人卡在哪一步，因此不再沿用旧的静默成功/验证码错误口径。
+ */
+export const MANAGER_NOT_APPROVED_MESSAGE = '暂未通过入驻审核，请稍后再试'
+
 // ============================================
 // 经理信息操作
 // ============================================
@@ -570,9 +576,9 @@ export const sendManagerSmsCode = async (req: Request, res: Response): Promise<v
   const scene = resolveSmsSendScene(req)
   const manager = await readManagerByPhone(phone)
   if (!manager || manager.status !== 'active') {
-    // 防枚举：号码是否属于经理不可区分。内部静默丢弃，不向该号码发送短信
-    sendSuccess(res, null, '验证码已发送')
-    return
+    // 入驻审核未通过（待审核 / 已驳回 / 无启用态渠道账号）：拒绝发码并明确告知，
+    // 不再静默返回成功，避免申请人误以为验证码已发送
+    return sendError(res, MANAGER_NOT_APPROVED_MESSAGE, 403)
   }
 
   const code = generateSmsCode()
@@ -596,17 +602,17 @@ export const managerSmsLogin = async (req: Request, res: Response): Promise<void
     return sendError(res, '手机号和验证码不能为空', 400)
   }
 
+  // 先拦截未通过入驻审核的号码：不校验验证码，直接返回明确提示
+  const manager = await readManagerByPhone(phone)
+  if (!manager || manager.status !== 'active') {
+    return sendError(res, MANAGER_NOT_APPROVED_MESSAGE, 403)
+  }
+
   const valid = await verifySmsCode('manager-login', phone, code)
   if (!valid) {
     return sendError(res, '验证码错误或已过期', 400)
   }
 
-  const manager = await readManagerByPhone(phone)
-  if (!manager || manager.status !== 'active') {
-    // 防枚举：与"验证码错误"返回完全一致，不暴露号码是否属于经理
-    return sendError(res, '验证码错误或已过期', 400)
-  }
-  
   const user = { id: manager.id, phone: manager.phone, role: 'manager' as const, nickname: manager.name, teamName: manager.teamName }
   const tokens = await generateTokens(user)
   

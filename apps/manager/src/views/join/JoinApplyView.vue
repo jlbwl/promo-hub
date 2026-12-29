@@ -15,8 +15,11 @@
           <template #extra>
             <el-button
               type="primary"
-              @click="goLogin"
+              @click="goStatus"
             >
+              查询入驻进度
+            </el-button>
+            <el-button @click="goLogin">
               前往登录
             </el-button>
           </template>
@@ -135,6 +138,20 @@
           {{ submitting ? '提交中...' : '提交申请' }}
         </el-button>
       </el-form>
+
+      <p
+        v-if="!submitted"
+        class="join-query"
+      >
+        已提交过申请？
+        <el-link
+          type="primary"
+          :underline="false"
+          @click="goStatus"
+        >
+          查询入驻进度
+        </el-link>
+      </p>
     </div>
 
     <IcpFooter
@@ -177,6 +194,8 @@ const previews = reactive<{ license: string; idCard: string }>({ license: '', id
 const submitting = ref(false)
 const submitted = ref(false)
 const maskedPhone = ref('')
+/** 保留提交时的手机号，用于跳转进度查询时预填 */
+const submittedPhone = ref('')
 
 /** 释放预览图的 ObjectURL，避免反复换图造成内存泄漏 */
 const setPreview = (kind: 'license' | 'idCard', url: string): void => {
@@ -233,6 +252,7 @@ const handleSubmit = async (): Promise<void> => {
       idCard: idCardFile.value,
     })
     maskedPhone.value = maskPhone(phone)
+    submittedPhone.value = phone
     submitted.value = true
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '提交失败，请稍后重试'))
@@ -243,6 +263,12 @@ const handleSubmit = async (): Promise<void> => {
 
 const goLogin = (): void => {
   void router.push('/login')
+}
+
+/** 入驻进度查询：带上当前手机号（提交成功页用提交值，表单页用已填值） */
+const goStatus = (): void => {
+  const target = submittedPhone.value || form.phone.trim()
+  void router.push({ path: '/join/status', query: target ? { phone: target } : undefined })
 }
 
 onBeforeUnmount(() => {
@@ -339,6 +365,13 @@ onBeforeUnmount(() => {
   color: #909399;
   font-size: 12px;
   line-height: 18px;
+}
+
+.join-query {
+  margin: 14px 0 0;
+  color: #909399;
+  font-size: 12px;
+  text-align: center;
 }
 
 .submit-btn {

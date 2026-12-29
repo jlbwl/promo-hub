@@ -83,6 +83,25 @@ export async function submitManagerApplication(req: Request, res: Response): Pro
   }
 }
 
+/**
+ * GET /manager-applications/status?phone=...（公开）
+ * 入驻进度查询：申请人凭法人实名手机号查看当前状态与驳回原因，出参不含证照信息。
+ */
+export async function publicManagerApplicationStatus(req: Request, res: Response): Promise<void> {
+  try {
+    const result = await managerApplicationService.progress(
+      typeof req.query.phone === 'string' ? req.query.phone : ''
+    )
+    sendSuccess(res, result)
+  } catch (error) {
+    if (error instanceof AppError) {
+      sendError(res, error.message, error.code, error.statusCode)
+      return
+    }
+    sendServerError(res, error, '查询入驻进度失败')
+  }
+}
+
 function readPageParams(req: Request): { page: number; pageSize: number } {
   const page = Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1)
   const pageSize = Math.min(100, Math.max(1, Number.parseInt(String(req.query.pageSize ?? '20'), 10) || 20))

@@ -32,6 +32,11 @@ vi.mock('../../data/index.js', () => ({
   findManagerApplicationById: vi.fn(
     async (id: string) => fixture.applications.find((item) => item.id === id) || null
   ),
+  // 进度查询取同一手机号最新一条申请
+  findLatestManagerApplicationByPhone: vi.fn(async (phone: string) => {
+    const matched = fixture.applications.filter((item) => item.phone === phone)
+    return matched[matched.length - 1] || null
+  }),
   insertManagerApplication: vi.fn(async (input: Record<string, unknown>) => {
     const row = {
       id: `ma_${fixture.applications.length + 1}`,
@@ -96,6 +101,7 @@ import {
   adminDownloadManagerApplicationDocument,
   adminListManagerApplications,
   adminReviewManagerApplication,
+  publicManagerApplicationStatus,
   submitManagerApplication,
 } from '../managerApplication.controller.js'
 
@@ -268,6 +274,54 @@ describe('submitManagerApplication', () => {
     })
     // 不把磁盘路径写进数据库
     expect(String(fixture.applications[0].licenseStorageKey)).not.toContain('/')
+  })
+})
+
+describe('publicManagerApplicationStatus', () => {
+  const progressReq = (phone: string): Request =>
+    ({ body: {}, params: {}, query: { phone } }) as unknown as Request
+
+  it('手机号不合法时返回 400', async () => {
+    const res = makeRes()
+    await publicManagerApplicationStatus(progressReq('123'), res)
+
+    expect(res.status).toHaveBeenCalledWith(400)
+    expect(bodyOf(res).message).toBe('请输入正确的法人实名手机号')
+  })
+
+  it('无申请记录时返回 found=false，不泄露任何证照字段', async () => {
+    const res = makeRes()
+    await publicManagerApplicationStatus(progressReq('13900139000'), res)
+
+    const data = bodyOf(res).data as Record<string, unknown>
+    expect(data).toMatchObject({ found: false, status: 'none', phoneMasked: '139****9000' })
+    expect(data).not.toHaveProperty('licenseStorageKey')
+    expect(data).not.toHaveProperty('idCardStorageKey')
+  })
+
+  it('待审核与已驳回分别返回状态与驳回原因', async () => {
+    seedApplication()
+    const pending = makeRes()
+    await publicManagerApplicationStatus(progressReq('13800138000'), pending)
+    expect((bodyOf(pending).data as Record<string, unknown>).status).toBe('pending')
+
+    seedApplication({
+      id: 'ma_2',
+      status: 'rejected',
+      rejectReason: '证照不清晰',
+      createdAt: '2026-12-29 12:00:00',
+    })
+    const rejected = makeRes()
+    await publicManagerApplicationStatus(progressReq('13800138000'), rejected)
+    expect(bodyOf(rejected).data).toMatchObject({ status: 'rejected', rejectReason: '证照不清晰' })
+  })
+
+  it('已有启用态渠道账号时返回已通过', async () => {
+    fixture.managers.push({ id: 'm_1', phone: '13800138000', status: 'active', teamName: '新渠道' })
+    const res = makeRes()
+    await publicManagerApplicationStatus(progressReq('13800138000'), res)
+
+    expect(bodyOf(res).data).toMatchObject({ found: true, status: 'approved', teamName: '新渠道' })
   })
 })
 

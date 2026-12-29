@@ -9,6 +9,7 @@ import {
 import {
   countManagerApplications,
   countPendingManagerApplications,
+  findLatestManagerApplicationByPhone,
   findManagerApplicationById,
   findPendingManagerApplicationByPhone,
   insertManager,
@@ -91,6 +92,19 @@ export interface ManagerApplicationDocument {
   storageKey: string
   fileName: string
   mime: string
+}
+
+/** 公开进度查询出参：只回状态与脱敏手机号，不含证照等敏感信息 */
+export interface ManagerApplicationProgressView {
+  /** 是否查到入驻信息：历史由管理员直接创建的启用态渠道也算已通过 */
+  found: boolean
+  phoneMasked: string
+  /** none 表示该手机号没有入驻申请记录 */
+  status: ManagerApplicationStatus | 'none'
+  teamName: string
+  rejectReason: string
+  createdAt: string
+  handledAt: string | null
 }
 
 function isDuplicateKeyError(error: unknown): boolean {
@@ -215,6 +229,58 @@ export const managerApplicationService = {
 
   async countPending(): Promise<number> {
     return countPendingManagerApplications()
+  },
+
+  /**
+   * 公开入驻进度查询（按法人实名手机号）。
+   *
+   * 口径：最新一条申请记录决定进度；已有启用态渠道账号的手机号即使没有申请记录
+   * （历史手工建号）也按「已通过」返回，避免老渠道查不到自己。
+   * 出参只含脱敏手机号、状态、渠道名称、驳回原因与时间，证照信息一概不出。
+   */
+  async progress(rawPhone?: string): Promise<ManagerApplicationProgressView> {
+    const phone = normalizePhone(rawPhone)
+    if (!PHONE_PATTERN.test(phone)) throwBadRequest('请输入正确的法人实名手机号')
+
+    const [latest, manager] = await Promise.all([
+      findLatestManagerApplicationByPhone(phone),
+      readManagerByPhone(phone),
+    ])
+    const phoneMasked = maskPhone(phone)
+
+    if (manager && manager.status === 'active') {
+      return {
+        found: true,
+        phoneMasked,
+        status: 'approved',
+        teamName: manager.teamName || latest?.teamName || '',
+        rejectReason: '',
+        createdAt: latest?.createdAt || '',
+        handledAt: latest?.handledAt ?? null,
+      }
+    }
+
+    if (!latest) {
+      return {
+        found: false,
+        phoneMasked,
+        status: 'none',
+        teamName: '',
+        rejectReason: '',
+        createdAt: '',
+        handledAt: null,
+      }
+    }
+
+    return {
+      found: true,
+      phoneMasked,
+      status: latest.status,
+      teamName: latest.teamName,
+      rejectReason: latest.rejectReason,
+      createdAt: latest.createdAt,
+      handledAt: latest.handledAt,
+    }
   },
 
   /** 证照下载元信息：只接受本申请的两个证照文件，拒绝目录穿越 */

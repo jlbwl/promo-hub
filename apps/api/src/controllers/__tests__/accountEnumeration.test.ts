@@ -223,29 +223,51 @@ describe('注册与登录接口的手机号枚举防护', () => {
     expect(normalize(unknown.body)).toEqual(normalize(badCode.body))
   })
 
-  it('经理短信登录：号码不存在与验证码错误无法区分', async () => {
-    vi.mocked(verifySmsCode).mockReturnValueOnce(false)
-    const badCode = await run(managerSmsLogin, { phone: '13800138300', code: '000000' })
-
-    vi.mocked(verifySmsCode).mockReturnValueOnce(true)
+  it('经理短信登录：无启用态渠道账号时明确拒绝，且不校验验证码', async () => {
     vi.mocked(readManagerByPhone).mockResolvedValueOnce(null)
     const unknown = await run(managerSmsLogin, { phone: '13800138300', code: '123456' })
 
-    expect(unknown.statusCode).toBe(badCode.statusCode)
-    expect(normalize(unknown.body)).toEqual(normalize(badCode.body))
+    expect(unknown.statusCode).toBe(403)
+    expect(normalize(unknown.body).message).toBe('暂未通过入驻审核，请稍后再试')
+    expect(verifySmsCode).not.toHaveBeenCalled()
   })
 
-  it('经理发码：非经理号码与经理号码返回一致，且非经理不触发真实短信', async () => {
+  it('经理短信登录：账号被禁用时同样拒绝', async () => {
+    vi.mocked(readManagerByPhone).mockResolvedValueOnce(
+      { id: 'm_1', phone: '13800138300', name: '经理', password: 'hashed', status: 'disabled', teamName: 'A' } as never
+    )
+    const disabled = await run(managerSmsLogin, { phone: '13800138300', code: '123456' })
+
+    expect(disabled.statusCode).toBe(403)
+    expect(normalize(disabled.body).message).toBe('暂未通过入驻审核，请稍后再试')
+    expect(verifySmsCode).not.toHaveBeenCalled()
+  })
+
+  it('经理短信登录：启用态账号验证码错误仍按验证码错误返回', async () => {
+    vi.mocked(readManagerByPhone).mockResolvedValueOnce(
+      { id: 'm_1', phone: '13800138300', name: '经理', password: 'hashed', status: 'active', teamName: 'A' } as never
+    )
+    vi.mocked(verifySmsCode).mockReturnValueOnce(false)
+    const badCode = await run(managerSmsLogin, { phone: '13800138300', code: '000000' })
+
+    expect(badCode.statusCode).toBe(400)
+    expect(normalize(badCode.body).message).toBe('验证码错误或已过期')
+  })
+
+  it('经理发码：未通过入驻审核的号码直接拒绝，且不触发真实短信', async () => {
     vi.mocked(readManagerByPhone).mockResolvedValueOnce(null)
     const unknown = await run(sendManagerSmsCode, { phone: '13800138400' })
+
+    expect(unknown.statusCode).toBe(403)
+    expect(normalize(unknown.body).message).toBe('暂未通过入驻审核，请稍后再试')
+    expect(sendSmsCode).not.toHaveBeenCalled()
 
     vi.mocked(readManagerByPhone).mockResolvedValueOnce(
       { id: 'm_1', phone: '13800138400', name: '经理', password: 'hashed', status: 'active', teamName: 'A' } as never
     )
     const known = await run(sendManagerSmsCode, { phone: '13800138400' })
 
-    expect(unknown.statusCode).toBe(known.statusCode)
-    expect(normalize(unknown.body)).toEqual(normalize(known.body))
+    expect(known.statusCode).toBe(200)
     expect(sendSmsCode).toHaveBeenCalledTimes(1)
   })
 

@@ -88,6 +88,19 @@ export async function findPendingManagerApplicationByPhone(
 }
 
 /**
+ * 定位同一手机号最近一次入驻申请：入驻进度查询以最新一条为准
+ * （驳回后可重新提交，历史记录保留但不影响当前进度）。
+ */
+export async function findLatestManagerApplicationByPhone(
+  phone: string
+): Promise<ManagerApplicationRow | null> {
+  return queryOne<ManagerApplicationRow>(
+    `SELECT ${COLUMNS} FROM manager_applications WHERE phone = ? ORDER BY createdAt DESC, id DESC LIMIT 1`,
+    [phone]
+  )
+}
+
+/**
  * 新建申请。
  *
  * 同一手机号的 pending 申请由生成列 pendingPhone 的唯一索引兜底：

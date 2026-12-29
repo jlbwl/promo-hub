@@ -106,6 +106,16 @@
               </el-button>
             </el-form-item>
           </el-form>
+          <p class="sms-tip">
+            仅审核通过的渠道经理可短信登录。
+            <el-link
+              type="primary"
+              :underline="false"
+              @click="goJoinStatus"
+            >
+              入驻进度查询
+            </el-link>
+          </p>
         </el-tab-pane>
       </el-tabs>
     </div>
@@ -342,6 +352,11 @@ const handleSmsLogin = async () => {
     loading.value = false
   }
 }
+
+/** 未通过入驻审核的渠道经理从这里查看进度 */
+const goJoinStatus = (): void => {
+  void router.push('/join/status')
+}
 </script>
 
 <style lang="scss" scoped>
@@ -356,6 +371,14 @@ const handleSmsLogin = async () => {
   padding: 16px 0;
   box-sizing: border-box;
   background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+}
+
+.sms-tip {
+  margin: 4px 0 0;
+  color: #909399;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
 }
 
 .login-container {

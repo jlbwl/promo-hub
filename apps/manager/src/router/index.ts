@@ -14,6 +14,7 @@ declare module 'vue-router' {
 // 页面组件 - 懒加载
 const LoginView = () => import('@/views/LoginView.vue')
 const JoinApplyView = () => import('@/views/join/JoinApplyView.vue')
+const JoinStatusView = () => import('@/views/join/JoinStatusView.vue')
 const ManagerInviteView = () => import('@/views/join/ManagerInviteView.vue')
 const DashboardView = () => import('@/views/DashboardView.vue')
 const ProductListView = () => import('@/views/product/ProductListView.vue')
@@ -38,6 +39,13 @@ const routes: RouteRecordRaw[] = [
     name: 'ManagerJoinApply',
     component: JoinApplyView,
     meta: { title: '渠道经理入驻申请' }
+  },
+  {
+    // 入驻进度查询：公开页，申请人凭法人实名手机号查看审核状态
+    path: '/join/status',
+    name: 'ManagerJoinStatus',
+    component: JoinStatusView,
+    meta: { title: '入驻进度查询' }
   },
   {
     // 入驻邀请落地页：对外可打开，说明材料与流程并提供申请/登录双入口

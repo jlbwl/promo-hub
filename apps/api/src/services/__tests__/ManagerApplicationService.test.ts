@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const dataMock = vi.hoisted(() => ({
   readManagerByPhone: vi.fn(),
   findPendingManagerApplicationByPhone: vi.fn(),
+  findLatestManagerApplicationByPhone: vi.fn(),
   findManagerApplicationById: vi.fn(),
   insertManagerApplication: vi.fn(),
   insertManager: vi.fn(),

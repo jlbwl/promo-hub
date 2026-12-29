@@ -151,6 +151,18 @@ export const managerApplicationLimiter = createLimiter({
   }
 })
 
+// 入驻进度查询：公开按手机号查状态，限流降低手机号枚举风险
+export const managerApplicationStatusLimiter = createLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    code: 429,
+    message: '查询过于频繁，请稍后再试'
+  }
+})
+
 // 阶段 2：用户端收款码上传限流，防止脚本反复写盘
 export const paymentUploadLimiter = createLimiter({  windowMs: 60 * 1000,
   max: 10,

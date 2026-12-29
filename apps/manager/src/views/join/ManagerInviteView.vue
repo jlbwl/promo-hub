@@ -8,7 +8,7 @@
         渠道经理入驻邀请
       </h1>
       <p class="invite-subtitle">
-        提交资料通过审核后，用法人实名手机号接收短信验证码，即可登录渠道经理后台接单。
+        提交资料通过审核后，用法人实名手机号接收短信验证码，即可登录渠道经理后台放单。
       </p>
 
       <div class="invite-block">
@@ -60,6 +60,17 @@
         </el-button>
       </div>
 
+      <p class="invite-query">
+        已提交申请？
+        <el-link
+          type="primary"
+          :underline="false"
+          @click="goStatus"
+        >
+          查询入驻进度
+        </el-link>
+      </p>
+
       <p class="invite-note">
         证照仅用于平台资质审核，存放于私有目录，仅审核人员可查看。
       </p>
@@ -100,6 +111,10 @@ const goJoin = (): void => {
 
 const goLogin = (): void => {
   void router.push('/login')
+}
+
+const goStatus = (): void => {
+  void router.push('/join/status')
 }
 </script>
 
@@ -210,6 +225,18 @@ const goLogin = (): void => {
   :deep(.el-button) {
     flex: 1 1 0;
     margin-left: 0;
+  }
+}
+
+.invite-query {
+  margin: 12px 0 0;
+  color: #909399;
+  font-size: 12px;
+  text-align: center;
+
+  :deep(.el-link) {
+    color: #8a6524;
+    font-size: 12px;
   }
 }
 

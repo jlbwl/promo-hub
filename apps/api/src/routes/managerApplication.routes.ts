@@ -11,7 +11,7 @@ import type { NextFunction, Request, Response } from 'express'
 import multer from 'multer'
 import { AppError, ErrorCode, HttpStatus } from '@promo/shared'
 import { requireAdmin } from '../middleware/auth.js'
-import { managerApplicationLimiter } from '../middleware/rateLimit.js'
+import { managerApplicationLimiter, managerApplicationStatusLimiter } from '../middleware/rateLimit.js'
 import { sendUploadError } from '../utils/response.js'
 import { getManagerApplicationDocDir } from '../utils/managerApplicationStorage.js'
 import {
@@ -23,6 +23,7 @@ import {
   adminListManagerApplications,
   adminManagerApplicationPendingCount,
   adminReviewManagerApplication,
+  publicManagerApplicationStatus,
   submitManagerApplication,
 } from '../controllers/managerApplication.controller.js'
 
@@ -71,6 +72,13 @@ function uploadApplicationDocs(req: Request, res: Response, next: NextFunction):
 
 // 公开入驻申请提交（对外分享的表单页）
 router.post('/manager-applications', managerApplicationLimiter, uploadApplicationDocs, submitManagerApplication)
+
+// 公开入驻进度查询（对外分享的查询入口，按手机号限流防枚举）
+router.get(
+  '/manager-applications/status',
+  managerApplicationStatusLimiter,
+  publicManagerApplicationStatus
+)
 
 // 管理端审核
 router.get('/admin/manager-applications', requireAdmin, adminListManagerApplications)
