@@ -63,7 +63,8 @@
         aria-hidden="true"
       >
         <span class="tabbar-dock-shape__bar" />
-        <!-- 凸台轮廓用三次贝塞尔：两端与平沿水平相切，拱顶水平，接缝处没有折角 -->
+        <!-- 凸台轮廓：凸拱顶(r36) + 两侧凹拱肩(r14)，三段圆弧彼此相切、
+             再与容器平沿相切，整条边上切线连续，没有折角与尖顶 -->
         <svg
           class="tabbar-dock-shape__bump"
           viewBox="0 0 120 44"
@@ -71,7 +72,7 @@
           height="44"
           aria-hidden="true"
         >
-          <path d="M0 24h24c14 0 18-24 36-24s22 24 36 24h24v20H0Z" />
+          <path d="M0 24H13A22 22 0 0 0 30.8 14.9A36 36 0 0 1 89.2 14.9A22 22 0 0 0 107 24H120V44H0Z" />
         </svg>
       </div>
 
@@ -453,8 +454,8 @@ watch(
   background: var(--surface);
 }
 
-// 凸台：与 FAB 同心的一段拱形（宽 120 / 拱高 24），两端与容器平沿水平相切，
-// 拱顶比平沿高 24px、比 FAB 上沿再高 6px，形成一圈同色白环
+// 凸台：与 FAB 同心的圆拱（凸拱 r36、拱顶高出平沿 24px），两侧用 r14 凹拱肩
+// 平滑收进容器平沿；白环在 FAB 上沿保持约 6px
 :deep(.tabbar-dock-shape__bump) {
   position: absolute;
   top: -24px;
