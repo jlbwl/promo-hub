@@ -212,10 +212,12 @@
                 v-for="product in group.products"
                 :key="product.id"
                 :product="product"
+                :data-product-id="product.id"
+                :class="{ 'is-flip-source': flipProduct?.id === product.id }"
                 :category-name="getCategoryName(product.category, product.categoryNameSnapshot)"
                 :mask-price="priceHidden"
                 :mask-prepay="prepayHidden"
-                @click="goToDetail"
+                @click="handleCardClick"
                 @toggle-favorite="toggleFavorite"
               />
             </div>
@@ -239,6 +241,19 @@
       </div>
     </van-pull-refresh>
 
+    <!-- 翻卡：移动端点击产品卡片后，卡片绕竖轴翻成产品详情背面；返回即翻回原位置 -->
+    <ProductCardFlip
+      v-if="flipProduct"
+      :product="flipProduct"
+      :category-name="getCategoryName(flipProduct.category, flipProduct.categoryNameSnapshot)"
+      :mask-price="priceHidden"
+      :mask-prepay="prepayHidden"
+      :origin="flipOrigin"
+      :closing="flipClosing"
+      @close="requestFlipClose"
+      @closed="handleFlipClosed"
+    />
+
     <!-- 聚焦搜索面板：从底部上滑的半屏毛玻璃面板，关闭后回到大厅原页面 -->
     <SearchPanel
       v-model:show="searchVisible"
@@ -253,12 +268,13 @@
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute, type LocationQuery, type LocationQueryRaw } from 'vue-router'
 import { get, post, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { CartItem, DispatchChangeTag, Product } from '@promo/shared/types'
 import { showToast, showConfirmDialog } from 'vant'
 import ProductCard from '../components/ProductCard.vue'
+import ProductCardFlip, { type CardFlipOrigin } from '../components/ProductCardFlip.vue'
 import CategoryList from '../components/CategoryList.vue'
 import UsageGuideButton from '../components/UsageGuideButton.vue'
 import SearchPanel from '../components/SearchPanel.vue'
@@ -275,6 +291,7 @@ import { useHallSearch } from '../composables/useHallSearch'
  * 路由实例
  */
 const router = useRouter()
+const route = useRoute()
 
 /**
  * 用户信息 composable
@@ -820,6 +837,125 @@ const goToDetail = (product: { id: string }) => {
     .catch(() => {})
 }
 
+// ============ 翻卡：移动端把卡片翻成详情背面 ============
+
+/** 翻卡状态在 URL 上的参数名：一条记录对应一次翻卡，返回键/系统手势即翻回正面 */
+const FLIP_QUERY_KEY = 'card'
+
+/** 当前翻开的卡片（null 表示正面朝上） */
+const flipProduct = ref<HomeProduct | null>(null)
+/** 卡片在视口中的起始矩形：正面从这里起翻，翻回时回到这里 */
+const flipOrigin = ref<CardFlipOrigin | null>(null)
+/** 已开始翻回正面：等翻卡组件播完收起动画再卸载 */
+const flipClosing = ref(false)
+
+/** 去掉翻卡参数后的 query：直链进入等无法后退的场景原地清理，不新增历史记录 */
+const stripFlipQuery = (query: LocationQuery): LocationQueryRaw => {
+  const next: LocationQueryRaw = { ...query }
+  delete next[FLIP_QUERY_KEY]
+  return next
+}
+
+/** 取卡片在视口中的矩形：翻卡正面必须与大厅里的卡片严丝合缝地重合 */
+const measureCard = (productId: string): CardFlipOrigin | null => {
+  const root = pageRef.value
+  if (!root) return null
+  const node = Array.from(root.querySelectorAll<HTMLElement>('[data-product-id]'))
+    .find(item => item.dataset.productId === productId)
+  if (!node) return null
+  const rect = node.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return null
+  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+}
+
+/**
+ * 历史里是否还有可后退的记录。
+ * vue-router 的 history.state.back 为空表示当前就是站点内的第一条记录，
+ * 此时不能 back()（会直接退出站点），改为原地清理参数。
+ */
+const canGoBack = (): boolean => {
+  const state = window.history.state as { back?: string | null } | null
+  return !!state?.back
+}
+
+/**
+ * 打开翻卡
+ * 记录卡片位置后压入一条历史记录：返回键 / 系统返回手势天然对应「翻回正面」，
+ * 大厅组件不卸载、不重新取数，滚动位置保持原样
+ */
+const openFlip = (product: HomeProduct): void => {
+  if (flipProduct.value || flipClosing.value) return
+  flipOrigin.value = measureCard(product.id)
+  flipProduct.value = product
+  void Promise.resolve(
+    router.push({ path: route.path, query: { ...route.query, [FLIP_QUERY_KEY]: product.id } })
+  ).catch(() => {})
+}
+
+/** 请求翻回正面：先播收起动画，历史记录在这里一并消费掉 */
+const requestFlipClose = (): void => {
+  if (!flipProduct.value || flipClosing.value) return
+  flipClosing.value = true
+  if (typeof route.query[FLIP_QUERY_KEY] !== 'string') return
+  if (canGoBack()) {
+    router.back()
+    return
+  }
+  void Promise.resolve(
+    router.replace({ path: route.path, query: stripFlipQuery(route.query) })
+  ).catch(() => {})
+}
+
+/** 收起动画结束：卸载翻卡，大厅卡片恢复显示，停留在原位置 */
+const handleFlipClosed = (): void => {
+  flipProduct.value = null
+  flipOrigin.value = null
+  flipClosing.value = false
+}
+
+/**
+ * 按 URL 上的翻卡参数同步状态：
+ * 系统返回手势、浏览器前进后退都只改 URL，这里负责翻回或重新翻开
+ */
+const syncFlipFromQuery = (): void => {
+  const cardId = typeof route.query[FLIP_QUERY_KEY] === 'string' ? route.query[FLIP_QUERY_KEY] : ''
+  if (!cardId) {
+    if (flipProduct.value && !flipClosing.value) flipClosing.value = true
+    return
+  }
+  if (flipProduct.value) return
+  const target = products.value.find(item => item.id === cardId)
+  if (!target) {
+    // 列表已就绪却没有该产品（已下架/已删除）：清掉无效参数，不留下一条空记录
+    if (!loading.value && products.value.length > 0) {
+      void Promise.resolve(
+        router.replace({ path: route.path, query: stripFlipQuery(route.query) })
+      ).catch(() => {})
+    }
+    return
+  }
+  // 历史前进 / 直链进入：拿不到卡片位置，按视口中心起翻
+  flipOrigin.value = null
+  flipProduct.value = target
+}
+
+watch(() => route.query[FLIP_QUERY_KEY], syncFlipFromQuery, { immediate: true })
+// 首屏列表晚于 URL 就绪（直链 ?card=xxx）：列表到达后再同步一次
+watch(() => products.value.length, syncFlipFromQuery)
+
+/**
+ * 点击大厅卡片
+ * 移动端：原地翻卡；桌面端（>=769px）：保持原有的整页跳转详情
+ * 访客一律走 goToDetail 的登录引导，不进入翻卡
+ */
+const handleCardClick = (product: HomeProduct) => {
+  if (!localStorage.getItem('user_token') || isDesktopViewport.value) {
+    goToDetail(product)
+    return
+  }
+  openFlip(product)
+}
+
 /** 收藏切换防重入：同一产品请求未返回前忽略重复点击，避免并发产生重复收藏/删错 */
 const togglingFavoriteIds = new Set<string>()
 
@@ -1287,6 +1423,12 @@ const onRefresh = async () => {
     border-radius: 2px;
     background: var(--brand);
   }
+}
+
+// 翻卡期间隐藏被翻开的卡片：翻卡组件的正面克隆精确覆盖在它上面，
+// 用 visibility 而不是 display，避免卡片消失导致的网格重排
+.is-flip-source {
+  visibility: hidden;
 }
 
 // 移动端（<769px）：固定 3 列；卡片宽度随屏宽缩放，封面在 ProductCard 内按原比例等比缩放

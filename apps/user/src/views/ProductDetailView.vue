@@ -9,8 +9,42 @@
       left-arrow
       fixed
       placeholder
-      @click-left="router.back()"
+      @click-left="handleBack"
     />
+
+    <!-- 翻卡背面：详情未就绪时给出骨架占位（含失败后可重试），避免翻过来先看到空白 -->
+    <div
+      v-if="embeddedPlaceholder"
+      class="detail-placeholder"
+    >
+      <ProductDetailSkeleton v-if="!embeddedFailed" />
+      <div
+        v-else
+        class="detail-placeholder__failed"
+      >
+        <p class="detail-placeholder__text">
+          产品详情加载失败
+        </p>
+        <div class="detail-placeholder__actions">
+          <van-button
+            size="small"
+            type="primary"
+            plain
+            :loading="retrying"
+            @click="retryDetail"
+          >
+            重新加载
+          </van-button>
+          <van-button
+            size="small"
+            plain
+            @click="handleBack"
+          >
+            返回
+          </van-button>
+        </div>
+      </div>
+    </div>
 
     <!-- 访客无价格成交后的软提示：不弹窗、不阻断操作 -->
     <div
@@ -156,8 +190,8 @@
       </div>
     </div>
 
-    <!-- 底部操作栏 -->
-    <van-action-bar>
+    <!-- 底部操作栏：翻卡背面未就绪时先不渲染，避免用户在无数据的详情上做单 -->
+    <van-action-bar v-if="!embeddedPlaceholder">
       <van-action-bar-icon
         v-if="!isShareMode"
         icon="share-o"
@@ -433,6 +467,7 @@ import {
 } from '../composables/useProductOrder'
 import { useProductDetail } from '../composables/useProductDetail'
 import { usePriceVisibility } from '../composables/usePriceVisibility'
+import ProductDetailSkeleton from '../components/ProductDetailSkeleton.vue'
 import {
   clearOrderContacts,
   loadOrderContacts,
@@ -446,9 +481,32 @@ import {
 const router = useRouter()
 const route = useRoute()
 
+/**
+ * 组件入参
+ *
+ * 产品大厅的「翻卡」把本组件当作卡片背面复用：此时路由仍是 /home，
+ * 产品 id 由大厅传入；返回按钮改为通知大厅翻回正面，而不是路由后退。
+ */
+interface ProductDetailProps {
+  /** 产品 id：翻卡背面由大厅传入，缺省读路由参数 */
+  productId?: string
+  /** 翻卡背面模式：保留同一份详情实现，只切换「产品来源」与「返回方式」 */
+  embedded?: boolean
+}
+
+const props = withDefaults(defineProps<ProductDetailProps>(), {
+  productId: '',
+  embedded: false
+})
+
+const emit = defineEmits<{ (e: 'close'): void }>()
+
+// 后端返回的产品 id 与当前请求 id 的取值口径一致：翻卡背面优先用入参
+const resolveProductId = (): string => props.productId || String(route.params.id || '')
+
 // 分享归因跟随本次产品页访问：同一次访问内连续做单保持归因，
 // 离开页面、切换产品或从非分享入口进入时失效
-const syncShareVisit = () => beginShareVisit(route, String(route.params.id))
+const syncShareVisit = () => beginShareVisit(route, resolveProductId())
 syncShareVisit()
 watch(() => route.params.id, syncShareVisit)
 watch(
@@ -477,7 +535,43 @@ const {
   favoritePending,
   favoriteAvailable,
   toggleFavorite,
-} = useProductDetail(route)
+  detailLoaded,
+  detailFailed,
+} = useProductDetail(route, { resolveProductId })
+
+/**
+ * 翻卡背面的加载占位：首屏详情未返回（或返回失败）时展示，
+ * 独立详情页保持原有表现，不受影响
+ */
+const embeddedFailed = computed(() => props.embedded && detailLoaded.value && detailFailed.value)
+const embeddedPlaceholder = computed(
+  () => props.embedded && (!detailLoaded.value || embeddedFailed.value)
+)
+
+// 失败态重试：请求中禁止重复点击，成功后占位自动消失
+const retrying = ref(false)
+const retryDetail = async (): Promise<void> => {
+  if (retrying.value) return
+  retrying.value = true
+  try {
+    await fetchProductDetail()
+  } finally {
+    retrying.value = false
+  }
+}
+
+/**
+ * 返回：翻卡背面交给大厅翻回正面（大厅负责消费掉本次翻卡的历史记录）；
+ * 独立详情页沿用路由后退
+ */
+const handleBack = (): void => {
+  if (props.embedded) {
+    emit('close')
+    return
+  }
+  router.back()
+}
+
 
 // 复制推荐语：优先 Clipboard API，不可用或非安全上下文时回退 execCommand
 const writeClipboard = async (text: string): Promise<boolean> => {
@@ -689,12 +783,13 @@ const resetScrollPosition = (): void => {
 }
 
 onMounted(async () => {
-  resetScrollPosition()
+  // 翻卡背面挂在大厅之上：这里复位滚动会连带把大厅滚回顶部，必须跳过
+  if (!props.embedded) resetScrollPosition()
   // 与详情请求并行取偏好：未取到之前价格按隐藏渲染，不阻塞页面
   void loadPriceVisibility()
   await initDetail()
   // 收藏页「直接做单」：详情加载完成后自动打开做单表单
-  if (route.query.order === '1' && !isShareMode.value) {
+  if (!props.embedded && route.query.order === '1' && !isShareMode.value) {
     handleGoOrder()
   }
 })

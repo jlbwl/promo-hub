@@ -12,15 +12,29 @@ import { resetHallSearch } from '../../composables/useHallSearch'
 
 enableAutoUnmount(afterEach)
 
+// 大厅的跳转与翻卡都经路由：用例需要断言 push/back/replace 与当前 query
+const routerMock = vi.hoisted(() => ({
+  push: vi.fn(),
+  replace: vi.fn(),
+  back: vi.fn(),
+}))
+
+const routeMock = vi.hoisted(() => ({
+  path: '/home',
+  query: {} as Record<string, string>,
+  fullPath: '/home/home',
+}))
+
+vi.mock('vue-router', () => ({
+  useRouter: () => routerMock,
+  useRoute: () => routeMock,
+}))
+
 vi.mock('@promo/shared/utils/request', () => ({
   get: vi.fn(),
   post: vi.fn(),
   put: vi.fn(),
   del: vi.fn(),
-}))
-
-vi.mock('vue-router', () => ({
-  useRouter: () => ({ push: vi.fn() }),
 }))
 
 vi.mock('vant', () => ({
@@ -85,6 +99,7 @@ const mountHome = (stubOverrides: Record<string, unknown> = {}) =>
     global: {
       stubs: {
         ProductCard: true,
+        ProductCardFlip: true,
         CategoryList: true,
         SearchPanel: SearchPanelStub,
         'van-list': VanListStub,
@@ -1018,6 +1033,139 @@ describe('聚焦搜索入口', () => {
 
     expect(wrapper.find('.mast-search-trigger').exists()).toBe(false)
     expect(wrapper.find('.usage-guide__btn').exists()).toBe(true)
+  })
+})
+
+/**
+ * 移动端翻卡：点击大厅卡片原地翻成产品详情背面，桌面端保持原有整页跳转
+ */
+describe('移动端翻卡', () => {
+  const originalMatchMedia = window.matchMedia
+
+  /** 与样式断点 min-width: 769px（@include desktop）同一口径 */
+  const mockViewport = (desktop: boolean) => {
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: desktop,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia
+  }
+
+  const mockHall = () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/categories') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: [] } })
+      }
+      if (url === '/products') {
+        return Promise.resolve({
+          code: 0,
+          message: 'ok',
+          data: {
+            list: [
+              { id: 'p1', title: '产品1', price: 10 },
+              { id: 'p2', title: '产品2', price: 20 },
+            ],
+            total: 2,
+          },
+        })
+      }
+      return Promise.reject(new Error('network down'))
+    })
+  }
+
+  const clickCard = async (wrapper: VueWrapper, productId: string) => {
+    const card = wrapper
+      .findAllComponents({ name: 'ProductCard' })
+      .find((item) => (item.props('product') as { id: string }).id === productId)
+    if (!card) throw new Error(`未找到产品卡片 ${productId}`)
+    card.vm.$emit('click', card.props('product'))
+    await flushPromises()
+  }
+
+  beforeEach(() => {
+    localStorage.setItem('user_token', 't')
+    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
+    delete routeMock.query.card
+  })
+
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia
+    delete routeMock.query.card
+  })
+
+  it('移动端点击卡片原地翻卡：压入一条 card 参数记录，不做整页跳转', async () => {
+    mockViewport(false)
+    mockHall()
+    const wrapper = mountHome()
+    await flushPromises()
+
+    await clickCard(wrapper, 'p1')
+
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/home', query: { card: 'p1' } })
+    expect(routerMock.push).not.toHaveBeenCalledWith('/product/p1')
+    const flip = wrapper.findComponent({ name: 'ProductCardFlip' })
+    expect(flip.exists()).toBe(true)
+    expect((flip.props('product') as { id: string }).id).toBe('p1')
+    // 被翻开的卡片隐藏，位置留给翻卡的正面克隆
+    expect(wrapper.find('.is-flip-source').exists()).toBe(true)
+  })
+
+  it('翻回正面时消费掉翻卡记录，收起动画结束后卸载翻卡并恢复卡片', async () => {
+    mockViewport(false)
+    mockHall()
+    const wrapper = mountHome()
+    await flushPromises()
+    await clickCard(wrapper, 'p1')
+
+    // 模拟点击背面返回：此时 URL 上带着 card 参数
+    routeMock.query.card = 'p1'
+    wrapper.findComponent({ name: 'ProductCardFlip' }).vm.$emit('close')
+    await flushPromises()
+
+    // 站点内没有可后退记录：原地清理参数，避免返回键直接退出站点
+    expect(routerMock.replace).toHaveBeenCalledWith({ path: '/home', query: {} })
+    expect(routerMock.back).not.toHaveBeenCalled()
+    expect(wrapper.findComponent({ name: 'ProductCardFlip' }).props('closing')).toBe(true)
+
+    // 收起动画结束：卸载翻卡，大厅卡片回到原位置
+    wrapper.findComponent({ name: 'ProductCardFlip' }).vm.$emit('closed')
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'ProductCardFlip' }).exists()).toBe(false)
+    expect(wrapper.find('.is-flip-source').exists()).toBe(false)
+  })
+
+  it('桌面端保持整页跳转详情页，不出现翻卡', async () => {
+    mockViewport(true)
+    mockHall()
+    const wrapper = mountHome()
+    await flushPromises()
+
+    await clickCard(wrapper, 'p1')
+
+    expect(routerMock.push).toHaveBeenCalledWith('/product/p1')
+    expect(wrapper.findComponent({ name: 'ProductCardFlip' }).exists()).toBe(false)
+  })
+
+  it('访客点击卡片仍走登录引导，不翻卡也不跳详情', async () => {
+    localStorage.clear()
+    mockViewport(false)
+    mockHall()
+    const { showConfirmDialog } = await import('vant')
+    const wrapper = mountHome()
+    await flushPromises()
+
+    await clickCard(wrapper, 'p1')
+
+    expect(showConfirmDialog).toHaveBeenCalledTimes(1)
+    // 引导登录（访客做单业绩归属登录者）：不进入详情、也不翻卡
+    expect(routerMock.push).toHaveBeenCalledWith('/login')
+    expect(routerMock.push).not.toHaveBeenCalledWith('/product/p1')
+    expect(wrapper.findComponent({ name: 'ProductCardFlip' }).exists()).toBe(false)
   })
 })
 

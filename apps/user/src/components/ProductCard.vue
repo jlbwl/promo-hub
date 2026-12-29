@@ -97,15 +97,16 @@
   </div>
 </template>
 
-<script setup lang="ts">
-import { computed } from 'vue'
-import { useRoute } from 'vue-router'
+<script lang="ts">
 import type { DispatchChangeTag, Product } from '@promo/shared/types'
 
 /**
- * 产品数据接口（在 Product 基础上附加本地展示状态）
+ * 产品卡片数据接口（在 Product 基础上附加本地展示状态）
+ *
+ * 导出供产品大厅的「翻卡」正面复用：翻卡正面必须是同一张卡片的同款渲染，
+ * 不能另写一套卡片结构
  */
-interface ProductCardProduct extends Omit<Product, 'price' | 'originalPrice'> {
+export interface ProductCardProduct extends Omit<Product, 'price' | 'originalPrice'> {
   /** 访客脱敏时服务端返回 null */
   price: number | null
   originalPrice?: number | null
@@ -117,6 +118,11 @@ interface ProductCardProduct extends Omit<Product, 'price' | 'originalPrice'> {
   /** 服务端按派单批次下发的变更标签（无变更时不下发） */
   dispatchTag?: DispatchChangeTag
 }
+</script>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
 
 /** 派单变更标签文案：服务端已按优先级只下发一个标签 */
 const DISPATCH_TAG_TEXT: Record<DispatchChangeTag, string> = {

@@ -36,6 +36,39 @@
   }
 }
 
+// 翻卡背面加载占位：盖住正文区域但不挡顶部导航（仍可随时翻回正面）
+.detail-placeholder {
+  position: fixed;
+  // Vant 导航栏固定 46px，占位从其下方开始，返回箭头始终可点
+  top: var(--van-nav-bar-height, 46px);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 90;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--paper);
+}
+
+.detail-placeholder__failed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 72px 24px;
+  text-align: center;
+
+  .detail-placeholder__text {
+    font-size: 14px;
+    color: var(--ink-2);
+  }
+
+  .detail-placeholder__actions {
+    display: flex;
+    gap: 10px;
+  }
+}
+
 // 浅色主视觉
 .detail-mast {
   position: relative;

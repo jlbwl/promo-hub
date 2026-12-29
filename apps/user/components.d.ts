@@ -12,7 +12,6 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     BottomSheet: typeof import('./src/components/BottomSheet.vue')['default']
-    CartItem: typeof import('./src/components/CartItem.vue')['default']
     CategoryList: typeof import('./src/components/CategoryList.vue')['default']
     ExportExcelButton: typeof import('./src/components/ExportExcelButton.vue')['default']
     FavoriteCoverflow: typeof import('./src/components/FavoriteCoverflow.vue')['default']
@@ -20,6 +19,8 @@ declare module 'vue' {
     MastStats: typeof import('./src/components/MastStats.vue')['default']
     PageMast: typeof import('./src/components/PageMast.vue')['default']
     ProductCard: typeof import('./src/components/ProductCard.vue')['default']
+    ProductCardFlip: typeof import('./src/components/ProductCardFlip.vue')['default']
+    ProductDetailSkeleton: typeof import('./src/components/ProductDetailSkeleton.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SearchPanel: typeof import('./src/components/SearchPanel.vue')['default']

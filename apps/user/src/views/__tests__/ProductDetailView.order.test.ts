@@ -112,6 +112,9 @@ vi.mock('@promo/user/composables/useProductDetail', () => {
       favoritePending: ref(false),
       favoriteAvailable: ref(true),
       toggleFavorite: vi.fn(),
+      // 独立详情页（非翻卡背面）不展示加载占位：已就绪且未失败
+      detailLoaded: ref(true),
+      detailFailed: ref(false),
     }),
   }
 })

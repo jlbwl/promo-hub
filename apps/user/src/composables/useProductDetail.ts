@@ -25,14 +25,36 @@ interface ProductDetailData extends Omit<Product, 'price' | 'originalPrice'> {
 }
 
 /**
+ * 详情 composable 的可选参数：产品 id 来源
+ *
+ * 独立详情页从路由 params.id 取；产品大厅「翻卡」把同一个详情组件当背面复用时，
+ * 路由仍是 /home，id 由大厅通过 prop 传入，这里只换一个取值口径，其余逻辑完全一致。
+ */
+export interface ProductDetailOptions {
+  /** 产品 id 取值函数，缺省读 route.params.id */
+  resolveProductId?: () => string
+}
+
+/**
  * 产品详情视图 composable：route 由视图传入（与 useProductOrder 同风格）
  */
-export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
+export const useProductDetail = (
+  route: RouteLocationNormalizedLoaded,
+  options: ProductDetailOptions = {}
+) => {
   // 本地身份信息（user_info / login_type）
   const { getUserId } = useUser()
 
   // 选中的选项
   const selectedOption = ref<number>(-1)
+
+  /**
+   * 首屏详情是否已就位：翻卡背面据此展示骨架占位，避免翻过去先看到一片空白。
+   * 只要第一次请求返回（成功或失败）就置为 true，之后的手动刷新不再回到骨架态。
+   */
+  const detailLoaded = ref(false)
+  /** 首屏详情请求是否失败：背面据此给出可重试的失败态 */
+  const detailFailed = ref(false)
 
   // 产品数据（id 在每次加载时从路由读取，支持同组件内切换产品）
   const product = reactive({
@@ -147,13 +169,16 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
   // 访客脱敏：服务端不下发真实价格时为 true
   const priceMasked = ref(false)
 
-  // 加载产品详情（每次按当前路由 id 请求，切换产品时不会沿用旧 id）
+  // 加载产品详情（每次按当前产品 id 请求，切换产品时不会沿用旧 id）
   const fetchProductDetail = async () => {
-    const productId = String(route.params.id || '')
+    const productId = options.resolveProductId
+      ? options.resolveProductId()
+      : String(route.params.id || '')
     try {
       const res = await get<ProductDetailData>(`/products/${productId}`)
       if (res.data) {
         const p = res.data
+        detailFailed.value = false
         product.id = p.id || productId
         product.title = p.title || ''
         // 微信内菜单转发/收藏生成的卡片标题取 document.title，
@@ -191,8 +216,11 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
       }
     } catch (error) {
       logger.error('获取产品详情失败:', error)
+      detailFailed.value = true
       // M10：下架/草稿产品由后端返回「该产品已下架」，直接展示后端文案给访客友好提示
       showToast(getErrorMessage(error, '获取产品详情失败'))
+    } finally {
+      detailLoaded.value = true
     }
   }
 
@@ -251,5 +279,7 @@ export const useProductDetail = (route: RouteLocationNormalizedLoaded) => {
     favoriteAvailable,
     loadFavoriteStatus,
     toggleFavorite,
+    detailLoaded,
+    detailFailed,
   }
 }
