@@ -108,6 +108,14 @@
         </van-swipe>
       </div>
 
+      <!-- 我的收藏：景深环形轮播，数据来自真实收藏接口；访客 / 空收藏 / 接口失败均有降级 -->
+      <FavoriteCoverflow
+        ref="favoriteCoverflowRef"
+        :mask-price="priceHidden"
+        @select="handleFavoriteSelect"
+        @view-all="handleFavoriteViewAll"
+      />
+
       <!-- 产品列表 -->
       <div class="product-list">
         <van-list
@@ -251,6 +259,7 @@ import ProductCard from '../components/ProductCard.vue'
 import CategoryList from '../components/CategoryList.vue'
 import UsageGuideButton from '../components/UsageGuideButton.vue'
 import SearchPanel from '../components/SearchPanel.vue'
+import FavoriteCoverflow from '../components/FavoriteCoverflow.vue'
 import { HOME_USAGE_GUIDE } from '../components/usageGuides'
 import { useUser } from '../composables/useLocalStorage'
 import { usePriceVisibility } from '../composables/usePriceVisibility'
@@ -787,6 +796,41 @@ const goToDetail = (product: { id: string }) => {
 const togglingFavoriteIds = new Set<string>()
 
 /**
+ * 收藏轮播：加载逻辑在组件内，页面只在需要时（下拉刷新）触发重载
+ */
+const favoriteCoverflowRef = ref<{ load: () => Promise<boolean> } | null>(null)
+
+/**
+ * 收藏轮播项（与 FavoriteCoverflow 的 select 事件同构）
+ */
+interface FavoriteSlideItem {
+  productId: string
+  productStatus?: string
+}
+
+/**
+ * 点击收藏轮播卡片：已下架产品只提示，其余沿用大厅「进详情页」的口径
+ */
+const handleFavoriteSelect = (item: FavoriteSlideItem) => {
+  if (item.productStatus !== undefined && item.productStatus !== 'published') {
+    showToast('该产品已被产品经理下架')
+    return
+  }
+  goToDetail({ id: item.productId })
+}
+
+/**
+ * 轮播「查看全部」：去收藏页，访客先引导登录
+ */
+const handleFavoriteViewAll = () => {
+  if (!localStorage.getItem('user_token')) {
+    handleSearchLoginRequired()
+    return
+  }
+  router.push('/cart')
+}
+
+/**
  * 收藏 / 取消收藏切换：已收藏时凭购物车条目 id 调用 DELETE /cart/:id
  */
 const toggleFavorite = async (product: HomeProduct) => {
@@ -857,8 +901,13 @@ const onRefresh = async () => {
   const prevPage = page.value
   const prevFinished = finished.value
   page.value = 1
-  // 产品列表、分类与轮播同时重新请求
-  const [success] = await Promise.all([loadProducts(true), fetchCategories(), loadBanners()])
+  // 产品列表、分类、轮播与收藏轮播同时重新请求
+  const [success] = await Promise.all([
+    loadProducts(true),
+    fetchCategories(),
+    loadBanners(),
+    favoriteCoverflowRef.value?.load() ?? Promise.resolve(true),
+  ])
   if (!success) {
     // 刷新失败：回退分页状态，保留当前列表，并给出可见提示
     page.value = prevPage
