@@ -927,9 +927,30 @@ describe('分类锚点联动', () => {
 })
 
 /**
- * 聚焦搜索入口：大厅顶部不再内联搜索框，改为唤起悬浮搜索面板
+ * 聚焦搜索入口：大厅顶部不再内联搜索框，改为唤起悬浮搜索面板；
+ * 顶部入口只在桌面端渲染，移动端统一由底栏中间的搜索 FAB 唤起同一面板
  */
 describe('聚焦搜索入口', () => {
+  const originalMatchMedia = window.matchMedia
+
+  /** 模拟视口档位：与样式断点 min-width: 769px（@include desktop）同一口径 */
+  const mockViewport = (desktop: boolean) => {
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: desktop,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia
+  }
+
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia
+  })
+
   const mockHall = () => {
     mockGet.mockImplementation((url: string) => {
       if (url === '/categories') {
@@ -946,11 +967,13 @@ describe('聚焦搜索入口', () => {
     })
   }
 
-  it('点击顶部搜索入口打开搜索面板，面板初始为收起态', async () => {
+  it('桌面端点击顶部搜索入口打开搜索面板，面板初始为收起态', async () => {
+    mockViewport(true)
     mockHall()
     const wrapper = mountHome()
     await flushPromises()
 
+    expect(wrapper.find('.mast-search-trigger').exists()).toBe(true)
     expect(wrapper.findComponent(SearchPanelStub).props('show')).toBe(false)
 
     await wrapper.find('.mast-search-trigger').trigger('click')
@@ -958,7 +981,8 @@ describe('聚焦搜索入口', () => {
     expect(wrapper.findComponent(SearchPanelStub).props('show')).toBe(true)
   })
 
-  it('面板关闭后回到大厅原页面，列表数据不变', async () => {
+  it('桌面端面板关闭后回到大厅原页面，列表数据不变', async () => {
+    mockViewport(true)
     mockHall()
     const wrapper = mountHome()
     await flushPromises()
@@ -972,4 +996,28 @@ describe('聚焦搜索入口', () => {
     expect(wrapper.findAllComponents({ name: 'ProductCard' })).toHaveLength(1)
     expect(mockGet.mock.calls.filter(([url]) => url === '/products')).toHaveLength(productCalls)
   })
+
+  it('移动端不渲染顶部搜索入口（不留可 Tab 聚焦的空入口），顶部仍保留使用说明入口', async () => {
+    mockViewport(false)
+    mockHall()
+    const wrapper = mountHome()
+    await flushPromises()
+
+    expect(wrapper.find('.mast-search-trigger').exists()).toBe(false)
+    // 顶部区域不塌陷：使用说明入口仍在原位
+    expect(wrapper.find('.usage-guide__btn').exists()).toBe(true)
+    // 面板默认收起，由底栏 FAB 唤起同一个模块级开关
+    expect(wrapper.findComponent(SearchPanelStub).props('show')).toBe(false)
+  })
+
+  it('无 matchMedia 的旧内核按移动端处理：不渲染顶部搜索入口也不报错', async () => {
+    delete (window as unknown as { matchMedia?: unknown }).matchMedia
+    mockHall()
+    const wrapper = mountHome()
+    await flushPromises()
+
+    expect(wrapper.find('.mast-search-trigger').exists()).toBe(false)
+    expect(wrapper.find('.usage-guide__btn').exists()).toBe(true)
+  })
 })
+

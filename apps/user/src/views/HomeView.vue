@@ -10,9 +10,12 @@
       class="home-mast"
     >
       <div class="mast-inner">
-        <!-- 顶部搜索入口：点击唤起聚焦搜索面板（移动端也可从底栏中间凸起的搜索键唤起） -->
+        <!-- 顶部搜索入口：仅桌面端（>=769px）渲染，点击唤起聚焦搜索面板；
+             移动端搜索统一由底栏中间凸起的搜索 FAB 唤起同一个面板，这里不渲染按钮，
+             避免留下「已隐藏但仍可 Tab 聚焦」的空入口 -->
         <div class="mast-top-row">
           <button
+            v-if="isDesktopViewport"
             type="button"
             class="mast-search-trigger"
             aria-label="搜索产品"
@@ -301,6 +304,24 @@ const pageRef = ref<HTMLElement | null>(null)
 const mastRef = ref<HTMLElement | null>(null)
 
 /**
+ * 顶部搜索入口的显示档位
+ *
+ * 断点与样式侧 @include desktop（min-width: 769px，见 styles/variables.scss）保持同一口径：
+ * 桌面端保留顶部搜索入口；移动端搜索统一由底栏中间的搜索 FAB 唤起同一搜索面板，
+ * 顶部入口直接不渲染，而不是视觉隐藏（避免残留一个可 Tab 聚焦的空入口）。
+ */
+const DESKTOP_VIEWPORT_QUERY = '(min-width: 769px)'
+const isDesktopViewport = ref(false)
+let desktopViewportQuery: MediaQueryList | null = null
+
+/**
+ * 同步视口档位：初始与 change 事件共用一套取值逻辑
+ */
+const syncDesktopViewport = (event?: MediaQueryListEvent): void => {
+  isDesktopViewport.value = event ? event.matches : desktopViewportQuery?.matches === true
+}
+
+/**
  * 分类锚点联动：点击标签平滑滚动到分组，滚动时反向高亮标签
  */
 const {
@@ -356,11 +377,18 @@ const retryBanners = () => {
 
 onMounted(() => {
   void loadBanners()
+  // 顶部搜索入口按现有 769px 断点只在桌面端渲染：无 matchMedia（老内核）时按移动端处理
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+  desktopViewportQuery = window.matchMedia(DESKTOP_VIEWPORT_QUERY)
+  syncDesktopViewport()
+  desktopViewportQuery.addEventListener?.('change', syncDesktopViewport)
 })
 
 onBeforeUnmount(() => {
   // 离开大厅时收起面板：返回大厅不应残留上次的搜索态
   closeHallSearch()
+  desktopViewportQuery?.removeEventListener?.('change', syncDesktopViewport)
+  desktopViewportQuery = null
 })
 
 /**
@@ -991,10 +1019,13 @@ const onRefresh = async () => {
   z-index: 1;
 }
 
-// 搜索框与右上角使用说明图标同一行，留出明确间距
+// 搜索框与右上角使用说明图标同一行，留出明确间距；
+// 移动端顶部搜索入口不渲染，行内只剩使用说明图标：靠右对齐、行高随图标收窄，
+// 顶部区域按内容自然收拢，不会留下搜索框位置的空档
 .mast-top-row {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 12px;
 }
 
