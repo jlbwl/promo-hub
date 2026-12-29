@@ -165,8 +165,10 @@ const COPIES = 3
  * 卡片落在半径 R 的圆上，正中一张在圆的最前点，越往两侧越靠后并向内旋转，
  * 配合父级的 perspective 自然产生「渐进缩小 + 侧壁」的立体观感
  */
-const RADIUS = 2.1
-const STEP_ANGLE = 26
+const RADIUS = 1.45
+const STEP_ANGLE = 36
+/** 每个槽位后退的纵深（单位：卡宽）：比圆弧公式更陡，侧卡明显缩一档 */
+const DEPTH = 0.4
 /** 指示点上限：超过这个数量改用序号，避免圆点挤成一条线 */
 const DOT_LIMIT = 12
 /** 拖动判定阈值（px）：小于该位移视为点击 */
@@ -278,22 +280,33 @@ const formatPrice = (raw: number): string => {
  * 写成 var(--ring-card-w) * 系数，断点改卡宽时弧线自动等比缩放
  */
 const cardStyle = (slot: number): Record<string, string> => {
+  const abs = Math.abs(slot)
   const angle = slot * STEP_ANGLE
   const rad = (angle * Math.PI) / 180
   const x = Math.sin(rad) * RADIUS
-  const z = (Math.cos(rad) - 1) * RADIUS
-  const abs = Math.abs(slot)
+  const z = -abs * DEPTH
   // 进入视野前先在边缘淡出，卡片被移出渲染窗口时不会「啪」地消失
   const range = maxSide.value + 0.6
   const fade = Math.min(1, Math.max(0, (range - abs) / 0.6))
   // 侧卡主要靠压暗后退（亮度递减），透明度只做轻微衰减，避免整张卡被洗白
-  const opacity = Math.min(1, Math.max(0, 1 - abs * 0.07)) * fade
-  const blur = abs > 1.2 ? Math.min(2, (abs - 1.2) * 1.6) : 0
+  const opacity = Math.min(1, Math.max(0, 1 - abs * 0.06)) * fade
+  const blur = abs > 1.3 ? Math.min(1.6, (abs - 1.3) * 1.4) : 0
+  // 背光侧阴影：卡片向外转开后，外缘处于背光面，用一层向外加深的渐变把转折画出来；
+  // 内缘再压一道窄阴影（被中间卡挡住的受影面），两侧一暗一亮，卡片才像一块弧面上的板
+  const shade = Math.min(0.46, abs * 0.24) * fade
+  const innerShade = Math.min(0.3, abs * 0.16) * fade
+  const outerDir = slot > 0 ? '270deg' : '90deg'
   return {
     transform: `translateX(calc(-50% + var(--ring-card-w) * ${x.toFixed(4)})) translateZ(calc(var(--ring-card-w) * ${z.toFixed(4)})) rotateY(${angle.toFixed(2)}deg)`,
     zIndex: String(60 - Math.round(abs * 10)),
     opacity: opacity.toFixed(3),
-    filter: `brightness(${(1 - Math.min(abs, 2.2) * 0.14).toFixed(3)})${blur ? ` blur(${blur.toFixed(2)}px)` : ''}`,
+    filter: `brightness(${(1 - Math.min(abs, 2.2) * 0.11).toFixed(3)})${blur ? ` blur(${blur.toFixed(2)}px)` : ''}`,
+    // 卡片离视线越远投影越小，避免两侧卡片「飘」在纸面上
+    '--shade-dir': outerDir,
+    '--shade-op': shade.toFixed(3),
+    '--shade-dir-in': slot > 0 ? '90deg' : '270deg',
+    '--shade-op-in': innerShade.toFixed(3),
+    '--elev': (1 - Math.min(abs, 2) * 0.32).toFixed(3),
   }
 }
 
@@ -401,7 +414,8 @@ const handlePointerMove = (event: PointerEvent) => {
     dragging.value = true
     deckRef.value?.setPointerCapture?.(event.pointerId)
   }
-  pos.value = startPos - deltaX / (cardWidth() * 0.85)
+  // 位移换算按「投影后的相邻间距」走，手指拖多远卡片就转多远，不会出现拖不动/过冲
+  pos.value = startPos - deltaX / (cardWidth() * 0.75)
 }
 
 const handlePointerUp = (event: PointerEvent) => {
@@ -460,8 +474,9 @@ onBeforeUnmount(() => {
 <style scoped lang="scss">
 .fav-ring {
   // 卡片宽度是整条弧线的基准：弧线半径、纵深、卡片高度都由它等比推导
-  --ring-card-w: clamp(168px, 56vw, 258px);
-  --ring-perspective: 1100px;
+  --ring-card-w: clamp(160px, 48vw, 248px);
+  // 透视距离越小、弧线越明显：侧卡的收窄与后退幅度都靠它放大
+  --ring-perspective: 620px;
 
   padding: 4px 0 0;
 }
@@ -469,14 +484,46 @@ onBeforeUnmount(() => {
 .fav-ring__deck {
   position: relative;
   // 多留 18px 给卡片投影，横向溢出在舞台内裁掉，避免卡片把页面撑出横向滚动条
-  height: calc(var(--ring-card-w) * 1.42 + 18px);
-  padding-bottom: 18px;
+  height: calc(var(--ring-card-w) * 1.42 + 22px);
+  padding-bottom: 22px;
   overflow: hidden;
   perspective: var(--ring-perspective);
-  perspective-origin: 50% 44%;
+  perspective-origin: 50% 46%;
   touch-action: pan-y;
   cursor: grab;
   outline: none;
+
+  // 舞台光：中间一圈暖光、两侧压暗，环形的「隧道」纵深才立得住
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(52% 46% at 50% 54%, rgba(178, 138, 74, 0.16) 0%, rgba(178, 138, 74, 0) 72%),
+      linear-gradient(
+        90deg,
+        rgba(52, 38, 20, 0.1) 0%,
+        rgba(52, 38, 20, 0.02) 24%,
+        rgba(52, 38, 20, 0) 50%,
+        rgba(52, 38, 20, 0.02) 76%,
+        rgba(52, 38, 20, 0.1) 100%
+      );
+  }
+
+  // 落地投影：卡片下方的一团柔光阴影，把整条环「放」在台面上
+  &::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 12px;
+    width: calc(var(--ring-card-w) * 1.05);
+    height: calc(var(--ring-card-w) * 0.1);
+    transform: translateX(-50%);
+    border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(44, 31, 16, 0.16), rgba(44, 31, 16, 0));
+    pointer-events: none;
+  }
 
   &.is-dragging {
     cursor: grabbing;
@@ -533,7 +580,31 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--surface);
-  box-shadow: 0 18px 36px -26px rgba(60, 45, 25, 0.55), 0 2px 6px -4px rgba(60, 45, 25, 0.22);
+  // 投影随槽位收敛：中间卡贴得最近，投影最大；投影会落到两侧被压住的卡片上，形成层次
+  box-shadow:
+    0 calc(26px * var(--elev, 1)) calc(48px * var(--elev, 1)) -24px rgba(44, 31, 16, 0.52),
+    0 calc(4px * var(--elev, 1)) calc(10px * var(--elev, 1)) -5px rgba(44, 31, 16, 0.3);
+
+  // 背光面：外缘加深 + 内缘受影，把卡片「转过去」的那一面画出来
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    border-radius: inherit;
+    pointer-events: none;
+    background:
+      linear-gradient(
+        var(--shade-dir, 90deg),
+        rgba(38, 28, 16, var(--shade-op, 0)) 0%,
+        rgba(38, 28, 16, 0) 54%
+      ),
+      linear-gradient(
+        var(--shade-dir-in, 90deg),
+        rgba(38, 28, 16, var(--shade-op-in, 0)) 0%,
+        rgba(38, 28, 16, 0) 32%
+      );
+  }
 }
 
 // 左缘竖排品牌名：书脊式窄条，虚线分隔，与参考图的侧边标识同一位置
@@ -770,7 +841,7 @@ onBeforeUnmount(() => {
 @include desktop {
   .fav-ring {
     --ring-card-w: 282px;
-    --ring-perspective: 1500px;
+    --ring-perspective: 1100px;
   }
 }
 </style>
