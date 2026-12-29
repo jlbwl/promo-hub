@@ -215,7 +215,8 @@ describe('收起与快捷交单', () => {
 })
 
 /**
- * iOS 软键盘遮挡：visualViewport 实测可视区，根节点让位 + 面板高度压到可视区内
+ * iOS 软键盘遮挡：只用 visualViewport 自身（同一坐标系）把根节点锚到可视区，
+ * 面板高度按可视区高度的比例收敛，底边贴键盘上沿
  */
 describe('iOS 软键盘适配', () => {
   const originalViewport = window.visualViewport
@@ -247,26 +248,9 @@ describe('iOS 软键盘适配', () => {
     return call?.[1] as (() => void) | undefined
   }
 
-  /** 固定定位的根节点在布局视口里的位置 */
-  const stubRootRect = (
-    wrapper: ReturnType<typeof mountPanel>,
-    rect: { top: number; bottom: number; height: number }
-  ) => {
-    // 组件根是 <Transition>，测试环境里被 stub 成 transition-stub，这里取真正的面板根节点
-    const root = wrapper.find('.hall-search').element as HTMLElement
-    root.getBoundingClientRect = () => ({
-      top: rect.top,
-      bottom: rect.bottom,
-      height: rect.height,
-      left: 0,
-      right: 390,
-      width: 390,
-      x: 0,
-      y: rect.top,
-      toJSON: () => ({}),
-    }) as DOMRect
-    return root
-  }
+  // 组件根是 <Transition>，测试环境里被 stub 成 transition-stub，这里取真正的面板根节点
+  const rootOf = (wrapper: ReturnType<typeof mountPanel>) =>
+    wrapper.find('.hall-search').element as HTMLElement
 
   const panelOf = (wrapper: ReturnType<typeof mountPanel>) =>
     wrapper.find('.hall-search__panel').element as HTMLElement
@@ -303,68 +287,102 @@ describe('iOS 软键盘适配', () => {
     expect(viewport.removeEventListener).toHaveBeenCalledWith('scroll', expect.any(Function))
   })
 
-  it('键盘弹起时让出遮挡高度，并把面板高度压到可视区内', async () => {
-    const viewport = installViewport(302)
-    const wrapper = mountPanel()
-    await flushPromises()
-
-    const root = stubRootRect(wrapper, { top: 0, bottom: 664, height: 664 })
-    handlerOf(viewport, 'resize')?.()
-
-    // 布局视口 664，可视区底部 302 → 键盘遮挡 362
-    expect(root.style.paddingTop).toBe('0px')
-    expect(root.style.paddingBottom).toBe('362px')
-    // 面板原本 66% 屏高（438）> 可视区 302，必须压到 302，否则搜索框会被顶出屏幕
-    expect(panelOf(wrapper).style.height).toBe('302px')
-
-    // 键盘收起：可视区恢复，内联样式归零
-    viewport.height = 664
-    handlerOf(viewport, 'scroll')?.()
-    expect(root.style.paddingBottom).toBe('0px')
-    expect(panelOf(wrapper).style.height).toBe('')
-  })
-
-  it('可视区被滚走时顶部同步让位，面板仍完整落在可视区内', async () => {
-    const viewport = installViewport(302, 120)
-    const wrapper = mountPanel()
-    await flushPromises()
-
-    const root = stubRootRect(wrapper, { top: 0, bottom: 664, height: 664 })
-    handlerOf(viewport, 'resize')?.()
-
-    // 可视区 [120, 422]：顶部让出 120，底部让出 664 - 422 = 242
-    expect(root.style.paddingTop).toBe('120px')
-    expect(root.style.paddingBottom).toBe('242px')
-    // 可视高度 302 < 面板默认 438，面板压到 302
-    expect(panelOf(wrapper).style.height).toBe('302px')
-  })
-
-  it('键盘未遮挡布局视口时保持原来的半屏形态', async () => {
+  it('键盘弹起时根节点锚到可视区，面板高度按可视区比例收敛', async () => {
+    // 打开面板时可视区 = 布局视口（键盘未弹起），随后键盘把可视区压到 302
     const viewport = installViewport(664)
     const wrapper = mountPanel()
     await flushPromises()
 
-    const root = stubRootRect(wrapper, { top: 0, bottom: 664, height: 664 })
+    viewport.height = 302
     handlerOf(viewport, 'resize')?.()
 
-    expect(root.style.paddingTop).toBe('0px')
-    expect(root.style.paddingBottom).toBe('0px')
+    const root = rootOf(wrapper)
+    // 根节点（fixed）锚到可视视口在布局视口里的矩形：顶部 0、高度 302
+    expect(root.style.top).toBe('0px')
+    expect(root.style.bottom).toBe('auto')
+    expect(root.style.height).toBe('302px')
+    // 面板取可视区 66%：搜索框留在屏幕内，底边贴键盘上沿
+    expect(panelOf(wrapper).style.height).toBe('199px')
+
+    // 键盘收起：可视区恢复，内联样式清掉回到 66dvh
+    viewport.height = 664
+    handlerOf(viewport, 'scroll')?.()
+    expect(root.style.top).toBe('')
+    expect(root.style.height).toBe('')
     expect(panelOf(wrapper).style.height).toBe('')
   })
 
-  it('输入框失焦后重置根节点 padding 与面板高度', async () => {
-    const viewport = installViewport(302)
+  it('可视区被 iOS 上移时根节点跟着下移，仍贴在键盘上沿', async () => {
+    // 键盘弹起时 iOS 会把可视视口在布局视口里上移（offsetTop > 0），
+    // 旧实现用 getBoundingClientRect（可视视口坐标）减 offsetTop + height 会得到负数
+    const viewport = installViewport(664)
     const wrapper = mountPanel()
     await flushPromises()
 
-    const root = stubRootRect(wrapper, { top: 0, bottom: 664, height: 664 })
+    viewport.height = 302
+    viewport.offsetTop = 190
     handlerOf(viewport, 'resize')?.()
-    expect(root.style.paddingBottom).toBe('362px')
+
+    const root = rootOf(wrapper)
+    expect(root.style.top).toBe('190px')
+    expect(root.style.height).toBe('302px')
+    expect(panelOf(wrapper).style.height).toBe('199px')
+  })
+
+  it('键盘未压缩可视区时保持原来的半屏形态', async () => {
+    const viewport = installViewport(664)
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    handlerOf(viewport, 'resize')?.()
+
+    const root = rootOf(wrapper)
+    expect(root.style.top).toBe('')
+    expect(root.style.height).toBe('')
+    expect(panelOf(wrapper).style.height).toBe('')
+  })
+
+  it('键盘动画期间多次 resize 后按最终可视区收敛', async () => {
+    const viewport = installViewport(664)
+    vi.useFakeTimers()
+    const wrapper = mountPanel()
+    // 假定时器下不能用 flushPromises（内部依赖 setTimeout）
+    await vi.advanceTimersByTimeAsync(0)
+
+    const root = rootOf(wrapper)
+    // 上滑动画的中间态：逐帧跟随，不残留旧值
+    viewport.height = 520
+    handlerOf(viewport, 'resize')?.()
+    expect(root.style.height).toBe('520px')
+    expect(panelOf(wrapper).style.height).toBe('343px')
+
+    viewport.height = 302
+    handlerOf(viewport, 'resize')?.()
+    expect(root.style.height).toBe('302px')
+    expect(panelOf(wrapper).style.height).toBe('199px')
+
+    // 动画结束但没再派发 resize：聚焦后的补同步把状态收敛到最终可视区
+    viewport.height = 290
+    await vi.advanceTimersByTimeAsync(620)
+    expect(root.style.height).toBe('290px')
+    expect(panelOf(wrapper).style.height).toBe('191px')
+  })
+
+  it('输入框失焦后清掉根节点内联样式与面板高度', async () => {
+    const viewport = installViewport(664)
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    viewport.height = 302
+    handlerOf(viewport, 'resize')?.()
+    expect(rootOf(wrapper).style.height).toBe('302px')
 
     await wrapper.find('.hall-search__input').trigger('blur')
 
-    expect(root.style.paddingTop).toBe('0px')
-    expect(root.style.paddingBottom).toBe('0px')
+    const root = rootOf(wrapper)
+    expect(root.style.top).toBe('')
+    expect(root.style.bottom).toBe('')
+    expect(root.style.height).toBe('')
     expect(panelOf(wrapper).style.height).toBe('')
   })
 

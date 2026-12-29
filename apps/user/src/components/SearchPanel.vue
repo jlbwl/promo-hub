@@ -311,8 +311,8 @@ import { useUser } from '../composables/useLocalStorage'
  * - 我的收藏：复用 /cart，点击进入产品详情；
  * - 快捷交单：只抛事件，由大厅页做访客拦截与路由跳转。
  *
- * 键盘适配：visualViewport 有 resize / scroll 监听，键盘盖住布局视口时用根节点
- * paddingTop / paddingBottom 让位，并把面板高度用 px 压到可视区内，保证搜索框不被顶出屏幕。
+ * 键盘适配：键盘压缩可视视口时把固定定位的根节点锚到可视视口上，面板高度按可视区
+ * 高度取比例，保证搜索框不被顶出屏幕、面板底边贴住键盘上沿（详见 syncKeyboardInset）。
  */
 
 interface PanelProduct {
@@ -386,19 +386,42 @@ const hasKeyword = computed(() => keyword.value.trim().length > 0)
 const view = computed<PanelView>(() => (hasKeyword.value ? 'search' : mode.value))
 
 /**
- * 键盘遮挡：iOS（Safari / 微信）软键盘弹起时不改变布局视口，
- * 固定定位的面板底边会被键盘盖住。这里用 visualViewport 实测可视区：
- * 1. 根节点 paddingTop / paddingBottom 让出可视区外的部分（不用 transform / bottom）；
- * 2. 面板高度用 px 硬约束到「可视区高度」以内 —— 只抬升不压缩时，
- *    面板会比键盘上方的空间还高，头部（搜索框）会被顶到屏幕外。
+ * 键盘适配：iOS（Safari / 微信）软键盘弹起时不改变布局视口，只压缩「可视视口」，
+ * 并把可视视口在布局视口里整体上移（visualViewport.offsetTop > 0）。固定定位的元素
+ * 钉在布局视口上，所以面板会被整体顶高、底边落进键盘后面。
+ *
+ * 关键：iOS 上 getBoundingClientRect() 返回的是「相对可视视口」的坐标，而
+ * visualViewport.offsetTop / height 是「布局视口」坐标。旧实现直接用
+ * rootRect.bottom - (offsetTop + height) 求遮挡高度，offsetTop 一旦大于 0 就得到负数，
+ * 于是误判「键盘没弹起」走了复位分支 —— 面板退回 66dvh（按布局视口算），整体偏上、
+ * 底边被键盘裁切，这正是 iPhone 上看到的错位。
+ *
+ * 现在不做任何 DOM 测量，只依赖 visualViewport 自身（同一坐标系）：
+ * 1. 根节点用 top / height 锚到「可视视口在布局视口里的矩形」，底边天然贴键盘上沿；
+ * 2. 面板高度取可视区高度的 66%（与 66dvh 同一比例），保持半屏悬浮形态，
+ *    既不会顶出屏幕，也不会把键盘上方的页面全部盖住。
  */
 const panelRootRef = ref<HTMLElement | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
 let visualViewportRef: VisualViewport | null = null
 let focusScrollTimer: ReturnType<typeof setTimeout> | null = null
+const settleTimers: ReturnType<typeof setTimeout>[] = []
 
-/** 键盘收起时的默认高度：约占屏幕 2/3，与样式里的 66dvh 保持一致 */
+/** 键盘弹起后面板占可视区高度的比例：与样式里的 66dvh 保持一致 */
 const PANEL_HEIGHT_RATIO = 0.66
+/** 可视区比基准高度矮这么多才判定为键盘遮挡（过滤地址栏 / 工具栏收展的小幅变化） */
+const KEYBOARD_MIN_INSET = 72
+/** iOS 键盘上滑动画约 300ms，期间只派发少量 resize：动画结束后补几次同步兜住时序 */
+const KEYBOARD_SETTLE_DELAYS = [120, 260, 420, 620]
+
+/** 面板打开、键盘尚未弹起时的可视区高度，作为「键盘是否压缩了可视区」的基准 */
+let baselineViewportHeight = 0
+
+const readViewportHeight = (): number => {
+  const viewport = window.visualViewport
+  const height = viewport ? viewport.height : window.innerHeight
+  return Math.max(0, Math.round(height || 0))
+}
 
 const syncKeyboardInset = () => {
   const rootEl = panelRootRef.value
@@ -406,37 +429,55 @@ const syncKeyboardInset = () => {
   const viewport = window.visualViewport
   if (!rootEl || !panelEl || !viewport) return
 
-  const rootRect = rootEl.getBoundingClientRect()
-  const viewportTop = viewport.offsetTop
-  const viewportBottom = viewport.offsetTop + viewport.height
-  const keyboardInset = Math.max(0, Math.round(rootRect.bottom - viewportBottom))
+  const viewportHeight = readViewportHeight()
+  const offsetTop = Math.max(0, Math.round(viewport.offsetTop))
+  baselineViewportHeight = Math.max(baselineViewportHeight, viewportHeight)
 
-  // 键盘没有盖住布局视口（含 Android resize 模式）：保持原来的半屏底栏形态
-  if (keyboardInset <= 0) {
+  // 键盘没压缩可视区、可视区也没被上移（桌面 / 键盘直接缩布局视口的 Android）：
+  // 保持 66dvh 原形态
+  if (baselineViewportHeight - viewportHeight < KEYBOARD_MIN_INSET && offsetTop === 0) {
     resetKeyboardInset()
     return
   }
 
-  // 可视区被键盘压缩：顶部留出被滚走的部分，底部让出键盘高度，
-  // 面板高度压到可视区以内，保证搜索框始终留在屏幕里
-  const paddingTop = Math.max(0, Math.round(viewportTop - rootRect.top))
-  const visibleHeight = Math.max(0, Math.round(viewportBottom - Math.max(rootRect.top, viewportTop)))
-  const panelHeight = Math.min(Math.round(rootRect.height * PANEL_HEIGHT_RATIO), visibleHeight)
-
-  rootEl.style.paddingTop = `${paddingTop}px`
-  rootEl.style.paddingBottom = `${keyboardInset}px`
+  // 只在键盘上方的可视区内呈现：顶部让出可视视口被滚走的部分，底边贴键盘上沿，
+  // 面板高度按可视区比例收敛（用 px，键盘动画期间逐帧跟随，不做过渡）
+  const panelHeight = Math.max(0, Math.round(viewportHeight * PANEL_HEIGHT_RATIO))
+  rootEl.style.top = `${offsetTop}px`
+  rootEl.style.bottom = 'auto'
+  rootEl.style.height = `${viewportHeight}px`
   panelEl.style.height = `${panelHeight}px`
 }
 
-/** 收起面板 / 输入框失焦 / 键盘收起：把内联样式归零，恢复初始状态 */
+/** 收起面板 / 输入框失焦 / 键盘收起：把内联样式清掉，恢复样式表里的初始形态 */
 const resetKeyboardInset = () => {
-  if (panelRootRef.value) {
-    panelRootRef.value.style.paddingTop = '0px'
-    panelRootRef.value.style.paddingBottom = '0px'
+  const rootEl = panelRootRef.value
+  if (rootEl) {
+    rootEl.style.removeProperty('top')
+    rootEl.style.removeProperty('bottom')
+    rootEl.style.removeProperty('height')
   }
   if (panelRef.value) {
     panelRef.value.style.height = ''
   }
+}
+
+const clearSettleTimers = () => {
+  settleTimers.forEach(timer => clearTimeout(timer))
+  settleTimers.length = 0
+}
+
+/**
+ * 键盘上滑动画期间 iOS 可能只派发一两次 resize，动画结束也不一定再通知：
+ * 聚焦后按固定节奏补几次同步，保证面板最终停在键盘上沿（面板先渲染再计算的时序）
+ */
+const scheduleKeyboardSettle = () => {
+  clearSettleTimers()
+  KEYBOARD_SETTLE_DELAYS.forEach((delay) => {
+    settleTimers.push(setTimeout(() => {
+      syncKeyboardInset()
+    }, delay))
+  })
 }
 
 const clearFocusScrollTimer = () => {
@@ -448,7 +489,8 @@ const clearFocusScrollTimer = () => {
 
 /**
  * iOS 键盘上滑动画约 300ms，动画结束后检查输入框是否被顶出可视区：
- * 只有确实不可见时才 scrollIntoView 兜底，避免误滚动把面板整体带走
+ * 只有确实不可见时才 scrollIntoView 兜底，避免误滚动把面板整体带走。
+ * getBoundingClientRect() 在 iOS 上就是「相对可视视口」的坐标，所以可视区就是 [0, height]。
  */
 const handleInputFocus = () => {
   clearFocusScrollTimer()
@@ -459,15 +501,14 @@ const handleInputFocus = () => {
     if (!inputEl || !viewport) return
     if (typeof inputEl.scrollIntoView !== 'function') return
     const rect = inputEl.getBoundingClientRect()
-    const visibleTop = viewport.offsetTop
-    const visibleBottom = viewport.offsetTop + viewport.height
-    if (rect.top >= visibleTop && rect.bottom <= visibleBottom) return
+    if (rect.top >= 0 && rect.bottom <= viewport.height) return
     inputEl.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }, 300)
 }
 
 const handleInputBlur = () => {
   clearFocusScrollTimer()
+  clearSettleTimers()
   resetKeyboardInset()
 }
 
@@ -652,13 +693,17 @@ watch(
       }
       // 自动聚焦并唤起键盘：等面板挂载完成后再聚焦
       await nextTick()
+      // 面板已渲染、键盘还没弹起：先把当前可视区高度记成基准，再聚焦唤起键盘
+      baselineViewportHeight = readViewportHeight()
       syncKeyboardInset()
       // preventScroll：避免 iOS 为了露出输入框去滚动页面/容器，把固定定位的面板整体带走
       inputRef.value?.focus({ preventScroll: true })
+      scheduleKeyboardSettle()
       return
     }
     resetSearchState()
     clearFocusScrollTimer()
+    clearSettleTimers()
     resetKeyboardInset()
     inputRef.value?.blur()
   },
@@ -680,6 +725,7 @@ onBeforeUnmount(() => {
     debounceTimer = null
   }
   clearFocusScrollTimer()
+  clearSettleTimers()
   if (visualViewportRef) {
     visualViewportRef.removeEventListener('resize', syncKeyboardInset)
     visualViewportRef.removeEventListener('scroll', syncKeyboardInset)
@@ -696,6 +742,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+  // 键盘弹起时脚本会把 top / height 写成「可视视口在布局视口里的矩形」内联样式，
+  // 让固定定位的根节点跟着被压缩、被上移的可视区走；键盘收起后清掉内联值回到 inset: 0
 }
 
 .hall-search__mask {
