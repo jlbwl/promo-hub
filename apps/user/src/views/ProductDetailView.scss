@@ -4,6 +4,13 @@
   padding-bottom: calc(60px + env(safe-area-inset-bottom));
 }
 
+// 底部操作栏：Vant 的 ActionBar 只有 position: fixed，没有 z-index（默认 auto），
+// 正文里带正 z-index 的元素（如选中选项的 press-flow 流水边框 z-index: 2）会盖到操作栏之上，
+// 滚动到底部时出现金色边框/内容压在「去做单」按钮上的串层；这里显式抬高，并保持在弹层（2000+）之下
+:deep(.van-action-bar) {
+  z-index: 100;
+}
+
 // 访客无价格成交后的软提示：轻量、不打断
 .guest-login-tip {
   display: flex;
