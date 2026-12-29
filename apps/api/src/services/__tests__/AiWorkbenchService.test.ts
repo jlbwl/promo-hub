@@ -809,6 +809,22 @@ describe('AiWorkbenchService 无编号渠道（真样本 12.26-12.27 排单计�
     expect(result.items[0].options).toHaveLength(2)
     expect(result.items[0].reasons.join('')).toContain('合并 2 份资料')
   })
+
+  it('资料文件名含「立返」→ 产品标题改用「-立返」后缀', async () => {
+    const result = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: positionalSheetWords,
+      docs: [
+        {
+          fileName: '11.26中泰限三任意卡-立返.docx',
+          buffer: await buildPositionalDocx(positionalDocs.zhongtai)
+        }
+      ]
+    })
+
+    expect(result.items).toHaveLength(1)
+    expect(result.items[0].title).toBe('中泰限制3户任意卡-立返')
+  })
 })
 
 describe('AiWorkbenchService 无编号渠道的标题生成与全局查重', () => {

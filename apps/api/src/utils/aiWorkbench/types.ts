@@ -114,11 +114,11 @@ export interface SheetParseResult {
 export interface DocxTitleParts {
   /** 文件名（不含扩展名），已清洗 Mac 微信「(数字)」重名后缀，仅做空白与连字符归一化 */
   baseName: string
-  /** 产品标题：去掉日期前缀与编号，保留「数据」段（12.4-财通…-数据-12299 → 财通…-数据） */
+  /** 产品标题：去掉日期前缀与编号，保留「数据」段（立返单保留「立返」段）：12.4-财通…-数据-12299 → 财通…-数据 */
   title: string
   /** 5-6 位订单编号 */
   orderNo: string
-  /** 去掉日期前缀、编号、「数据」段后的产品名称 */
+  /** 去掉日期前缀、编号、「数据」段后的产品名称（立返段保留，数据单/立返单不合并） */
   productName: string
   /** 文件名日期前缀，如 12.24；无则为空串 */
   datePrefix: string

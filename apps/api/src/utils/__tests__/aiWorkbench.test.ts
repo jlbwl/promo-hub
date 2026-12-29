@@ -86,6 +86,13 @@ describe('parseDocxTitle 文件名解析', () => {
     expect(parsed.optionLabel).toBe('华泰不限三任意卡-12277')
   })
 
+  it('立返单：文件名「立返」段原样保留，不改成「数据」', () => {
+    const parsed = parseDocxTitle('12.4-财通不限三任意卡-立返-12299.docx')
+    expect(parsed.title).toBe('财通不限三任意卡-立返')
+    expect(parsed.productName).toBe('财通不限三任意卡-立返')
+    expect(parsed.optionLabel).toBe('财通不限三任意卡-立返-12299')
+  })
+
   it('保留原始字符串，仅归一化空白与全角连字符', () => {
     const parsed = parseDocxTitle('  12.24 — 财通不限三任意卡 － 数据 － 12299 .docx ')
     expect(parsed.baseName).toBe('12.24-财通不限三任意卡-数据-12299')
@@ -1008,6 +1015,29 @@ describe('无编号渠道的标题/业务键归一化', () => {
     expect(allocatePositionalTitle(base, (title) => taken.has(title))).toBe('中泰限制3户任意卡~2数据')
     expect(allocatePositionalTitle(base, () => true)).toBeNull()
   })
+
+  it('普通数据单：价格单没有「立返」→ 标题仍加「数据」后缀', () => {
+    expect(positionalTitle({ broker: '中泰证券', limitType: '限制3户', cardType: '任意卡' })).toBe(
+      '中泰限制3户任意卡-数据'
+    )
+    expect(
+      positionalTitle({ broker: '中泰证券', limitType: '限制3户', cardType: '任意卡', settlement: '出数据结算' })
+    ).toBe('中泰限制3户任意卡-数据')
+  })
+
+  it('立返单：价格单或资料文件名含「立返」→ 后缀改「立返」', () => {
+    // 价格单行（结算方式）标记立返
+    expect(
+      positionalTitle({ broker: '中泰证券', limitType: '限制3户', cardType: '任意卡', settlement: '立返' })
+    ).toBe('中泰限制3户任意卡-立返')
+    // 价格单没写、资料文件名写了立返
+    expect(
+      positionalTitle({ broker: '中泰证券', limitType: '限制3户', cardType: '任意卡' }, '中泰限三任意卡-立返.docx')
+    ).toBe('中泰限制3户任意卡-立返')
+    // 重名规避沿用立返后缀，不退回「~数据」
+    const base = '中泰限制3户任意卡-立返'
+    expect(allocatePositionalTitle(base, (title) => title === base)).toBe('中泰限制3户任意卡~立返')
+  })
 })
 
 describe('decidePositionalItem 无编号决策', () => {
@@ -1294,6 +1324,15 @@ describe('parseSheetText 文本价格表（markdown/CSV 直入，不经过 OCR�
       taken.add(allocated as string)
     }
     expect(taken.size).toBe(17)
+  })
+
+  it('备注列写「立返」的行按立返单命名，其余仍是数据单', () => {
+    // 第 1-4 行（立返证券区块）与最后一行（工行养老金）备注列都是「立返」
+    expect(sheet.rows[1].productName).toBe('中泰限制3户（农行订阅版）-立返')
+    expect(sheet.rows[4].productName).toBe('工行（一拖N）-立返')
+    expect(sheet.rows[16].productName).toBe('工行（养老金）-立返')
+    expect(sheet.rows[0].productName).toBe('华兴（二类户）-数据')
+    expect(sheet.rows[6].productName).toBe('中泰限制3户任意卡-数据')
   })
 
   it('真实文件名逐条定向命中，不产生歧义', () => {

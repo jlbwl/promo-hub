@@ -192,18 +192,37 @@ export function normalizeLimitType(input: string): string {
   return ''
 }
 
-/** 无编号渠道标题里统一的产品后缀（与原有渠道「xxx-数据」的叫法保持一致） */
+/** 无编号渠道数据单的产品后缀（与原有渠道「xxx-数据」的叫法保持一致） */
 export const POSITIONAL_TITLE_SUFFIX = '-数据'
-/** 与其它渠道经理重名时依次替换的标识符（替换掉 -数据 前的连字符） */
+/** 立返单的产品后缀：价格单或资料文件名含「立返」时用「xxx-立返」 */
+export const POSITIONAL_REBATE_TITLE_SUFFIX = '-立返'
+/** 立返单标识：价格单行或资料文件名含「立返」字样 */
+const REBATE_MARKER = /立返/
+/** 与其它渠道经理重名时依次替换的标识符（替换掉 -数据 / -立返 前的连字符） */
 export const TITLE_SEPARATORS = ['~', '!', '#'] as const
 
 /**
- * 无编号渠道的产品标题：券商 + 户类型 + 卡种 + -数据，中间不加连字符。
+ * 是否立返单：价格单行文本（名称/要求/结算方式）或资料文件名任一含「立返」。
+ * 立返单标题后缀用「-立返」，其余仍按数据单「-数据」兜底。
+ */
+export function isRebateOrder(...texts: Array<string | null | undefined>): boolean {
+  return texts.some((text) => REBATE_MARKER.test(String(text ?? '')))
+}
+
+/**
+ * 无编号渠道的产品标题：券商 + 户类型 + 卡种 + 后缀，中间不加连字符。
  * 例：中泰 + 限制3户 + 任意卡 → 「中泰限制3户任意卡-数据」
  * 有限定语时并入括号，避免同组内两行撞名后被误改名成「~数据」：
  * 中泰 + 限制3户 + 订阅版农行 → 「中泰限制3户（订阅版农行）-数据」
+ *
+ * 后缀按单型区分：价格单行或资料文件名含「立返」→「-立返」，其余按数据单「-数据」兜底。
+ * extraText 传入资料文件名等价格单以外的线索（服务层按分组传入）。
  */
-export function positionalTitle(row: Pick<SheetRow, 'broker' | 'limitType' | 'cardType' | 'qualifier'>): string {
+export function positionalTitle(
+  row: Pick<SheetRow, 'broker' | 'limitType' | 'cardType' | 'qualifier'> &
+    Partial<Pick<SheetRow, 'rawName' | 'productName' | 'requirement' | 'settlement'>>,
+  extraText = ''
+): string {
   const parts = [
     normalizeBrokerName(row.broker ?? ''),
     normalizeLimitType(row.limitType ?? ''),
@@ -211,14 +230,23 @@ export function positionalTitle(row: Pick<SheetRow, 'broker' | 'limitType' | 'ca
   ].filter(Boolean)
   const qualifier = normalizeCellText(row.qualifier ?? '')
   const stem = qualifier ? `${parts.join('')}（${qualifier}）` : parts.join('')
-  return `${stem}${POSITIONAL_TITLE_SUFFIX}`
+  const rebate = isRebateOrder(
+    row.rawName,
+    row.productName,
+    row.requirement,
+    row.settlement,
+    row.qualifier,
+    extraText
+  )
+  return `${stem}${rebate ? POSITIONAL_REBATE_TITLE_SUFFIX : POSITIONAL_TITLE_SUFFIX}`
 }
 
 /**
  * 全局重名规避（提交前算好，不靠撞 409 重试）。
  *
  * 本渠道经理自己的同名产品由调用方先认领（归为同一产品，改名无意义），
- * 这里只处理「标题被其它渠道经理占用」：按 ~ ! # 依次替换 -数据 前的连字符，
+ * 这里只处理「标题被其它渠道经理占用」：按 ~ ! # 依次替换后缀前的连字符，
+ * 后缀跟随原标题（数据单换「~数据」、立返单换「~立返」），
  * 三个都用完仍冲突时再追加序号，仍冲突返回 null 由调用方转人工。
  */
 export function allocatePositionalTitle(
@@ -226,16 +254,16 @@ export function allocatePositionalTitle(
   isTaken: (candidate: string) => boolean
 ): string | null {
   if (!isTaken(base)) return base
-  const stem = base.endsWith(POSITIONAL_TITLE_SUFFIX)
-    ? base.slice(0, -POSITIONAL_TITLE_SUFFIX.length)
-    : base
+  const suffix = base.endsWith(POSITIONAL_REBATE_TITLE_SUFFIX) ? '立返' : '数据'
+  const tail = `-${suffix}`
+  const stem = base.endsWith(tail) ? base.slice(0, -tail.length) : base
   for (const separator of TITLE_SEPARATORS) {
-    const candidate = `${stem}${separator}数据`
+    const candidate = `${stem}${separator}${suffix}`
     if (!isTaken(candidate)) return candidate
   }
   for (let index = 2; index <= 9; index += 1) {
     for (const separator of TITLE_SEPARATORS) {
-      const candidate = `${stem}${separator}${index}数据`
+      const candidate = `${stem}${separator}${index}${suffix}`
       if (!isTaken(candidate)) return candidate
     }
   }

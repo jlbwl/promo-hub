@@ -924,7 +924,7 @@ export class AiWorkbenchService {
       matchedRowKeys.add(businessKey)
       // 同一业务键在价格单里出现多行且单价不一致：无法判断资料属于哪一行，整组转人工
       const priceConflict = (knownPriceByKey.get(businessKey)?.size ?? 0) > 1
-      const baseTitle = positionalTitle(row)
+      const baseTitle = positionalTitle(row, group.docs.map((item) => item.label).join(' '))
       // 归属：先按业务键，再按「本经理同名标题」——本经理已有同名产品即视为同一产品，不改名
       const library =
         libraryByBusinessKey.get(businessKey) ?? ownTitleIndex.get(normalizeTitleText(baseTitle)) ?? null

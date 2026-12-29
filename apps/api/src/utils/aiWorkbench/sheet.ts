@@ -606,10 +606,11 @@ export function parsePositionalSheet(
       cardType
     }
     row.businessKey = positionalBusinessKey(row)
-    row.productName = positionalTitle(row)
+    // rawName 先拼好：标题后缀要据此判定数据单/立返单
     row.rawName = [seq, broker, limitType, cardType, price === null ? '' : String(price), requirement]
       .filter(Boolean)
       .join(' ')
+    row.productName = positionalTitle(row)
     if (price === null) warnings.push(`产品「${row.productName}」未识别到有效单价`)
     rows.push(row)
   }
