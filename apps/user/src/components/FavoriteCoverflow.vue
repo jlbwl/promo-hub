@@ -55,91 +55,99 @@
       <span>还没有收藏的产品，去下方挑一个加入收藏吧</span>
     </div>
 
-    <!-- 景深环形轮播：coverflow + perspective，两侧卡片缩小并做景深模糊 -->
+    <!-- 景深环形轮播：手写 3D 变换，不依赖原生 CSS 嵌套，兼容旧版 X5 / iOS WebView -->
     <div
       v-else
       class="fav-cf__stage"
-      @touchstart.passive="pauseAutoplay"
-      @touchend="resumeAutoplay"
-      @touchcancel="resumeAutoplay"
+      @touchstart.passive="handleTouchStart"
+      @touchend="handleTouchEnd"
+      @touchcancel="handleTouchEnd"
     >
-      <Swiper
-        :modules="swiperModules"
-        effect="coverflow"
-        :coverflow-effect="coverflowEffect"
-        :slides-per-view="1.6"
-        :space-between="12"
-        :centered-slides="true"
-        :initial-slide="initialSlide"
-        :speed="520"
-        :rewind="true"
-        :autoplay="autoplayOptions"
-        :grab-cursor="true"
-        @swiper="handleSwiper"
+      <div
+        class="fav-cf__ring"
+        role="group"
+        aria-roledescription="轮播"
       >
-        <SwiperSlide
-          v-for="item in items"
-          :key="item.id"
+        <!-- 占位卡：绝对定位的卡片不撑高容器，用一张等尺寸的隐藏卡确定舞台高度 -->
+        <div
+          class="fav-card fav-card--spacer"
+          aria-hidden="true"
         >
-          <article
-            class="fav-card"
-            role="button"
-            tabindex="0"
-            :aria-label="item.productName || '收藏产品'"
-            @click="handleSelect(item)"
-            @keydown.enter="handleSelect(item)"
-            @keydown.space.prevent="handleSelect(item)"
-          >
-            <div class="fav-card__content">
-              <div class="fav-card__media">
-                <img
-                  v-if="item.coverImage && !brokenCovers.has(item.id)"
-                  class="fav-card__cover"
-                  :src="item.coverImage"
-                  :alt="item.productName || '收藏产品'"
-                  loading="lazy"
-                  decoding="async"
-                  @error="markCoverBroken(item.id)"
-                >
-                <div
-                  v-else
-                  class="fav-card__cover fav-card__cover--empty"
-                >
-                  收藏
-                </div>
-                <span class="fav-card__badge">已收藏</span>
-              </div>
-              <div class="fav-card__info">
-                <h3 class="fav-card__name">
-                  {{ item.productName || '未命名产品' }}
-                </h3>
-                <p class="fav-card__price">
-                  <template v-if="maskPrice">
-                    <span class="fav-card__price-hidden">价格已隐藏</span>
-                  </template>
-                  <template v-else>
-                    <span class="cur">¥</span><b>{{ formatPrice(item.productPrice) }}</b>
-                  </template>
-                </p>
-              </div>
+          <div class="fav-card__content">
+            <div class="fav-card__media" />
+            <div class="fav-card__info">
+              <h3 class="fav-card__name">
+                占位
+              </h3>
+              <p class="fav-card__price">
+                <span class="cur">¥</span><b>0</b>
+              </p>
             </div>
-          </article>
-        </SwiperSlide>
-      </Swiper>
+          </div>
+        </div>
+
+        <article
+          v-for="(item, index) in items"
+          :key="item.id"
+          class="fav-card fav-slide"
+          :class="{
+            'is-active': index === current,
+            'is-side': Math.abs(index - current) === 1,
+            'is-far': Math.abs(index - current) > 1,
+          }"
+          :style="slideStyle(index)"
+          :aria-label="item.productName || '收藏产品'"
+          :aria-hidden="index === current ? undefined : 'true'"
+          :tabindex="index === current ? 0 : -1"
+          role="button"
+          @click="handleSelect(item)"
+          @keydown.enter="handleSelect(item)"
+          @keydown.space.prevent="handleSelect(item)"
+        >
+          <div class="fav-card__content">
+            <div class="fav-card__media">
+              <img
+                v-if="item.coverImage && !brokenCovers.has(item.id)"
+                class="fav-card__cover"
+                :src="item.coverImage"
+                :alt="item.productName || '收藏产品'"
+                loading="lazy"
+                decoding="async"
+                @error="markCoverBroken(item.id)"
+              >
+              <div
+                v-else
+                class="fav-card__cover fav-card__cover--empty"
+              >
+                收藏
+              </div>
+              <span class="fav-card__badge">已收藏</span>
+            </div>
+            <div class="fav-card__info">
+              <h3 class="fav-card__name">
+                {{ item.productName || '未命名产品' }}
+              </h3>
+              <p class="fav-card__price">
+                <template v-if="maskPrice">
+                  <span class="fav-card__price-hidden">价格已隐藏</span>
+                </template>
+                <template v-else>
+                  <span class="cur">¥</span><b>{{ formatPrice(item.productPrice) }}</b>
+                </template>
+              </p>
+            </div>
+          </div>
+        </article>
+      </div>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
-import { computed, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { get } from '@promo/shared/utils/request'
 import type { CartItem } from '@promo/shared/types'
-import { Swiper, SwiperSlide } from 'swiper/vue'
-import { Autoplay, EffectCoverflow } from 'swiper/modules'
-import type { Swiper as SwiperInstance } from 'swiper'
-import 'swiper/css'
-import 'swiper/css/effect-coverflow'
 import { useUser } from '../composables/useLocalStorage'
 
 /**
@@ -169,30 +177,12 @@ const emit = defineEmits<{
   (e: 'view-all'): void
 }>()
 
-const swiperModules = [Autoplay, EffectCoverflow]
-
-/**
- * 环形景深参数：rotate 让两侧卡片向内翻转，depth 拉开前后层，
- * scale 让两侧卡片缩小，slideShadows 关闭（阴影由卡片自身投影承担，避免叠出脏边）
- */
-const coverflowEffect = {
-  rotate: 30,
-  stretch: 4,
-  depth: 150,
-  scale: 0.86,
-  modifier: 1.15,
-  slideShadows: false,
-}
-
-/**
- * 自动播放：触摸时由容器事件显式暂停 / 恢复；
- * disableOnInteraction 关闭，避免手动滑动一次后永久停播
- */
-const autoplayOptions = {
-  delay: 3600,
-  disableOnInteraction: false,
-  pauseOnMouseEnter: true,
-}
+/** 自动播放间隔，与改造前的 Swiper autoplay 保持一致 */
+const AUTOPLAY_DELAY = 3600
+/** 判定为横向滑动的最小位移（px），小于该值视为点击 */
+const SWIPE_THRESHOLD = 36
+/** 相邻卡片中心间距占卡片宽度的比例：留出与改造前一致的卡片间隙 */
+const SIDE_OFFSET_PERCENT = 105
 
 const { getUserId } = useUser()
 
@@ -205,9 +195,11 @@ type LoadState = 'loading' | 'ready' | 'empty' | 'error'
 
 const items = ref<FavoriteSlide[]>([])
 const state = ref<LoadState>('loading')
+const current = ref(0)
 const brokenCovers = ref(new Set<string>())
 
 let requestSeq = 0
+let autoplayTimer: number | null = null
 
 /**
  * 加载真实收藏：只有首次（无数据）才进入骨架 / 失败态，
@@ -218,6 +210,7 @@ const load = async (): Promise<boolean> => {
   if (!userId) {
     items.value = []
     state.value = 'empty'
+    stopAutoplay()
     return false
   }
   requestSeq += 1
@@ -234,49 +227,130 @@ const load = async (): Promise<boolean> => {
       productPrice: item.productPrice,
       productStatus: item.productStatus,
     }))
+    const isFirstLoad = items.value.length === 0
     items.value = list
     state.value = list.length > 0 ? 'ready' : 'empty'
+    // 首屏落在第二张：左右两侧同时有邻卡，一开始就能看到环形景深；
+    // 刷新后只在原有下标越界时收敛，避免下拉刷新把用户正在看的卡片重置
+    if (list.length === 0) current.value = 0
+    else if (isFirstLoad && list.length > 1) current.value = 1
+    else current.value = Math.min(current.value, list.length - 1)
+    if (state.value === 'ready') startAutoplay()
+    else stopAutoplay()
     return true
   } catch (error) {
     if (seq !== requestSeq) return false
     logger.error('[FavoriteCoverflow] 加载收藏失败:', error)
-    if (items.value.length === 0) state.value = 'error'
+    if (items.value.length === 0) {
+      state.value = 'error'
+      stopAutoplay()
+    }
     return false
   }
 }
 
-let swiperRef: SwiperInstance | null = null
+/**
+ * 单张卡片的 3D 位置：中心卡正对屏幕，两侧卡片后移、翻转、缩小并做景深模糊，
+ * 再外侧的卡片淡出，形成批量卡片环绕的观感（transform 由 CSS 过渡补间）
+ */
+const slideStyle = (index: number): Record<string, string> => {
+  const delta = index - current.value
+  const abs = Math.abs(delta)
+  if (abs > 2) {
+    return {
+      transform: 'translateX(-50%) translateZ(-320px) scale(0.72)',
+      opacity: '0',
+      filter: 'blur(3px)',
+      zIndex: '0',
+      pointerEvents: 'none',
+    }
+  }
+  const translateX = delta * SIDE_OFFSET_PERCENT
+  const translateZ = -abs * 150
+  const rotateY = delta * 28
+  const scale = 1 - abs * 0.14
+  const opacity = abs === 0 ? 1 : abs === 1 ? 0.94 : 0.55
+  const blur = abs === 0 ? 0 : abs === 1 ? 1.6 : 2.8
+  return {
+    transform: `translateX(calc(-50% + ${translateX}%)) translateZ(${translateZ}px) rotateY(${rotateY}deg) scale(${scale})`,
+    opacity: String(opacity),
+    filter: blur ? `blur(${blur}px) saturate(0.9) brightness(0.96)` : 'none',
+    zIndex: String(3 - abs),
+    pointerEvents: 'auto',
+  }
+}
+
+const goTo = (index: number) => {
+  const total = items.value.length
+  if (total === 0) return
+  current.value = ((index % total) + total) % total
+}
+
+const goNext = () => goTo(current.value + 1)
+const goPrev = () => goTo(current.value - 1)
+
+const stopAutoplay = () => {
+  if (autoplayTimer !== null) {
+    window.clearInterval(autoplayTimer)
+    autoplayTimer = null
+  }
+}
+
+const startAutoplay = () => {
+  stopAutoplay()
+  if (items.value.length <= 1) return
+  autoplayTimer = window.setInterval(goNext, AUTOPLAY_DELAY)
+}
 
 /**
- * 首屏落在第二张：左右两侧同时有邻卡，一开始就能看到环形景深，
- * 收藏只有 1 件时仍从第一张开始，避免下标越界
+ * 触摸手势：按下即暂停自动播放，抬手后恢复；
+ * 横向位移超过阈值切上一张 / 下一张，并抑制紧随其后的点击跳转
  */
-const initialSlide = computed(() => (items.value.length > 1 ? 1 : 0))
+let touchStartX = 0
+let touchStartY = 0
+let suppressClick = false
+let suppressTimer: number | null = null
 
-const handleSwiper = (swiper: SwiperInstance) => {
-  swiperRef = swiper
+const handleTouchStart = (event: TouchEvent) => {
+  stopAutoplay()
+  const touch = event.touches[0]
+  if (!touch) return
+  touchStartX = touch.clientX
+  touchStartY = touch.clientY
 }
 
-/** 手指按下时暂停自动播放，抬手后从暂停处继续 */
-const pauseAutoplay = () => {
-  swiperRef?.autoplay?.pause()
-}
-
-const resumeAutoplay = () => {
-  swiperRef?.autoplay?.resume()
+const handleTouchEnd = (event: TouchEvent) => {
+  const touch = event.changedTouches[0]
+  if (touch) {
+    const deltaX = touch.clientX - touchStartX
+    const deltaY = touch.clientY - touchStartY
+    if (Math.abs(deltaX) > SWIPE_THRESHOLD && Math.abs(deltaX) > Math.abs(deltaY)) {
+      suppressClick = true
+      if (suppressTimer !== null) window.clearTimeout(suppressTimer)
+      suppressTimer = window.setTimeout(() => {
+        suppressClick = false
+        suppressTimer = null
+      }, 320)
+      if (deltaX < 0) goNext()
+      else goPrev()
+    }
+  }
+  startAutoplay()
 }
 
 const handleSelect = (item: FavoriteSlide) => {
+  // 滑动结束浏览器仍会补发 click，这里按标记丢弃，避免误跳详情
+  if (suppressClick) return
   emit('select', item)
+}
+
+const markCoverBroken = (id: string) => {
+  brokenCovers.value.add(id)
 }
 
 /** 失败态重试：重新请求收藏接口 */
 const handleRetry = () => {
   void load()
-}
-
-const markCoverBroken = (id: string) => {
-  brokenCovers.value.add(id)
 }
 
 /** 价格按实际值展示，去掉末尾多余的 0（与 ProductCard 同口径） */
@@ -290,13 +364,26 @@ onMounted(() => {
   void load()
 })
 
+onBeforeUnmount(() => {
+  stopAutoplay()
+  if (suppressTimer !== null) window.clearTimeout(suppressTimer)
+})
+
 defineExpose({ load })
 </script>
 
 <style scoped lang="scss">
 .fav-cf {
-  // 移动端优先：左右留白与大厅卡片一致，横屏时让开安全区
-  padding: 12px max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left));
+  // 移动端优先：轮播满宽（两侧卡片贴边裁切），文字区域单独让开屏幕安全区
+  padding: 12px 0 0;
+  // 卡片宽度：与改造前 Swiper 的 slidesPerView 1.6 观感对齐（两侧各露出小半张卡）
+  --fav-card-w: 57%;
+}
+
+.fav-cf__head,
+.fav-cf__fallback,
+.fav-cf__skeleton {
+  margin-inline: max(14px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-right));
 }
 
 .fav-cf__head {
@@ -364,7 +451,7 @@ defineExpose({ load })
 }
 
 .skeleton-card {
-  width: 62%;
+  width: var(--fav-card-w);
   aspect-ratio: 63 / 52;
   border-radius: var(--r-lg);
   background: linear-gradient(100deg, var(--surface-2) 0%, var(--line-soft) 42%, var(--surface-2) 78%);
@@ -409,31 +496,25 @@ defineExpose({ load })
 }
 
 .fav-cf__stage {
-  // 环形透视：覆盖 Swiper 3D 默认 1200px，透视更平缓，两侧卡片不至于过度变形
-  :deep(.swiper-3d) {
-    perspective: 1500px;
-  }
+  position: relative;
+  // 两侧卡片超出容器时裁掉，避免撑出横向滚动
+  overflow: hidden;
+  padding: 4px 0 10px;
+}
 
-  // 两侧卡片景深模糊 + 压暗：中心卡片保持清晰锐利
-  :deep(.swiper-slide:not(.swiper-slide-active)) .fav-card {
-    filter: blur(1.6px) saturate(0.9) brightness(0.96);
-  }
-
-  // 触摸滑动与页面纵向滚动共存：横向手势交给 Swiper，纵向仍可滚动页面
-  :deep(.swiper) {
-    overflow: hidden;
-    touch-action: pan-y;
-  }
-
-  :deep(.swiper-slide) {
-    height: auto;
-    // 给卡片投影与缩放留出上下呼吸空间
-    padding: 4px 0 10px;
-  }
+.fav-cf__ring {
+  position: relative;
+  // 环形透视：与改造前的 Swiper 3D 观感对齐
+  perspective: 1500px;
+  perspective-origin: 50% 46%;
+  touch-action: pan-y;
 }
 
 .fav-card {
-  position: relative;
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  width: var(--fav-card-w);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line);
@@ -443,11 +524,16 @@ defineExpose({ load })
   // 小半径投影：移动端长列表滚动时大 blur 阴影会逐卡重绘
   box-shadow: 0 1px 2px rgba(60, 45, 25, 0.08), 0 10px 22px -18px rgba(60, 45, 25, 0.42);
   cursor: pointer;
+  transform: translateX(-50%) translateZ(-320px) scale(0.72);
+  transform-origin: 50% 50%;
+  opacity: 0;
+  // 3D 位置与景深模糊都由这两个过渡补间
+  transition: transform 520ms var(--ease), opacity 520ms var(--ease), filter 520ms var(--ease);
+  will-change: transform, opacity, filter;
   -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
-  transition: transform var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
 
   // 金色流光：与产品大厅卡片同一套锥形渐变，按压时沿边框扫过
   &:active::before {
@@ -466,21 +552,32 @@ defineExpose({ load })
     overflow: hidden;
     border-radius: calc(var(--r-lg) - 2px);
     background: var(--surface);
-    transition: box-shadow var(--duration) var(--ease);
+    transition: transform var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
   }
 
-  &:active {
+  &:active .fav-card__content {
     transform: scale(0.98);
-
-    .fav-card__content {
-      box-shadow: 0 0 6px rgba(230, 162, 60, 0.55);
-    }
+    box-shadow: 0 0 6px rgba(230, 162, 60, 0.55);
   }
 
   &:focus-visible {
     outline: 2px solid var(--brand);
     outline-offset: 2px;
   }
+}
+
+// 占位卡：参与文档流撑高舞台，不参与透视与点击
+.fav-card--spacer {
+  position: relative;
+  top: auto;
+  left: auto;
+  width: var(--fav-card-w);
+  margin: 0 auto;
+  visibility: hidden;
+  transform: none;
+  opacity: 1;
+  transition: none;
+  pointer-events: none;
 }
 
 @keyframes fav-card-flow {
@@ -578,6 +675,12 @@ defineExpose({ load })
     max-width: 1200px;
     margin: 0 auto;
     padding: 16px 24px 0;
+  }
+
+  .fav-cf__head,
+  .fav-cf__fallback,
+  .fav-cf__skeleton {
+    margin-inline: 0;
   }
 
   .fav-cf__stage {

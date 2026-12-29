@@ -12,7 +12,6 @@
     "@promo/shared": "workspace:*",
     "exceljs": "^4.4.0",
     "qrcode": "^1.5.4",
-    "swiper": "^11.2.10",
     "vant": "^4.9.0",
     "vue": "^3.5.0",
     "vue-router": "^4.4.0"
