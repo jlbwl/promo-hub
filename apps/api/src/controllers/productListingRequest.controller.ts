@@ -97,3 +97,45 @@ export async function adminReviewProductListingRequest(
       : '已驳回上架申请'
   )
 }
+
+/**
+ * PUT /admin/product-listing-requests/approve-all：一键通过当前所有待审核工单。
+ * 逐条复用单条审核逻辑，单条失败不影响其它工单；结果带回成功/失败数量与失败原因。
+ */
+export async function adminApproveAllProductListingRequests(
+  req: Request,
+  res: Response
+): Promise<void> {
+  const result = await productListingRequestService.approveAllPending(adminName(req))
+
+  // 无论成功多少都留痕：批量操作本身也是一次管理动作
+  await logAdminOperation(req, {
+    operationType: 'update',
+    targetType: 'product',
+    targetId: 'listing-review:approve-all',
+    targetName: `一键通过上架审核工单（${result.total} 条）`,
+    detail: buildAuditDetail({
+      summary: `一键通过上架审核：成功 ${result.successCount} 条，失败 ${result.failureCount} 条`,
+      meta: {
+        待处理条数: result.total,
+        成功条数: result.successCount,
+        失败条数: result.failureCount,
+        失败明细:
+          result.failures.length > 0
+            ? result.failures
+                .map((item) => `${item.productTitle || item.productId}：${item.reason}`)
+                .join('；')
+                .slice(0, 1000)
+            : '无',
+      },
+    }),
+  })
+
+  sendSuccess(
+    res,
+    result,
+    result.failureCount > 0
+      ? `已通过 ${result.successCount} 条，${result.failureCount} 条失败`
+      : `已通过 ${result.successCount} 条上架申请`
+  )
+}

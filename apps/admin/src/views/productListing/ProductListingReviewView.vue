@@ -41,6 +41,14 @@
         搜索
       </el-button>
       <el-button
+        type="success"
+        :loading="batchApproving"
+        :disabled="batchApproving"
+        @click="handleApproveAll"
+      >
+        一键通过
+      </el-button>
+      <el-button
         @click="openScopeDialog"
       >
         资源分配
@@ -479,7 +487,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { get } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
@@ -487,6 +495,8 @@ import { formatDate } from '@promo/shared/utils/helpers'
 import type { Product } from '@promo/shared/types'
 import {
   EMPTY_TEAM_SCOPE,
+  approveAllPendingProductListingRequests,
+  fetchPendingProductListingCount,
   fetchProductListingRequests,
   fetchProductTeamScopes,
   fetchTeamOptions,
@@ -683,6 +693,68 @@ const handleReview = async (
     if (error !== 'cancel' && error !== 'close') {
       ElMessage.error(getErrorMessage(error, '审核失败'))
     }
+  }
+}
+
+// ---------- 一键通过当前所有待审核工单 ----------
+const batchApproving = ref(false)
+
+const handleApproveAll = async (): Promise<void> => {
+  if (batchApproving.value) return
+
+  let pendingCount = 0
+  try {
+    pendingCount = await fetchPendingProductListingCount()
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '读取待审核数量失败'))
+    return
+  }
+  if (pendingCount === 0) {
+    ElMessage.info('当前没有待审核的上架申请')
+    return
+  }
+
+  try {
+    await ElMessageBox.confirm(
+      `当前有 ${pendingCount} 条待审核上架申请，确认全部通过并上架？`,
+      '一键通过审核',
+      {
+        confirmButtonText: '全部通过',
+        cancelButtonText: '取消',
+        type: 'warning',
+      }
+    )
+  } catch {
+    return
+  }
+
+  batchApproving.value = true
+  try {
+    const result = await approveAllPendingProductListingRequests()
+    if (result.total === 0) {
+      ElMessage.info('当前没有待审核的上架申请')
+    } else if (result.failureCount === 0) {
+      ElMessage.success(`已通过 ${result.successCount} 条上架申请`)
+    } else {
+      // 失败原因逐条展示，方便直接排查；列表刷新后剩余待审核即为失败项
+      const text = [
+        `成功 ${result.successCount} 条，失败 ${result.failureCount} 条：`,
+        ...result.failures.map(
+          (item, index) => `${index + 1}. ${item.productTitle || item.productId}：${item.reason}`
+        ),
+      ].join('\n')
+      await ElMessageBox.alert(
+        h('div', { style: 'white-space: pre-line; line-height: 20px; max-height: 320px; overflow-y: auto' }, text),
+        '一键通过结果',
+        { confirmButtonText: '知道了', type: 'warning' }
+      )
+    }
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '一键通过失败'))
+  } finally {
+    batchApproving.value = false
+    await loadList()
+    void refreshListingReviewUnread()
   }
 }
 

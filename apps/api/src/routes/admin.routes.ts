@@ -51,6 +51,7 @@ import {
   adminArchiveBanner,
 } from '../controllers/promo.controller.js'
 import {
+  adminApproveAllProductListingRequests,
   adminListProductListingRequests,
   adminProductListingPendingCount,
   adminReviewProductListingRequest,
@@ -82,6 +83,8 @@ router.put('/admin/products/:id/offline', requireAdmin, adminOfflineProduct)
 // 商品上架审核：经理提交被下架商品后生成工单，管理员审核通过即完成上架
 router.get('/admin/product-listing-requests', requireAdmin, asyncHandler(adminListProductListingRequests))
 router.get('/admin/product-listing-requests/pending-count', requireAdmin, asyncHandler(adminProductListingPendingCount))
+// 一键通过：逐条复用单条审核逻辑，单条失败不影响其它工单
+router.put('/admin/product-listing-requests/approve-all', requireAdmin, asyncHandler(adminApproveAllProductListingRequests))
 router.put('/admin/product-listing-requests/:id/review', requireAdmin, asyncHandler(adminReviewProductListingRequest))
 // 订单资源分配：产品对用户端团队的可见范围（全部 / 指定），已上架产品也可随时调整
 router.get('/admin/team-options', requireAdmin, asyncHandler(adminListTeamOptions))

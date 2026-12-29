@@ -72,6 +72,30 @@ export async function fetchPendingProductListingCount(): Promise<number> {
   return res.data.count
 }
 
+/** 一键通过时的单条失败明细 */
+export interface BatchApproveListingFailure {
+  requestId: string
+  productId: string
+  productTitle: string
+  reason: string
+}
+
+export interface BatchApproveListingResult {
+  total: number
+  successCount: number
+  failureCount: number
+  failures: BatchApproveListingFailure[]
+}
+
+/** 一键通过当前所有待审核上架申请（服务端逐条审核，单条失败不影响其它条） */
+export async function approveAllPendingProductListingRequests(): Promise<BatchApproveListingResult> {
+  const res = await put<BatchApproveListingResult>(
+    '/admin/product-listing-requests/approve-all',
+    {}
+  )
+  return res.data
+}
+
 /** 团队下拉选项：用户端团队名称去重 */
 export async function fetchTeamOptions(): Promise<string[]> {
   const res = await get<{ teams: string[] }>('/admin/team-options')

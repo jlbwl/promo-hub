@@ -29,10 +29,13 @@ import {
   type ProductTeamScopeInput,
 } from './ProductTeamScopeService.js'
 import { readYuan } from '../utils/moneyDualWrite.js'
+import { MAX_PAGE_SIZE } from '../utils/pagination.js'
 import logger from '../utils/logger.js'
 
 const STATUSES: ProductListingRequestStatus[] = ['pending', 'approved', 'rejected']
 const REVIEW_ACTIONS = ['approve', 'reject'] as const
+/** 一键通过单次处理的工单上限：防止历史积压过大时一次请求长时间占用 */
+const BATCH_APPROVE_LIMIT = 200
 
 export type ProductListingReviewAction = (typeof REVIEW_ACTIONS)[number]
 
@@ -56,6 +59,22 @@ export interface ProductListingReviewResult {
   teamScope?: { mode: ProductTeamScopeMode; teamNames: string[] }
   /** 同链接冲突提示（已自动下架低价产品），无需提示时为空 */
   linkConflictNotice?: string
+}
+
+/** 一键通过时的单条失败明细：失败不影响其它工单 */
+export interface ProductListingBatchApproveFailure {
+  requestId: string
+  productId: string
+  productTitle: string
+  reason: string
+}
+
+export interface ProductListingBatchApproveResult {
+  /** 本次实际尝试处理的条数 */
+  total: number
+  successCount: number
+  failureCount: number
+  failures: ProductListingBatchApproveFailure[]
 }
 
 function readText(value: unknown, label: string, maxLength: number): string {
@@ -265,6 +284,50 @@ export class ProductListingRequestService {
       productId: product.id,
       productTitle: product.title,
       action: reviewAction,
+    }
+  }
+
+  /**
+   * 一键通过当前所有待审核工单：
+   * - 逐条复用 review（商品置为 published、缓存失效、同链接校验、工单闭环等副作用与单条通过一致），
+   *   不提交订单资源分配，保持产品原有分配；
+   * - 单条失败只记入失败清单，不影响其它工单；
+   * - 空列表直接返回全 0 结果。
+   */
+  async approveAllPending(adminName: string): Promise<ProductListingBatchApproveResult> {
+    const handled = new Set<string>()
+    const failures: ProductListingBatchApproveFailure[] = []
+    let successCount = 0
+
+    // 通过的工单不再属于 pending，因此每轮都取第一页即可推进；
+    // handled 用于跳过刚失败的工单，避免它们被反复重试成死循环。
+    while (handled.size < BATCH_APPROVE_LIMIT) {
+      const { list } = await this.list({ status: 'pending', page: 1, pageSize: MAX_PAGE_SIZE })
+      const pending = list.filter((item) => !handled.has(item.id))
+      if (pending.length === 0) break
+
+      for (const item of pending) {
+        if (handled.size >= BATCH_APPROVE_LIMIT) break
+        handled.add(item.id)
+        try {
+          await this.review(item.id, 'approve', '', adminName)
+          successCount += 1
+        } catch (error) {
+          failures.push({
+            requestId: item.id,
+            productId: item.productId,
+            productTitle: item.productTitle,
+            reason: getErrorMessage(error, '审核失败'),
+          })
+        }
+      }
+    }
+
+    return {
+      total: handled.size,
+      successCount,
+      failureCount: failures.length,
+      failures,
     }
   }
 
