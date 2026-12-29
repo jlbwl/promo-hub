@@ -65,11 +65,14 @@
   --tabbar-line: #eae1d1;
   --tabbar-glow: rgba(138, 82, 34, 0.18);
 
-  /* 悬浮底栏：容器高度 / 与屏幕底边的间距 / 内容区需预留的总高度（含 iPhone 底部横条安全区） */
+  /* 悬浮底栏：容器高度 / 中间凸台高出平沿的高度 / 与屏幕底边的间距 /
+     内容区需预留的总高度（按「凸台顶 → 安全区底」的完整高度算，滚到底不会被压住） */
   --tabbar-dock-height: 78px;
+  --tabbar-dock-rise: 24px;
   --tabbar-dock-gap: 10px;
   --tabbar-dock-offset: calc(
-    var(--tabbar-dock-height) + var(--tabbar-dock-gap) + env(safe-area-inset-bottom, 0px)
+    var(--tabbar-dock-height) + var(--tabbar-dock-rise) + var(--tabbar-dock-gap) +
+      env(safe-area-inset-bottom, 0px)
   );
 
   /* 圆角 */

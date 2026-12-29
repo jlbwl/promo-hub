@@ -431,6 +431,9 @@ watch(
   padding: 0 4px;
   border: none;
   background: transparent;
+  // 底栏整体压在产品大厅的分类吸顶条（.home-mast z-index:20）/ 分组吸顶标题（z-index:10）之上，
+  // 保证胶囊与凸台的白色背景始终完整；搜索面板 2200、Vant 弹层 2000+、使用说明 3000 仍在底栏之上
+  z-index: 500;
   box-shadow: none;
   overflow: visible;
 }
@@ -454,11 +457,12 @@ watch(
   background: var(--surface);
 }
 
-// 凸台：与 FAB 同心的圆拱（凸拱 r36、拱顶高出平沿 24px），两侧用 r14 凹拱肩
-// 平滑收进容器平沿；白环在 FAB 上沿保持约 6px
+// 凸台：与 FAB 同心的圆拱（凸拱 r36、拱顶高出平沿 --tabbar-dock-rise=24px），
+// 两侧用 r22 凹拱肩平滑收进容器平沿；白环在 FAB 上沿保持约 6px。
+// 路径按 24px 拱高绘制（viewBox 里平沿在 y=24），改 rise 需同步改路径
 :deep(.tabbar-dock-shape__bump) {
   position: absolute;
-  top: -24px;
+  top: calc(-1 * var(--tabbar-dock-rise));
   left: 50%;
   width: 120px;
   height: 44px;
@@ -496,10 +500,11 @@ watch(
   right: -6px;
 }
 
-// 中间预留位：与 Tab 项等宽，保证凸起按钮落在容器正中
+// 中间预留位：与 Tab 项等宽，保证凸起按钮落在容器正中；本身不接点击，避免透明区域吃掉触摸
 .tabbar-search-slot {
   flex: 1 1 0;
   min-width: 0;
+  pointer-events: none;
 }
 
 // 凸起的搜索键：暖棕圆形 FAB 坐在容器中间的白色凸台上（与凸台同心，露出上沿 18px）；
@@ -508,7 +513,7 @@ watch(
   position: fixed;
   bottom: calc(var(--tabbar-dock-gap) + env(safe-area-inset-bottom, 0px) + var(--tabbar-dock-height) - 42px);
   left: 50%;
-  z-index: 101;
+  z-index: 501;
   display: grid;
   place-items: center;
   width: 60px;
@@ -552,7 +557,7 @@ watch(
   position: fixed;
   bottom: calc(var(--tabbar-dock-gap) + env(safe-area-inset-bottom, 0px) + 16px);
   left: 50%;
-  z-index: 101;
+  z-index: 501;
   color: var(--brand);
   font-size: 13px;
   font-weight: 600;
