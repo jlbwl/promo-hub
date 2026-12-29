@@ -37,6 +37,8 @@ export const targetTypeLabels: Record<string, string> = {
   admin: '管理员',
   // 用户端结算中心的对账动作（一键对账 / 单批次确认）
   notification: '通知对账',
+  // 渠道经理入驻申请（审核通过会同时创建渠道账号）
+  managerApplication: '入驻申请',
 }
 
 // 仅映射到管理端真实存在的模块路由；产品/管理员没有管理页面，不提供跳转
@@ -47,6 +49,7 @@ export const targetModuleRoutes: Record<string, { path: string; label: string }>
   category: { path: '/categories', label: '派单管理' },
   // 二维码的生成与保存入口在分类管理页
   qrcode: { path: '/categories', label: '派单管理' },
+  managerApplication: { path: '/manager-applications', label: '渠道经理入驻审核' },
 }
 
 // 目标已删除（删除日志）或类型没有对应页面时不可跳转，避免死链

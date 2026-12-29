@@ -72,6 +72,13 @@
             <el-menu-item index="/managers">
               渠道管理
             </el-menu-item>
+            <el-menu-item index="/manager-applications">
+              <span>渠道经理入驻审核</span>
+              <span
+                v-if="managerApplicationUnreadCount > 0"
+                class="menu-badge"
+              >{{ managerApplicationUnreadCount > 99 ? '99+' : managerApplicationUnreadCount }}</span>
+            </el-menu-item>
             <el-menu-item index="/users">
               推广团队管理
             </el-menu-item>
@@ -194,6 +201,10 @@ import {
   listingReviewUnreadCount,
   refreshListingReviewUnread,
 } from '../views/productListing/useListingReviewUnread'
+import {
+  managerApplicationUnreadCount,
+  refreshManagerApplicationUnread,
+} from '../views/managerApplication/useApplicationUnread'
 
 const route = useRoute()
 const router = useRouter()
@@ -263,6 +274,7 @@ onMounted(() => {
   // 进入后台拉一次未读数，低频场景不轮询
   void refreshFeedbackUnread()
   void refreshListingReviewUnread()
+  void refreshManagerApplicationUnread()
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)

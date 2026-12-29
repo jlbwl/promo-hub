@@ -21,6 +21,7 @@ import kbAdminRoutes from './kbAdmin.routes.js'
 import marketingLinkRoutes from './marketingLink.routes.js'
 import notificationRoutes from './notification.routes.js'
 import managerNotificationRoutes from './managerNotification.routes.js'
+import managerApplicationRoutes from './managerApplication.routes.js'
 import aiWorkbenchRoutes from './aiWorkbench.routes.js'
 
 const router: Router = Router()
@@ -57,6 +58,8 @@ router.use(marketingLinkRoutes)
 router.use(notificationRoutes)
 // 渠道经理站内消息：产品被同链接高价产品替代下架等运营通知
 router.use(managerNotificationRoutes)
+// 渠道经理入驻申请：公开表单提交 + 管理端审核（通过后创建启用态渠道账号）
+router.use(managerApplicationRoutes)
 // 渠道经理 AI 工作台：价格表 + 资料文件识别预览与变更提交
 router.use(aiWorkbenchRoutes)
 

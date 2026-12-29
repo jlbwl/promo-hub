@@ -13,6 +13,7 @@ declare module 'vue-router' {
 
 // 页面组件 - 懒加载
 const LoginView = () => import('@/views/LoginView.vue')
+const JoinApplyView = () => import('@/views/join/JoinApplyView.vue')
 const DashboardView = () => import('@/views/DashboardView.vue')
 const ProductListView = () => import('@/views/product/ProductListView.vue')
 const ProductEditView = () => import('@/views/product/ProductEditView.vue')
@@ -30,6 +31,12 @@ const routes: RouteRecordRaw[] = [
     name: 'Login',
     component: LoginView,
     meta: { title: '登录' }
+  },
+  {
+    path: '/join',
+    name: 'ManagerJoinApply',
+    component: JoinApplyView,
+    meta: { title: '渠道经理入驻申请' }
   },
   {
     path: '/',

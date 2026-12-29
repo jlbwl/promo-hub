@@ -23,6 +23,7 @@ export interface AdminOperationInfo {
     | 'promo'
     | 'feedback'
     | 'notification'
+    | 'managerApplication'
   targetId: string
   targetName: string
   reason?: string

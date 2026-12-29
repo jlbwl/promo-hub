@@ -102,6 +102,10 @@
                 label="通知对账"
                 value="notification"
               />
+              <el-option
+                label="入驻申请"
+                value="managerApplication"
+              />
             </el-select>
           </el-form-item>
           <el-form-item label="操作人">
@@ -240,6 +244,10 @@
           <el-option
             label="通知对账"
             value="notification"
+          />
+          <el-option
+            label="入驻申请"
+            value="managerApplication"
           />
         </el-select>
         <el-select

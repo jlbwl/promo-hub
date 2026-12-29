@@ -139,9 +139,20 @@ export const feedbackLimiter = createLimiter({
   }
 })
 
+// 渠道经理入驻申请提交限流：公开表单，按 IP 抑制脚本批量提交与证照刷写
+export const managerApplicationLimiter = createLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    code: 429,
+    message: '提交过于频繁，请稍后再试'
+  }
+})
+
 // 阶段 2：用户端收款码上传限流，防止脚本反复写盘
-export const paymentUploadLimiter = createLimiter({
-  windowMs: 60 * 1000,
+export const paymentUploadLimiter = createLimiter({  windowMs: 60 * 1000,
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,

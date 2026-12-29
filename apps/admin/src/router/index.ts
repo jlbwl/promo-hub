@@ -43,6 +43,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '渠道管理' }
       },
       {
+        path: 'manager-applications',
+        name: 'ManagerApplications',
+        component: () => import('../views/managerApplication/ManagerApplicationReviewView.vue'),
+        meta: { title: '渠道经理入驻审核' }
+      },
+      {
         path: 'users',
         name: 'UserList',
         component: () => import('../views/user/UserListView.vue'),

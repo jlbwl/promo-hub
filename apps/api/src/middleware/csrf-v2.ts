@@ -107,6 +107,9 @@ export function csrfVerify(req: Request, res: Response, next: NextFunction) {
     '/users/sms/login',
     '/users/register',
 
+    // 渠道经理入驻申请：对外分享的公开表单，提交时尚无登录态
+    '/manager-applications',
+
     // Token 刷新（access token 可能已过期）；登出仍需校验 CSRF，前端会带 X-CSRF-Token
     '/auth/refresh',
     '/users/refresh',

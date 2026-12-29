@@ -578,6 +578,20 @@ jobs:
                 fi ;;
             esac
 
+            APPLICATION_DOC_DIR=$(grep -E '^MANAGER_APPLICATION_DOC_DIR=' "$BK/api.env" 2>/dev/null | head -n 1 | cut -d= -f2- || true)
+            APPLICATION_DOC_DIR="${APPLICATION_DOC_DIR:-/www/wwwroot/promo-manager-application-data/docs}"
+            case "$APPLICATION_DOC_DIR" in
+              "$DEPLOY_DIR"|"$DEPLOY_DIR"/*)
+                echo "⚠️ MANAGER_APPLICATION_DOC_DIR 指向发布目录内（$APPLICATION_DOC_DIR），跳过入驻证照备份" ;;
+              *)
+                if [ -d "$APPLICATION_DOC_DIR" ] && [ -n "$(find "$APPLICATION_DOC_DIR" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+                  tar czf "$BK/manager-application-docs.tar.gz" -C "$(dirname "$APPLICATION_DOC_DIR")" "$(basename "$APPLICATION_DOC_DIR")"
+                  tar -tzf "$BK/manager-application-docs.tar.gz" > /dev/null
+                  chmod 600 "$BK/manager-application-docs.tar.gz"
+                  echo "✅ 入驻证照备份完成（来源 $APPLICATION_DOC_DIR）"
+                fi ;;
+            esac
+
             if [ -f /etc/nginx/conf.d/promo-hub.conf ]; then
               cp -a /etc/nginx/conf.d/promo-hub.conf "$BK/promo-hub.conf"
               echo "✅ nginx 配置备份完成"
