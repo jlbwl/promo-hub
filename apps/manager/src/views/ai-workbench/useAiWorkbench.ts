@@ -50,6 +50,10 @@ export interface AiPreviewItem {
   republish: boolean
   requiresPublishedConfirm: boolean
   noteTypes: string[]
+  /** 无编号渠道未匹配时最接近的 1-3 个价格单行，供「指定为…」 */
+  nearMisses?: Array<{ rowIndex: number; label: string; score: number }>
+  /** 该预览行对应的资料文件名（人工指定时回传） */
+  docFileNames?: string[]
 }
 
 export interface AiSheetSummary {
@@ -153,6 +157,8 @@ export function useAiWorkbench() {
   const sheetMode = ref<'image' | 'text'>('image')
   /** 价格表文本（markdown / TSV / CSV） */
   const sheetText = ref('')
+  /** 预览里「指定为…」的人工归属：资料文件名 → 价格单行下标（仅本批次有效） */
+  const sheetRowOverrides = ref<Record<string, number>>({})
   const docFiles = ref<File[]>([])
   const categoryId = ref('')
   const categories = ref<ProductCategory[]>([])
@@ -213,6 +219,10 @@ export function useAiWorkbench() {
     if (sheetOcrJson) form.append('priceSheetOcr', sheetOcrJson)
     for (const file of docFiles.value) form.append('docs', file)
     if (categoryId.value) form.append('defaultCategoryId', categoryId.value)
+    // 预览里「指定为…」的人工归属，只在本次批次内有效
+    if (Object.keys(sheetRowOverrides.value).length > 0) {
+      form.append('sheetRowOverrides', JSON.stringify(sheetRowOverrides.value))
+    }
     return form
   }
 
@@ -237,7 +247,7 @@ export function useAiWorkbench() {
     return requestAnalyze(JSON.stringify(payload))
   }
 
-  const analyze = async (): Promise<void> => {
+  const analyze = async (options: { keepOverrides?: boolean } = {}): Promise<void> => {
     if (sheetMode.value === 'text') {
       if (!sheetText.value.trim()) {
         ElMessage.warning('请先粘贴价格表文本')
@@ -251,6 +261,8 @@ export function useAiWorkbench() {
       ElMessage.warning('请上传至少一个资料文件（.docx）')
       return
     }
+    // 换了价格表/资料后，上一批次的人工指定必须失效，避免串到新表上
+    if (!options.keepOverrides) sheetRowOverrides.value = {}
     analyzing.value = true
     results.value = null
     progress.value = 0
@@ -301,6 +313,13 @@ export function useAiWorkbench() {
       analyzing.value = false
       progressText.value = ''
     }
+  }
+
+  /** 预览里「指定为…」：记下人工归属并重跑本批次，让该资料挂到指定价格单行 */
+  const assignRow = async (fileName: string, rowIndex: number): Promise<void> => {
+    if (!fileName) return
+    sheetRowOverrides.value = { ...sheetRowOverrides.value, [fileName]: rowIndex }
+    await analyze({ keepOverrides: true })
   }
 
   const toggleAll = (value: boolean): void => {
@@ -384,6 +403,8 @@ export function useAiWorkbench() {
     executableCount,
     fetchCategories,
     analyze,
+    assignRow,
+    sheetRowOverrides,
     toggleAll,
     commit,
     reset

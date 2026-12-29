@@ -1281,6 +1281,81 @@ describe('matchDocToRow 限定语（真实文件名 + 真实价格单）', () =>
   })
 })
 
+describe('matchDocToRow 限定语三档 + 名称核心词（本轮三条真实报错样本）', () => {
+  const rows = parseSheetText(
+    readFileSync('apps/api/src/utils/__tests__/fixtures/aiWorkbench/taggedSheetText.md', 'utf8')
+  ).rows
+  const matchByFileName = (fileName: string) => {
+    const parsed = parseDocxTitle(fileName)
+    return matchDocToRow([parsed.productName, parsed.baseName].join(' '), rows, {
+      qualifier: extractQualifier(parsed.productName)
+    })
+  }
+
+  it('括号里是交单方式（下号短信）时不再当限定语：工行三方一拖N → 工行一拖N', () => {
+    const parsed = parseDocxTitle('12.29 工行三方一拖N-立返（下号短信）(23).docx')
+    expect(extractQualifier(parsed.productName)).toBe('一拖N')
+    const match = matchByFileName('12.29 工行三方一拖N-立返（下号短信）(23).docx')
+    expect(match.rowIndex).not.toBeNull()
+    expect(rows[match.rowIndex as number].rawName).toBe('工行一拖N')
+  })
+
+  it('括号里是数值说明（入金0.01）时忽略，不算限定语', () => {
+    const parsed = parseDocxTitle('12.29 华兴二类户（入金0.01）-数据单(23).docx')
+    expect(extractQualifier(parsed.productName)).toBe('二类户')
+    const match = matchByFileName('12.29 华兴二类户（入金0.01）-数据单(23).docx')
+    expect(match.rowIndex).not.toBeNull()
+    expect(rows[match.rowIndex as number].rawName).toBe('华兴二类户入金')
+  })
+
+  it('「添加企微」与「企微」是同一限定语（互相包含不判冲突）', () => {
+    const match = matchByFileName('12.29 西南限三任意卡（添加企微）(23).docx')
+    expect(match.rowIndex).not.toBeNull()
+    expect(rows[match.rowIndex as number].rawName).toBe('西南限三任意卡（企微）')
+  })
+
+  it('限定语互斥仍然硬过滤（订阅版 vs 开通otc）', () => {
+    const match = matchDocToRow('12.29 中泰不限三任意卡（订阅版）', rows, { qualifier: '订阅版' })
+    expect(match.rowIndex).not.toBeNull()
+    const labels = match.candidates.map((candidate) => candidate.label)
+    expect(labels.some((label) => label.includes('开通otc'))).toBe(false)
+  })
+
+  it('守卫：名称核心词不得把并列歧义变成自动匹配（中泰不限三任意卡 无限定语）', () => {
+    const match = matchByFileName('12.29 中泰不限三任意卡.doc')
+    expect(match.rowIndex).toBeNull()
+    expect(match.ambiguous).toBe(true)
+    expect(match.reason).toContain('同时匹配多行')
+    // 并列的三行分数必须仍然相同，说明核心词没有偷偷给某一行加分
+    const tied = match.candidates.filter((candidate) => candidate.score === match.score)
+    expect(tied.length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('守卫：限定语一致时才能定向命中，不会被并列拖走', () => {
+    const match = matchByFileName('12.29 中泰不限三任意卡（新开OTC）.doc')
+    expect(match.rowIndex).not.toBeNull()
+    expect(rows[match.rowIndex as number].qualifier).toBe('开通otc')
+  })
+
+  it('失败时给出子原因与最接近的 1-3 行，供「指定为…」兜底', () => {
+    // 兴业只有一行且限定语互斥 → 候选被踢光，但仍要给出最接近行，供经理一键指定
+    const match = matchByFileName('12.29 兴业不限三任意卡（订阅版）.doc')
+    expect(match.rowIndex).toBeNull()
+    expect(match.reason).toContain('互斥')
+    expect(match.nearMisses?.length).toBeGreaterThan(0)
+    expect(match.nearMisses?.length).toBeLessThanOrEqual(3)
+    expect(match.nearMisses?.every((item) => Number.isInteger(item.rowIndex))).toBe(true)
+    expect(rows[match.nearMisses?.[0].rowIndex as number].rawName).toBe('兴业不限三任意卡（限制苹果手机）传图')
+  })
+
+  it('未识别出券商时明确归因，不伪造候选', () => {
+    const match = matchDocToRow('某某渠道资料', rows, { qualifier: '' })
+    expect(match.rowIndex).toBeNull()
+    expect(match.reason).toContain('未能从文件名/正文识别出券商')
+    expect(match.candidates).toHaveLength(0)
+  })
+})
+
 describe('低质量 OCR 不产出错误数据', () => {
   it('本地 tesseract 原图词表：整表为 0 行，并标记 ocrQuality=low', () => {
     const sheet = parsePriceSheet(taggedSheetLowQualityWords as SheetOcrPayload)

@@ -164,7 +164,7 @@
           type="primary"
           :loading="analyzing"
           :disabled="analyzing || (sheetMode === 'text' ? !sheetText.trim() : !priceSheetFile) || docFiles.length === 0"
-          @click="analyze"
+          @click="analyze()"
         >
           开始识别
         </el-button>
@@ -425,6 +425,22 @@
               {{ codeLabel(row.code) }}
             </div>
             <div
+              v-if="row.action === 'manual' && row.nearMisses && row.nearMisses.length > 0"
+              class="near-miss"
+            >
+              <span class="sub-text">最接近：</span>
+              <el-button
+                v-for="candidate in row.nearMisses"
+                :key="`nm-${candidate.rowIndex}`"
+                link
+                type="primary"
+                size="small"
+                @click="assignRow(row.docFileNames?.[0] ?? '', candidate.rowIndex)"
+              >
+                指定为 {{ candidate.label }}（{{ candidate.score }} 分）
+              </el-button>
+            </div>
+            <div
               v-for="(warning, index) in row.warnings"
               :key="`w-${index}`"
               class="warning-text"
@@ -580,6 +596,7 @@ const {
   executableCount,
   fetchCategories,
   analyze,
+  assignRow,
   toggleAll,
   commit,
   reset
@@ -945,6 +962,14 @@ onUnmounted(() => {
   font-size: 12px;
   color: var(--el-color-primary);
   word-break: break-all;
+}
+
+.near-miss {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
 }
 
 .unmatched {

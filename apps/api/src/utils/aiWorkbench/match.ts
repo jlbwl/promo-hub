@@ -54,6 +54,16 @@ const QUALIFIER_SUFFIXES = [
 ]
 const QUALIFIER_PAREN = /[（(]([^（）()]{1,24})[）)]/g
 
+/**
+ * 交单方式/结算方式词：属于「要求/备注」维度，写进括号也不是产品身份限定语。
+ * 真实样本「工行三方一拖N-立返（下号短信）」的括号就是交单方式，
+ * 若当成限定语会与价格单行的「一拖N」判互斥，导致整行被踢掉。
+ */
+const DELIVERY_WORDS = /(按文件交单|按文件|文件交单|下号短信|短信|传截图|传图|截图|立返|数据结算|出数据结果|出数据|秒下|包下号)/g
+
+/** 括号里是纯数值说明（「入金0.01」「扣2元」）的，属于同义说明，不参与匹配 */
+const NUMERIC_PAREN = /[\d.]+[\s%元]*$/
+
 /** 限定语比较键：去空白/连字符/括号，限制↔限、新开↔开通、企业微信↔企微 归一，ASCII 小写 */
 export function normalizeQualifier(input: string): string {
   return normalizeCellText(input)
@@ -63,6 +73,40 @@ export function normalizeQualifier(input: string): string {
     .replace(/新开/g, '开通')
     .replace(/企业微信/g, '企微')
     .toLowerCase()
+}
+
+/** 限定语里的动词前缀：「添加企微」与「企微」是同一个限定语 */
+const QUALIFIER_VERB_PREFIX = /^(?:添加|加|开通|办理|支持|需要)+/
+
+/**
+ * 匹配用的限定语比较键：在 normalizeQualifier 之上再剥掉动词前缀。
+ * 单独一个函数是为了不动 normalizeQualifier——它同时用于业务键与标题，
+ * 改动会让老两种版式的键与历史数据对不上。
+ */
+export function qualifierMatchKey(input: string): string {
+  const base = normalizeQualifier(input)
+  if (!base) return ''
+  const stripped = base.replace(QUALIFIER_VERB_PREFIX, '')
+  return stripped.length >= 2 ? stripped : base
+}
+
+/**
+ * 两个限定语的关系：
+ * - equal：完全一致（加分）
+ * - contains：一方包含另一方（「二类户」vs「二类户入金」），视为同义说明，不加分也不判冲突
+ * - conflict：互不相容（「订阅版」vs「开通otc」），直接排除该行
+ * - none：任一为空，不参与判定
+ */
+export function qualifierRelation(
+  left: string,
+  right: string
+): 'equal' | 'contains' | 'conflict' | 'none' {
+  const a = qualifierMatchKey(left)
+  const b = qualifierMatchKey(right)
+  if (!a || !b) return 'none'
+  if (a === b) return 'equal'
+  if (a.includes(b) || b.includes(a)) return 'contains'
+  return 'conflict'
 }
 
 /**
@@ -96,7 +140,12 @@ export function qualifierParts(input: string, skipText = ''): string[] {
     const inner = match[1]
     // 括号里是纯数字/日期（如「（23）」「（10.20）」）的不算限定语
     if (/^[\d.\-/()\s]+$/.test(inner)) continue
-    push(inner, match.index ?? 0)
+    // 括号里是数值说明（「入金0.01」「扣2元」）：同义说明，不参与匹配
+    if (NUMERIC_PAREN.test(inner.trim())) continue
+    // 括号里是交单/结算方式（「下号短信」「传图」）：属于要求列，不是身份限定语
+    const withoutDelivery = normalizeCellText(inner.replace(DELIVERY_WORDS, ''))
+    if (normalizeQualifier(withoutDelivery).length < 2) continue
+    push(withoutDelivery, match.index ?? 0)
   }
   for (const suffix of QUALIFIER_SUFFIXES) {
     const index = lower.indexOf(suffix)
@@ -261,6 +310,8 @@ export interface RowMatch {
   ambiguous: boolean
   score: number
   candidates: RowMatchCandidate[]
+  /** 失败时最接近的 1-3 行（忽略硬过滤后的分数排序），用于「指定为…」兜底 */
+  nearMisses?: RowMatchCandidate[]
   reason: string
 }
 
@@ -293,6 +344,20 @@ function requirementHits(text: string, requirement: string): number {
 }
 
 /**
+ * 名称核心词：价格单行名称去掉券商后的部分（「华兴二类户入金」→「二类户入金」）。
+ *
+ * 存在的意义：像「华兴二类户入金」「工行一拖N」这类行，卡种与户类型列都是空的，
+ * 只有「券商」一个维度可加分，封顶 4-5 分永远够不到阈值，但它们的名称本身
+ * 就是最可靠的身份信息，必须让它参与打分。
+ */
+function nameCore(row: SheetRow): string {
+  const broker = normalizeBrokerName(row.broker ?? '')
+  const name = squeeze(row.rawName || row.productName || '')
+  const core = broker && name.startsWith(broker) ? name.slice(broker.length) : name
+  return core.length >= 2 ? core : ''
+}
+
+/**
  * 文档（文件名主体 + 正文首段）匹配到价格单行。
  * 返回 rowIndex=null 时由调用方转人工，reason 直接展示给经理。
  *
@@ -320,34 +385,69 @@ export function matchDocToRow(
   const textLimit = normalizeLimitType(text)
   const docQualifier = normalizeQualifier(options.qualifier ?? '')
   const candidates: RowMatchCandidate[] = []
+  /** 被硬过滤掉的行：分数照算，供「最接近」展示与失败归因 */
+  const blocked: Array<{ rowIndex: number; label: string; score: number; by: 'qualifier' | 'card'; detail: string }> = []
 
   rows.forEach((row, index) => {
     if (!brokerHit[index]) return
     const card = cards[index]
+    const limit = normalizeLimitType(row.limitType ?? '')
+    const qualifier = qualifiers[index]
+    const relation = qualifierRelation(docQualifier, qualifier)
+    const core = nameCore(row)
+
+    let score = 4
+    if (card && text.includes(card)) score += 3
+    if (limit && textLimit === limit) score += 2
+    if (relation === 'equal') score += 2
+    if (core && text.includes(core)) score += 2
+    score += requirementHits(text, row.requirement ?? '')
+    const label = positionalTitle(row)
+
     // 卡种冲突：正文提到的是别的卡种，却没提本行卡种 → 该行必然不是它
     if (card) {
       const conflicted = cards.some(
         (other, otherIndex) =>
           otherIndex !== index && Boolean(other) && other !== card && text.includes(other) && !text.includes(card)
       )
-      if (conflicted) return
+      if (conflicted) {
+        blocked.push({ rowIndex: index, label, score, by: 'card', detail: `资料未提「${card}」` })
+        return
+      }
     }
-    // 限定语冲突：资料写的是「（开通otc）」，本行是「（订阅版）」→ 直接判不匹配，不参与打分
-    const qualifier = qualifiers[index]
-    if (qualifier && docQualifier && qualifier !== docQualifier) return
+    // 限定语互斥才排除：资料写「（开通otc）」、本行是「（订阅版）」→ 不参与打分；
+    // 一方包含另一方（「二类户」vs「二类户入金」）按同义说明处理，不再硬踢。
+    if (relation === 'conflict') {
+      blocked.push({
+        rowIndex: index,
+        label,
+        score,
+        by: 'qualifier',
+        detail: `资料「${normalizeCellText(options.qualifier ?? '') || '-'}」/ 表内「${row.qualifier || '-'}」`
+      })
+      return
+    }
 
-    let score = 4
-    if (card && text.includes(card)) score += 3
-    const limit = normalizeLimitType(row.limitType ?? '')
-    if (limit && textLimit === limit) score += 2
-    if (qualifier && docQualifier === qualifier) score += 2
-    score += requirementHits(text, row.requirement ?? '')
-
-    candidates.push({ rowIndex: index, score, label: positionalTitle(row) })
+    candidates.push({ rowIndex: index, score, label })
   })
 
+  /** 被硬过滤的行也参与「最接近」展示：分数照算，只是不参与自动匹配 */
+  const nearMisses: RowMatchCandidate[] = [
+    ...candidates,
+    ...blocked.map(({ rowIndex, label, score }) => ({ rowIndex, label, score }))
+  ]
+    .sort((left, right) => right.score - left.score)
+    .slice(0, 3)
+
   if (candidates.length === 0) {
-    return { ...empty, reason: '价格表中没有与该资料对应的产品行' }
+    const qualifierBlocked = blocked.filter((item) => item.by === 'qualifier')
+    const reason =
+      qualifierBlocked.length > 0
+        ? `限定语与价格单同券商行互斥（${qualifierBlocked[0].detail}），未自动归属`
+        : blocked.length > 0
+          ? `卡种与价格单同券商行不一致（${blocked[0].detail}），未自动归属`
+          : '价格表中没有与该资料对应的产品行'
+    return { ...empty, nearMisses, reason }
   }
 
   candidates.sort((left, right) => right.score - left.score)
@@ -358,6 +458,7 @@ export function matchDocToRow(
       ambiguous: false,
       score: top.score,
       candidates,
+      nearMisses,
       reason: `匹配度不足（最高 ${top.score} 分，要求 ${AUTO_MATCH_MIN_SCORE} 分）`
     }
   }
@@ -372,6 +473,7 @@ export function matchDocToRow(
       ambiguous: true,
       score: top.score,
       candidates,
+      nearMisses,
       reason: `同时匹配多行（${labels}），请人工确认归属`
     }
   }

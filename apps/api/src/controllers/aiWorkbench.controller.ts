@@ -117,6 +117,29 @@ export const analyzeAiWorkbench = async (req: Request, res: Response): Promise<v
       sheetOcr = parsed.payload
     }
 
+    // 预览里「指定为…」回传的人工归属：{ 资料文件名: 价格单行下标 }
+    let sheetRowOverrides: Record<string, number> | undefined
+    const rawOverrides = body.sheetRowOverrides
+    if (rawOverrides !== undefined && rawOverrides !== null && rawOverrides !== '') {
+      let parsedOverrides: unknown = rawOverrides
+      if (typeof rawOverrides === 'string') {
+        try {
+          parsedOverrides = JSON.parse(rawOverrides)
+        } catch {
+          sendError(res, '人工指定的价格单行格式不正确', 400, 400, { reason: 'SHEET_OVERRIDE_INVALID' })
+          return
+        }
+      }
+      if (typeof parsedOverrides !== 'object' || parsedOverrides === null || Array.isArray(parsedOverrides)) {
+        sendError(res, '人工指定的价格单行格式不正确', 400, 400, { reason: 'SHEET_OVERRIDE_INVALID' })
+        return
+      }
+      const entries = Object.entries(parsedOverrides as Record<string, unknown>).filter(
+        (entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isInteger(entry[1]) && entry[1] >= 0
+      )
+      if (entries.length > 0) sheetRowOverrides = Object.fromEntries(entries)
+    }
+
     if (!sheetFile && !sheetOcr && !sheetText) {
       sendError(res, '请上传价格表截图，或粘贴价格表文本', 400, 400, { reason: 'NO_PRICE_SHEET' })
       return
@@ -133,6 +156,7 @@ export const analyzeAiWorkbench = async (req: Request, res: Response): Promise<v
       sheetOcr,
       sheetText,
       sheetImage: sheetFile?.buffer,
+      sheetRowOverrides,
       docs: docFiles.map((file) => ({
         // multer/busboy 按 latin1 解码 multipart filename，中文名需还原为 UTF-8
         fileName: decodeMultipartFileName(file.originalname),

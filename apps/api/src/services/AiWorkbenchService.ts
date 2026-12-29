@@ -53,6 +53,7 @@ import {
   type CategoryMatch,
   type DocxTitleParts,
   type ManualCode,
+  type RowMatchCandidate,
   type SheetNoteType,
   type SheetFormat,
   type SheetOcrPayload,
@@ -89,6 +90,8 @@ export interface AnalyzeInput {
   sheetOcr?: SheetOcrPayload
   /** 价格表图片（服务端阿里云识别） */
   sheetImage?: Buffer
+  /** 本批次内人工指定的「资料 → 价格单行」（key=资料文件名，value=价格单行下标） */
+  sheetRowOverrides?: Record<string, number>
   docs: AnalyzeDocInput[]
 }
 
@@ -132,6 +135,10 @@ export interface AiPreviewItem {
   republish: boolean
   requiresPublishedConfirm: boolean
   noteTypes: SheetNoteType[]
+  /** 无编号渠道匹配失败时，最接近的 1-3 个价格单行（含行号），供「指定为…」 */
+  nearMisses?: Array<{ rowIndex: number; label: string; score: number }>
+  /** 本行对应的资料文件名（「指定为…」回传时作为 key） */
+  docFileNames?: string[]
 }
 
 export interface AiAnalyzeResult {
@@ -278,6 +285,8 @@ interface PositionalUnmatchedDoc extends PositionalDocEntry {
   reason: string
   ambiguous: boolean
   code?: ManualCode
+  /** 最接近的价格单行（1-3 条），供预览「指定为…」兜底 */
+  nearMisses?: RowMatchCandidate[]
 }
 
 /** 预览行构造器：新分支统一走这里，避免几十个字段重复手写 */
@@ -627,12 +636,18 @@ export class AiWorkbenchService {
       // 价格单没有编号、文件名也没有编号，改用「券商+户类型+卡种+限定语」把资料挂到价格单行，
       // 循环结束后按行合并成一个产品的多个选项。
       if ((sheet.format === 'positional' || sheet.format === 'tagged') && !parsed.orderNo) {
-        const match = matchDocToRow(
-          [parsed.productName, parsed.baseName, ...docx.paragraphs.slice(0, 2)].join(' '),
-          sheet.rows,
-          // 限定语只从文件名取：正文是渠道通用模板（真实样本正文里就写了「尤其是兴业」）
-          { qualifier: extractQualifier(parsed.productName) }
-        )
+        // 本批次人工指定优先：经理在预览里点「指定为…」后重跑，直接采用该行
+        const override = input.sheetRowOverrides?.[doc.fileName]
+        const match =
+          typeof override === 'number' && override >= 0 && override < sheet.rows.length
+            ? null
+            : matchDocToRow(
+                [parsed.productName, parsed.baseName, ...docx.paragraphs.slice(0, 2)].join(' '),
+                sheet.rows,
+                // 限定语只从文件名取：正文是渠道通用模板（真实样本正文里就写了「尤其是兴业」）
+                { qualifier: extractQualifier(parsed.productName) }
+              )
+        const matchedIndex = match ? match.rowIndex : (override as number)
         const entry: PositionalDocEntry = {
           fileName: doc.fileName,
           label: parsed.productName || parsed.baseName,
@@ -641,18 +656,19 @@ export class AiWorkbenchService {
           warnings: docx.warnings,
           paragraphs: docx.paragraphs
         }
-        if (match.rowIndex === null) {
+        if (matchedIndex === null || matchedIndex === undefined) {
           positionalUnmatched.push({
             ...entry,
-            reason: match.reason,
-            ambiguous: match.ambiguous,
+            reason: match?.reason ?? '未能匹配到价格单行',
+            ambiguous: match?.ambiguous ?? false,
+            nearMisses: match?.nearMisses,
             // 整张价格表没解析出任何行、且 OCR 质量过低：给明确原因，避免经理以为是自己传错资料
             ...(sheetUnreadable
               ? { code: 'MANUAL_OCR_LOW_QUALITY' as ManualCode, reason: sheetFailReason }
               : {})
           })
         } else {
-          const row = sheet.rows[match.rowIndex]
+          const row = sheet.rows[matchedIndex]
           if (row.unreliable) {
             // 宁可不出行也不写错：名称/单价不可靠的行一律转人工，不带入产品
             positionalUnmatched.push({
@@ -946,6 +962,8 @@ export class AiWorkbenchService {
           action: 'manual',
           code: doc.code ?? (doc.ambiguous ? 'MANUAL_AMBIGUOUS_ROW' : 'MANUAL_NO_MATCHED_ROW'),
           reasons: [doc.reason],
+          nearMisses: doc.nearMisses,
+          docFileNames: [doc.fileName],
           link: doc.link,
           linkDecoded: Boolean(doc.link),
           warnings: [
