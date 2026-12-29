@@ -15,6 +15,8 @@ import type { OcrWord, SheetOcrPayload } from '../utils/aiWorkbench/index.js'
 
 /** 前端本地 OCR 结果最多词数（防御性上限，真实价格表约 300 词） */
 const MAX_OCR_WORDS = 5000
+/** 价格表文本上限：一份 30 行的 markdown 表格约 2-3KB，200KB 足够容纳超长表 */
+const MAX_SHEET_TEXT_CHARS = 200_000
 
 /** multer 内存暂存文件（只依赖本功能用到的字段） */
 interface UploadedFile {
@@ -90,6 +92,20 @@ export const analyzeAiWorkbench = async (req: Request, res: Response): Promise<v
     const docFiles = (files.docs ?? []).slice(0, MAX_DOCS)
     const body = (req.body ?? {}) as Record<string, unknown>
 
+    let sheetText: string | undefined
+    const rawText = body.priceSheetText
+    if (rawText !== undefined && rawText !== null && rawText !== '') {
+      if (typeof rawText !== 'string') {
+        sendError(res, '价格表文本格式不正确', 400, 400, { reason: 'SHEET_TEXT_INVALID' })
+        return
+      }
+      if (rawText.length > MAX_SHEET_TEXT_CHARS) {
+        sendError(res, `价格表文本过长（上限 ${MAX_SHEET_TEXT_CHARS} 字符）`, 400, 400, { reason: 'SHEET_TEXT_TOO_LONG' })
+        return
+      }
+      if (rawText.trim()) sheetText = rawText
+    }
+
     let sheetOcr: SheetOcrPayload | undefined
     const rawOcr = body.priceSheetOcr
     if (rawOcr !== undefined && rawOcr !== null && rawOcr !== '') {
@@ -101,8 +117,8 @@ export const analyzeAiWorkbench = async (req: Request, res: Response): Promise<v
       sheetOcr = parsed.payload
     }
 
-    if (!sheetFile && !sheetOcr) {
-      sendError(res, '请上传价格表截图（或提供本地识别结果）', 400, 400, { reason: 'NO_PRICE_SHEET' })
+    if (!sheetFile && !sheetOcr && !sheetText) {
+      sendError(res, '请上传价格表截图，或粘贴价格表文本', 400, 400, { reason: 'NO_PRICE_SHEET' })
       return
     }
     if (docFiles.length === 0) {
@@ -115,6 +131,7 @@ export const analyzeAiWorkbench = async (req: Request, res: Response): Promise<v
       batchToken: typeof body.batchToken === 'string' ? body.batchToken : undefined,
       defaultCategoryId: typeof body.defaultCategoryId === 'string' ? body.defaultCategoryId : undefined,
       sheetOcr,
+      sheetText,
       sheetImage: sheetFile?.buffer,
       docs: docFiles.map((file) => ({
         // multer/busboy 按 latin1 解码 multipart filename，中文名需还原为 UTF-8

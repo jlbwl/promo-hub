@@ -19,32 +19,83 @@
       <div class="upload-grid">
         <div class="upload-block">
           <div class="upload-label">
-            价格表截图
+            价格表
+            <span class="upload-hint">截图识别，或直接粘贴/上传文本（更准）</span>
           </div>
-          <el-upload
-            class="uploader"
-            drag
-            :auto-upload="false"
-            :show-file-list="false"
-            accept="image/*"
-            :disabled="analyzing"
-            :on-change="handleSheetChange"
+          <el-tabs
+            v-model="sheetMode"
+            class="sheet-tabs"
           >
-            <img
-              v-if="sheetPreviewUrl"
-              :src="sheetPreviewUrl"
-              class="sheet-preview"
-              alt="价格表截图"
+            <el-tab-pane
+              label="上传截图"
+              name="image"
             >
-            <template v-else>
-              <el-icon class="upload-icon">
-                <UploadFilled />
-              </el-icon>
-              <div class="upload-text">
-                拖拽或点击上传价格表截图
+              <el-upload
+                class="uploader"
+                drag
+                :auto-upload="false"
+                :show-file-list="false"
+                accept="image/*"
+                :disabled="analyzing"
+                :on-change="handleSheetChange"
+              >
+                <img
+                  v-if="sheetPreviewUrl"
+                  :src="sheetPreviewUrl"
+                  class="sheet-preview"
+                  alt="价格表截图"
+                >
+                <template v-else>
+                  <el-icon class="upload-icon">
+                    <UploadFilled />
+                  </el-icon>
+                  <div class="upload-text">
+                    拖拽或点击上传价格表截图
+                  </div>
+                  <div class="upload-tip">
+                    请勿上传 markdown 文本的二次截图，识别率极低
+                  </div>
+                </template>
+              </el-upload>
+            </el-tab-pane>
+            <el-tab-pane
+              label="粘贴文本"
+              name="text"
+            >
+              <el-input
+                v-model="sheetText"
+                type="textarea"
+                :rows="8"
+                :disabled="analyzing"
+                placeholder="粘贴价格表文本，支持 markdown 表格 / TSV / CSV，例如：&#10;| 项目名称 | 单价 | 交单格式 | 备注 |&#10;| --- | --- | --- | --- |&#10;| 华兴二类户入金 | 16 | 按文件交单 | 出数据结算 |"
+              />
+              <div class="sheet-text-actions">
+                <el-upload
+                  :auto-upload="false"
+                  :show-file-list="false"
+                  accept=".md,.markdown,.txt,.csv,.tsv"
+                  :disabled="analyzing"
+                  :on-change="handleSheetTextFile"
+                >
+                  <el-button
+                    size="small"
+                    :disabled="analyzing"
+                  >
+                    上传 .md / .txt / .csv
+                  </el-button>
+                </el-upload>
+                <el-button
+                  v-if="sheetText"
+                  size="small"
+                  link
+                  @click="sheetText = ''"
+                >
+                  清空
+                </el-button>
+                <span class="sheet-text-count">{{ sheetText.length }} 字符</span>
               </div>
-            </template>
-          </el-upload>
+            </el-tab-pane>
+          </el-tabs>
         </div>
 
         <div class="upload-block">
@@ -112,7 +163,7 @@
         <el-button
           type="primary"
           :loading="analyzing"
-          :disabled="analyzing || !priceSheetFile || docFiles.length === 0"
+          :disabled="analyzing || (sheetMode === 'text' ? !sheetText.trim() : !priceSheetFile) || docFiles.length === 0"
           @click="analyze"
         >
           开始识别
@@ -169,9 +220,9 @@
       <div class="sheet-meta">
         <el-tag
           size="small"
-          :type="preview.sheet.source === 'client' ? 'info' : 'success'"
+          :type="preview.sheet.source === 'text' ? 'success' : preview.sheet.source === 'client' ? 'info' : 'success'"
         >
-          价格表：{{ preview.sheet.source === 'client' ? '本地识别' : preview.sheet.source === 'aliyun' ? '云端识别' : '未识别' }}
+          价格表：{{ preview.sheet.source === 'text' ? '文本直入' : preview.sheet.source === 'client' ? '本地识别' : preview.sheet.source === 'aliyun' ? '云端识别' : '未识别' }}
         </el-tag>
         <el-tag
           v-if="preview.sheet.format === 'positional' || preview.sheet.format === 'tagged'"
@@ -499,6 +550,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile } from 'element-plus'
 import { DocumentAdd, UploadFilled } from '@element-plus/icons-vue'
+import { logger } from '@promo/shared/utils/logger'
 import {
   actionLabel,
   codeLabel,
@@ -508,6 +560,8 @@ import {
 
 const {
   priceSheetFile,
+  sheetMode,
+  sheetText,
   docFiles,
   categoryId,
   categories,
@@ -551,13 +605,46 @@ const handleSheetChange = (uploadFile: UploadFile): void => {
   const raw = uploadFile.raw
   if (!raw) return
   if (!raw.type.startsWith('image/')) {
-    ElMessage.error('价格表请上传图片（JPG / PNG）')
+    ElMessage.error('价格表请上传图片（JPG / PNG），文本请用「粘贴文本」页签')
     return
   }
   revokeSheetPreview()
   priceSheetFile.value = raw
   sheetPreviewUrl.value = URL.createObjectURL(raw)
   reset()
+}
+
+/** 价格表文本文件上限（与后端 200K 字符上限对齐） */
+const MAX_SHEET_TEXT_BYTES = 200 * 1024
+
+/**
+ * 读取 .md/.txt/.csv：优先 UTF-8，出现替换字符时按 GBK 重解码，并剥掉 BOM。
+ * 文本直接进粘贴框，和手动粘贴走同一条解析链路（不经过 OCR）。
+ */
+const handleSheetTextFile = async (uploadFile: UploadFile): Promise<void> => {
+  const raw = uploadFile.raw
+  if (!raw) return
+  if (raw.size > MAX_SHEET_TEXT_BYTES) {
+    ElMessage.error('价格表文本文件过大（上限 200KB）')
+    return
+  }
+  try {
+    const buffer = await raw.arrayBuffer()
+    let text = new TextDecoder('utf-8').decode(buffer)
+    if (text.includes('\uFFFD')) {
+      try {
+        text = new TextDecoder('gbk').decode(buffer)
+      } catch {
+        // 浏览器不支持 gbk 时保留 UTF-8 结果
+      }
+    }
+    sheetText.value = text.replace(/^\uFEFF/, '')
+    sheetMode.value = 'text'
+    ElMessage.success(`已读取价格表文本：${sheetText.value.length} 字符`)
+  } catch (error) {
+    logger.warn('[AI 工作台] 价格表文本读取失败', error)
+    ElMessage.error('价格表文本读取失败，请检查文件编码')
+  }
 }
 
 const handleDocsChange = (uploadFile: UploadFile): void => {
@@ -696,6 +783,34 @@ onUnmounted(() => {
   margin-top: 8px;
   font-size: 13px;
   color: var(--el-text-color-secondary);
+}
+
+.upload-tip {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--el-text-color-placeholder);
+}
+
+.upload-hint {
+  font-size: 12px;
+  color: var(--el-text-color-placeholder);
+}
+
+.sheet-tabs :deep(.el-tabs__header) {
+  margin-bottom: 8px;
+}
+
+.sheet-text-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sheet-text-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--el-text-color-placeholder);
 }
 
 .sheet-preview {

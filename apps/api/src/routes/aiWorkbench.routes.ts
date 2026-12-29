@@ -1,7 +1,7 @@
 /**
  * AI 工作台路由（仅渠道经理）
  *
- * POST /api/ai-workbench/analyze  multipart：priceSheet(图片) | priceSheetOcr(本地 OCR JSON) + docs[](docx/doc)
+ * POST /api/ai-workbench/analyze  multipart：priceSheet(图片) | priceSheetOcr(本地 OCR JSON) | priceSheetText(价格表文本) + docs[](docx/doc)
  * POST /api/ai-workbench/commit   JSON：batchToken + confirmPublishedChanges + items[]
  *
  * 文件仅内存暂存（不落盘、不进 /uploads），单文件 12MB，单次最多 20 个资料文件。

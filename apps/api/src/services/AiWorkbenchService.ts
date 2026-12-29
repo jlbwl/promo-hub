@@ -34,6 +34,7 @@ import {
   decidePositionalItem,
   extractQualifier,
   matchDocToRow,
+  parseSheetText,
   noteNameMatchesTitle,
   normalizeTitleText,
   optionMatchKey,
@@ -69,8 +70,9 @@ const PREVIEW_TTL_SECONDS = 1800
 /** 单次最多处理的资料文件数 */
 export const MAX_DOCS = 20
 
-/** 整表 OCR 质量过低时给经理的明确原因（沿用 manual code 的文案口径） */
-const OCR_LOW_QUALITY_REASON = '价格表截图识别质量过低，未解析出任何可信数据行，请换更清晰的截图或人工录入价格'
+/** 价格表一行都没读出来时给经理的明确原因（沿用 manual code 的文案口径） */
+const SHEET_UNREADABLE_REASON = '价格表识别失败：请上传原始表格截图，或改用文本粘贴'
+const SHEET_TEXT_EMPTY_REASON = '价格表文本未解析出数据行（需包含「项目名称」「单价」表头），请检查粘贴内容'
 
 export interface AnalyzeDocInput {
   fileName: string
@@ -81,6 +83,8 @@ export interface AnalyzeInput {
   managerId: string
   batchToken?: string
   defaultCategoryId?: string
+  /** 价格表纯文本（粘贴 markdown/CSV 或上传 .md/.txt/.csv），优先级最高：不需要 OCR */
+  sheetText?: string
   /** 前端本地 OCR 结果（优先） */
   sheetOcr?: SheetOcrPayload
   /** 价格表图片（服务端阿里云识别） */
@@ -134,7 +138,7 @@ export interface AiAnalyzeResult {
   batchToken: string
   expiresAt: number
   sheet: {
-    source: 'client' | 'aliyun' | 'none'
+    source: 'client' | 'aliyun' | 'text' | 'none'
     headerFound: boolean
     rowCount: number
     noteCount: number
@@ -428,9 +432,13 @@ export class AiWorkbenchService {
 
     const warnings: string[] = []
     let sheet: SheetParseResult = { headerFound: false, rows: [], notes: [], warnings: [] }
-    let sheetSource: 'client' | 'aliyun' | 'none' = 'none'
+    let sheetSource: 'client' | 'aliyun' | 'text' | 'none' = 'none'
 
-    if (input.sheetOcr) {
+    if (input.sheetText) {
+      // 文本价格表（粘贴 markdown/CSV 或上传 .md/.txt/.csv）：不经过 OCR，直接按 tagged 语义解析
+      sheet = parseSheetText(input.sheetText)
+      sheetSource = 'text'
+    } else if (input.sheetOcr) {
       sheet = parsePriceSheet(input.sheetOcr)
       sheetSource = 'client'
     } else if (input.sheetImage) {
@@ -538,11 +546,14 @@ export class AiWorkbenchService {
     const positionalUnmatched: PositionalUnmatchedDoc[] = []
     // 全局扣减配置：原始单价 − 扣减值 才是入库/展示价
     const priceDeductionCents = env.aiWorkbench.priceDeductionCents
-    // 整表不可读：一行都没解析出来，或解析出来的行全被判定不可靠，且整表置信度偏低
+    // 价格表不可用：一行都没解析出来，或解析出来的行全被判不可靠且整表置信度偏低。
+    // 这种情况一定要归因到「价格表」，不能报成资料文件名的问题。
     const sheetUnreadable =
-      sheet.ocrQuality === 'low' && (sheet.rows.length === 0 || sheet.rows.every((row) => row.unreliable))
+      sheet.rows.length === 0 ||
+      (sheet.ocrQuality === 'low' && sheet.rows.every((row) => row.unreliable))
+    const sheetFailReason = sheetSource === 'text' ? SHEET_TEXT_EMPTY_REASON : SHEET_UNREADABLE_REASON
     if (sheetUnreadable) {
-      warnings.push('价格表截图识别质量过低，本批资料均无法自动匹配，请换更清晰的截图重试或人工录入价格')
+      warnings.push(sheetFailReason)
     }
 
     for (const doc of input.docs) {
@@ -637,7 +648,7 @@ export class AiWorkbenchService {
             ambiguous: match.ambiguous,
             // 整张价格表没解析出任何行、且 OCR 质量过低：给明确原因，避免经理以为是自己传错资料
             ...(sheetUnreadable
-              ? { code: 'MANUAL_OCR_LOW_QUALITY' as ManualCode, reason: OCR_LOW_QUALITY_REASON }
+              ? { code: 'MANUAL_OCR_LOW_QUALITY' as ManualCode, reason: sheetFailReason }
               : {})
           })
         } else {
@@ -685,7 +696,7 @@ export class AiWorkbenchService {
       // 整张价格表没解析出任何行、且截图识别质量过低：把「价格表无此编号」换成明确原因，
       // 否则经理会以为是价格表真的缺这条产品，而不是截图看不清。
       if (sheetUnreadable && decision.code === 'MANUAL_NO_SHEET_ROW') {
-        decision = { ...decision, code: 'MANUAL_OCR_LOW_QUALITY', reasons: [OCR_LOW_QUALITY_REASON] }
+        decision = { ...decision, code: 'MANUAL_OCR_LOW_QUALITY', reasons: [sheetFailReason] }
       }
 
       if (decision.code === 'MANUAL_PRICE_DEDUCTION_INVALID') {

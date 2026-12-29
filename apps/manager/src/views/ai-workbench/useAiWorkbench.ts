@@ -53,7 +53,8 @@ export interface AiPreviewItem {
 }
 
 export interface AiSheetSummary {
-  source: 'client' | 'aliyun' | 'none'
+  /** 价格表来源：client=本地 tesseract，aliyun=云端 OCR，text=文本直入（未经过 OCR） */
+  source: 'client' | 'aliyun' | 'text' | 'none'
   headerFound: boolean
   rowCount: number
   noteCount: number
@@ -148,6 +149,10 @@ export function codeLabel(code: string | null): string {
 
 export function useAiWorkbench() {
   const priceSheetFile = ref<File | null>(null)
+  /** 价格表模式：image=截图识别（本地 tesseract），text=粘贴/上传文本（不走 OCR） */
+  const sheetMode = ref<'image' | 'text'>('image')
+  /** 价格表文本（markdown / TSV / CSV） */
+  const sheetText = ref('')
   const docFiles = ref<File[]>([])
   const categoryId = ref('')
   const categories = ref<ProductCategory[]>([])
@@ -200,7 +205,11 @@ export function useAiWorkbench() {
 
   const buildFormData = (sheetOcrJson?: string): FormData => {
     const form = new FormData()
-    if (priceSheetFile.value) form.append('priceSheet', priceSheetFile.value)
+    if (sheetMode.value === 'text') {
+      if (sheetText.value.trim()) form.append('priceSheetText', sheetText.value)
+    } else if (priceSheetFile.value) {
+      form.append('priceSheet', priceSheetFile.value)
+    }
     if (sheetOcrJson) form.append('priceSheetOcr', sheetOcrJson)
     for (const file of docFiles.value) form.append('docs', file)
     if (categoryId.value) form.append('defaultCategoryId', categoryId.value)
@@ -229,7 +238,12 @@ export function useAiWorkbench() {
   }
 
   const analyze = async (): Promise<void> => {
-    if (!priceSheetFile.value) {
+    if (sheetMode.value === 'text') {
+      if (!sheetText.value.trim()) {
+        ElMessage.warning('请先粘贴价格表文本')
+        return
+      }
+    } else if (!priceSheetFile.value) {
       ElMessage.warning('请先上传价格表截图')
       return
     }
@@ -240,14 +254,14 @@ export function useAiWorkbench() {
     analyzing.value = true
     results.value = null
     progress.value = 0
-    progressText.value = '上传并识别'
+    progressText.value = sheetMode.value === 'text' ? '解析价格表文本' : '上传并识别'
     try {
       let data: AiAnalyzeResult
       try {
         data = await requestAnalyze()
       } catch (error) {
         const code = (error as { code?: number }).code
-        if (code === 503 || code === 502) {
+        if (sheetMode.value === 'image' && (code === 503 || code === 502)) {
           const retried = await analyzeWithLocalOcr()
           if (!retried) throw error
           data = retried
@@ -256,8 +270,8 @@ export function useAiWorkbench() {
         }
       }
 
-      // 云端识别成功但没解析出数据行：同样用本地识别兜底
-      if (data.sheet.rowCount === 0 && priceSheetFile.value) {
+      // 云端识别成功但没解析出数据行：同样用本地识别兜底（文本通道不兜底，文本本身已是最准的来源）
+      if (sheetMode.value === 'image' && data.sheet.rowCount === 0 && priceSheetFile.value) {
         try {
           const retried = await analyzeWithLocalOcr()
           if (retried) data = retried
@@ -268,7 +282,16 @@ export function useAiWorkbench() {
 
       applyPreview(data)
       if (data.items.length === 0) {
-        ElMessage.warning('未匹配到可处理的产品，请检查文件命名与价格表')
+        // 归因：价格表一行都没解析出来时，先说是价格表的问题，别让经理去改资料文件名
+        if (data.sheet.rowCount === 0) {
+          ElMessage.warning(
+            sheetMode.value === 'text'
+              ? '价格表文本未解析出数据行（需包含「项目名称」「单价」表头），请检查粘贴内容'
+              : '价格表识别失败：请上传原始表格截图，或改用文本粘贴'
+          )
+        } else {
+          ElMessage.warning('未匹配到可处理的产品，请检查文件命名与价格表')
+        }
       } else {
         ElMessage.success(`识别完成：共 ${data.summary.total} 行`)
       }
@@ -341,6 +364,8 @@ export function useAiWorkbench() {
 
   return {
     priceSheetFile,
+    sheetMode,
+    sheetText,
     docFiles,
     categoryId,
     categories,

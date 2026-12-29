@@ -4,6 +4,8 @@ export { normalizeTitleText, normalizeDashes, normalizeCellText, smartJoinWords,
 export { parseDocxTitle, extractOrderNo, extractDatePrefix, optionMatchKey, titleHasOrderNo, stripDuplicateSuffix } from './title.js'
 export {
   parsePriceSheet,
+  parseSheetText,
+  normalizeSheetText,
   parsePositionalSheet,
   detectPositionalColumns,
   parsePriceText,

@@ -692,7 +692,12 @@ function sheetOcrQuality(words: OcrWord[]): 'ok' | 'low' {
  * 可靠性不达标（认不出券商、名称乱码、置信度过低、单价缺失）时标 unreliable，
  * 由服务层转人工——宁可不出行，也不把错字名称或错误价格写进产品。
  */
-function applyTaggedRowFields(row: SheetRow, nameWords: OcrWord[], priceWords: OcrWord[]): void {
+function applyTaggedRowFields(
+  row: SheetRow,
+  nameWords: OcrWord[],
+  priceWords: OcrWord[],
+  options: { trustedText?: boolean } = {}
+): void {
   const name = row.rawName
   const { broker, rest } = splitBrokerPrefix(name)
   row.broker = broker
@@ -704,14 +709,17 @@ function applyTaggedRowFields(row: SheetRow, nameWords: OcrWord[], priceWords: O
 
   const reasons: string[] = []
   if (!broker) reasons.push('未能从项目名称识别出券商')
-  if (garbledRatio(name) > MAX_GARBLED_RATIO) reasons.push(`项目名称疑似识别错误（「${name}」）`)
-  const unexplained = unexplainedNameRun(name, [
-    broker,
-    row.limitType,
-    row.cardType,
-    ...qualifierParts(name, `${broker}${row.limitType}${row.cardType}`)
-  ])
-  if (unexplained) reasons.push(`项目名称含无法识别的内容（「${unexplained}」）`)
+  // 文本通道是人工/工具整理过的原文，不存在 OCR 错字，不做乱码与「未解释片段」判定
+  if (!options.trustedText) {
+    if (garbledRatio(name) > MAX_GARBLED_RATIO) reasons.push(`项目名称疑似识别错误（「${name}」）`)
+    const unexplained = unexplainedNameRun(name, [
+      broker,
+      row.limitType,
+      row.cardType,
+      ...qualifierParts(name, `${broker}${row.limitType}${row.cardType}`)
+    ])
+    if (unexplained) reasons.push(`项目名称含无法识别的内容（「${unexplained}」）`)
+  }
   const nameConfidence = cellConfidence(nameWords)
   if (nameConfidence !== null && nameConfidence < MIN_CELL_CONFIDENCE) {
     reasons.push(`项目名称识别置信度过低（${Math.round(nameConfidence)}）`)
@@ -762,6 +770,157 @@ function collectTaggedExtras(
     notes.push(buildNote(text, rows) ?? { type: 'remark', text, names: [], orderNos: [], appliesToAll: false })
   }
   return { sections, notes, warnings }
+}
+
+// ===== 文本价格表（markdown / TSV / CSV 粘贴或上传，不经过 OCR）=====
+
+/** markdown 标题（# / ## / ### …）：文本版式的区块标题 */
+const HEADING_PATTERN = /^\s{0,3}#{1,6}\s*(.+?)\s*#*\s*$/
+/** markdown 表格分隔行：|------|------| */
+const SEPARATOR_CELL = /^:?-{2,}:?$/
+
+/** 文本归一化：BOM / 换行 / 全角竖线 / 全角空格 / NBSP */
+export function normalizeSheetText(input: string): string {
+  return String(input ?? '')
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[｜│]/g, '|')
+    .replace(/[\u00a0\u3000]/g, ' ')
+}
+
+/** 一行文本 → 单元格；不是表格行返回 null（竖线优先，其次制表符/逗号 CSV） */
+function splitTextRow(line: string): string[] | null {
+  if (line.includes('|')) {
+    const trimmed = line.replace(/^\s*\|/, '').replace(/\|\s*$/, '')
+    const cells = trimmed.split('|').map((cell) => cell.trim())
+    return cells.length >= 2 ? cells : null
+  }
+  if (line.includes('\t')) {
+    const cells = line.split('\t').map((cell) => cell.trim())
+    return cells.length >= 2 ? cells : null
+  }
+  const commaCells = line.split(',').map((cell) => cell.trim())
+  // 4 列以上的 CSV 才当表格，避免把带半角逗号的备注拆碎
+  return commaCells.length >= 4 ? commaCells : null
+}
+
+/** 文本表头：识别「项目名称 / 单价 / 交单格式 / 备注」各列下标 */
+function detectTextHeader(cells: string[]): { columns: Partial<Record<ColumnKey, number>>; width: number } | null {
+  const columns: Partial<Record<ColumnKey, number>> = {}
+  cells.forEach((cell, index) => {
+    const text = normalizeCellText(cell)
+    if (!text) return
+    const token = HEADER_TOKENS.find((item) => item.pattern.test(text)) ?? TAGGED_HEADER_TOKENS.find((item) => item.pattern.test(text))
+    if (!token || columns[token.key] !== undefined) return
+    columns[token.key] = index
+  })
+  if (columns.name === undefined || columns.price === undefined) return null
+  return { columns, width: cells.length }
+}
+
+/**
+ * 文本价格表解析：markdown 表格 / TSV / CSV 粘贴或上传。
+ *
+ * 与截图通道共用 tagged 的全部语义（券商/户类型/卡种/限定语、四段业务键、
+ * 标题分配、分组横幅、跨列备注），区别只在于数据来源是文本而不是 OCR 词，
+ * 因此不需要坐标、行聚类与置信度判定，也不会出现 OCR 错字。
+ */
+export function parseSheetText(input: string): SheetParseResult {
+  const warnings: string[] = []
+  const rows: SheetRow[] = []
+  const notes: SheetNote[] = []
+  const sections: SheetSection[] = []
+  let columns: Partial<Record<ColumnKey, number>> = {}
+  let headerWidth = 0
+  let headerFound = false
+  const lines = normalizeSheetText(input).split('\n')
+
+  lines.forEach((rawLine, index) => {
+    const line = rawLine.trim()
+    if (!line) return
+    const lineNo = index + 1
+    const cells = splitTextRow(line)
+
+    if (cells) {
+      if (cells.every((cell) => SEPARATOR_CELL.test(cell))) return
+      const header = detectTextHeader(cells)
+      if (header) {
+        columns = header.columns
+        headerWidth = header.width
+        headerFound = true
+        return
+      }
+      if (!headerFound) {
+        warnings.push(`第 ${lineNo} 行表格出现在表头之前，已跳过`)
+        return
+      }
+      // 标签列（私聊/换/新增）在部分行会多出一列，按「表头列数 +1」识别并丢弃
+      let values = cells
+      if (cells.length === headerWidth + 1) {
+        values = cells.slice(1)
+      } else if (cells.length !== headerWidth) {
+        warnings.push(`第 ${lineNo} 行列数与表头不一致（表头 ${headerWidth} 列，本行 ${cells.length} 列），已跳过`)
+        return
+      }
+      const nameCell = values[columns.name as number] ?? ''
+      const priceCell = values[columns.price as number] ?? ''
+      const requirement = columns.requirement === undefined ? '' : values[columns.requirement] ?? ''
+      const settlement = columns.settlement === undefined ? '' : values[columns.settlement] ?? ''
+      if (!nameCell) {
+        warnings.push(`第 ${lineNo} 行缺少项目名称，已跳过`)
+        return
+      }
+      const row = makeRow(nameCell, parsePriceText(priceCell), requirement, settlement, -lineNo)
+      applyTaggedRowFields(row, [], [], { trustedText: true })
+      rows.push(row)
+      return
+    }
+
+    // 标题行：短标题且不带备注语义 → 区块标记；其余按整表备注收下
+    const heading = HEADING_PATTERN.exec(line)
+    if (heading) {
+      const text = heading[1].trim()
+      if (!headerFound) {
+        // 表头之前的标题是文档标题/渠道名（# 12.29康华项目表 / ## app），
+        // 与截图通道一致不计入分组；只有带备注语义的才收下
+        const note = buildNote(text, rows)
+        if (note) notes.push(note)
+        return
+      }
+      if (!classifyNoteText(text) && text.length <= SECTION_MAX_CHARS) {
+        sections.push({ text, y: -lineNo })
+      } else {
+        notes.push(buildNote(text, rows) ?? { type: 'remark', text, names: [], orderNos: [], appliesToAll: false })
+      }
+      return
+    }
+
+    // 非表格、非标题的自由文本：备注候选
+    notes.push(buildNote(line, rows) ?? { type: 'remark', text: line, names: [], orderNos: [], appliesToAll: false })
+  })
+
+  if (!headerFound) {
+    return {
+      headerFound: false,
+      rows: [],
+      notes: [],
+      warnings: ['未能从文本中识别到价格表表头（需包含「项目名称」与「单价」两列）'],
+      format: 'tagged'
+    }
+  }
+  if (rows.length === 0) warnings.push('价格表未解析出任何数据行')
+  const broken = rows.filter((row) => row.unreliable)
+  if (broken.length > 0) {
+    warnings.push(`${broken.length} 行无法识别券商或单价，已转人工确认，不会写入产品`)
+  }
+  return {
+    headerFound: true,
+    rows,
+    notes,
+    warnings,
+    format: 'tagged',
+    ...(sections.length > 0 ? { sections } : {})
+  }
 }
 
 /**
