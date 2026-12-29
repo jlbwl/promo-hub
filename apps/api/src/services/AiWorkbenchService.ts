@@ -21,6 +21,7 @@ import { productListingRequestService } from './ProductListingRequestService.js'
 import { readWordContent, DocConvertError } from '../utils/docFile.js'
 import { readDocxMedia, type DocxQrEntry } from '../utils/docx.js'
 import { saveDocQrcodeImage } from '../utils/qrcodeStorage.js'
+import { saveAutoCoverImage } from '../utils/autoCover.js'
 import { sanitizeRichText } from '../utils/sanitize.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail } from '../utils/auditDetail.js'
@@ -454,6 +455,16 @@ async function loadCategories(): Promise<CategoryRow[]> {
     logger.warn('[AI 工作台] 分类读取失败，本次不写入分类', { error: (error as Error)?.message })
     return []
   }
+}
+
+/**
+ * 自动封面的配色种子：优先用分类 value（与经理端「新建产品自动生成封面」同一套模板，
+ * 同分类配色一致）；分类缺失时退回标题，保证任何新建产品都有封面而不是空图。
+ */
+async function resolveCoverSeed(categoryId: string | undefined, title: string): Promise<string> {
+  if (!categoryId) return title
+  const category = (await loadCategories()).find((row) => row.id === categoryId)
+  return category?.value || category?.name || title
 }
 
 /**
@@ -1398,6 +1409,11 @@ export class AiWorkbenchService {
               ...(data.scanImageUrl ? { scanImageUrl: data.scanImageUrl } : {})
             }
           ]
+    // 封面：批量导入没有「上传封面」这一步（经理端由前端按分类自动生成），
+    // 不补就会把空 coverImage 写进库，产品列表 / 产品大厅卡片只剩破图占位
+    const coverSeed = await resolveCoverSeed(data.categoryId || input.defaultCategoryId, data.title)
+    const coverImage = await saveAutoCoverImage(coverSeed)
+
     const created: Product = await productService.createProduct(
       {
         title: data.title,
@@ -1407,6 +1423,7 @@ export class AiWorkbenchService {
         managerId: input.managerId,
         stock: -1,
         options,
+        ...(coverImage ? { coverImage: coverImage.url } : {}),
         // 自动匹配到的分类优先，其次沿用经理在页面上选的默认分类
         ...(data.categoryId || input.defaultCategoryId
           ? { categoryId: data.categoryId || input.defaultCategoryId }

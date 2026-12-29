@@ -17,7 +17,8 @@ const mocks = vi.hoisted(() => ({
   createProduct: vi.fn(),
   updateProduct: vi.fn(),
   logAdminOperation: vi.fn(),
-  submitForProduct: vi.fn()
+  submitForProduct: vi.fn(),
+  saveAutoCoverImage: vi.fn(async () => ({ url: '/uploads/covers/autocover_test.jpg' }))
 }))
 
 const loggerMock = vi.hoisted(() => ({
@@ -57,6 +58,7 @@ vi.mock('../ProductService.js', () => ({
   }
 }))
 vi.mock('../../utils/auditLog.js', () => ({ logAdminOperation: mocks.logAdminOperation }))
+vi.mock('../../utils/autoCover.js', () => ({ saveAutoCoverImage: mocks.saveAutoCoverImage }))
 vi.mock('../../utils/logger.js', () => ({ default: loggerMock }))
 vi.mock('../ProductListingRequestService.js', () => ({
   productListingRequestService: { submitForProduct: mocks.submitForProduct }
@@ -223,6 +225,9 @@ describe('AiWorkbenchService', () => {
     expect(payload.price).toBe(10)
     expect(payload.managerId).toBe(MANAGER_ID)
     expect(payload.title).toBe('财通不限三任意卡-数据')
+    // 批量建品没有上传封面环节：按分类/标题补齐自动封面，否则产品卡片破图
+    expect(payload.coverImage).toBe('/uploads/covers/autocover_test.jpg')
+    expect(mocks.saveAutoCoverImage).toHaveBeenCalledWith('财通不限三任意卡-数据')
     expect(payload.options).toEqual([
       { label: '财通不限三任意卡-12299', redirectUrl: 'https://www.haikebiaodan.com/?id=994301511910998016' }
     ])
@@ -947,6 +952,9 @@ describe('AiWorkbenchService 分类自动匹配', () => {
 
     expect(result.results[0].code).toBe('OK_CREATED')
     expect(mocks.createProduct.mock.calls[0][0].categoryId).toBe('c_limit3')
+    // 封面用分类 value 当种子：与经理端「同分类同一套配色」保持一致
+    expect(mocks.saveAutoCoverImage).toHaveBeenCalledWith('limitedothree')
+    expect(mocks.createProduct.mock.calls[0][0].coverImage).toBe('/uploads/covers/autocover_test.jpg')
   })
 
   it('基金户命中不限三，正文里的「可搭配三方」不会盖过户类型', async () => {
