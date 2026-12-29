@@ -130,6 +130,12 @@ a {
     min-height: 44px;
   }
 
+  /* 表格内是密集核对场景，输入框不撑到 44px，避免行高被放大 */
+  .el-table .el-input__wrapper,
+  .el-table .el-select__wrapper {
+    min-height: 32px;
+  }
+
   .el-checkbox,
   .el-radio {
     min-height: 44px;

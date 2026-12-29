@@ -164,7 +164,7 @@
           type="primary"
           :loading="analyzing"
           :disabled="analyzing || (sheetMode === 'text' ? !sheetText.trim() : !priceSheetFile) || docFiles.length === 0"
-          @click="analyze()"
+          @click="handleAnalyze"
         >
           开始识别
         </el-button>
@@ -271,7 +271,139 @@
         <span class="toolbar-hint">已选 {{ selectedItems.length }} 行，其中可执行 {{ executableCount }} 行</span>
       </div>
 
+      <!-- 移动端：行卡片，避免 7 列 ≈1026px 的表格在窄屏二维滚动 -->
+      <div
+        v-if="isMobile"
+        class="preview-cards"
+      >
+        <article
+          v-for="row in items"
+          :key="row.itemKey"
+          class="preview-item"
+          :class="rowClassName({ row })"
+        >
+          <div class="pi-head">
+            <el-checkbox
+              v-model="selected[row.itemKey]"
+              :disabled="row.action === 'skip' || row.action === 'manual'"
+            />
+            <span class="pi-no">{{ row.orderNo || '—' }}</span>
+            <el-tag
+              size="small"
+              :type="actionTagType(row.action)"
+            >
+              {{ actionLabel(row.action) }}
+            </el-tag>
+            <el-tag
+              v-if="row.republish"
+              size="small"
+              type="warning"
+            >
+              重新上架
+            </el-tag>
+          </div>
+
+          <div
+            v-if="row.businessKey"
+            class="pi-sub"
+          >
+            {{ row.businessKey.split('|').filter(Boolean).join('') }}
+          </div>
+
+          <div class="pi-title">
+            <el-input
+              v-if="row.action === 'create' && selected[row.itemKey]"
+              v-model="row.title"
+              size="small"
+            />
+            <template v-else>
+              {{ row.title }}
+            </template>
+          </div>
+
+          <div class="pi-sub">
+            {{ row.productName }} · {{ row.optionLabel }}
+            <template v-if="row.docCount && row.docCount > 1">
+              · 共 {{ row.docCount }} 份资料
+            </template>
+          </div>
+          <div class="pi-sub">
+            分类：{{ row.categoryName || '—' }}
+            <template v-if="row.categoryReason">
+              · {{ row.categoryReason }}
+            </template>
+          </div>
+          <div
+            v-if="row.status"
+            class="pi-sub"
+          >
+            状态：{{ statusLabel(row.status) }}
+          </div>
+
+          <div class="pi-price">
+            <el-input-number
+              v-if="row.action !== 'skip' && row.action !== 'manual' && row.action !== 'offline'"
+              v-model="row.price"
+              size="small"
+              :min="0"
+              :max="10000"
+              :precision="2"
+              :step="1"
+              class="price-input"
+            />
+            <span
+              v-else
+              class="pi-price-text"
+            >{{ row.price ?? '—' }}</span>
+          </div>
+          <div
+            v-if="row.sheetPrice !== null"
+            class="pi-sub"
+          >
+            原始 {{ row.sheetPrice }}
+            <template v-if="preview.priceDeduction > 0">
+              · 扣减 {{ preview.priceDeduction }}
+            </template>
+          </div>
+          <div
+            v-if="row.libraryPrice !== null"
+            class="pi-sub"
+          >
+            库内 {{ row.libraryPrice }}
+            <span v-if="row.priceChangePercent !== null">
+              （{{ row.priceChangePercent > 0 ? '+' : '' }}{{ row.priceChangePercent.toFixed(1) }}%）
+            </span>
+          </div>
+
+          <p
+            v-if="row.reasons.length > 0 && !isRowExpanded(row.itemKey)"
+            class="pi-reason"
+          >
+            {{ row.reasons[0] }}
+          </p>
+
+          <button
+            type="button"
+            class="pi-toggle"
+            @click="toggleRowExpanded(row.itemKey)"
+          >
+            {{ isRowExpanded(row.itemKey) ? '收起说明' : '展开说明' }}
+          </button>
+
+          <div
+            v-if="isRowExpanded(row.itemKey)"
+            class="pi-detail"
+          >
+            <AiPreviewRowDetail
+              :row="row"
+              @assign="assignRow"
+            />
+          </div>
+        </article>
+      </div>
+
       <el-table
+        v-else
         :data="items"
         size="small"
         class="preview-table"
@@ -411,88 +543,10 @@
           min-width="240"
         >
           <template #default="{ row }">
-            <div
-              v-for="(reason, index) in row.reasons"
-              :key="`r-${index}`"
-              class="reason-text"
-            >
-              {{ reason }}
-            </div>
-            <div
-              v-if="row.code"
-              class="sub-text"
-            >
-              {{ codeLabel(row.code) }}
-            </div>
-            <div
-              v-if="row.action === 'manual' && row.nearMisses && row.nearMisses.length > 0"
-              class="near-miss"
-            >
-              <span class="sub-text">最接近：</span>
-              <el-button
-                v-for="candidate in row.nearMisses"
-                :key="`nm-${candidate.rowIndex}`"
-                link
-                type="primary"
-                size="small"
-                @click="assignRow(row.docFileNames?.[0] ?? '', candidate.rowIndex)"
-              >
-                指定为 {{ candidate.label }}（{{ candidate.score }} 分）
-              </el-button>
-            </div>
-            <div
-              v-for="(warning, index) in row.warnings"
-              :key="`w-${index}`"
-              class="warning-text"
-            >
-              {{ warning }}
-            </div>
-            <a
-              v-if="row.link && !(row.linkItems && row.linkItems.length > 0)"
-              :href="row.link"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="link-text"
-            >
-              资料链接
-            </a>
-            <!-- 多码资料：按文档顺序列出每个码，并标出主做单入口 -->
-            <div
-              v-if="row.linkItems && row.linkItems.length > 0"
-              class="link-items"
-            >
-              <div
-                v-for="entry in row.linkItems"
-                :key="`li-${entry.order}`"
-                class="link-item"
-              >
-                <el-tag
-                  size="small"
-                  :type="linkRoleTagType(entry.role)"
-                >
-                  {{ linkRoleLabel(entry.role) }}
-                </el-tag>
-                <span class="link-item-label">{{ entry.order }}. {{ entry.label }}</span>
-                <a
-                  v-if="entry.url"
-                  :href="entry.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="link-text"
-                >{{ entry.url }}</a>
-                <span
-                  v-else
-                  class="sub-text"
-                >{{ entry.source }}（无网址，做单提交后展示图片）</span>
-              </div>
-            </div>
-            <!-- 小程序码原图：确认是不是要展示给用户的那一张 -->
-            <img
-              v-if="row.scanImageUrl"
-              :src="row.scanImageUrl"
-              alt="开户小程序码"
-              class="scan-image"
-            >
+            <AiPreviewRowDetail
+              :row="row"
+              @assign="assignRow"
+            />
           </template>
         </el-table-column>
       </el-table>
@@ -525,6 +579,7 @@
           :title="confirmHint"
         />
         <el-button
+          v-if="!isMobile"
           type="primary"
           :loading="committing"
           :disabled="committing || executableCount === 0"
@@ -552,7 +607,36 @@
           </span>
         </div>
       </template>
+      <!-- 移动端：结果卡片，4 列信息纵向排列 -->
+      <div
+        v-if="isMobile"
+        class="result-cards"
+      >
+        <div
+          v-for="(row, index) in results.results"
+          :key="`${row.itemKey}-${index}`"
+          class="result-item"
+        >
+          <div class="ri-head">
+            <span class="ri-no">{{ row.orderNo || '—' }}</span>
+            <el-tag
+              size="small"
+              :type="resultTagType(row.code)"
+            >
+              {{ row.code }}
+            </el-tag>
+          </div>
+          <div class="ri-sub">
+            {{ actionLabel(row.action) }}
+          </div>
+          <div class="ri-message">
+            {{ row.message }}
+          </div>
+        </div>
+      </div>
+
       <el-table
+        v-else
         :data="results.results"
         size="small"
       >
@@ -595,6 +679,19 @@
         </el-table-column>
       </el-table>
     </el-card>
+
+    <!-- 移动端：提交入口挂在布局层，滚动任意位置都可见 -->
+    <MobileActionBar v-if="isMobile && preview">
+      <span class="commit-summary">已选 {{ selectedItems.length }} 行 · 可执行 {{ executableCount }} 行</span>
+      <el-button
+        type="primary"
+        :loading="committing"
+        :disabled="committing || executableCount === 0"
+        @click="handleCommit"
+      >
+        提交执行
+      </el-button>
+    </MobileActionBar>
   </div>
 </template>
 
@@ -604,13 +701,16 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile } from 'element-plus'
 import { DocumentAdd, UploadFilled } from '@element-plus/icons-vue'
 import { logger } from '@promo/shared/utils/logger'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
+import MobileActionBar from '@/components/MobileActionBar.vue'
+import AiPreviewRowDetail from './AiPreviewRowDetail.vue'
 import {
   actionLabel,
-  codeLabel,
   useAiWorkbench,
-  type AiAction,
-  type AiLinkItem
+  type AiAction
 } from './useAiWorkbench'
+
+const { isMobile } = useIsMobile()
 
 const {
   priceSheetFile,
@@ -642,6 +742,17 @@ const {
 
 const sheetPreviewUrl = ref('')
 
+// 移动端预览卡片：默认收起「说明」，逐行展开
+const expandedKeys = ref<string[]>([])
+
+const isRowExpanded = (key: string): boolean => expandedKeys.value.includes(key)
+
+const toggleRowExpanded = (key: string): void => {
+  expandedKeys.value = isRowExpanded(key)
+    ? expandedKeys.value.filter((item) => item !== key)
+    : [...expandedKeys.value, key]
+}
+
 const confirmHint = computed(() => {
   const parts: string[] = []
   if (needsPublishedConfirm.value) parts.push('包含已上架产品的变更')
@@ -667,6 +778,12 @@ const handleSheetChange = (uploadFile: UploadFile): void => {
   priceSheetFile.value = raw
   sheetPreviewUrl.value = URL.createObjectURL(raw)
   reset()
+}
+
+/** 重新识别前先收起上一批展开的说明 */
+const handleAnalyze = (): void => {
+  expandedKeys.value = []
+  analyze()
 }
 
 /** 价格表文本文件上限（与后端 200K 字符上限对齐） */
@@ -731,19 +848,6 @@ const actionTagType = (action: AiAction): 'success' | 'primary' | 'warning' | 'i
   if (action === 'skip') return 'info'
   if (action === 'manual') return 'danger'
   return 'primary'
-}
-
-/** 多码资料的码用途：task 才是用户做单入口，aux 只是前置步骤 */
-const linkRoleLabel = (role: AiLinkItem['role']): string => {
-  if (role === 'task') return '主做单入口'
-  if (role === 'aux') return '辅助步骤'
-  return '待确认'
-}
-
-const linkRoleTagType = (role: AiLinkItem['role']): 'success' | 'info' | 'warning' => {
-  if (role === 'task') return 'success'
-  if (role === 'aux') return 'info'
-  return 'warning'
 }
 
 const statusLabel = (status: string): string => {
@@ -998,60 +1102,11 @@ onUnmounted(() => {
   margin-left: 4px;
 }
 
-.reason-text {
+.commit-summary {
+  flex: 1;
+  min-width: 0;
   font-size: 12px;
-  line-height: 1.5;
-}
-
-.warning-text {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--el-color-warning);
-}
-
-.link-text {
-  font-size: 12px;
-  color: var(--el-color-primary);
-  word-break: break-all;
-}
-
-.link-items {
-  margin-top: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.link-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-}
-
-.link-item-label {
-  color: var(--el-text-color-regular);
-  white-space: nowrap;
-}
-
-.scan-image {
-  display: block;
-  width: 96px;
-  height: 96px;
-  object-fit: contain;
-  margin-top: 6px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 4px;
-  background: #fff;
-}
-
-.near-miss {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
+  color: var(--el-text-color-secondary);
 }
 
 .unmatched {
@@ -1087,6 +1142,15 @@ onUnmounted(() => {
     grid-template-columns: 1fr;
   }
 
+  /* 上传区降低高度，把首屏留给识别结果 */
+  .uploader :deep(.el-upload-dragger) {
+    height: 140px;
+  }
+
+  .sheet-preview {
+    max-height: 130px;
+  }
+
   .category-select {
     width: 100%;
   }
@@ -1097,6 +1161,119 @@ onUnmounted(() => {
 
   .commit-row {
     align-items: stretch;
+  }
+
+  /* ===== 预览行卡片 ===== */
+  .preview-cards,
+  .result-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .preview-item,
+  .result-item {
+    padding: 12px;
+    background: #fff;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 10px;
+  }
+
+  .preview-item.danger-row {
+    background: #fef0f0;
+  }
+
+  .preview-item.manual-row {
+    background: #fdf6ec;
+  }
+
+  .preview-item.skip-row {
+    color: var(--el-text-color-secondary);
+  }
+
+  .pi-head,
+  .ri-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .pi-no,
+  .ri-no {
+    font-size: 14px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pi-title {
+    margin-top: 6px;
+    font-size: 15px;
+    line-height: 1.4;
+    word-break: break-all;
+  }
+
+  .pi-sub,
+  .ri-sub {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+    word-break: break-all;
+  }
+
+  .pi-price {
+    margin-top: 8px;
+  }
+
+  .pi-price-text {
+    font-size: 15px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 卡片内单价输入：整行宽度 + 44px 触控，加减键在输入框两侧 */
+  .pi-price :deep(.el-input-number) {
+    width: 100%;
+  }
+
+  .pi-price :deep(.el-input__wrapper) {
+    min-height: 44px;
+  }
+
+  .pi-reason {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    margin: 8px 0 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--el-text-color-secondary);
+  }
+
+  .pi-toggle {
+    width: 100%;
+    min-height: 44px;
+    margin-top: 4px;
+    padding: 0;
+    font: inherit;
+    font-size: 13px;
+    color: var(--el-color-primary);
+    cursor: pointer;
+    background: none;
+    border: none;
+    border-top: 1px dashed var(--el-border-color-lighter);
+  }
+
+  .pi-detail {
+    padding-top: 6px;
+  }
+
+  .ri-message {
+    margin-top: 4px;
+    font-size: 13px;
+    line-height: 1.5;
+    word-break: break-all;
   }
 }
 </style>
