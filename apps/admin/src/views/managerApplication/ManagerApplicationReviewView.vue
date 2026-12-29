@@ -11,14 +11,30 @@
           class="share-link"
         >{{ joinUrl }}</a>
       </div>
-      <el-button
-        size="small"
-        type="primary"
-        plain
-        @click="copyJoinUrl"
-      >
-        复制链接
-      </el-button>
+      <div class="share-actions">
+        <el-button
+          size="small"
+          plain
+          @click="openInvitePage"
+        >
+          邀请落地页
+        </el-button>
+        <el-button
+          size="small"
+          plain
+          @click="openPoster"
+        >
+          入驻海报
+        </el-button>
+        <el-button
+          size="small"
+          type="primary"
+          plain
+          @click="copyJoinUrl"
+        >
+          复制链接
+        </el-button>
+      </div>
     </div>
 
     <div class="toolbar">
@@ -357,6 +373,14 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 入驻海报：双二维码（提交申请 / 已入驻登录）+ 材料说明，可下载转发 -->
+    <ManagerJoinPosterDialog
+      ref="posterDialogRef"
+      :join-url="joinUrl"
+      :login-url="loginUrl"
+      :invite-url="inviteUrl"
+    />
   </div>
 </template>
 
@@ -376,6 +400,8 @@ import {
   type ManagerApplicationStatus,
 } from './api'
 import { refreshManagerApplicationUnread } from './useApplicationUnread'
+import ManagerJoinPosterDialog from './ManagerJoinPosterDialog.vue'
+import { copyWithFallback } from './clipboard'
 
 const loading = ref(false)
 const list = ref<AdminManagerApplication[]>([])
@@ -388,6 +414,12 @@ const total = ref(0)
 /** 对外分享的入驻申请表地址：生产与后台同域，开发可用 VITE_MANAGER_JOIN_URL 覆盖 */
 const joinUrl = import.meta.env.VITE_MANAGER_JOIN_URL
   || `${window.location.origin}/manager/join`
+/** 已入驻渠道经理的登录入口（经理端由 /manager/ 承载） */
+const loginUrl = import.meta.env.VITE_MANAGER_LOGIN_URL
+  || `${window.location.origin}/manager/login`
+/** 邀请落地页：入驻说明 + 申请/登录双入口，可直接发给渠道经理 */
+const inviteUrl = import.meta.env.VITE_MANAGER_INVITE_URL
+  || `${window.location.origin}/manager/invite`
 
 const formatTime = (value: string | null | undefined): string =>
   value ? formatDate(value, 'YYYY-MM-DD HH:mm') : '—'
@@ -399,30 +431,20 @@ const statusTagType = (value: ManagerApplicationStatus): 'warning' | 'success' |
   ({ pending: 'warning', approved: 'success', rejected: 'info' } as const)[value] || 'info'
 
 async function copyJoinUrl(): Promise<void> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(joinUrl)
-      ElMessage.success('入驻申请表链接已复制')
-      return
-    }
-  } catch {
-    // 非安全上下文/权限被拒时退回 execCommand
-  }
+  const copied = await copyWithFallback(joinUrl)
+  ElMessage[copied ? 'success' : 'warning'](copied ? '入驻申请表链接已复制' : '复制失败，请手动复制链接')
+}
 
-  try {
-    const textarea = document.createElement('textarea')
-    textarea.value = joinUrl
-    textarea.setAttribute('readonly', '')
-    textarea.style.position = 'fixed'
-    textarea.style.opacity = '0'
-    document.body.appendChild(textarea)
-    textarea.select()
-    const copied = document.execCommand ? document.execCommand('copy') : false
-    document.body.removeChild(textarea)
-    ElMessage[copied ? 'success' : 'warning'](copied ? '入驻申请表链接已复制' : '复制失败，请手动复制链接')
-  } catch {
-    ElMessage.warning('复制失败，请手动复制链接')
-  }
+/** 海报弹窗组件句柄：首次打开时按当前链接生成二维码与海报 */
+const posterDialogRef = ref<{ open: () => void } | null>(null)
+
+const openPoster = (): void => {
+  posterDialogRef.value?.open()
+}
+
+/** 邀请落地页在经理端，直接新窗口打开便于先自行核对文案 */
+const openInvitePage = (): void => {
+  window.open(inviteUrl, '_blank', 'noopener')
 }
 
 const loadList = async (): Promise<void> => {
@@ -582,6 +604,17 @@ onMounted(() => {
   color: var(--el-color-primary);
   font-size: 13px;
   word-break: break-all;
+}
+
+.share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  flex: none;
+  gap: 8px;
+}
+
+.share-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .toolbar {

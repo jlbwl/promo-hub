@@ -14,6 +14,7 @@ declare module 'vue-router' {
 // 页面组件 - 懒加载
 const LoginView = () => import('@/views/LoginView.vue')
 const JoinApplyView = () => import('@/views/join/JoinApplyView.vue')
+const ManagerInviteView = () => import('@/views/join/ManagerInviteView.vue')
 const DashboardView = () => import('@/views/DashboardView.vue')
 const ProductListView = () => import('@/views/product/ProductListView.vue')
 const ProductEditView = () => import('@/views/product/ProductEditView.vue')
@@ -37,6 +38,13 @@ const routes: RouteRecordRaw[] = [
     name: 'ManagerJoinApply',
     component: JoinApplyView,
     meta: { title: '渠道经理入驻申请' }
+  },
+  {
+    // 入驻邀请落地页：对外可打开，说明材料与流程并提供申请/登录双入口
+    path: '/invite',
+    name: 'ManagerInvite',
+    component: ManagerInviteView,
+    meta: { title: '渠道经理入驻邀请' }
   },
   {
     path: '/',
