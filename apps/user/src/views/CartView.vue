@@ -28,7 +28,6 @@
       </template>
     </PageMast>
 
-    <!-- 购物车列表 -->
     <van-pull-refresh
       v-model="refreshing"
       @refresh="onRefresh"
@@ -37,58 +36,48 @@
         class="cart-content"
         :class="{ 'has-batch-bar': manageMode }"
       >
-        <div
-          v-if="visibleItems.length > 0"
-          class="cart-list"
-          :style="swipeVars"
-          @touchstart.capture="handleEdgeTouchCapture"
-        >
-          <van-swipe-cell
-            v-for="item in visibleItems"
-            :key="`${item.id}-${manageMode}`"
-            :ref="el => onCellRef(item.id, el as SwipeCellInstance | null)"
-            v-bind="swipeRowAttrs(`${item.productName || '收藏项'} 左滑操作`, !swipeEnabled)"
-            class="cart-swipe press-flow"
-            :class="{ 'is-swipe-active': isSwipeActive(item.id), 'is-swipe-dragging': isRowDragging(item.id) }"
-            :threshold="swipeThreshold"
-            :disabled="!swipeEnabled"
-            @keydown="handleRowKeydown(item.id, $event)"
-            @open="handleSwipeOpen(item.id)"
-            @close="handleSwipeClose(item.id)"
-            @touchstart.passive="handleSwipeTouchStart(item.id, $event)"
-            @touchmove.passive="handleSwipeTouchMove($event)"
-            @touchend="handleSwipeTouchEnd"
-            @touchcancel="handleSwipeTouchEnd"
+        <!-- 环形轮播：整页替换原来的列表视图，卡片沿弧线立体排布，中间一张正对放大 -->
+        <template v-if="visibleItems.length > 0">
+          <FavoriteRing
+            :items="visibleItems"
+            :offline-ids="offlineIds"
+            :manage-mode="manageMode"
+            :selected-ids="selectedIds"
+            @order="handleOrder"
+            @toggle-select="toggleItem"
+            @update:active-index="handleActiveIndexChange"
+          />
+
+          <!-- 居中卡的操作条：做单与单项取消收藏，批量移除仍在底部操作条 -->
+          <div
+            v-if="!manageMode"
+            class="ring-actions"
           >
-            <!-- 视觉隐藏的展开控件：承载 aria-expanded / aria-controls，不进 Tab 序列 -->
-            <button
-              v-if="swipeEnabled"
-              v-bind="swipeToggleAttrs(item.id)"
-              class="swipe-a11y-toggle"
-              @click.stop="toggleRow(item.id)"
-            />
-            <CartItem
-              :item="item"
-              :offline="isOffline(item)"
-              :selectable="manageMode"
-              :selected="isSelected(item.id)"
-              @click="handleItemClick"
-              @toggle="toggleItem"
-            />
-            <template
-              v-if="swipeEnabled"
-              #right
+            <van-button
+              round
+              size="small"
+              class="ring-actions__ghost"
+              @click="handleRemoveActive"
             >
-              <van-button
-                :id="rowActionsId(item.id)"
-                class="swipe-delete"
-                square
-                text="取消收藏"
-                @click.stop="handleRemove(item)"
-              />
-            </template>
-          </van-swipe-cell>
-        </div>
+              取消收藏
+            </van-button>
+            <van-button
+              type="primary"
+              round
+              size="small"
+              class="ring-actions__primary"
+              @click="handleOrderActive"
+            >
+              直接做单
+            </van-button>
+          </div>
+          <p
+            v-else
+            class="ring-tip"
+          >
+            勾选要移除的收藏，用底部「批量移除」一起取消
+          </p>
+        </template>
 
         <!-- 加载失败：与“空收藏”区分，避免误导用户 -->
         <van-empty
@@ -146,7 +135,7 @@
       </div>
     </van-pull-refresh>
 
-    <!-- 底部批量操作条（仅主账户） -->
+    <!-- 底部批量操作条（仅主账户）：保留原有的批量移除能力 -->
     <div
       v-if="manageMode"
       class="batch-bar"
@@ -163,14 +152,14 @@
         type="danger"
         size="small"
         round
+        class="batch-remove"
         :disabled="selectedIds.length === 0"
         :loading="removing"
         @click="handleBatchRemove"
       >
-        取消收藏{{ selectedIds.length > 0 ? `（${selectedIds.length}）` : '' }}
+        批量移除{{ selectedIds.length > 0 ? `（${selectedIds.length}）` : '' }}
       </van-button>
     </div>
-
   </div>
 </template>
 
@@ -182,15 +171,13 @@ import { get, del } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { CartItem as CartItemEntity } from '@promo/shared/types'
 import { showToast, showConfirmDialog } from 'vant'
-import CartItem from '../components/CartItem.vue'
+import FavoriteRing from '../components/FavoriteRing.vue'
 import PageMast from '../components/PageMast.vue'
 import MastStats, { type MastStatItem } from '../components/MastStats.vue'
 import UsageGuideButton from '../components/UsageGuideButton.vue'
 import { CART_USAGE_GUIDE } from '../components/usageGuides'
 import { useUser } from '../composables/useLocalStorage'
-import { useSwipeRow } from '../composables/useSwipeRow'
 import { loadPriceVisibility } from '../composables/usePriceVisibility'
-import type { SwipeCellInstance } from 'vant'
 
 /**
  * 路由实例
@@ -228,55 +215,24 @@ const canManage = computed(() => cartItems.value.length > 0)
 type FavoriteFilter = 'all' | 'available' | 'offline'
 const filterTab = ref<FavoriteFilter>('all')
 
-/**
- * 左滑删除是否可用：批量管理模式下沿用原有批量操作
- */
-const swipeEnabled = computed(() => !manageMode.value)
+/** 轮播当前居中卡的下标 */
+const activeIndex = ref(0)
+
 // 全选基数必须是「当前可见」的收藏：筛选态下不能把看不见的项一起勾上
 const allSelected = computed(
   () => visibleItems.value.length > 0 && selectedIds.value.length === visibleItems.value.length
 )
 
-// 页面级左滑状态：同一时间只有一行展开；仅在横向拖拽/展开期间绘制菜单
-const {
-  registerCell,
-  unregisterCell,
-  isActive: isSwipeActive,
-  isRowDragging,
-  handleOpen: handleSwipeOpen,
-  handleClose: handleSwipeClose,
-  handleTouchStart: handleSwipeTouchStart,
-  handleTouchMove: handleSwipeTouchMove,
-  handleTouchEnd: handleSwipeTouchEnd,
-  handleRowKeydown,
-  handleEdgeTouchCapture,
-  swipeRowAttrs,
-  swipeToggleAttrs,
-  rowActionsId,
-  toggleRow,
-  reset: resetSwipeRow,
-  styleVars: swipeVars,
-  threshold: swipeThreshold,
-} = useSwipeRow()
-
-// 行实例注册：用于「打开一行时收起其它行」；卸载时移除
-const onCellRef = (id: string, cell: SwipeCellInstance | null) => {
-  if (cell) {
-    registerCell(id, cell)
-    return
-  }
-  unregisterCell(id)
-}
-
-const isSelected = (id: string): boolean => selectedIds.value.includes(id)
+/** 轮播停留的那张收藏：做单 / 取消收藏都作用在它身上 */
+const activeItem = computed<CartItemEntity | null>(
+  () => visibleItems.value[activeIndex.value] || null
+)
 
 /**
  * 切换管理模式
  */
 const toggleManage = () => {
   if (!canManage.value) return
-  // 管理模式会重建行（key 含模式），先复位展开/拖拽标记，避免残留可见态
-  resetSwipeRow()
   manageMode.value = !manageMode.value
   selectedIds.value = []
 }
@@ -354,7 +310,7 @@ const OFFLINE_FAVORITE_MESSAGE = '该产品已被产品经理下架'
 const isOffline = (item: CartItemEntity): boolean =>
   item.productStatus !== undefined && item.productStatus !== 'published'
 
-/** 已下架数量：与列表里的「下线了」印章同一判定，不做二次过滤 */
+/** 已下架数量：与卡片上的「下线了」印章同一判定，不做二次过滤 */
 const offlineCount = computed(() => cartItems.value.filter(isOffline).length)
 /** 可做单数量：总数 - 已下架 */
 const availableCount = computed(() => cartItems.value.length - offlineCount.value)
@@ -365,6 +321,9 @@ const visibleItems = computed<CartItemEntity[]>(() => {
   if (filterTab.value === 'offline') return cartItems.value.filter(isOffline)
   return cartItems.value
 })
+
+/** 交给轮播的下架 id：判定口径只在这里维护一份 */
+const offlineIds = computed(() => visibleItems.value.filter(isOffline).map(item => item.id))
 
 /** 筛选后为空的兜底文案 */
 const emptyFilterText = computed(() =>
@@ -391,21 +350,26 @@ const statItems = computed<MastStatItem[]>(() => {
 
 /**
  * 切换筛选：同时把不可见的已选收敛掉，
- * 否则批量取消会把当前看不见的收藏一起删掉。
+ * 否则批量移除会把当前看不见的收藏一起删掉。
  */
 const setFilter = (key: string): void => {
   if (key !== 'all' && key !== 'available' && key !== 'offline') return
   if (key === filterTab.value) return
   filterTab.value = key
+  activeIndex.value = 0
   const visibleIdSet = new Set(visibleItems.value.map(item => item.id))
   selectedIds.value = selectedIds.value.filter(id => visibleIdSet.has(id))
-  resetSwipeRow()
+}
+
+/** 轮播切换居中卡：同步操作条作用的对象 */
+const handleActiveIndexChange = (index: number) => {
+  activeIndex.value = index
 }
 
 /**
- * 点击收藏项：已下架的只提示不下单，其余跳转详情页并自动打开做单表单
+ * 直接做单：跳转详情页并自动打开做单表单；已下架的只提示不下单
  */
-const handleItemClick = (item: CartItemEntity) => {
+const handleOrder = (item: CartItemEntity) => {
   if (isOffline(item)) {
     showToast(OFFLINE_FAVORITE_MESSAGE)
     return
@@ -417,6 +381,12 @@ const handleItemClick = (item: CartItemEntity) => {
       ...(item.optionLabel ? { option: item.optionLabel } : {}),
     },
   })
+}
+
+/** 操作条：对当前居中卡直接做单 */
+const handleOrderActive = () => {
+  if (!activeItem.value) return
+  handleOrder(activeItem.value)
 }
 
 /**
@@ -441,15 +411,24 @@ const handleRemove = async (item: CartItemEntity) => {
   }
 }
 
+/** 操作条：取消当前居中卡的收藏 */
+const handleRemoveActive = async () => {
+  if (!activeItem.value) return
+  await handleRemove(activeItem.value)
+  // 删掉的是最后一张时，游标回退到新的末位，避免操作条指向不存在的卡片
+  const last = visibleItems.value.length - 1
+  if (activeIndex.value > last) activeIndex.value = Math.max(last, 0)
+}
+
 /**
- * 批量取消所选收藏
+ * 批量移除所选收藏
  */
 const handleBatchRemove = async () => {
   if (selectedIds.value.length === 0) return
   const ids = [...selectedIds.value]
   try {
     await showConfirmDialog({
-      title: '取消收藏',
+      title: '批量移除',
       message: `确定取消收藏选中的 ${ids.length} 个产品？`,
     })
   } catch {
@@ -462,6 +441,7 @@ const handleBatchRemove = async () => {
     if (res.code === 0) {
       cartItems.value = cartItems.value.filter((item) => !ids.includes(item.id))
       selectedIds.value = []
+      activeIndex.value = 0
       showToast('已取消收藏')
       if (cartItems.value.length === 0) {
         manageMode.value = false
@@ -489,7 +469,7 @@ onMounted(() => {
 .cart-page {
   min-height: 100%;
   background-color: var(--paper);
-  // 收藏列表版心 880：标题头与列表用同一列，卡片边缘不会比白卡更宽
+  // 收藏页版心 880：标题头与轮播用同一列，卡片边缘不会比白卡更宽
   --mast-max: 880px;
 }
 
@@ -502,67 +482,46 @@ onMounted(() => {
   color: var(--mast-ink);
 }
 
-.cart-swipe {
-  // 约束 1：行容器同时具备 overflow / contain: paint / clip-path，裁剪进入合成阶段；
-  // 圆角统一走 --swipe-radius token，页面不再各写一份 border-radius
-  overflow: hidden;
-  contain: paint;
-  clip-path: inset(0 round var(--swipe-radius));
-  border-radius: var(--swipe-radius);
-  // 约束 8：行容器不透明底色，避免合成时透出下层
-  background-color: var(--paper);
-
-  // Vant 把动画时长写死在内联样式上，这里覆写为三端共用的 SWIPE 时长与曲线；
-  // 拖拽期豁免覆写：Vant 拖拽时内联 transitionDuration 为 0s 实现逐帧跟手，
-  // 若被 !important 覆盖，位移会变成补间动画追着手指跑（果冻感）
-  &:not(.is-swipe-dragging) :deep(.van-swipe-cell__wrapper) {
-    transition-duration: var(--swipe-duration) !important;
-    transition-timing-function: var(--swipe-easing) !important;
-  }
-
-  // 约束 4：关闭态且非拖拽时菜单不参与绘制；延迟与收起动画时长同源
-  :deep(.van-swipe-cell__right) {
-    visibility: hidden;
-    transition: visibility 0s linear var(--swipe-duration);
-  }
-
-  &.is-swipe-active :deep(.van-swipe-cell__right) {
-    visibility: visible;
-    transition-delay: 0s;
-  }
-
-  // 行可聚焦：键盘进入时给出焦点环（outline 会被本行的 clip-path 裁掉，故内缩 2px）
-  :deep(.van-swipe-cell:focus-visible) {
-    outline: 2px solid #07c160;
-    outline-offset: -2px;
-  }
-
-  .swipe-delete {
-    height: 100%;
-    width: var(--swipe-action-width, 72px);
-    padding: 0 6px;
-    border: none;
-    // 圆角由外层 .cart-swipe 统一裁切：按钮自带右圆角会与容器裁切曲线
-    // 在非整数 DPR 下产生发丝缝（双圆角断层）
-    background: var(--brand-deep);
-    color: var(--on-dark);
-    font-size: 12px;
-    letter-spacing: 0.06em;
-  }
-}
-
 .cart-content {
-  padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+  padding: 8px 0 calc(12px + env(safe-area-inset-bottom));
 
   &.has-batch-bar {
     padding-bottom: calc(76px + env(safe-area-inset-bottom));
   }
 }
 
-.cart-list {
+// 居中卡操作条：取消收藏靠左收缩，直接做单占满剩余宽度
+.ring-actions {
   display: flex;
-  flex-direction: column;
-  gap: 9px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 max(14px, env(safe-area-inset-left));
+  margin-top: 4px;
+
+  .ring-actions__ghost {
+    flex: none;
+    height: 34px;
+    padding: 0 16px;
+    font-size: 12px;
+    color: var(--ink-2);
+    background: var(--surface);
+    border-color: var(--line);
+  }
+
+  .ring-actions__primary {
+    flex: 1;
+    height: 34px;
+    font-size: 13px;
+    letter-spacing: 0.04em;
+  }
+}
+
+.ring-tip {
+  margin: 6px 0 0;
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--faint);
 }
 
 .manage-toggle {
@@ -602,20 +561,22 @@ onMounted(() => {
   }
 }
 
-// 桌面 / 宽屏：列表限宽居中，固定操作条跟随内容宽度
+// 桌面 / 宽屏：轮播与操作条限宽居中，固定操作条跟随内容宽度
 @include desktop {
   .cart-content {
     max-width: 880px;
     margin: 0 auto;
-    padding: 16px 24px calc(16px + env(safe-area-inset-bottom));
+    padding: 12px 0 calc(16px + env(safe-area-inset-bottom));
 
     &.has-batch-bar {
       padding-bottom: calc(80px + env(safe-area-inset-bottom));
     }
   }
 
-  .cart-list {
-    gap: 12px;
+  .ring-actions {
+    max-width: 360px;
+    margin: 6px auto 0;
+    padding: 0;
   }
 
   // 桌面端底部 Tabbar 已隐藏，操作条直接贴底

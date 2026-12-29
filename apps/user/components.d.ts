@@ -16,6 +16,7 @@ declare module 'vue' {
     CategoryList: typeof import('./src/components/CategoryList.vue')['default']
     ExportExcelButton: typeof import('./src/components/ExportExcelButton.vue')['default']
     FavoriteCoverflow: typeof import('./src/components/FavoriteCoverflow.vue')['default']
+    FavoriteRing: typeof import('./src/components/FavoriteRing.vue')['default']
     MastStats: typeof import('./src/components/MastStats.vue')['default']
     PageMast: typeof import('./src/components/PageMast.vue')['default']
     ProductCard: typeof import('./src/components/ProductCard.vue')['default']
