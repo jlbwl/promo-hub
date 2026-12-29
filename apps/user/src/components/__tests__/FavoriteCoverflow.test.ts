@@ -187,8 +187,10 @@ describe('FavoriteCoverflow', () => {
       await wrapper.find('.fav-cf__stage').trigger('touchstart', {
         touches: [{ clientX: 200, clientY: 100 }],
       })
-      await vi.advanceTimersByTimeAsync(4200)
+      // 暂按 300ms（未达长按时长）：只暂停，不锁定
+      await vi.advanceTimersByTimeAsync(300)
       expect(activeLabel(wrapper)).toBe('收藏产品 b')
+      expect(wrapper.find('.fav-cf__locked').exists()).toBe(false)
 
       await wrapper.find('.fav-cf__stage').trigger('touchend', {
         changedTouches: [{ clientX: 200, clientY: 100 }],
@@ -234,25 +236,158 @@ describe('FavoriteCoverflow', () => {
     expect(wrapper.findAll('.fav-slide.is-active')).toHaveLength(1)
   })
 
-  it('纵向滑动不切卡，点击仍可进入详情', async () => {
-    login()
-    mockGet.mockResolvedValue({
-      code: 0,
-      message: 'ok',
-      data: [cartItem('a'), cartItem('b'), cartItem('c')],
-    })
-    const wrapper = mountCoverflow()
-    await flushPromises()
+  it('纵向滑动不切卡，拖动后紧跟的点击被丢弃，稍后点击仍可进详情', async () => {
+    vi.useFakeTimers()
+    try {
+      login()
+      mockGet.mockResolvedValue({
+        code: 0,
+        message: 'ok',
+        data: [cartItem('a'), cartItem('b'), cartItem('c')],
+      })
+      const wrapper = mountCoverflow()
+      await vi.advanceTimersByTimeAsync(0)
 
-    const stage = wrapper.find('.fav-cf__stage')
-    await stage.trigger('touchstart', { touches: [{ clientX: 200, clientY: 300 }] })
-    await stage.trigger('touchend', { changedTouches: [{ clientX: 205, clientY: 180 }] })
-    await flushPromises()
+      const stage = wrapper.find('.fav-cf__stage')
+      await stage.trigger('touchstart', { touches: [{ clientX: 200, clientY: 300 }] })
+      await stage.trigger('touchend', { changedTouches: [{ clientX: 205, clientY: 180 }] })
+      expect(activeLabel(wrapper)).toBe('收藏产品 b')
 
-    expect(activeLabel(wrapper)).toBe('收藏产品 b')
+      // 拖动结束时浏览器补发的点击不跳详情，避免滚动误触
+      await wrapper.find('.fav-slide.is-active').trigger('click')
+      expect(wrapper.emitted('select')).toBeUndefined()
 
-    await wrapper.find('.fav-slide.is-active').trigger('click')
-    expect(wrapper.emitted('select')?.[0]?.[0]).toMatchObject({ productId: 'p_b' })
+      // 超过抑制窗口后的新点击正常进入详情
+      await vi.advanceTimersByTimeAsync(400)
+      await wrapper.find('.fav-slide.is-active').trigger('click')
+      expect(wrapper.emitted('select')?.[0]?.[0]).toMatchObject({ productId: 'p_b' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('长按锁定后停止自动播放、不跳详情，再次长按解锁恢复', async () => {
+    vi.useFakeTimers()
+    try {
+      login()
+      mockGet.mockResolvedValue({
+        code: 0,
+        message: 'ok',
+        data: [cartItem('a'), cartItem('b'), cartItem('c')],
+      })
+      const wrapper = mountCoverflow()
+      await vi.advanceTimersByTimeAsync(0)
+      const stage = wrapper.find('.fav-cf__stage')
+
+      await stage.trigger('touchstart', { touches: [{ clientX: 200, clientY: 200 }] })
+      await vi.advanceTimersByTimeAsync(520)
+      expect(wrapper.find('.fav-cf__locked').exists()).toBe(true)
+
+      await stage.trigger('touchend', { changedTouches: [{ clientX: 200, clientY: 200 }] })
+      // 长按抬手后补发的点击必须被丢弃
+      await wrapper.find('.fav-slide.is-active').trigger('click')
+      expect(wrapper.emitted('select')).toBeUndefined()
+
+      // 锁定期间自动播放保持停止
+      await vi.advanceTimersByTimeAsync(8000)
+      expect(activeLabel(wrapper)).toBe('收藏产品 b')
+
+      // 再次长按解锁，恢复自动播放
+      await stage.trigger('touchstart', { touches: [{ clientX: 200, clientY: 200 }] })
+      await vi.advanceTimersByTimeAsync(520)
+      expect(wrapper.find('.fav-cf__locked').exists()).toBe(false)
+      await stage.trigger('touchend', { changedTouches: [{ clientX: 200, clientY: 200 }] })
+      await vi.advanceTimersByTimeAsync(3600)
+      expect(activeLabel(wrapper)).toBe('收藏产品 c')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('长按过程中移动超过阈值按横滑处理，不进入锁定', async () => {
+    vi.useFakeTimers()
+    try {
+      login()
+      mockGet.mockResolvedValue({
+        code: 0,
+        message: 'ok',
+        data: [cartItem('a'), cartItem('b'), cartItem('c')],
+      })
+      const wrapper = mountCoverflow()
+      await vi.advanceTimersByTimeAsync(0)
+      const stage = wrapper.find('.fav-cf__stage')
+
+      await stage.trigger('touchstart', { touches: [{ clientX: 300, clientY: 200 }] })
+      await stage.trigger('touchmove', { touches: [{ clientX: 240, clientY: 200 }] })
+      await vi.advanceTimersByTimeAsync(700)
+      expect(wrapper.find('.fav-cf__locked').exists()).toBe(false)
+
+      await stage.trigger('touchend', { changedTouches: [{ clientX: 240, clientY: 200 }] })
+      expect(activeLabel(wrapper)).toBe('收藏产品 c')
+      expect(wrapper.find('.fav-cf__locked').exists()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('锁定状态下仍可手动横滑切卡', async () => {
+    vi.useFakeTimers()
+    try {
+      login()
+      mockGet.mockResolvedValue({
+        code: 0,
+        message: 'ok',
+        data: [cartItem('a'), cartItem('b'), cartItem('c')],
+      })
+      const wrapper = mountCoverflow()
+      await vi.advanceTimersByTimeAsync(0)
+      const stage = wrapper.find('.fav-cf__stage')
+
+      await stage.trigger('touchstart', { touches: [{ clientX: 200, clientY: 200 }] })
+      await vi.advanceTimersByTimeAsync(520)
+      await stage.trigger('touchend', { changedTouches: [{ clientX: 200, clientY: 200 }] })
+      expect(wrapper.find('.fav-cf__locked').exists()).toBe(true)
+
+      await stage.trigger('touchstart', { touches: [{ clientX: 300, clientY: 200 }] })
+      await stage.trigger('touchmove', { touches: [{ clientX: 220, clientY: 200 }] })
+      await stage.trigger('touchend', { changedTouches: [{ clientX: 220, clientY: 200 }] })
+      await vi.advanceTimersByTimeAsync(400)
+
+      expect(activeLabel(wrapper)).toBe('收藏产品 c')
+      expect(wrapper.find('.fav-cf__locked').exists()).toBe(true)
+      // 锁定后横向滑动仍不应恢复自动播放
+      await vi.advanceTimersByTimeAsync(4200)
+      expect(activeLabel(wrapper)).toBe('收藏产品 c')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('刷新后只剩 1 件收藏时清除锁定状态', async () => {
+    vi.useFakeTimers()
+    try {
+      login()
+      mockGet.mockResolvedValue({
+        code: 0,
+        message: 'ok',
+        data: [cartItem('a'), cartItem('b')],
+      })
+      const wrapper = mountCoverflow()
+      await vi.advanceTimersByTimeAsync(0)
+      const stage = wrapper.find('.fav-cf__stage')
+
+      await stage.trigger('touchstart', { touches: [{ clientX: 200, clientY: 200 }] })
+      await vi.advanceTimersByTimeAsync(520)
+      await stage.trigger('touchend', { changedTouches: [{ clientX: 200, clientY: 200 }] })
+      expect(wrapper.find('.fav-cf__locked').exists()).toBe(true)
+
+      mockGet.mockResolvedValue({ code: 0, message: 'ok', data: [cartItem('a')] })
+      await (wrapper.vm as unknown as { load: () => Promise<boolean> }).load()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wrapper.find('.fav-cf__locked').exists()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('只有 1 件收藏时只显示一张卡，不重复、不自动播放', async () => {
@@ -266,6 +401,13 @@ describe('FavoriteCoverflow', () => {
       expect(visibleLabels(wrapper)).toEqual(['收藏产品 a'])
       await vi.advanceTimersByTimeAsync(8000)
       expect(activeLabel(wrapper)).toBe('收藏产品 a')
+
+      // 单张收藏时长按不产生锁定态，也不会报错
+      const stage = wrapper.find('.fav-cf__stage')
+      await stage.trigger('touchstart', { touches: [{ clientX: 200, clientY: 200 }] })
+      await vi.advanceTimersByTimeAsync(520)
+      expect(wrapper.find('.fav-cf__locked').exists()).toBe(false)
+      await stage.trigger('touchend', { changedTouches: [{ clientX: 200, clientY: 200 }] })
     } finally {
       vi.useRealTimers()
     }

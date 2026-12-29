@@ -12,6 +12,13 @@
         v-if="state === 'ready'"
         class="fav-cf__count"
       >{{ items.length }} 件</span>
+      <span
+        v-if="locked"
+        class="fav-cf__locked"
+        role="status"
+      >
+        已锁定
+      </span>
       <button
         v-if="state === 'ready'"
         type="button"
@@ -60,6 +67,7 @@
       v-else
       class="fav-cf__stage"
       @touchstart.passive="handleTouchStart"
+      @touchmove.passive="handleTouchMove"
       @touchend="handleTouchEnd"
       @touchcancel="handleTouchEnd"
     >
@@ -182,6 +190,9 @@ const emit = defineEmits<{
 const AUTOPLAY_DELAY = 3600
 /** 判定为横向滑动的最小位移（px），小于该值视为点击 */
 const SWIPE_THRESHOLD = 36
+/** 长按判定时长（ms）与手指容差（px）：移动超出容差即取消长按 */
+const LONG_PRESS_MS = 500
+const MOVE_TOLERANCE = 10
 /** 相邻卡片中心间距占卡片宽度的比例：留出与改造前一致的卡片间隙 */
 const SIDE_OFFSET_PERCENT = 105
 /** 单次切换的过渡时长（ms），归一化时刻比它略晚，确保动画已结束 */
@@ -208,6 +219,8 @@ const state = ref<LoadState>('loading')
 const pos = ref(0)
 /** 归一化瞬间关闭过渡，把游标平移 n 位时不产生可见跳动 */
 const snapping = ref(false)
+/** 长按锁定：停止自动轮播，保留手动横滑 */
+const locked = ref(false)
 const brokenCovers = ref(new Set<string>())
 
 let requestSeq = 0
@@ -270,6 +283,8 @@ const load = async (): Promise<boolean> => {
     if (n === 0) pos.value = 0
     else if (isFirstLoad) pos.value = n + (n > 1 ? 1 : 0)
     else pos.value = n + Math.min(Math.max(pos.value - n, 0), n - 1)
+    // 只剩 0–1 件时轮播本身没有动画，锁定状态一并复位，避免残留「已锁定」提示
+    if (n <= 1) locked.value = false
     if (state.value === 'ready') startAutoplay()
     else stopAutoplay()
     return true
@@ -371,18 +386,54 @@ const stopAutoplay = () => {
 
 const startAutoplay = () => {
   stopAutoplay()
+  if (locked.value) return
   if (items.value.length <= 1) return
   autoplayTimer = window.setInterval(goNext, AUTOPLAY_DELAY)
 }
 
 /**
- * 触摸手势：按下即暂停自动播放，抬手后恢复；
- * 横向位移超过阈值切上一张 / 下一张，并抑制紧随其后的点击跳转
+ * 长按锁定：锁定后停止自动轮播，仅保留手动横滑；
+ * 再次长按解锁并恢复自动播放
+ */
+const toggleLock = () => {
+  // 只有 1 件时没有可轮播的内容，锁定没有意义
+  if (items.value.length <= 1) return
+  locked.value = !locked.value
+  if (locked.value) stopAutoplay()
+  else startAutoplay()
+}
+
+/**
+ * 触摸手势（优先级从低到高）：点击进详情 < 长按锁定 < 横向滑动切卡
+ * - 按下即暂停自动播放，抬手且未锁定时恢复
+ * - 位移超过 MOVE_TOLERANCE 立即取消长按，因此滑动过程中不会误触锁定
+ * - 位移超过 SWIPE_THRESHOLD 判定为切卡；任何超过容差的位移都不再算点击
+ * - 长按触发后抑制本次点击，避免锁定后仍跳详情
  */
 let touchStartX = 0
 let touchStartY = 0
 let suppressClick = false
 let suppressTimer: number | null = null
+let pressTimer: number | null = null
+let pressMoved = false
+let longPressFired = false
+
+/** 长按触发后对本次手势补发的 click 持续抑制，避免锁定时误跳详情 */
+const suppressUpcomingClick = () => {
+  suppressClick = true
+  if (suppressTimer !== null) window.clearTimeout(suppressTimer)
+  suppressTimer = window.setTimeout(() => {
+    suppressClick = false
+    suppressTimer = null
+  }, 350)
+}
+
+const clearPressTimer = () => {
+  if (pressTimer !== null) {
+    window.clearTimeout(pressTimer)
+    pressTimer = null
+  }
+}
 
 const handleTouchStart = (event: TouchEvent) => {
   stopAutoplay()
@@ -390,29 +441,62 @@ const handleTouchStart = (event: TouchEvent) => {
   if (!touch) return
   touchStartX = touch.clientX
   touchStartY = touch.clientY
+  pressMoved = false
+  longPressFired = false
+  clearPressTimer()
+  pressTimer = window.setTimeout(() => {
+    pressTimer = null
+    if (pressMoved) return
+    longPressFired = true
+    suppressUpcomingClick()
+    toggleLock()
+  }, LONG_PRESS_MS)
+}
+
+const handleTouchMove = (event: TouchEvent) => {
+  const touch = event.touches[0]
+  if (!touch) return
+  const deltaX = Math.abs(touch.clientX - touchStartX)
+  const deltaY = Math.abs(touch.clientY - touchStartY)
+  // 手指一旦移动出容差范围，本次手势就不再是长按（继续交给滑动 / 点击判定）
+  if (deltaX > MOVE_TOLERANCE || deltaY > MOVE_TOLERANCE) {
+    pressMoved = true
+    clearPressTimer()
+  }
 }
 
 const handleTouchEnd = (event: TouchEvent) => {
+  clearPressTimer()
   const touch = event.changedTouches[0]
+  let swiped = false
   if (touch) {
     const deltaX = touch.clientX - touchStartX
     const deltaY = touch.clientY - touchStartY
     if (Math.abs(deltaX) > SWIPE_THRESHOLD && Math.abs(deltaX) > Math.abs(deltaY)) {
-      suppressClick = true
-      if (suppressTimer !== null) window.clearTimeout(suppressTimer)
-      suppressTimer = window.setTimeout(() => {
-        suppressClick = false
-        suppressTimer = null
-      }, 320)
+      swiped = true
+      suppressUpcomingClick()
       if (deltaX < 0) goNext()
       else goPrev()
+    } else if (Math.abs(deltaX) > MOVE_TOLERANCE || Math.abs(deltaY) > MOVE_TOLERANCE) {
+      // 轻微拖动：既不算切卡，也不允许落成点击
+      suppressUpcomingClick()
     }
   }
-  startAutoplay()
+  if (longPressFired) {
+    // 长按后抬手仍会补发 click，确保它被丢弃
+    suppressUpcomingClick()
+    longPressFired = false
+  }
+  if (!swiped) {
+    // 锁定期间抬手不恢复自动播放；未锁定时从暂停处继续
+    startAutoplay()
+  } else if (!locked.value) {
+    startAutoplay()
+  }
 }
 
 const handleSelect = (item: FavoriteSlide) => {
-  // 滑动结束浏览器仍会补发 click，这里按标记丢弃，避免误跳详情
+  // 滑动 / 长按结束浏览器仍会补发 click，这里按标记丢弃，避免误跳详情
   if (suppressClick) return
   emit('select', item)
 }
@@ -433,12 +517,21 @@ const formatPrice = (raw: number): string => {
   return String(value)
 }
 
+/** 页面切到后台时暂停自动播放，回到前台且未锁定时继续 */
+const handleVisibilityChange = () => {
+  if (document.hidden) stopAutoplay()
+  else startAutoplay()
+}
+
 onMounted(() => {
+  document.addEventListener('visibilitychange', handleVisibilityChange)
   void load()
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
   stopAutoplay()
+  clearPressTimer()
   if (suppressTimer !== null) window.clearTimeout(suppressTimer)
   if (normalizeTimer !== null) window.clearTimeout(normalizeTimer)
 })
@@ -492,6 +585,33 @@ defineExpose({ load })
   color: var(--faint);
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
+}
+
+// 长按锁定提示：小尺寸金色胶囊，出现时轻微弹入，不抢卡片视觉
+.fav-cf__locked {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--tag-overlay-line);
+  border-radius: 999px;
+  background: var(--tag-overlay-bg);
+  font-size: 10px;
+  line-height: 1.6;
+  letter-spacing: 0.04em;
+  color: var(--tag-overlay-ink);
+  animation: fav-cf-lock-in 180ms var(--ease);
+}
+
+@keyframes fav-cf-lock-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .fav-cf__all {
