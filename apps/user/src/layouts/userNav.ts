@@ -18,6 +18,8 @@ export interface NavItem {
   name: NavEntryName
   label: string
   icon: string
+  /** 选中态实心图标：底部 Tab 选中时把线框图标换成同一造型的实心版（未配置则沿用 icon） */
+  activeIcon?: string
   path: string
   /** 角标数据源，实际数字由布局层注入（收藏数 / 待交单数） */
   badge?: NavBadge
@@ -28,8 +30,14 @@ export interface NavGroup {
   items: NavItem[]
 }
 
-const HOME: NavItem = { name: 'home', label: '产品大厅', icon: 'home-o', path: '/home' }
-const PROFILE: NavItem = { name: 'profile', label: '我的', icon: 'user-o', path: '/profile' }
+const HOME: NavItem = {
+  name: 'home',
+  label: '产品大厅',
+  icon: 'wap-home-o',
+  activeIcon: 'wap-home',
+  path: '/home',
+}
+const PROFILE: NavItem = { name: 'profile', label: '我的', icon: 'user-o', activeIcon: 'user', path: '/profile' }
 
 /** 侧边菜单用：带分组标题的完整清单 */
 export const buildNavGroups = (isLoggedIn: boolean): NavGroup[] => {
@@ -39,9 +47,23 @@ export const buildNavGroups = (isLoggedIn: boolean): NavGroup[] => {
     groups.push({
       title: '我的业务',
       items: [
-        { name: 'submission', label: '交单', icon: 'todo-list-o', path: '/submission', badge: 'submission' },
+        {
+          name: 'submission',
+          label: '交单',
+          icon: 'todo-list-o',
+          activeIcon: 'todo-list',
+          path: '/submission',
+          badge: 'submission',
+        },
         // 资金状态变更通知（预付款 / 结算款已打款），未读数由布局层注入
-        { name: 'notifications', label: '结算', icon: 'bell', path: '/notifications', badge: 'notifications' }
+        {
+          name: 'notifications',
+          label: '结算',
+          icon: 'bill-o',
+          activeIcon: 'bill',
+          path: '/notifications',
+          badge: 'notifications',
+        }
       ]
     })
   }

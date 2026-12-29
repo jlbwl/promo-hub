@@ -46,7 +46,7 @@
       />
     </div>
 
-    <!-- 底部悬浮胶囊导航（产品详情页隐藏）：白色胶囊 + 柔和投影，与屏幕底边脱开；
+    <!-- 底部悬浮导航（产品详情页隐藏）：白色大圆角容器 + 柔和投影，与屏幕底边脱开；
          安全区与浏览器工具栏的位置由 --tabbar-dock-* 统一换算（见 theme.scss） -->
     <van-tabbar
       v-show="!isProductDetail"
@@ -58,9 +58,11 @@
     >
       <van-tabbar-item
         to="/home"
-        icon="home-o"
         name="home"
       >
+        <template #icon="{ active }">
+          <van-icon :name="tabIcon('home', active)" />
+        </template>
         产品大厅
       </van-tabbar-item>
       <!-- 收藏 / 佣金入口已下线（收藏见产品大厅「只看收藏」），底部栏只保留产品大厅 / 交单 / 结算 / 我的 -->
@@ -68,13 +70,15 @@
       <van-tabbar-item
         v-if="isLoggedIn"
         to="/submission"
-        icon="todo-list-o"
         name="submission"
         :badge="submissionSummary.unsubmitted > 0 ? submissionSummary.unsubmitted : ''"
       >
+        <template #icon="{ active }">
+          <van-icon :name="tabIcon('submission', active)" />
+        </template>
         交单
       </van-tabbar-item>
-      <!-- 中间预留位：与两侧 Tab 等宽，让凸起的搜索 FAB 落在胶囊正中，不遮挡任何 Tab 文案 -->
+      <!-- 中间预留位：与两侧 Tab 等宽，让凸起的搜索 FAB 落在容器正中，不遮挡任何 Tab 文案 -->
       <div
         class="tabbar-search-slot"
         aria-hidden="true"
@@ -83,24 +87,28 @@
       <van-tabbar-item
         v-if="isLoggedIn"
         to="/notifications"
-        icon="bell"
         name="notifications"
         :badge="notificationBadge"
       >
+        <template #icon="{ active }">
+          <van-icon :name="tabIcon('notifications', active)" />
+        </template>
         结算
       </van-tabbar-item>
       <!-- 我的（收款信息等设置项都在这里） -->
       <van-tabbar-item
         to="/profile"
-        icon="user-o"
         name="profile"
       >
+        <template #icon="{ active }">
+          <van-icon :name="tabIcon('profile', active)" />
+        </template>
         我的
       </van-tabbar-item>
     </van-tabbar>
 
     <!-- 底栏中间凸起的搜索键：唤起产品大厅的聚焦搜索面板；面板打开时让位，避免透过毛玻璃露出。
-         圆形 FAB（暖棕底 + 金色浮雕放大镜）压在胶囊上沿，文案「搜索」落在胶囊内的同一行字位 -->
+         圆形 FAB（暖棕底 + 金色浮雕放大镜）圆心落在容器上沿，一半在容器外；文案「搜索」与两侧 Tab 同一字位 -->
     <button
       v-show="showSearchDock"
       type="button"
@@ -201,7 +209,7 @@ import { useSubmissionSummary } from '../composables/useSubmissionSummary'
 import { useNotifications } from '../composables/useNotifications'
 import { useHallSearch } from '../composables/useHallSearch'
 import AppSidebar from './AppSidebar.vue'
-import { buildNavGroups, buildNavItems, resolveActiveNav, type NavEntryName, type NavItem } from './userNav'
+import { buildNavGroups, buildNavItems, resolveActiveNav, type NavEntryName, type NavItem, type NavName } from './userNav'
 
 // 从环境变量读取 ICP 备案号（未配置时使用三端统一兜底值）
 const icpNumber = import.meta.env.VITE_ICP_NUMBER || DEFAULT_ICP_NUMBER
@@ -296,6 +304,13 @@ const onBeforeTabChange = (name: string | number) => {
 const navItems = computed(() => buildNavItems(isLoggedIn.value))
 const navGroups = computed(() => buildNavGroups(isLoggedIn.value))
 
+// 底部 Tab 图标：选中时换实心版（线框 → 实心），与 userNav 的图标清单保持同一数据源
+const tabIcon = (name: NavName, active: boolean): string => {
+  const item = navItems.value.find(entry => entry.name === name)
+  if (!item) return ''
+  return active && item.activeIcon ? item.activeIcon : item.icon
+}
+
 // 桌面顶部导航角标：结算未读批次；交单角标仍在底栏/侧边菜单
 const desktopBadgeCount = (item: NavItem): number => {
   if (item.name === 'notifications') return notificationState.unreconciled
@@ -376,69 +391,76 @@ watch(
   background: var(--paper);
 }
 
-// ============ 底部悬浮胶囊导航 ============
-// Vant 的占位块按实测高度写内联 style，这里改为按「胶囊 + 离底间距 + 安全区」预留，
-// 内容滚到底时不会被胶囊压住（占位块在 >=769px 由 global.scss 隐藏）
+// ============ 底部悬浮导航 ============
+// Vant 的占位块按实测高度写内联 style，这里改为按「容器 + 离底间距 + 安全区」预留，
+// 内容滚到底时不会被容器压住（占位块在 >=769px 由 global.scss 隐藏）
 :deep(.van-tabbar__placeholder) {
   height: var(--tabbar-dock-offset) !important;
 }
 
-// 纯白胶囊：与屏幕底边脱开、与左右留出侧距，靠柔和投影浮起；
+// 纯白大圆角容器：与屏幕底边脱开、左右留白收窄，靠柔和投影浮起；
 // 原 Vant 的顶部细线 / 贴底色 / 固定贴底布局在这里全部替换
 :deep(.van-tabbar.van-tabbar--fixed) {
-  right: 14px;
+  right: 12px;
   bottom: calc(var(--tabbar-dock-gap) + env(safe-area-inset-bottom, 0px));
-  left: 14px;
+  left: 12px;
   box-sizing: border-box;
   width: auto;
   height: var(--tabbar-dock-height);
-  padding: 0 2px;
+  padding: 0 4px;
   border: none;
-  border-radius: var(--r-full);
+  border-radius: 32px;
   background: var(--surface);
   box-shadow:
-    0 18px 34px -20px rgba(60, 45, 25, 0.5),
-    0 4px 12px -6px rgba(60, 45, 25, 0.16);
+    0 20px 40px -24px rgba(60, 45, 25, 0.55),
+    0 6px 16px -10px rgba(60, 45, 25, 0.18);
 }
 
-// 两侧 Tab：浅灰线性图标 + 文案，选中才转品牌棕
+// 两侧 Tab：浅灰线性图标在上、文案在下；选中换成实心图标 + 品牌棕
 :deep(.van-tabbar-item) {
   flex: 1 1 0;
   min-width: 0;
   color: var(--tabbar-idle);
-  font-size: 10px;
-  letter-spacing: 0.02em;
+  font-size: 13px;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
   transition: color var(--duration) var(--ease);
 }
 
 :deep(.van-tabbar-item__icon) {
-  margin-bottom: 5px;
-  font-size: 21px;
+  margin-bottom: 6px;
+  font-size: 25px;
   line-height: 1;
 }
 
 :deep(.van-tabbar-item--active) {
   color: var(--brand);
-  font-weight: 650;
+  font-weight: 600;
 }
 
-// 中间预留位：与 Tab 项等宽，保证凸起按钮落在胶囊正中
+// 角标跟着大图标上移一点，避免压住图标主体
+:deep(.van-tabbar-item__icon .van-badge--fixed) {
+  top: -2px;
+  right: -6px;
+}
+
+// 中间预留位：与 Tab 项等宽，保证凸起按钮落在容器正中
 .tabbar-search-slot {
   flex: 1 1 0;
   min-width: 0;
 }
 
-// 凸起的搜索键：暖棕圆形 FAB 压在胶囊上沿，暖光 + 内阴影做出立体的凸出感；
-// 只出现在移动端底栏形态，桌面端由顶部导航 + 大厅搜索入口承担
+// 凸起的搜索键：暖棕圆形 FAB 圆心落在容器上沿（一半在容器外），
+// 暖光 + 内阴影做出立体的凸出感；只出现在移动端底栏形态，桌面端由顶部导航 + 大厅搜索入口承担
 .tabbar-search-fab {
   position: fixed;
-  bottom: calc(var(--tabbar-dock-gap) + env(safe-area-inset-bottom, 0px) + 30px);
+  bottom: calc(var(--tabbar-dock-gap) + env(safe-area-inset-bottom, 0px) + var(--tabbar-dock-height) - 30px);
   left: 50%;
   z-index: 101;
   display: grid;
   place-items: center;
-  width: 54px;
-  height: 54px;
+  width: 60px;
+  height: 60px;
   padding: 0;
   border: none;
   border-radius: 50%;
@@ -446,11 +468,11 @@ watch(
     radial-gradient(62% 48% at 50% 4%, rgba(255, 230, 184, 0.58) 0%, rgba(255, 230, 184, 0) 66%),
     linear-gradient(178deg, #b0743a 0%, #92581f 46%, #653914 100%);
   box-shadow:
-    0 14px 24px -12px rgba(74, 43, 16, 0.72),
-    0 4px 10px -4px rgba(60, 45, 25, 0.26),
+    0 16px 28px -12px rgba(74, 43, 16, 0.6),
+    0 6px 14px -6px rgba(60, 45, 25, 0.28),
     inset 0 1px 0 rgba(255, 246, 222, 0.46),
     inset 0 0 0 1px rgba(255, 232, 190, 0.14),
-    inset 0 -5px 12px rgba(43, 26, 10, 0.4);
+    inset 0 -6px 14px rgba(43, 26, 10, 0.4);
   transform: translateX(-50%);
   cursor: pointer;
   transition: transform var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
@@ -468,22 +490,22 @@ watch(
 // 金色放大镜：投影 + 顶部高光让金色描边「凸」出棕色底
 .tabbar-search-fab__glyph {
   display: block;
-  width: 29px;
-  height: 29px;
+  width: 32px;
+  height: 32px;
   filter: drop-shadow(0 1.5px 1.5px rgba(38, 22, 8, 0.55)) drop-shadow(0 -1px 0 rgba(255, 238, 200, 0.28));
 }
 
-// FAB 文案：与两侧 Tab 文案同一字位（胶囊内底部一行）
+// FAB 文案：与两侧 Tab 文案同一字位（容器内底部一行）
 .tabbar-search-label {
   position: fixed;
-  bottom: calc(var(--tabbar-dock-gap) + env(safe-area-inset-bottom, 0px) + 15px);
+  bottom: calc(var(--tabbar-dock-gap) + env(safe-area-inset-bottom, 0px) + 16px);
   left: 50%;
   z-index: 101;
-  color: var(--brand-deep);
-  font-size: 10px;
-  font-weight: 650;
-  line-height: 1;
-  letter-spacing: 0.02em;
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
   transform: translateX(-50%);
   pointer-events: none;
 }
