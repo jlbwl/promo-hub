@@ -580,7 +580,7 @@ onMounted(() => {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: calc(var(--van-tabbar-height) + env(safe-area-inset-bottom));
+  bottom: var(--tabbar-dock-offset);
   z-index: 2;
   display: flex;
   align-items: center;

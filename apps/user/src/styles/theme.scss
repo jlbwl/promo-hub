@@ -60,10 +60,17 @@
 
   /* 底栏（Vant 变量见 :root:root） */
   --tabbar-bg: #ffffff;
-  --tabbar-idle: #7a6f60;
+  --tabbar-idle: #857c6c;
   --tabbar-active: #e2c48e; /* 登录页深色入口仍在复用的浅金强调色 */
   --tabbar-line: #eae1d1;
   --tabbar-glow: rgba(138, 82, 34, 0.18);
+
+  /* 悬浮胶囊底栏：胶囊高度 / 与屏幕底边的间距 / 内容区需预留的总高度（含 iPhone 底部横条安全区） */
+  --tabbar-dock-height: 68px;
+  --tabbar-dock-gap: 10px;
+  --tabbar-dock-offset: calc(
+    var(--tabbar-dock-height) + var(--tabbar-dock-gap) + env(safe-area-inset-bottom, 0px)
+  );
 
   /* 圆角 */
   --r-xs: 4px;

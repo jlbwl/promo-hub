@@ -46,14 +46,14 @@
       />
     </div>
 
-    <!-- 底部 Tab 导航（产品详情页隐藏） -->
+    <!-- 底部悬浮胶囊导航（产品详情页隐藏）：白色胶囊 + 柔和投影，与屏幕底边脱开；
+         安全区与浏览器工具栏的位置由 --tabbar-dock-* 统一换算（见 theme.scss） -->
     <van-tabbar
       v-show="!isProductDetail"
       v-model="activeTab"
       route
       fixed
       placeholder
-      safe-area-inset-bottom
       :before-change="onBeforeTabChange"
     >
       <van-tabbar-item
@@ -63,7 +63,7 @@
       >
         产品大厅
       </van-tabbar-item>
-      <!-- 收藏 / 佣金入口已下线（收藏见产品大厅「只看收藏」），底部栏只保留产品大厅 / 交单 / 我的 -->
+      <!-- 收藏 / 佣金入口已下线（收藏见产品大厅「只看收藏」），底部栏只保留产品大厅 / 交单 / 结算 / 我的 -->
       <!-- 交单（仅登录用户可见；角标 = 待交单数量，提醒 3 天保质期） -->
       <van-tabbar-item
         v-if="isLoggedIn"
@@ -74,7 +74,7 @@
       >
         交单
       </van-tabbar-item>
-      <!-- 中间预留位：让下方凸起的搜索键落在底栏正中，不遮挡任何 Tab 文案 -->
+      <!-- 中间预留位：与两侧 Tab 等宽，让凸起的搜索 FAB 落在胶囊正中，不遮挡任何 Tab 文案 -->
       <div
         class="tabbar-search-slot"
         aria-hidden="true"
@@ -99,16 +99,95 @@
       </van-tabbar-item>
     </van-tabbar>
 
-    <!-- 底栏中间凸起的搜索键：唤起产品大厅的聚焦搜索面板；面板打开时让位，避免透过毛玻璃露出 -->
+    <!-- 底栏中间凸起的搜索键：唤起产品大厅的聚焦搜索面板；面板打开时让位，避免透过毛玻璃露出。
+         圆形 FAB（暖棕底 + 金色浮雕放大镜）压在胶囊上沿，文案「搜索」落在胶囊内的同一行字位 -->
     <button
-      v-show="!isProductDetail && !hallSearchVisible"
+      v-show="showSearchDock"
       type="button"
       class="tabbar-search-fab"
       aria-label="搜索产品"
       @click="handleSearchEntry"
     >
-      <van-icon name="search" />
+      <svg
+        class="tabbar-search-fab__glyph"
+        viewBox="0 0 28 28"
+        fill="none"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient
+            id="tabbar-fab-gold"
+            x1="5"
+            y1="4"
+            x2="23"
+            y2="24"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop stop-color="#fff3d3" />
+            <stop
+              offset="0.46"
+              stop-color="#f0c982"
+            />
+            <stop
+              offset="1"
+              stop-color="#b57f2f"
+            />
+          </linearGradient>
+          <linearGradient
+            id="tabbar-fab-gold-shadow"
+            x1="5"
+            y1="4"
+            x2="23"
+            y2="24"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop stop-color="#7a4d14" />
+            <stop
+              offset="1"
+              stop-color="#4a2c0b"
+            />
+          </linearGradient>
+        </defs>
+        <!-- 先铺深金做厚度，再叠金色描边，形成浮雕的立体边 -->
+        <circle
+          cx="11.6"
+          cy="11.6"
+          r="7.1"
+          stroke="url(#tabbar-fab-gold-shadow)"
+          stroke-width="4.1"
+        />
+        <circle
+          cx="11.6"
+          cy="11.6"
+          r="7.1"
+          stroke="url(#tabbar-fab-gold)"
+          stroke-width="2.5"
+        />
+        <path
+          d="M6.7 8.4a7 7 0 0 1 5.6-3.2"
+          stroke="rgba(255, 247, 224, 0.92)"
+          stroke-width="1.1"
+          stroke-linecap="round"
+        />
+        <path
+          d="m16.9 16.9 5.5 5.5"
+          stroke="url(#tabbar-fab-gold-shadow)"
+          stroke-width="4.1"
+          stroke-linecap="round"
+        />
+        <path
+          d="m16.4 16.4 5.2 5.2"
+          stroke="url(#tabbar-fab-gold)"
+          stroke-width="2.7"
+          stroke-linecap="round"
+        />
+      </svg>
     </button>
+    <span
+      v-show="showSearchDock"
+      class="tabbar-search-label"
+      aria-hidden="true"
+    >搜索</span>
   </div>
 </template>
 
@@ -244,6 +323,10 @@ const onNavClick = (item: NavItem) => {
 
 // 凸起的搜索键：唤起大厅的聚焦搜索面板；在其他 Tab 页点击时先回到产品大厅
 const { visible: hallSearchVisible, open: openHallSearch } = useHallSearch()
+
+// FAB 与「搜索」文案同进同退：产品详情页底栏整体隐藏，面板打开时让位
+const showSearchDock = computed(() => !isProductDetail.value && !hallSearchVisible.value)
+
 const handleSearchEntry = () => {
   if (!route.path.startsWith('/home')) {
     router.push('/home')
@@ -293,60 +376,123 @@ watch(
   background: var(--paper);
 }
 
-// 底栏文字：选中态加粗，未选中保持克制
-:deep(.van-tabbar-item) {
-  letter-spacing: 0.02em;
+// ============ 底部悬浮胶囊导航 ============
+// Vant 的占位块按实测高度写内联 style，这里改为按「胶囊 + 离底间距 + 安全区」预留，
+// 内容滚到底时不会被胶囊压住（占位块在 >=769px 由 global.scss 隐藏）
+:deep(.van-tabbar__placeholder) {
+  height: var(--tabbar-dock-offset) !important;
 }
 
-// 中间预留位：与 Tab 项等宽，保证凸起按钮落在底栏正中
+// 纯白胶囊：与屏幕底边脱开、与左右留出侧距，靠柔和投影浮起；
+// 原 Vant 的顶部细线 / 贴底色 / 固定贴底布局在这里全部替换
+:deep(.van-tabbar.van-tabbar--fixed) {
+  right: 14px;
+  bottom: calc(var(--tabbar-dock-gap) + env(safe-area-inset-bottom, 0px));
+  left: 14px;
+  box-sizing: border-box;
+  width: auto;
+  height: var(--tabbar-dock-height);
+  padding: 0 2px;
+  border: none;
+  border-radius: var(--r-full);
+  background: var(--surface);
+  box-shadow:
+    0 18px 34px -20px rgba(60, 45, 25, 0.5),
+    0 4px 12px -6px rgba(60, 45, 25, 0.16);
+}
+
+// 两侧 Tab：浅灰线性图标 + 文案，选中才转品牌棕
+:deep(.van-tabbar-item) {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--tabbar-idle);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  transition: color var(--duration) var(--ease);
+}
+
+:deep(.van-tabbar-item__icon) {
+  margin-bottom: 5px;
+  font-size: 21px;
+  line-height: 1;
+}
+
+:deep(.van-tabbar-item--active) {
+  color: var(--brand);
+  font-weight: 650;
+}
+
+// 中间预留位：与 Tab 项等宽，保证凸起按钮落在胶囊正中
 .tabbar-search-slot {
   flex: 1 1 0;
   min-width: 0;
 }
 
-// 凸起的搜索键：圆形、品牌渐变、白边切出底栏的「缺口」观感；
+// 凸起的搜索键：暖棕圆形 FAB 压在胶囊上沿，暖光 + 内阴影做出立体的凸出感；
 // 只出现在移动端底栏形态，桌面端由顶部导航 + 大厅搜索入口承担
 .tabbar-search-fab {
   position: fixed;
-  bottom: calc(18px + env(safe-area-inset-bottom));
+  bottom: calc(var(--tabbar-dock-gap) + env(safe-area-inset-bottom, 0px) + 30px);
   left: 50%;
-  z-index: 100;
+  z-index: 101;
   display: grid;
   place-items: center;
   width: 54px;
   height: 54px;
   padding: 0;
-  border: 4px solid var(--tabbar-bg);
+  border: none;
   border-radius: 50%;
-  background: linear-gradient(150deg, #a2652c 0%, #8a5222 62%, #6b3d17 100%);
-  color: #fff8ed;
-  box-shadow: 0 8px 18px -8px rgba(107, 61, 23, 0.7), 0 2px 6px rgba(60, 45, 25, 0.16);
+  background:
+    radial-gradient(62% 48% at 50% 4%, rgba(255, 230, 184, 0.58) 0%, rgba(255, 230, 184, 0) 66%),
+    linear-gradient(178deg, #b0743a 0%, #92581f 46%, #653914 100%);
+  box-shadow:
+    0 14px 24px -12px rgba(74, 43, 16, 0.72),
+    0 4px 10px -4px rgba(60, 45, 25, 0.26),
+    inset 0 1px 0 rgba(255, 246, 222, 0.46),
+    inset 0 0 0 1px rgba(255, 232, 190, 0.14),
+    inset 0 -5px 12px rgba(43, 26, 10, 0.4);
   transform: translateX(-50%);
   cursor: pointer;
   transition: transform var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
 
-  .van-icon {
-    font-size: 22px;
-  }
-
   &:active {
-    transform: translateX(-50%) scale(0.94);
+    transform: translateX(-50%) scale(0.93);
   }
 
   &:focus-visible {
-    outline: 2px solid var(--brand);
-    outline-offset: 2px;
+    outline: 2px solid var(--gold);
+    outline-offset: 3px;
   }
+}
+
+// 金色放大镜：投影 + 顶部高光让金色描边「凸」出棕色底
+.tabbar-search-fab__glyph {
+  display: block;
+  width: 29px;
+  height: 29px;
+  filter: drop-shadow(0 1.5px 1.5px rgba(38, 22, 8, 0.55)) drop-shadow(0 -1px 0 rgba(255, 238, 200, 0.28));
+}
+
+// FAB 文案：与两侧 Tab 文案同一字位（胶囊内底部一行）
+.tabbar-search-label {
+  position: fixed;
+  bottom: calc(var(--tabbar-dock-gap) + env(safe-area-inset-bottom, 0px) + 15px);
+  left: 50%;
+  z-index: 101;
+  color: var(--brand-deep);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  transform: translateX(-50%);
+  pointer-events: none;
 }
 
 @include desktop {
-  .tabbar-search-fab {
+  .tabbar-search-fab,
+  .tabbar-search-label {
     display: none;
   }
-}
-
-:deep(.van-tabbar-item--active) {
-  font-weight: 650;
 }
 
 // 选中图标带一点点品牌暖光

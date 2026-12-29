@@ -2149,8 +2149,8 @@ watch(activeTab, () => {
 .submit-bar {
   position: fixed;
   right: 0;
-  // 避让底部 Tabbar：与收藏页批量操作栏同一口径，贴在其上方
-  bottom: calc(var(--van-tabbar-height) + env(safe-area-inset-bottom));
+  // 避让底部悬浮胶囊导航：与收藏页批量操作栏同一口径，贴在胶囊上方
+  bottom: var(--tabbar-dock-offset);
   left: 0;
   z-index: 10;
   display: flex;
