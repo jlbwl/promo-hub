@@ -90,7 +90,7 @@ describe('exportCommissionOrders', () => {
       .mockResolvedValueOnce([])
 
     const { res, chunks, headers, end, json } = makeRes()
-    await exportCommissionOrders({} as Request, res)
+    await exportCommissionOrders({ query: {} } as unknown as Request, res)
 
     expect(headers['Content-Type']).toBe('text/csv; charset=utf-8')
     expect(headers['Content-Disposition']).toContain('attachment; filename="commission-orders-')
@@ -117,15 +117,51 @@ describe('exportCommissionOrders', () => {
     // 首批不足 200 条即结束，不再请求下一批
     expect(vi.mocked(readOrdersForExport)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(readOrdersForExport).mock.calls[0][0]).toBeUndefined()
+    // 未传筛选参数时按全部有效订单导出，每批 200 条
+    expect(vi.mocked(readOrdersForExport).mock.calls[0][1]).toBe(200)
+    expect(vi.mocked(readOrdersForExport).mock.calls[0][2]).toEqual({
+      managerId: undefined,
+      teamName: undefined,
+      status: undefined,
+      keyword: undefined,
+      reviewedStartDate: undefined,
+      reviewedEndDate: undefined,
+    })
     expect(end).toHaveBeenCalledTimes(1)
     expect(json).not.toHaveBeenCalled()
+  })
+
+  it('按页面筛选参数导出：状态按白名单收敛，非法日期忽略', async () => {
+    vi.mocked(readOrdersForExport).mockResolvedValue([])
+
+    const { res, end } = makeRes()
+    await exportCommissionOrders({
+      query: {
+        managerId: 'm_1',
+        teamName: '团队A',
+        status: 'pending,unknown,settled,pending',
+        keyword: ' 平安 ',
+        reviewedStartDate: '2026-11-01',
+        reviewedEndDate: '2026-02-30',
+      },
+    } as unknown as Request, res)
+
+    expect(vi.mocked(readOrdersForExport).mock.calls[0][2]).toEqual({
+      managerId: 'm_1',
+      teamName: '团队A',
+      status: 'pending,settled',
+      keyword: '平安',
+      reviewedStartDate: '2026-11-01',
+      reviewedEndDate: undefined,
+    })
+    expect(end).toHaveBeenCalledTimes(1)
   })
 
   it('无数据时仍返回带 BOM 的表头，不报错', async () => {
     vi.mocked(readOrdersForExport).mockResolvedValue([])
 
     const { res, chunks, end, json } = makeRes()
-    await exportCommissionOrders({} as Request, res)
+    await exportCommissionOrders({ query: {} } as unknown as Request, res)
 
     expect(chunks[0]).toBe('\uFEFF')
     expect(chunks.join('')).toContain('"订单ID"')
@@ -137,7 +173,7 @@ describe('exportCommissionOrders', () => {
     vi.mocked(readManagers).mockRejectedValue(new Error('db down'))
 
     const { res, chunks, end, json } = makeRes()
-    await exportCommissionOrders({} as Request, res)
+    await exportCommissionOrders({ query: {} } as unknown as Request, res)
 
     expect(json).toHaveBeenCalled()
     expect(chunks).toHaveLength(0)

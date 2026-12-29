@@ -72,16 +72,67 @@ export async function readOrders(): Promise<OrderRow[]> {
 }
 
 /**
- * 佣金数据备份导出：keyset（createdAt + id 游标）倒序分页读取全部有效订单。
+ * 佣金数据导出筛选：与列表（GET /orders）使用同一套参数口径，
+ * 导出范围只受筛选条件约束，不受列表分页影响。
+ */
+export interface OrderExportFilters {
+  managerId?: string
+  teamName?: string
+  /** 逗号分隔的多状态，调用方已按白名单收敛 */
+  status?: string
+  keyword?: string
+  reviewedStartDate?: string
+  reviewedEndDate?: string
+}
+
+/**
+ * 佣金数据备份导出：keyset（createdAt + id 游标）倒序分页读取符合条件的有效订单。
  * 不做 OFFSET、不重复统计总数，避免深分页与全表载入内存；
+ * 筛选条件与列表一致（管理员按经理/团队/状态/关键词/审核日期），
  * teamName 缺失的历史订单用 users.teamName 兜底，与列表口径保持一致。
  */
 export async function readOrdersForExport(
   cursor?: { createdAt: string | Date; id: string },
-  limit = 200
+  limit = 200,
+  filters: OrderExportFilters = {}
 ): Promise<Array<OrderRow & { userTeamName?: string | null }>> {
   const conditions = ['o.deleted = 0', "o.status <> 'merged'"]
   const values: unknown[] = []
+  if (filters.managerId) {
+    conditions.push('o.managerId = ?')
+    values.push(filters.managerId)
+  }
+  if (filters.teamName) {
+    // 与列表同口径：按订单上的团队名称精确匹配
+    conditions.push('o.teamName = ?')
+    values.push(filters.teamName)
+  }
+  if (filters.status) {
+    const statuses = filters.status.split(',').map((item) => item.trim()).filter(Boolean)
+    if (statuses.length === 1) {
+      conditions.push('o.status = ?')
+      values.push(statuses[0])
+    } else if (statuses.length > 1) {
+      conditions.push(`o.status IN (${statuses.map(() => '?').join(', ')})`)
+      values.push(...statuses)
+    }
+  }
+  if (filters.keyword) {
+    conditions.push(
+      "(o.productName LIKE ? ESCAPE '!' OR o.optionLabel LIKE ? ESCAPE '!' OR o.userName LIKE ? ESCAPE '!' OR o.userPhone LIKE ? ESCAPE '!' OR o.id LIKE ? ESCAPE '!')"
+    )
+    const like = likeContains(filters.keyword)
+    values.push(like, like, like, like, like)
+  }
+  if (filters.reviewedStartDate) {
+    conditions.push('o.reviewedAt >= ?')
+    values.push(`${filters.reviewedStartDate} 00:00:00`)
+  }
+  if (filters.reviewedEndDate) {
+    // 与列表一致：结束日次日 00:00:00 为开区间边界
+    conditions.push('o.reviewedAt < DATE_ADD(?, INTERVAL 1 DAY)')
+    values.push(`${filters.reviewedEndDate} 00:00:00`)
+  }
   if (cursor) {
     conditions.push('(o.createdAt < ? OR (o.createdAt = ? AND o.id < ?))')
     values.push(cursor.createdAt, cursor.createdAt, cursor.id)

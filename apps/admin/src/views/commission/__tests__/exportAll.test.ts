@@ -27,21 +27,46 @@ describe('useCommissionAdmin 一键导出', () => {
     vi.clearAllMocks()
   })
 
-  it('调用服务端全量导出接口并保存带日期的 CSV 文件', async () => {
+  it('按当前筛选条件调用服务端导出接口并保存带日期的 CSV 文件', async () => {
     const blob = new Blob(['a,b'], { type: 'text/csv' })
     getBlob.mockResolvedValue(blob)
 
-    const { exportAll, exporting } = useCommissionAdmin()
+    const { exportAll, exporting, filterStatus, filterManager, filterTeam, filterKeyword, filterReviewDate } = useCommissionAdmin()
+    filterStatus.value = 'settled'
+    filterManager.value = 'm_1'
+    filterTeam.value = '团队A'
+    filterKeyword.value = '平安'
+    filterReviewDate.value = ['2026-11-01', '2026-11-30']
     await exportAll()
 
-    expect(getBlob).toHaveBeenCalledWith('/admin/orders/export', undefined, { timeout: 120000 })
+    expect(getBlob).toHaveBeenCalledWith(
+      '/admin/orders/export',
+      {
+        status: 'settled',
+        managerId: 'm_1',
+        teamName: '团队A',
+        keyword: '平安',
+        reviewedStartDate: '2026-11-01',
+        reviewedEndDate: '2026-11-30',
+      },
+      { timeout: 120000 }
+    )
     expect(saveBlob).toHaveBeenCalledTimes(1)
     const [savedBlob, fileName] = saveBlob.mock.calls[0]
     expect(savedBlob).toBe(blob)
-    expect(fileName).toMatch(/^佣金数据备份_\d{4}-\d{2}-\d{2}_\d{6}\.csv$/)
+    expect(fileName).toMatch(/^佣金数据_\d{4}-\d{2}-\d{2}_\d{6}\.csv$/)
     expect(msgSuccess).toHaveBeenCalledWith('导出完成')
     expect(msgError).not.toHaveBeenCalled()
     expect(exporting.value).toBe(false)
+  })
+
+  it('未设筛选时导出参数为空，即导出全部有效订单', async () => {
+    getBlob.mockResolvedValue(new Blob(['a,b'], { type: 'text/csv' }))
+
+    const { exportAll } = useCommissionAdmin()
+    await exportAll()
+
+    expect(getBlob).toHaveBeenCalledWith('/admin/orders/export', {}, { timeout: 120000 })
   })
 
   it('导出失败时提示错误且不触发下载', async () => {

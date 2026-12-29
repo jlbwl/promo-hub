@@ -3,6 +3,7 @@ import { Request, Response } from 'express'
 import { AppError, ErrorCode, HttpStatus, getErrorMessage } from '@promo/shared'
 import { sendSuccess, sendError, sendPagination, sendServerError } from '../utils/response.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
+import { parseKeywordQuery, parseOrderStatusQuery, parseYmdQuery } from '../utils/orderQueryParams.js'
 import { commissionSettlementService, orderService } from '../services/index.js'
 import type { OrderViewer, RevokeSubmissionResult } from '../services/OrderService.js'
 import { logAdminOperation } from '../utils/auditLog.js'
@@ -11,39 +12,11 @@ import { readUser, readOrderReceiptsByOrderIds } from '../data/index.js'
 import type { OrderDayGroup } from '../data/order.js'
 import type { OrderRow } from '../data-memory.js'
 
-// 订单列表可筛选的状态白名单：支持逗号分隔传入多个
-const ORDER_FILTER_STATUSES = ['pending', 'approved', 'rejected', 'pending_payment', 'settled']
-
 /** 交单中心日历：单次统计最大跨度（天），按月查看；超出要求前端缩小范围，避免整段历史扫描 */
 const SUBMISSION_CALENDAR_MAX_DAYS = 92
 
 /** 已收单按天折叠：单页最多返回的天数（pageSize 在该模式下语义为「每页天数」） */
 const ORDER_GROUP_MAX_DAYS_PER_PAGE = 30
-
-/** 订单列表关键词最大长度：与操作日志等列表同一口径，避免超长 LIKE 拖慢查询 */
-const ORDER_KEYWORD_MAX_LENGTH = 50
-
-/** 解析 YYYY-MM-DD 查询参数：非法或不存在（如 02-30）返回 undefined */
-function parseYmdQuery(value: unknown): string | undefined {
-  const text = String(value ?? '')
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return undefined
-  const parsed = new Date(`${text}T00:00:00Z`)
-  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text) return undefined
-  return text
-}
-
-/**
- * 解析关键词查询参数：
- * - 只接受字符串（数组/对象等形态一律忽略，避免 LIKE 参数被污染）；
- * - 去首尾空白并截断到上限；
- * - 空串等价未传，不追加查询条件。
- * LIKE 通配符转义与 ESCAPE 子句由数据层统一处理。
- */
-function parseKeywordQuery(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined
-  const keyword = value.trim().slice(0, ORDER_KEYWORD_MAX_LENGTH)
-  return keyword || undefined
-}
 
 /**
  * 解析订单归属的用户ID（用于用户端订单操作）：
@@ -319,8 +292,7 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
     const clampedPage = Math.min(pageNum, MAX_PAGE)
 
     // 状态筛选：支持逗号分隔的多状态（如 approved,pending_payment），按白名单收敛并去重
-    const rawStatuses = (typeof status === 'string' ? status : '').split(',').map((item) => item.trim()).filter(Boolean)
-    const normalizedStatus = [...new Set(rawStatuses.filter((item) => ORDER_FILTER_STATUSES.includes(item)))].join(',') || undefined
+    const normalizedStatus = parseOrderStatusQuery(status)
 
     // P1-7: 根据登录角色强制覆盖查询参数，防止越权访问他人订单
     const currentUser = req.user

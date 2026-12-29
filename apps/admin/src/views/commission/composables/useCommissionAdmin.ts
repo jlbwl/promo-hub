@@ -78,21 +78,27 @@ export function useCommissionAdmin() {
     } catch (e) { logger.error(e) }
   }
 
+  // 筛选条件转接口参数：列表与导出共用同一份，保证「看到的」与「导出的」一致
+  const buildFilterParams = (): Omit<OrderQueryParams, 'page' | 'pageSize'> => {
+    const params: Omit<OrderQueryParams, 'page' | 'pageSize'> = {}
+    if (filterStatus.value) params.status = filterStatus.value
+    if (filterManager.value) params.managerId = filterManager.value
+    // 选项值即 teamName，按团队名称精确筛选
+    if (filterTeam.value) params.teamName = filterTeam.value
+    if (filterKeyword.value) params.keyword = filterKeyword.value
+    // 审核日期按 reviewedAt 自然日闭区间过滤，仅日期范围完整时透传
+    if (filterReviewDate.value?.length === 2) {
+      params.reviewedStartDate = filterReviewDate.value[0]
+      params.reviewedEndDate = filterReviewDate.value[1]
+    }
+    return params
+  }
+
   const fetchData = async () => {
     loading.value = true
     loadError.value = false
     try {
-      const params: OrderQueryParams = { page: pagination.page, pageSize: pagination.pageSize }
-      if (filterStatus.value) params.status = filterStatus.value
-      if (filterManager.value) params.managerId = filterManager.value
-      // 选项值即 teamName，按团队名称精确筛选
-      if (filterTeam.value) params.teamName = filterTeam.value
-      if (filterKeyword.value) params.keyword = filterKeyword.value
-      // 审核日期按 reviewedAt 自然日闭区间过滤，仅日期范围完整时透传
-      if (filterReviewDate.value?.length === 2) {
-        params.reviewedStartDate = filterReviewDate.value[0]
-        params.reviewedEndDate = filterReviewDate.value[1]
-      }
+      const params: OrderQueryParams = { page: pagination.page, pageSize: pagination.pageSize, ...buildFilterParams() }
       const res = await get<PaginatedResponse<Order>>('/orders', params)
       if (res.data) { tableData.value = res.data.list || []; pagination.total = res.data.total || 0 }
     } catch (e) { loadError.value = true; ElMessage.error(getErrorMessage(e, '获取失败')) }
@@ -104,15 +110,15 @@ export function useCommissionAdmin() {
   // 订单删除后统一刷新列表、统计与团队选项
   const refreshAll = () => { fetchData(); fetchStats(); fetchTeamOptions() }
 
-  // 一键导出：服务端流式 CSV 导出全部佣金数据，不受当前筛选影响（定期备份用）
+  // 一键导出：服务端流式 CSV，按当前筛选条件导出结果集（分页不影响导出范围）
   const exporting = ref(false)
   const exportAll = async () => {
     if (exporting.value) return
     exporting.value = true
     try {
-      // 全量备份可能耗时较长，单独放宽超时，避免默认 30s 被中断
-      const blob = await getBlob('/admin/orders/export', undefined, { timeout: 120000 })
-      saveBlob(blob, `佣金数据备份_${formatDate(new Date(), 'YYYY-MM-DD_HHmmss')}.csv`)
+      // 导出可能耗时较长，单独放宽超时，避免默认 30s 被中断
+      const blob = await getBlob('/admin/orders/export', buildFilterParams(), { timeout: 120000 })
+      saveBlob(blob, `佣金数据_${formatDate(new Date(), 'YYYY-MM-DD_HHmmss')}.csv`)
       ElMessage.success('导出完成')
     } catch (e) {
       ElMessage.error(getErrorMessage(e, '导出失败'))

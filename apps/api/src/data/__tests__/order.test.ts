@@ -17,6 +17,7 @@ import {
   purgeOrderTx,
   getOrderStats,
   getOrdersPaginated,
+  readOrdersForExport,
   findPendingOrderByDedupeKey,
   findDuplicateOrder,
   findRecentOrderForCompoundWindow,
@@ -441,6 +442,58 @@ describe('data/order.ts', () => {
       const sql = String(mockQueryOne.mock.calls[0][0])
       expect(sql).toContain(`status <> 'merged'`)
       expect(sql).toContain('deleted = 0')
+    })
+  })
+
+  describe('readOrdersForExport 按筛选条件导出', () => {
+    it('不传筛选时导出全部有效订单，只保留 deleted/merged 基础条件', async () => {
+      mockQuery.mockResolvedValueOnce([])
+
+      await readOrdersForExport()
+
+      const sql = lastSql()
+      expect(sql).toContain('o.deleted = 0')
+      expect(sql).toContain(`o.status <> 'merged'`)
+      expect(sql).not.toContain('o.managerId = ?')
+      expect(sql).not.toContain('o.teamName = ?')
+      expect(lastParams()).toEqual([200])
+    })
+
+    it('经理/团队/状态/关键词/审核日期与列表同口径收敛，参数顺序与条件一致', async () => {
+      mockQuery.mockResolvedValueOnce([])
+
+      await readOrdersForExport(undefined, 200, {
+        managerId: 'm_1',
+        teamName: '团队A',
+        status: 'pending,settled',
+        keyword: '50%_off',
+        reviewedStartDate: '2026-11-01',
+        reviewedEndDate: '2026-11-30',
+      })
+
+      const sql = lastSql()
+      expect(sql).toContain('o.managerId = ?')
+      expect(sql).toContain('o.teamName = ?')
+      expect(sql).toContain('o.status IN (?, ?)')
+      expect(sql).toContain("o.productName LIKE ? ESCAPE '!'")
+      expect(sql).toContain('o.reviewedAt >= ?')
+      expect(sql).toContain('o.reviewedAt < DATE_ADD(?, INTERVAL 1 DAY)')
+
+      const like = '%50!%!_off%'
+      expect(lastParams()).toEqual([
+        'm_1',
+        '团队A',
+        'pending',
+        'settled',
+        like,
+        like,
+        like,
+        like,
+        like,
+        '2026-11-01 00:00:00',
+        '2026-11-30 00:00:00',
+        200,
+      ])
     })
   })
 

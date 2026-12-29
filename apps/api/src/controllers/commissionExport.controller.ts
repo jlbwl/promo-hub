@@ -5,6 +5,7 @@ import { readManagers, readOrderReceiptsByOrderIds, readOrdersForExport } from '
 import { commissionSettlementService } from '../services/index.js'
 import logger from '../utils/logger.js'
 import { sendError } from '../utils/response.js'
+import { parseKeywordQuery, parseOrderStatusQuery, parseYmdQuery } from '../utils/orderQueryParams.js'
 import { toCsvLine, UTF8_BOM } from '../utils/csv.js'
 import type { OrderRow } from '../data-memory.js'
 
@@ -12,6 +13,10 @@ import type { OrderRow } from '../data-memory.js'
 const EXPORT_PAGE_SIZE = 200
 /** 单次导出硬上限：防止超大结果集长时间占用连接 */
 const MAX_EXPORT_ROWS = 200000
+
+/** 只接受非空字符串查询参数，其余形态一律忽略 */
+const optionalQuery = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim() ? value.trim() : undefined
 
 const CSV_HEADER = [
   '订单ID',
@@ -112,11 +117,22 @@ function buildCsvRow(
 }
 
 /**
- * 一键导出全部佣金数据（服务端流式 CSV，用于定期备份）。
- * 固定导出全部有效订单，忽略页面筛选条件；keyset 游标逐批读取并即时写出，
- * 不把全表读入内存。导出为只读查询，不写操作日志。
+ * 一键导出佣金数据（服务端流式 CSV）。
+ * 导出范围与页面列表完全一致：按当前筛选条件（经理/团队/状态/关键词/审核日期）生成，
+ * 分页不影响导出范围（不受 page/pageSize 影响，导出筛选结果的全部页）。
+ * keyset 游标逐批读取并即时写出，不把全表读入内存；导出为只读查询，不写操作日志。
  */
-export const exportCommissionOrders = async (_req: Request, res: Response): Promise<void> => {
+export const exportCommissionOrders = async (req: Request, res: Response): Promise<void> => {
+  // 与 GET /orders 同一套参数收敛规则，保证「列表看到的」与「导出的」是同一批数据
+  const filters = {
+    managerId: optionalQuery(req.query.managerId),
+    teamName: optionalQuery(req.query.teamName),
+    status: parseOrderStatusQuery(req.query.status),
+    keyword: parseKeywordQuery(req.query.keyword),
+    reviewedStartDate: parseYmdQuery(req.query.reviewedStartDate),
+    reviewedEndDate: parseYmdQuery(req.query.reviewedEndDate),
+  }
+
   let managers: Awaited<ReturnType<typeof readManagers>>
   try {
     managers = await readManagers()
@@ -145,7 +161,7 @@ export const exportCommissionOrders = async (_req: Request, res: Response): Prom
 
   try {
     while (written < MAX_EXPORT_ROWS) {
-      const rows = await readOrdersForExport(cursor, EXPORT_PAGE_SIZE)
+      const rows = await readOrdersForExport(cursor, EXPORT_PAGE_SIZE, filters)
       if (rows.length === 0) break
 
       const ids = rows.map((order) => order.id)

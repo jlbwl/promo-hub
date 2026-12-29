@@ -77,7 +77,7 @@ router.get('/admin/operation-logs', requireAdmin, getOperationLogs)
 router.get('/admin/operation-logs/admins', requireAdmin, getOperationLogAdmins)
 // 导出必须与列表使用同一套筛选参数；requireAdmin 保证权限一致
 router.get('/admin/operation-logs/export', requireAdmin, exportOperationLogs)
-// 佣金管理「一键导出」：固定导出全部佣金数据（服务端流式 CSV，用于定期备份）
+// 佣金管理「一键导出」：按列表当前筛选参数导出（服务端流式 CSV，分页不影响导出范围）
 router.get('/admin/orders/export', requireAdmin, exportCommissionOrders)
 router.put('/admin/products/:id/offline', requireAdmin, adminOfflineProduct)
 // 商品上架审核：经理提交被下架商品后生成工单，管理员审核通过即完成上架
