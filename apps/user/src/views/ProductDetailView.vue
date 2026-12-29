@@ -142,6 +142,12 @@
                   >
                     做单后跳转
                   </span>
+                  <span
+                    v-else-if="opt.scanImageUrl"
+                    class="option-redirect"
+                  >
+                    做单后扫码
+                  </span>
                 </div>
               </template>
             </van-cell>
@@ -360,6 +366,33 @@
         </van-form>
       </div>
     </van-popup>
+
+    <!-- 做单成功后的开户小程序码：解不出网址，改为展示原图让用户长按识别 -->
+    <van-popup
+      v-model:show="scanImageVisible"
+      position="center"
+      round
+      :style="{ width: '300px' }"
+    >
+      <div class="scan-image-container">
+        <div class="scan-image-header">
+          <span class="scan-image-title">做单成功</span>
+          <van-icon
+            name="cross"
+            @click="scanImageVisible = false"
+          />
+        </div>
+        <img
+          v-if="orderScanImage"
+          :src="orderScanImage"
+          alt="开户小程序码"
+          class="scan-image"
+        >
+        <div class="scan-image-tip">
+          {{ ORDER_SCAN_IMAGE_HINT }}
+        </div>
+      </div>
+    </van-popup>
   </div>
 </template>
 
@@ -380,6 +413,7 @@ import {
   endShareVisit,
   jumpToUrl,
   normalizeJumpUrl,
+  ORDER_SCAN_IMAGE_HINT,
   PRODUCT_REDIRECT_PENDING_MESSAGE,
   PRODUCT_UNAVAILABLE_MESSAGE,
   resolveOrderIdempotencyKey,
@@ -495,6 +529,9 @@ const handleDescContentClick = (event: MouseEvent) => {
 
 // 信息填写弹窗（做单流程）
 const infoFormVisible = ref(false)
+// 做单成功后的开户小程序码浮层：小程序码解不出网址，只能让用户长按识别
+const scanImageVisible = ref(false)
+const orderScanImage = ref('')
 // iOS 键盘弹起时布局视口不变、只有 visualViewport 缩小：
 // 把底部弹窗抬到键盘上方，并把可用高度限制在可视视口内，
 // 让表单内容内部滚动，保证底部提交按钮始终可见、可直接点击。
@@ -653,6 +690,9 @@ watch(
   (id, oldId) => {
     if (!id || id === oldId) return
     selectedOption.value = -1
+    // 上一个产品的扫码浮层不能带到新产品上
+    scanImageVisible.value = false
+    orderScanImage.value = ''
     initDetail()
   }
 )
@@ -706,14 +746,15 @@ const handleGoOrder = async () => {
     return
   }
 
-  // 已选选项配置了跳转链接但地址非法：直接提示，避免填完表单才失败
+  // 已选选项的做单入口：外链跳转，或小程序码图（解不出网址，做单后展示图片）
   const chosenRedirectUrl = (chosen?.redirectUrl || '').replace(/`/g, '').trim()
-  if (chosen && !chosenRedirectUrl) {
-    // 「提交后跳转」为空：经理还在上架产品，不打开表单、不落单
+  const chosenScanImageUrl = (chosen?.scanImageUrl || '').trim()
+  if (chosen && !chosenRedirectUrl && !chosenScanImageUrl) {
+    // 两种入口都没配置：经理还在上架产品，不打开表单、不落单
     notifyProductRedirectPending()
     return
   }
-  if (chosenRedirectUrl && !normalizeJumpUrl(chosenRedirectUrl)) {
+  if (chosenRedirectUrl && !normalizeJumpUrl(chosenRedirectUrl) && !chosenScanImageUrl) {
     notifyProductUnavailable()
     return
   }
@@ -838,7 +879,7 @@ const submitGoOrder = async (
       ? undefined
       : Number(product.price) || 0
 
-  const { payload, jumpUrl, hasConfiguredRedirectUrl } = buildOrderPayload({
+  const { payload, jumpUrl, hasConfiguredRedirectUrl, scanImageUrl } = buildOrderPayload({
     productId: product.id,
     options: product.options,
     selectedOption: selectedOption.value,
@@ -857,7 +898,8 @@ const submitGoOrder = async (
   }
 
   // 配置了跳转链接但地址非法：不落单，避免生成无法交付的订单
-  if (hasConfiguredRedirectUrl && !jumpUrl) {
+  // （选项只配了小程序码图时没有外链，不需要这条校验）
+  if (hasConfiguredRedirectUrl && !jumpUrl && !scanImageUrl) {
     notifyProductUnavailable()
     return
   }
@@ -903,8 +945,15 @@ const submitGoOrder = async (
       guestLoginHintVisible.value = true
     }
 
-    // 订单提交成功后执行跳转
-    if (jumpUrl) {
+    // 订单提交成功后执行跳转；选项只有小程序码时改为展示扫码图
+    if (scanImageUrl) {
+      logger.debug('[做单] 订单提交成功，展示开户小程序码:', scanImageUrl)
+      if (priceUnverified) showToast('想查看订单进度？登录一下')
+      // 库存已变化，静默刷新详情，浮层关闭后看到的就是最新状态
+      fetchProductDetail()
+      orderScanImage.value = scanImageUrl
+      scanImageVisible.value = true
+    } else if (jumpUrl) {
       logger.debug('[做单] 订单提交成功，准备跳转:', jumpUrl)
       if (priceUnverified) showToast('想查看订单进度？登录一下')
       const jumpResult = jumpToUrl(jumpUrl)

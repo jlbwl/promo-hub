@@ -71,6 +71,12 @@ export const PRODUCT_UNAVAILABLE_MESSAGE = '该产品暂时不可用，请重试
 export const PRODUCT_REDIRECT_PENDING_MESSAGE = '产品经理正在上架产品，请稍后再试'
 
 /**
+ * 做单成功后展示开户小程序码时的提示：
+ * 小程序码是图片而非网址，只能由用户在微信里长按识别，因此文案必须点明手势。
+ */
+export const ORDER_SCAN_IMAGE_HINT = '长按识别下方小程序码，进入开户页'
+
+/**
  * 跳转结果。
  * 注意：跨域整页导航一旦发起，浏览器不会把目标页面的结果回调给当前页，
  * 因此这里只能反映「发起跳转前」就能确定的失败；同标签页是否真正离开
@@ -132,7 +138,13 @@ export const buildOrderPayload = (input: {
   userId: string
   sharerId?: string
   productPrice?: number
-}): { payload: OrderPayload; jumpUrl: string; hasConfiguredRedirectUrl: boolean } => {
+}): {
+  payload: OrderPayload
+  jumpUrl: string
+  hasConfiguredRedirectUrl: boolean
+  /** 做单提交后要展示的小程序码图（没有则为空串） */
+  scanImageUrl: string
+} => {
   const { productId, options, selectedOption, userName, userPhone, userId, sharerId, productPrice } = input
   const chosenOption = options.length > 0 ? options[selectedOption] : null
 
@@ -150,21 +162,25 @@ export const buildOrderPayload = (input: {
   // 获取跳转链接
   let jumpUrl = ''
   let hasConfiguredRedirectUrl = false
+  // 小程序码（解不出网址）：做单成功后展示图片，由用户长按识别，不参与跳转
+  let scanImageUrl = ''
   if (chosenOption) {
     payload.optionLabel = chosenOption.label
     // 清理 redirectUrl 中的反引号和首尾空格/换行
     const redirectUrl = (chosenOption.redirectUrl || '').replace(/`/g, '').trim()
     payload.redirectUrl = redirectUrl
     hasConfiguredRedirectUrl = redirectUrl.length > 0
+    scanImageUrl = (chosenOption.scanImageUrl || '').trim()
     logger.debug('[做单] 原始redirectUrl:', chosenOption.redirectUrl)
     logger.debug('[做单] 清理后redirectUrl:', payload.redirectUrl)
+    logger.debug('[做单] 扫码图:', scanImageUrl)
 
     jumpUrl = normalizeJumpUrl(redirectUrl)
     logger.debug('[做单] 跳转链接:', jumpUrl)
   }
 
   logger.debug('[做单] 开始提交, payload:', JSON.stringify(payload))
-  return { payload, jumpUrl, hasConfiguredRedirectUrl }
+  return { payload, jumpUrl, hasConfiguredRedirectUrl, scanImageUrl }
 }
 
 /**

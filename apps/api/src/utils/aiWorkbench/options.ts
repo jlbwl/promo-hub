@@ -23,23 +23,41 @@ export function collectLinks(options: ProductOption[] | undefined): string[] {
     .filter(Boolean)
 }
 
-/** 计算换文件后的 options；link 为空表示未识别到二维码，保持原样 */
+/** 计算换文件后的 options；link 与 scanImageUrl 都为空表示无有效入口，保持原样 */
 export function planOptions(
   existing: ProductOption[] | undefined,
   label: string,
-  link: string
+  link: string,
+  scanImageUrl = ''
 ): ProductOption[] {
   const options = (existing ?? []).map((option) => ({ ...option }))
   const nextLabel = normalizeLabel(label)
   const nextLink = String(link ?? '').trim()
-  if (!nextLink) return options
+  const nextScan = String(scanImageUrl ?? '').trim()
+  if (!nextLink && !nextScan) return options
+
+  /**
+   * 命中选项后写入的入口字段：一个选项只有一种入口。
+   * 换成外链资料时清掉旧的扫码图、换成扫码图资料时清掉旧外链，
+   * 否则旧入口会残留，用户做单后被引到上一份资料的页面。
+   */
+  const apply = (option: ProductOption): void => {
+    option.label = nextLabel
+    if (nextLink) {
+      option.redirectUrl = nextLink
+      delete option.scanImageUrl
+    } else if (nextScan) {
+      option.scanImageUrl = nextScan
+      delete option.redirectUrl
+    }
+  }
 
   const key = optionMatchKey(nextLabel)
   const nextOrderNo = parseDocxTitle(nextLabel).orderNo
 
   const byLabel = options.find((option) => normalizeLabel(option.label) === nextLabel)
   if (byLabel) {
-    byLabel.redirectUrl = nextLink
+    apply(byLabel)
     return options
   }
 
@@ -48,24 +66,25 @@ export function planOptions(
     ? sameKey.find((option) => parseDocxTitle(option.label).orderNo === nextOrderNo)
     : undefined
   if (byOrderNo) {
-    byOrderNo.label = nextLabel
-    byOrderNo.redirectUrl = nextLink
+    apply(byOrderNo)
     return options
   }
 
   if (sameKey.length === 1) {
-    sameKey[0].label = nextLabel
-    sameKey[0].redirectUrl = nextLink
+    apply(sameKey[0])
     return options
   }
 
   if (options.length === 1) {
-    options[0].label = nextLabel
-    options[0].redirectUrl = nextLink
+    apply(options[0])
     return options
   }
 
-  options.push({ label: nextLabel, redirectUrl: nextLink })
+  options.push({
+    label: nextLabel,
+    ...(nextLink ? { redirectUrl: nextLink } : {}),
+    ...(nextScan ? { scanImageUrl: nextScan } : {})
+  })
   return options
 }
 
@@ -75,6 +94,8 @@ export interface GroupOptionDoc {
   label: string
   /** 二维码链接，空串表示未识别到 */
   link: string
+  /** 小程序码图片地址（没有外链时作为做单入口展示），空串表示没有 */
+  scanImageUrl?: string
 }
 
 /**
@@ -94,17 +115,29 @@ export function planGroupOptions(
   docs.forEach((doc, index) => {
     const label = normalizeLabel(doc.label)
     const link = String(doc.link ?? '').trim()
+    const scanImageUrl = String(doc.scanImageUrl ?? '').trim()
     const target =
       (label ? options.find((option) => normalizeLabel(option.label) === label) : undefined) ??
       (link ? options.find((option) => linksEqual(String(option.redirectUrl ?? ''), link)) : undefined) ??
       (sameCount ? options[index] : undefined)
     if (target) {
       if (label) target.label = label
-      if (link) target.redirectUrl = link
+      // 一个选项只有一种入口：换了外链就丢掉旧扫码图，反之亦然
+      if (link) {
+        target.redirectUrl = link
+        delete target.scanImageUrl
+      } else if (scanImageUrl) {
+        target.scanImageUrl = scanImageUrl
+        delete target.redirectUrl
+      }
       return
     }
-    if (!label && !link) return
-    options.push({ label, ...(link ? { redirectUrl: link } : {}) })
+    if (!label && !link && !scanImageUrl) return
+    options.push({
+      label,
+      ...(link ? { redirectUrl: link } : {}),
+      ...(scanImageUrl ? { scanImageUrl } : {})
+    })
   })
   return options
 }
@@ -117,6 +150,7 @@ export function optionsEqual(left: ProductOption[] | undefined, right: ProductOp
         label: normalizeLabel(option.label),
         limit: option.limit ?? '',
         redirectUrl: String(option.redirectUrl ?? '').trim(),
+        scanImageUrl: String(option.scanImageUrl ?? '').trim(),
         compoundCode: option.compoundCode === true
       }))
     )

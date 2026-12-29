@@ -448,7 +448,7 @@
               {{ warning }}
             </div>
             <a
-              v-if="row.link"
+              v-if="row.link && !(row.linkItems && row.linkItems.length > 0)"
               :href="row.link"
               target="_blank"
               rel="noopener noreferrer"
@@ -456,6 +456,43 @@
             >
               资料链接
             </a>
+            <!-- 多码资料：按文档顺序列出每个码，并标出主做单入口 -->
+            <div
+              v-if="row.linkItems && row.linkItems.length > 0"
+              class="link-items"
+            >
+              <div
+                v-for="entry in row.linkItems"
+                :key="`li-${entry.order}`"
+                class="link-item"
+              >
+                <el-tag
+                  size="small"
+                  :type="linkRoleTagType(entry.role)"
+                >
+                  {{ linkRoleLabel(entry.role) }}
+                </el-tag>
+                <span class="link-item-label">{{ entry.order }}. {{ entry.label }}</span>
+                <a
+                  v-if="entry.url"
+                  :href="entry.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="link-text"
+                >{{ entry.url }}</a>
+                <span
+                  v-else
+                  class="sub-text"
+                >{{ entry.source }}（无网址，做单提交后展示图片）</span>
+              </div>
+            </div>
+            <!-- 小程序码原图：确认是不是要展示给用户的那一张 -->
+            <img
+              v-if="row.scanImageUrl"
+              :src="row.scanImageUrl"
+              alt="开户小程序码"
+              class="scan-image"
+            >
           </template>
         </el-table-column>
       </el-table>
@@ -571,7 +608,8 @@ import {
   actionLabel,
   codeLabel,
   useAiWorkbench,
-  type AiAction
+  type AiAction,
+  type AiLinkItem
 } from './useAiWorkbench'
 
 const {
@@ -693,6 +731,19 @@ const actionTagType = (action: AiAction): 'success' | 'primary' | 'warning' | 'i
   if (action === 'skip') return 'info'
   if (action === 'manual') return 'danger'
   return 'primary'
+}
+
+/** 多码资料的码用途：task 才是用户做单入口，aux 只是前置步骤 */
+const linkRoleLabel = (role: AiLinkItem['role']): string => {
+  if (role === 'task') return '主做单入口'
+  if (role === 'aux') return '辅助步骤'
+  return '待确认'
+}
+
+const linkRoleTagType = (role: AiLinkItem['role']): 'success' | 'info' | 'warning' => {
+  if (role === 'task') return 'success'
+  if (role === 'aux') return 'info'
+  return 'warning'
 }
 
 const statusLabel = (status: string): string => {
@@ -962,6 +1013,37 @@ onUnmounted(() => {
   font-size: 12px;
   color: var(--el-color-primary);
   word-break: break-all;
+}
+
+.link-items {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.link-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.link-item-label {
+  color: var(--el-text-color-regular);
+  white-space: nowrap;
+}
+
+.scan-image {
+  display: block;
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  margin-top: 6px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+  background: #fff;
 }
 
 .near-miss {

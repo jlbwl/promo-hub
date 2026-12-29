@@ -16,7 +16,7 @@ export interface DispatchSnapshotItem {
   price: number
   /** 导出时表格展示的纯文本描述，用于还原「下架」行 */
   description: string
-  /** 单选框组完整内容（label/limit/redirectUrl，按原顺序）：新增/删除/修改任一变化即视为「换文件」 */
+  /** 单选框组完整内容（label/limit/redirectUrl/scanImageUrl，按原顺序）：新增/删除/修改任一变化即视为「换文件」 */
   options: DispatchSnapshotOption[]
 }
 
@@ -25,6 +25,8 @@ export interface DispatchSnapshotOption {
   label: string
   limit: string
   redirectUrl: string
+  /** 提交后展示的小程序码图片（AI 工作台识别落盘）；换图同样算「换文件」 */
+  scanImageUrl?: string
 }
 
 export interface DispatchSnapshot {

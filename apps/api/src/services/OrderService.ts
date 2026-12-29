@@ -91,6 +91,8 @@ function assertOptionLabelValid(options: ProductOption[] | undefined, optionLabe
 /**
  * 选项「提交后跳转」是做单任务的唯一落地链接，服务端以产品配置为准（不信任请求体）。
  * 为空说明经理还在上架产品：拒绝落单，避免产生「有订单、无任务链接」的脏数据。
+ * 例外：选项配了小程序码图（scanImageUrl）时，做单提交后展示该图由用户长按识别，
+ * 同样算有效做单入口，不拦。
  * 调用点必须在库存扣减与插单之前，拒绝时不消耗库存、不写订单。
  * 无选项产品没有选项级跳转配置，保持原有行为（做单后不跳转）。
  */
@@ -102,6 +104,8 @@ function assertOptionRedirectConfigured(
   if (!options || options.length === 0) return
   const configured = (optionConfig?.redirectUrl || '').replace(/`/g, '').trim()
   if (configured) return
+  const scanEntry = String(optionConfig?.scanImageUrl ?? '').trim()
+  if (scanEntry) return
   throw new AppError(
     '产品经理正在上架产品，请稍后再试',
     ErrorCode.PRODUCT_REDIRECT_PENDING,

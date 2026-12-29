@@ -19,6 +19,7 @@ export interface DispatchTagSnapshotOption {
   label?: string
   limit?: string
   redirectUrl?: string
+  scanImageUrl?: string
 }
 
 export interface DispatchTagSnapshotItem {
@@ -36,6 +37,7 @@ const normalizeOptions = (options?: DispatchTagSnapshotOption[]) =>
     label: String(option.label ?? '').trim(),
     limit: String(option.limit ?? '').trim(),
     redirectUrl: String(option.redirectUrl ?? '').trim(),
+    scanImageUrl: String(option.scanImageUrl ?? '').trim(),
   }))
 
 /** 单选框组逐项比对：新增/删除/修改任一可编辑字段或顺序变化均视为「换文件」 */
@@ -46,6 +48,7 @@ const isOptionsChanged = (current: DispatchTagSnapshotOption[], previous: Dispat
     return option.label !== prev.label
       || option.limit !== prev.limit
       || option.redirectUrl !== prev.redirectUrl
+      || option.scanImageUrl !== prev.scanImageUrl
   })
 }
 

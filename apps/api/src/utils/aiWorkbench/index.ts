@@ -35,7 +35,7 @@ export {
   type RowMatch,
   type RowMatchCandidate
 } from './match.js'
-export { composeDescription, DESCRIPTION_MAX_LENGTH } from './description.js'
+export { composeDescription, DESCRIPTION_MAX_LENGTH, type DescriptionLink } from './description.js'
 export { resolveCategory, type CategoryMatch, type CategoryOption, type CategoryText } from './category.js'
 export { decideItem, decidePositionalItem, PRICE_ALERT_RATIO, noteNameMatchesTitle } from './decision.js'
 export { applyPriceDeduction, formatPriceYuan, toPriceCents } from './price.js'

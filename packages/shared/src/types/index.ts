@@ -16,6 +16,12 @@ export interface ProductOption {
   label: string
   limit?: string
   redirectUrl?: string
+  /**
+   * 「提交后展示的小程序码图片」地址（AI 工作台从资料里识别并落盘，如 /uploads/docqrcodes/xxx.png）。
+   * 没有 redirectUrl 的选项靠它作为做单入口：做单提交成功后弹出该图，由用户长按识别继续。
+   * 不参与同链接比价（比价只看 redirectUrl）。
+   */
+  scanImageUrl?: string
   /** 复合码：一次点击可完成多个任务，下单不做四要素合并 */
   compoundCode?: boolean
   /** 仅产品详情响应计算，不落库：有限量时为剩余可做单数 */

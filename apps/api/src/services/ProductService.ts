@@ -68,10 +68,15 @@ function normalizeProductOptions(raw?: unknown[]): ProductOption[] | undefined {
     if (limit === null) {
       throwBadRequest('选项限制做单量必须为非负整数')
     }
+    // 小程序码图只在小程序码资料上存在：没有时不留空字段，保持历史 options 结构不变
+    const scanImageUrl = record.scanImageUrl === undefined || record.scanImageUrl === null
+      ? ''
+      : String(record.scanImageUrl).trim()
     return {
       label,
       limit,
       redirectUrl: record.redirectUrl === undefined || record.redirectUrl === null ? '' : String(record.redirectUrl).trim(),
+      ...(scanImageUrl ? { scanImageUrl } : {}),
       compoundCode: record.compoundCode === true,
     }
   })

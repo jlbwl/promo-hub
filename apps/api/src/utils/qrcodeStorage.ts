@@ -1,12 +1,24 @@
 import { mkdirSync } from 'fs'
-import { randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
+import { promises as fsp } from 'fs'
 import { join } from 'path'
 import multer from 'multer'
+import sharp from 'sharp'
 import { AppError, ErrorCode, HttpStatus } from '@promo/shared'
 import { UPLOAD_DIR } from './imageProcessor.js'
+import logger from './logger.js'
 
 /** 收款码原图目录：与封面分开存放，避免被封面裁剪流程影响 */
 export const QRCODE_DIR = join(UPLOAD_DIR, 'qrcodes')
+
+/**
+ * AI 工作台从资料里识别出的「开户小程序码」原图目录。
+ * 与收款码分开：收款码有独立的换码/清理链路，混放会被误清理。
+ */
+export const DOC_QRCODE_DIR = join(UPLOAD_DIR, 'docqrcodes')
+
+/** 小程序码落地图片的最大边长（只缩小不放大，避免把原图糊掉） */
+const DOC_QRCODE_MAX_SIDE = 480
 
 /** 收款码最大 5MB */
 export const QRCODE_MAX_FILE_SIZE = 5 * 1024 * 1024
@@ -66,4 +78,37 @@ export function createQrcodeUpload(): multer.Multer {
       cb(null, true)
     },
   })
+}
+
+/**
+ * 把资料里识别出的开户小程序码原图落盘，返回可写进产品描述的地址。
+ *
+ * - 文件名 = 图片内容哈希：同一份资料重复识别、多个经理导入同一份资料都只落一份，
+ *   不会重复上传；产品更新时旧图保留（描述里换掉引用即可，不做删除，避免误删在用图）；
+ * - 统一转 PNG 并限制边长，既洗掉原图元数据，也避免超大图撑破描述排版；
+ * - 任何失败都返回 null（调用方降级为纯文字说明），绝不因为一张图阻断建品/上架。
+ */
+export async function saveDocQrcodeImage(buffer: Buffer): Promise<{ url: string } | null> {
+  if (!buffer || buffer.length === 0) return null
+  try {
+    const png = await sharp(buffer)
+      .resize({ width: DOC_QRCODE_MAX_SIDE, height: DOC_QRCODE_MAX_SIDE, fit: 'inside', withoutEnlargement: true })
+      .png()
+      .toBuffer()
+    const hash = createHash('sha256').update(png).digest('hex').slice(0, 16)
+    const fileName = `docqr_${hash}.png`
+    mkdirSync(DOC_QRCODE_DIR, { recursive: true })
+    const target = join(DOC_QRCODE_DIR, fileName)
+    try {
+      await fsp.access(target)
+    } catch {
+      await fsp.writeFile(target, png)
+    }
+    return { url: `/uploads/docqrcodes/${fileName}` }
+  } catch (error) {
+    logger.warn('[AI 工作台] 小程序码图片落盘失败，改用文字说明', {
+      error: (error as Error)?.message
+    })
+    return null
+  }
 }

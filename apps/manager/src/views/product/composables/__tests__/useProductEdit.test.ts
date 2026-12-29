@@ -146,6 +146,36 @@ describe('复合码标记保存', () => {
   })
 })
 
+describe('小程序码图保留', () => {
+  it('保存 payload 保留选项的 scanImageUrl，没有的选项不多出空字段', async () => {
+    localStorage.setItem('manager_info', JSON.stringify({ id: 'mgr1', name: '经理A' }))
+    vi.mocked(post).mockResolvedValueOnce({ code: 0, data: {} } as never)
+
+    const api = useProductEdit()
+    api.formRef.value = { validate: vi.fn().mockResolvedValue(true) } as never
+    api.form.title = '测试产品'
+    api.form.description = '<p>hello</p>'
+    api.form.price = 10
+    api.form.stock = 1
+    api.form.options = [
+      { label: '华兴二类户', limit: '', redirectUrl: '', scanImageUrl: '/uploads/docqrcodes/a.png', compoundCode: false },
+      { label: '普通单', limit: '', redirectUrl: 'https://example.com/x', compoundCode: false },
+    ]
+
+    await api.handleSave()
+
+    const payload = vi.mocked(post).mock.calls[0][1] as { options: Array<Record<string, unknown>> }
+    expect(payload.options[0]).toEqual({
+      label: '华兴二类户',
+      limit: '',
+      redirectUrl: '',
+      scanImageUrl: '/uploads/docqrcodes/a.png',
+      compoundCode: false,
+    })
+    expect(payload.options[1]).not.toHaveProperty('scanImageUrl')
+  })
+})
+
 describe('分类字典加载', () => {
   it('接口失败时给出可见提示并标记错误态，重试成功后恢复', async () => {
     vi.mocked(get).mockRejectedValueOnce({})

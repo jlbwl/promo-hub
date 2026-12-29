@@ -131,6 +131,18 @@ describe('buildOrderPayload', () => {
     expect(hasConfiguredRedirectUrl).toBe(false)
     expect(jumpUrl).toBe('')
   })
+
+  it('选项配了小程序码图时透出 scanImageUrl，payload 的 redirectUrl 仍为空串', () => {
+    const { payload, jumpUrl, hasConfiguredRedirectUrl, scanImageUrl } = buildOrderPayload({
+      ...baseInput,
+      options: [{ label: '华兴二类户', scanImageUrl: '/uploads/docqrcodes/a.png' } as ProductOption],
+      selectedOption: 0,
+    })
+    expect(scanImageUrl).toBe('/uploads/docqrcodes/a.png')
+    expect(payload.redirectUrl).toBe('')
+    expect(jumpUrl).toBe('')
+    expect(hasConfiguredRedirectUrl).toBe(false)
+  })
 })
 
 describe('normalizeJumpUrl', () => {

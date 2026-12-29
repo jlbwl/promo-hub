@@ -535,6 +535,48 @@
   }
 }
 
+// 做单成功后的开户小程序码浮层
+.scan-image-container {
+  padding: 16px;
+  background: var(--surface);
+  border-radius: var(--r-lg);
+
+  .scan-image-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+
+    .scan-image-title {
+      font-size: 15px;
+      font-weight: 650;
+      color: var(--ink);
+    }
+
+    .van-icon {
+      color: var(--muted);
+    }
+  }
+
+  // 小程序码要能被长按识别：不拦截手势、不压缩比例
+  .scan-image {
+    display: block;
+    width: 100%;
+    max-width: 220px;
+    margin: 0 auto;
+    border-radius: var(--r-sm);
+    -webkit-touch-callout: default;
+    user-select: auto;
+  }
+
+  .scan-image-tip {
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--ink);
+    text-align: center;
+  }
+}
+
 // 桌面 / 宽屏：主体改双栏（产品描述 + 产品选项），顶部导航与底部操作栏跟随内容宽度
 @include desktop {
   :deep(.van-nav-bar__content) {

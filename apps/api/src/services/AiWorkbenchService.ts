@@ -19,6 +19,8 @@ import { getCacheService } from './cache/index.js'
 import { productService } from './ProductService.js'
 import { productListingRequestService } from './ProductListingRequestService.js'
 import { readWordContent, DocConvertError } from '../utils/docFile.js'
+import { readDocxMedia, type DocxQrEntry } from '../utils/docx.js'
+import { saveDocQrcodeImage } from '../utils/qrcodeStorage.js'
 import { sanitizeRichText } from '../utils/sanitize.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail } from '../utils/auditDetail.js'
@@ -51,6 +53,7 @@ import {
   titleHasOrderNo,
   type AiWorkbenchAction,
   type CategoryMatch,
+  type DescriptionLink,
   type DocxTitleParts,
   type ManualCode,
   type RowMatchCandidate,
@@ -129,6 +132,10 @@ export interface AiPreviewItem {
   productId: string | null
   link: string
   linkDecoded: boolean
+  /** 多码资料里的各个码（按文档顺序）；单码资料不返回，保持旧响应形态 */
+  linkItems?: AiLinkItem[]
+  /** 本行要写入选项的小程序码图片地址（做单提交后展示，无则空） */
+  scanImageUrl?: string
   description: string
   options: ProductOption[]
   /** 下架产品本次更新后重新上架 */
@@ -139,6 +146,30 @@ export interface AiPreviewItem {
   nearMisses?: Array<{ rowIndex: number; label: string; score: number }>
   /** 本行对应的资料文件名（「指定为…」回传时作为 key） */
   docFileNames?: string[]
+}
+
+/** 多码资料里单个码的预览展示项 */
+export interface AiLinkItem {
+  /** 文档中的顺序（1 起） */
+  order: number
+  /** 用途标签：下载幻影分身 / 去开户 / 链接1 */
+  label: string
+  /** 解出的网址；小程序码为空串 */
+  url: string
+  /** qr=标准二维码，miniprogram=微信小程序码 */
+  kind: DocxQrEntry['kind']
+  /** task=主做单入口，aux=辅助前置步骤，unknown=判断不出 */
+  role: DocxQrEntry['role']
+  /** 来源展示文案：二维码 / 微信小程序码 / 未识别 */
+  source: string
+  /** 落盘后的小程序码图片地址（仅小程序码有） */
+  imageUrl?: string
+}
+
+const LINK_SOURCE_LABELS: Record<DocxQrEntry['kind'], string> = {
+  qr: '二维码',
+  miniprogram: '微信小程序码',
+  unknown: '未识别'
 }
 
 export interface AiAnalyzeResult {
@@ -266,6 +297,10 @@ interface PositionalDocEntry {
   /** 选项名：文件名主体，供经理识别是哪份资料 */
   label: string
   link: string
+  /** 小程序码图片地址（做单提交后展示），单码/落盘失败为空 */
+  scanImageUrl: string
+  /** 资料里识别到的码（按文档顺序），单码资料只有 1 条 */
+  qrEntries: DocxQrEntry[]
   /** 正文里的疑似二维码图片地址（仅提示，不入库） */
   linkHints: string[]
   /** 二维码相关的可读提示（外链图片/矢量图/未识别） */
@@ -326,6 +361,39 @@ function previewCacheKey(managerId: string, batchToken: string): string {
   return `aiworkbench:preview:${managerId}:${batchToken}`
 }
 
+/** 多码资料 → 预览展示项；单码返回 undefined，预览响应与旧版一致 */
+function toLinkItems(
+  entries: DocxQrEntry[] | undefined,
+  imageUrlByMedia?: Map<string, string>
+): AiLinkItem[] | undefined {
+  if (!entries || entries.length < 2) return undefined
+  return entries.map((entry) => {
+    const imageUrl = imageUrlByMedia?.get(entry.mediaName)
+    return {
+      order: entry.order,
+      label: entry.label,
+      url: entry.url,
+      kind: entry.kind,
+      role: entry.role,
+      source: LINK_SOURCE_LABELS[entry.kind] ?? '未识别',
+      ...(imageUrl ? { imageUrl } : {})
+    }
+  })
+}
+
+/** 多码资料 → 描述里的入口列表（保持文档顺序） */
+function toDescriptionLinks(entries: DocxQrEntry[] | undefined): DescriptionLink[] | undefined {
+  if (!entries || entries.length < 2) return undefined
+  return entries.map((entry) => ({ label: entry.label, url: entry.url, kind: entry.kind }))
+}
+
+/** 取第一个「做单入口」的小程序码（多码资料才有），用于选项的 scanImageUrl */
+function pickMiniProgramEntry(entries: DocxQrEntry[] | undefined): DocxQrEntry | undefined {
+  if (!entries || entries.length < 2) return undefined
+  return entries.find((entry) => entry.kind === 'miniprogram' && entry.role === 'task')
+    ?? entries.find((entry) => entry.kind === 'miniprogram')
+}
+
 function parseOptionsJson(raw: unknown): ProductOption[] {
   if (raw === null || raw === undefined || raw === '') return []
   // products.options 是 MySQL JSON 列：mysql2 会直接返回数组；历史/单测数据可能是 JSON 字符串
@@ -344,6 +412,10 @@ function parseOptionsJson(raw: unknown): ProductOption[] {
       label: String(record.label ?? '').trim(),
       limit: record.limit === undefined || record.limit === null ? undefined : String(record.limit),
       redirectUrl: record.redirectUrl === undefined || record.redirectUrl === null ? '' : String(record.redirectUrl),
+      // 空值不落字段：历史选项结构（label/limit/redirectUrl/compoundCode）保持不变
+      ...(record.scanImageUrl === undefined || record.scanImageUrl === null || String(record.scanImageUrl).trim() === ''
+        ? {}
+        : { scanImageUrl: String(record.scanImageUrl) }),
       compoundCode: record.compoundCode === true
     }
   })
@@ -572,7 +644,13 @@ export class AiWorkbenchService {
         logger.info(`检测到系统重名后缀，已将文件名 [${doc.fileName}] 清洗为 [${cleanedFileName}]`)
       }
       const parsed: DocxTitleParts = parseDocxTitle(doc.fileName)
-      let docx: { paragraphs: string[]; link: string; linkHints: string[]; warnings: string[] }
+      let docx: {
+        paragraphs: string[]
+        link: string
+        linkHints: string[]
+        warnings: string[]
+        qrEntries: DocxQrEntry[]
+      }
       try {
         // .docx 直接解析；旧版 .doc（含 RTF/HTML 伪 .doc）先转 .docx 再解析，
         // 转换保留内嵌图片，二维码识别链路不变
@@ -581,7 +659,8 @@ export class AiWorkbenchService {
           paragraphs: word.paragraphs,
           link: word.link,
           linkHints: word.linkHints,
-          warnings: word.warnings
+          warnings: word.warnings,
+          qrEntries: word.qrEntries
         }
         if (word.convertedFromDoc) {
           logger.info('[AI 工作台] 旧版 Word 已转换为 .docx 后解析', {
@@ -632,6 +711,23 @@ export class AiWorkbenchService {
 
       if (parsed.orderNo) docOrderNos.add(parsed.orderNo)
 
+      // 多码资料：把「开户小程序码」原图落盘，作为选项的 scanImageUrl（做单提交后展示）。
+      // 单码资料 qrEntries 只有 1 个，下面的分支全部跳过，行为与旧版一致。
+      // 已经解出做单链接的资料不落扫码图：外链才是入口，避免用户做单后被引导去扫另一个码。
+      const scanImageUrlByMedia = new Map<string, string>()
+      let scanImageUrl = ''
+      const scanEntry = docx.link ? undefined : pickMiniProgramEntry(docx.qrEntries)
+      if (scanEntry) {
+        const media = await readDocxMedia(doc.buffer, scanEntry.mediaName)
+        const saved = media ? await saveDocQrcodeImage(media) : null
+        if (saved) {
+          scanImageUrlByMedia.set(scanEntry.mediaName, saved.url)
+          scanImageUrl = saved.url
+        } else {
+          docx.warnings.push('小程序码图片保存失败，做单后无法展示扫码图，请人工补充做单链接')
+        }
+      }
+
       // 无编号渠道（positional=无表头六列 / tagged=项目名称·交单格式·备注版式）：
       // 价格单没有编号、文件名也没有编号，改用「券商+户类型+卡种+限定语」把资料挂到价格单行，
       // 循环结束后按行合并成一个产品的多个选项。
@@ -652,6 +748,8 @@ export class AiWorkbenchService {
           fileName: doc.fileName,
           label: parsed.productName || parsed.baseName,
           link: docx.link,
+          scanImageUrl,
+          qrEntries: docx.qrEntries,
           linkHints: docx.linkHints,
           warnings: docx.warnings,
           paragraphs: docx.paragraphs
@@ -725,19 +823,23 @@ export class AiWorkbenchService {
       }
 
       const title = decision.finalTitle || parsed.title
+      const docDescriptionLinks = toDescriptionLinks(docx.qrEntries)
+      const linkItems = toLinkItems(docx.qrEntries, scanImageUrlByMedia)
       const description = composeDescription({
         requirement: sheetRow?.requirement,
         settlement: sheetRow?.settlement,
         paragraphs: docx.paragraphs,
         // docx 正文里的标题段落是文件名原文，用 baseName 才能正确剔除
-        title: parsed.baseName
+        title: parsed.baseName,
+        ...(docDescriptionLinks ? { links: docDescriptionLinks } : {})
       })
       const options = library
-        ? planOptions(library.options, parsed.optionLabel, docx.link)
+        ? planOptions(library.options, parsed.optionLabel, docx.link, scanImageUrl)
         : [
             {
               label: parsed.optionLabel,
-              ...(docx.link ? { redirectUrl: docx.link } : {})
+              ...(docx.link ? { redirectUrl: docx.link } : {}),
+              ...(scanImageUrl ? { scanImageUrl } : {})
             }
           ]
 
@@ -767,7 +869,7 @@ export class AiWorkbenchService {
       } else if (!sheetRow && sheet.rows.length > 0) {
         warnings.push(`${doc.fileName} 的编号 ${parsed.orderNo} 未出现在价格表中`)
       }
-      if (!docx.link) {
+      if (!docx.link && !scanImageUrl) {
         warnings.push(`${doc.fileName} 未识别到二维码链接，资料链接需人工补充`)
       }
 
@@ -795,6 +897,8 @@ export class AiWorkbenchService {
         productId: library ? library.id : null,
         link: docx.link,
         linkDecoded: Boolean(docx.link),
+        linkItems,
+        scanImageUrl,
         description,
         options,
         republish: guardedDecision.republish,
@@ -857,14 +961,28 @@ export class AiWorkbenchService {
         priceDeductionCents
       })
 
-      const optionDocs = group.docs.map((item) => ({ label: item.label, link: item.link }))
+      const optionDocs = group.docs.map((item) => ({
+        label: item.label,
+        link: item.link,
+        ...(item.scanImageUrl ? { scanImageUrl: item.scanImageUrl } : {})
+      }))
       const options = library
         ? planGroupOptions(library.options, optionDocs)
-        : optionDocs.map((item) => ({ label: item.label, ...(item.link ? { redirectUrl: item.link } : {}) }))
+        : optionDocs.map((item) => ({
+            label: item.label,
+            ...(item.link ? { redirectUrl: item.link } : {}),
+            ...(item.scanImageUrl ? { scanImageUrl: item.scanImageUrl } : {})
+          }))
+      // 多码资料的入口说明（按文档顺序）：辅助链接写进描述，小程序码说明「提交后长按识别」
+      const groupQrEntries = group.docs.flatMap((item) => item.qrEntries ?? [])
+      const descriptionLinks = toDescriptionLinks(groupQrEntries)
+      const linkItems = toLinkItems(groupQrEntries)
+      const scanImageUrl = group.docs.find((item) => item.scanImageUrl)?.scanImageUrl ?? ''
       const description = composeDescription({
         requirement: row.requirement,
         paragraphs: group.docs.flatMap((item) => item.paragraphs),
-        title
+        title,
+        ...(descriptionLinks ? { links: descriptionLinks } : {})
       })
 
       // 分类关键词覆盖：户类型 / 卡种 / 要求列 / 产品名 / 资料文件名 / 正文首段
@@ -895,11 +1013,15 @@ export class AiWorkbenchService {
 
       const itemWarnings = [...decision.warnings]
       if (renameNotice) itemWarnings.push(renameNotice)
-      const linkMissing = group.docs.filter((item) => !item.link)
+      // 只有既没有外链、也没有扫码图的资料才算「缺做单入口」
+      const linkMissing = group.docs.filter((item) => !item.link && !item.scanImageUrl)
       if (linkMissing.length > 0) {
         itemWarnings.push('部分资料未识别到二维码链接，需人工补充做单链接')
         // 资料侧的精确提示（外链图片/矢量图/内嵌图未识别）直接透出，省掉经理自己猜原因
         for (const item of linkMissing) itemWarnings.push(...item.warnings)
+      }
+      if (scanImageUrl) {
+        itemWarnings.push('已识别到开户小程序码：做单提交后展示扫码图，由用户长按识别')
       }
       const hintOnly = linkMissing.find((item) => item.linkHints.length > 0)
       if (hintOnly) {
@@ -939,6 +1061,8 @@ export class AiWorkbenchService {
           productId: library ? library.id : null,
           link,
           linkDecoded: Boolean(link),
+          linkItems,
+          scanImageUrl,
           description,
           options,
           republish: guardedDecision.republish,
@@ -1192,6 +1316,8 @@ export class AiWorkbenchService {
     const title = String(row.title ?? preview.title).trim()
     const optionLabel = String(row.optionLabel ?? preview.optionLabel).trim()
     const link = normalizeLink(row.redirectUrl ?? preview.link)
+    // 小程序码图片由服务端在识别阶段落盘，客户端不可伪造，提交时沿用缓存值
+    const scanImageUrl = String(preview.scanImageUrl ?? '').trim()
     const description = sanitizeRichText(String(row.description ?? preview.description))
     const parsedPrice = normalizePriceInput(row.price ?? preview.price)
     // 无编号渠道一行可挂多份资料：选项在预览阶段已算好（服务端缓存，客户端不可伪造），提交时直接沿用
@@ -1206,7 +1332,7 @@ export class AiWorkbenchService {
     try {
       if (preview.action === 'create') {
         return await this.createProduct(
-          { title, price: parsedPrice.value, optionLabel, link, description, options, categoryId },
+          { title, price: parsedPrice.value, optionLabel, link, scanImageUrl, description, options, categoryId },
           input,
           base
         )
@@ -1216,7 +1342,7 @@ export class AiWorkbenchService {
       }
       return await this.updateProduct(
         preview,
-        { title, price: parsedPrice.value, optionLabel, link, description, options, categoryId },
+        { title, price: parsedPrice.value, optionLabel, link, scanImageUrl, description, options, categoryId },
         input,
         base
       )
@@ -1246,6 +1372,8 @@ export class AiWorkbenchService {
       price: number | null
       optionLabel: string
       link: string
+      /** 小程序码图片地址（没有外链时作为做单入口） */
+      scanImageUrl?: string
       description: string
       options?: ProductOption[]
       categoryId?: string
@@ -1263,7 +1391,13 @@ export class AiWorkbenchService {
     const options: ProductOption[] =
       data.options && data.options.length > 0
         ? data.options.map((option) => ({ ...option }))
-        : [data.link ? { label: data.optionLabel, redirectUrl: data.link } : { label: data.optionLabel }]
+        : [
+            {
+              label: data.optionLabel,
+              ...(data.link ? { redirectUrl: data.link } : {}),
+              ...(data.scanImageUrl ? { scanImageUrl: data.scanImageUrl } : {})
+            }
+          ]
     const created: Product = await productService.createProduct(
       {
         title: data.title,
@@ -1390,6 +1524,8 @@ export class AiWorkbenchService {
       price: number | null
       optionLabel: string
       link: string
+      /** 小程序码图片地址（没有外链时作为做单入口） */
+      scanImageUrl?: string
       description: string
       options?: ProductOption[]
       categoryId?: string
@@ -1429,7 +1565,7 @@ export class AiWorkbenchService {
     const nextOptions =
       data.options && data.options.length > 0
         ? data.options.map((option) => ({ ...option }))
-        : planOptions(current.options, data.optionLabel, data.link)
+        : planOptions(current.options, data.optionLabel, data.link, data.scanImageUrl)
     const priceChanged = Math.abs(Number(current.price ?? 0) - nextPrice) > 1e-6
     const optionsChanged = !optionsEqual(current.options, nextOptions)
     // 仅在「换文件」语义下更新描述：纯改价不覆盖经理手工维护的描述

@@ -168,4 +168,20 @@ describe('OrderService 选项跳转地址未配置', () => {
     expect(result.order.id).toBeTruthy()
     expect(insertOrder).toHaveBeenCalledTimes(1)
   })
+
+  it('选项只配了小程序码图（无外链）时照常下单，订单跳转链接保持空串', async () => {
+    vi.mocked(readProduct).mockResolvedValue({
+      ...baseProduct,
+      options: [{ label: '默认', limit: '', redirectUrl: '', scanImageUrl: '/uploads/docqrcodes/docqr_abc.png' }],
+    } as never)
+
+    const result = await orderService.createOrder(baseOrder)
+
+    expect(result.order.id).toBeTruthy()
+    // 小程序码不参与订单跳转：导出/交单里的「跳转链接」列该单为空
+    expect(insertOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ optionLabel: '默认', redirectUrl: '' }),
+      expect.anything()
+    )
+  })
 })

@@ -14,6 +14,8 @@ export interface ProductOptionItem {
   label: string
   limit: string
   redirectUrl: string
+  /** 提交后展示的小程序码图片（AI 工作台识别落盘）；编辑时原样保留，避免保存后被清掉 */
+  scanImageUrl?: string
   /** 复合码：一次点击可完成多个任务，下单不做四要素合并 */
   compoundCode: boolean
   _qrLoading?: boolean
@@ -242,10 +244,12 @@ export function useProductEdit() {
         price: form.price,
         stock: form.stock ?? -1,
         coverImage: form.cover,
-        options: form.options.filter(o => o.label.trim()).map(({ label, limit, redirectUrl, compoundCode }) => ({
+        options: form.options.filter(o => o.label.trim()).map(({ label, limit, redirectUrl, scanImageUrl, compoundCode }) => ({
           label,
           limit,
           redirectUrl: (redirectUrl || '').replace(/`/g, ''), // 清理反引号
+          // 小程序码图由服务端识别时落盘：编辑页只做保留，清掉会让「无链接」选项彻底失去做单入口
+          ...(scanImageUrl ? { scanImageUrl } : {}),
           compoundCode: compoundCode === true,
         })), // 只保存有名称的选项
         status: 'published',
@@ -331,6 +335,8 @@ export function useProductEdit() {
             label: option.label || '',
             limit: option.limit || '',
             redirectUrl: option.redirectUrl || '',
+            // 只在有值时带上，避免给历史选项平白多出一个空字段
+            ...(option.scanImageUrl ? { scanImageUrl: option.scanImageUrl } : {}),
             compoundCode: option.compoundCode === true,
           })),
           requireName: p.requireName || false,

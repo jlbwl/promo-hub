@@ -9,7 +9,7 @@ import { showToast, showDialog } from 'vant'
 import { post } from '@promo/shared/utils/request'
 import { ErrorCode } from '@promo/shared/utils/errors'
 import ProductDetailView from '../ProductDetailView.vue'
-import { PRODUCT_REDIRECT_PENDING_MESSAGE, PRODUCT_UNAVAILABLE_MESSAGE } from '../../composables/useProductOrder'
+import { PRODUCT_REDIRECT_PENDING_MESSAGE, PRODUCT_UNAVAILABLE_MESSAGE, ORDER_SCAN_IMAGE_HINT } from '../../composables/useProductOrder'
 import {
   ORDER_CONTACTS_TTL_MS,
   loadOrderContacts,
@@ -80,7 +80,7 @@ const productState = reactive({
   stock: -1,
   rate: '99%',
   description: '<p>描述</p>',
-  options: [] as Array<{ label: string; limit?: string; redirectUrl?: string; price?: number; remaining?: number }>,
+  options: [] as Array<{ label: string; limit?: string; redirectUrl?: string; scanImageUrl?: string; price?: number; remaining?: number }>,
   jumpUrl: '',
 })
 
@@ -705,6 +705,59 @@ describe('提交后跳转未配置', () => {
     const secondKey = mockPost.mock.calls[1][2]?.headers?.['Idempotency-Key']
     expect(firstKey).toBeTruthy()
     expect(secondKey).not.toBe(firstKey)
+  })
+})
+
+describe('小程序码做单入口', () => {
+  const SCAN_IMAGE = '/uploads/docqrcodes/docqr_abc.png'
+
+  it('选项只有小程序码图时照常打开做单表单，不提示「正在上架」', async () => {
+    productState.options = [{ label: '华兴二类户', scanImageUrl: SCAN_IMAGE }]
+    detailState.selectedOption.value = 0
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+
+    expect(mockToast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ message: PRODUCT_REDIRECT_PENDING_MESSAGE })
+    )
+    expect(wrapper.find('.van-popup-stub').exists()).toBe(true)
+  })
+
+  it('提交成功后弹浮层展示扫码图与长按识别提示，订单不带跳转链接', async () => {
+    productState.options = [{ label: '华兴二类户', scanImageUrl: SCAN_IMAGE }]
+    detailState.selectedOption.value = 0
+    mockPost.mockResolvedValueOnce({ code: 0, data: {} } as never)
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    await wrapper.find('input[name="name"]').setValue('张三')
+    await wrapper.find('input[name="phone"]').setValue('13800138000')
+    await submitForm(wrapper)
+
+    expect((mockPost.mock.calls[0][1] as Record<string, unknown>).redirectUrl).toBe('')
+    expect(wrapper.find('.info-form-error').exists()).toBe(false)
+    const image = wrapper.find('.scan-image')
+    expect(image.exists()).toBe(true)
+    expect(image.attributes('src')).toBe(SCAN_IMAGE)
+    expect(wrapper.find('.scan-image-tip').text()).toBe(ORDER_SCAN_IMAGE_HINT)
+    // 扫码图不做外链跳转：不打开新窗口、不改当前页地址
+    expect(routerMock.push).not.toHaveBeenCalled()
+  })
+
+  it('选项没有扫码图时维持原行为：不弹浮层，只提示做单成功', async () => {
+    // 无选项产品：没有跳转也没有扫码图，走原有「刷新详情 + toast」分支
+    productState.options = []
+    mockPost.mockResolvedValueOnce({ code: 0, data: {} } as never)
+    const wrapper = mountView()
+
+    await openForm(wrapper)
+    await wrapper.find('input[name="name"]').setValue('张三')
+    await wrapper.find('input[name="phone"]').setValue('13800138000')
+    await submitForm(wrapper)
+
+    expect(wrapper.find('.scan-image').exists()).toBe(false)
+    expect(mockToast).toHaveBeenCalledWith('做单成功')
   })
 })
 

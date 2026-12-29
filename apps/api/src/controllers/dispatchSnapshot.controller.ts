@@ -32,6 +32,7 @@ function normalizeOptions(raw: unknown): DispatchSnapshotOption[] | null {
       label: asText(item.label, 1000),
       limit: asText(item.limit, 1000),
       redirectUrl: asText(item.redirectUrl, 2000),
+      scanImageUrl: asText(item.scanImageUrl, 2000),
     }
   })
 }

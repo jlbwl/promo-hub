@@ -338,9 +338,16 @@
                 class="option-link"
               >{{ option.redirectUrl }}</a>
               <span
-                v-else
+                v-if="!option.redirectUrl && !option.scanImageUrl"
                 class="muted"
               >无跳转链接</span>
+              <!-- 小程序码解不出网址：审核时看原图确认是不是开户码 -->
+              <img
+                v-if="option.scanImageUrl"
+                :src="option.scanImageUrl"
+                alt="开户小程序码"
+                class="option-scan-image"
+              >
             </div>
           </div>
         </div>
@@ -904,6 +911,15 @@ onMounted(() => {
 .option-link {
   color: var(--el-color-primary);
   word-break: break-all;
+}
+
+.option-scan-image {
+  width: 84px;
+  height: 84px;
+  object-fit: contain;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+  background: #fff;
 }
 
 .scope-dialog-body {

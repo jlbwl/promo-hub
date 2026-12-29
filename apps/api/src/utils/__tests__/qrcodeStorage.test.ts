@@ -3,8 +3,9 @@
  */
 import { describe, expect, it, afterEach } from 'vitest'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
-import { ensureQrcodeDir, buildQrcodeFileName, QRCODE_DIR } from '../qrcodeStorage.js'
+import { basename, join } from 'path'
+import sharp from 'sharp'
+import { ensureQrcodeDir, buildQrcodeFileName, saveDocQrcodeImage, DOC_QRCODE_DIR, QRCODE_DIR } from '../qrcodeStorage.js'
 
 afterEach(() => {
   // 用例删除过目录，恢复现场，避免影响其它用例
@@ -44,5 +45,32 @@ describe('buildQrcodeFileName', () => {
     expect(buildQrcodeFileName('image/jpeg')).toMatch(/^qr_.+\.jpg$/)
     expect(buildQrcodeFileName('image/webp')).toMatch(/^qr_.+\.webp$/)
     expect(buildQrcodeFileName('application/pdf')).toMatch(/^qr_.+\.bin$/)
+  })
+})
+
+describe('saveDocQrcodeImage', () => {
+  const cleanup = (url: string | undefined): void => {
+    if (!url) return
+    rmSync(join(DOC_QRCODE_DIR, basename(url)), { force: true })
+  }
+
+  it('按内容哈希落盘到 /uploads/docqrcodes，重复保存复用同一张图', async () => {
+    const png = await sharp({
+      create: { width: 120, height: 120, channels: 3, background: { r: 255, g: 255, b: 255 } }
+    }).png().toBuffer()
+
+    const first = await saveDocQrcodeImage(png)
+    expect(first?.url).toMatch(/^\/uploads\/docqrcodes\/docqr_[0-9a-f]{16}\.png$/)
+    expect(existsSync(join(DOC_QRCODE_DIR, basename(first!.url)))).toBe(true)
+
+    // 同一份资料重复识别：同名复用，不重复落盘
+    const second = await saveDocQrcodeImage(png)
+    expect(second?.url).toBe(first?.url)
+
+    cleanup(first?.url)
+  })
+
+  it('空图片直接返回 null，不阻断建品流程', async () => {
+    expect(await saveDocQrcodeImage(Buffer.alloc(0))).toBeNull()
   })
 })

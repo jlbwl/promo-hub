@@ -61,6 +61,16 @@ describe('computeDispatchTagMap - 状态映射', () => {
         { label: '加急单', limit: '5', redirectUrl: 'https://b.example.com' },
       ],
     })], base).get('p1')).toBe('file')
+
+    // 小程序码图片换图同样算换文件（做单入口依赖它）
+    expect(computeDispatchTagMap([item('p1', {
+      options: [{
+        label: '标准单',
+        limit: '10',
+        redirectUrl: 'https://a.example.com',
+        scanImageUrl: '/uploads/docqrcodes/docqr_a.png',
+      }],
+    })], base).get('p1')).toBe('file')
   })
 
   it('描述等非判定字段不参与：价格与选项组不变时无标签', () => {

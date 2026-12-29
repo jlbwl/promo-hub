@@ -15,6 +15,7 @@ import taggedSheetWords from './fixtures/aiWorkbench/taggedSheetWords.json'
 import taggedSheetLowQualityWords from './fixtures/aiWorkbench/taggedSheetLowQualityWords.json'
 import taggedSheetUpscaledWords from './fixtures/aiWorkbench/taggedSheetUpscaledWords.json'
 import docxSample from './fixtures/aiWorkbench/docxSample.json'
+import multicodeDoc from './fixtures/aiWorkbench/multicodeDoc.json'
 import {
   AUTO_MATCH_MIN_SCORE,
   allocatePositionalTitle,
@@ -33,6 +34,7 @@ import {
   parseSheetText,
   planGroupOptions,
   planOptions,
+  optionsEqual,
   positionalBusinessKey,
   positionalTitle,
   splitNoteNames,
@@ -254,6 +256,81 @@ describe('docx 解析（真实正文与二维码）', () => {
 
   it('非 docx 文件明确报错', async () => {
     await expect(readDocxContent(Buffer.from('not a zip'))).rejects.toThrow('有效的 .docx')
+  })
+
+  it('单码资料零行为变化：link/linkHints/warnings 与改造前一致，qrEntries 只有 1 条', async () => {
+    const zip = new JSZip()
+    zip.file('word/document.xml', docxSample.documentXml)
+    // 正文用 rId4 引用唯一一张二维码图（真实文件的 rels 关系）
+    zip.file(
+      'word/_rels/document.xml.rels',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>'
+        + '</Relationships>'
+    )
+    zip.file('word/media/image1.png', Buffer.from(docxSample.qrPngBase64, 'base64'))
+    const buffer = await zip.generateAsync({ type: 'nodebuffer' })
+
+    const content = await readDocxContent(buffer)
+    // 单码资料不进多码分支：这三个字段就是改造前的返回值
+    expect({ link: content.link, linkHints: content.linkHints, warnings: content.warnings }).toEqual({
+      link: QR_LINK,
+      linkHints: [],
+      warnings: []
+    })
+    expect(content.qrEntries).toHaveLength(1)
+    expect(content.qrEntries[0]).toMatchObject({ mediaName: 'word/media/image1.png', kind: 'qr', url: QR_LINK })
+  })
+})
+
+/** 用真实样本的正文/关系/两张码图拼出可解析的 .docx（其余图片不参与，解析结果不受影响） */
+const buildMulticodeDocx = async (): Promise<Buffer> => {
+  const zip = new JSZip()
+  zip.file('word/document.xml', multicodeDoc.documentXml)
+  zip.file('word/_rels/document.xml.rels', multicodeDoc.relsXml)
+  for (const [name, base64] of Object.entries(multicodeDoc.media)) {
+    zip.file(name, Buffer.from(base64, 'base64'))
+  }
+  return zip.generateAsync({ type: 'nodebuffer' })
+}
+
+describe('多码资料解析（真实样本 12.21华兴二类户-数据单）', () => {
+  it('按文档顺序取码：先「下载幻影分身」外链码，后「去开户」微信小程序码', async () => {
+    const content = await readDocxContent(await buildMulticodeDocx())
+    expect(
+      content.qrEntries.map(({ order, mediaName, kind, role, label, url }) => ({
+        order,
+        mediaName,
+        kind,
+        role,
+        label,
+        url
+      }))
+    ).toEqual([
+      {
+        order: 1,
+        mediaName: 'word/media/image1.png',
+        kind: 'qr',
+        role: 'aux',
+        label: '下载幻影分身',
+        url: 'http://download.huanyings.com?userid=31305051'
+      },
+      {
+        order: 2,
+        mediaName: 'word/media/image5.png',
+        kind: 'miniprogram',
+        role: 'task',
+        label: '去开户',
+        url: ''
+      }
+    ])
+  })
+
+  it('辅助码不进做单链接：link 置空并提示小程序码，不把下载链接当开户链接', async () => {
+    const content = await readDocxContent(await buildMulticodeDocx())
+    expect(content.link).toBe('')
+    expect(content.warnings).toContain('资料含微信小程序码（无法解出网址），按扫码入口处理')
   })
 })
 
@@ -721,6 +798,35 @@ describe('planOptions 换文件原地替换', () => {
   it('未识别到链接时保持原 options', () => {
     const existing = [{ label: '旧资料', redirectUrl: 'https://old' }]
     expect(planOptions(existing, '新资料', '')).toEqual(existing)
+  })
+
+  it('小程序码资料：入口换成扫码图并清掉旧外链；换回外链资料时清掉旧扫码图', () => {
+    expect(
+      planOptions([{ label: '旧资料', redirectUrl: 'https://old' }], '旧资料', '', '/uploads/docqrcodes/a.png')
+    ).toEqual([{ label: '旧资料', scanImageUrl: '/uploads/docqrcodes/a.png' }])
+
+    expect(
+      planOptions([{ label: '旧资料', scanImageUrl: '/uploads/docqrcodes/a.png' }], '旧资料', QR_LINK)
+    ).toEqual([{ label: '旧资料', redirectUrl: QR_LINK }])
+
+    const existing = [{ label: '旧资料', redirectUrl: 'https://old' }]
+    expect(planOptions(existing, '新资料', '', '')).toEqual(existing)
+  })
+
+  it('optionsEqual 把扫码图纳入变更判定：换图算变化，缺字段与空串等价', () => {
+    expect(
+      optionsEqual(
+        [{ label: 'A', redirectUrl: '', scanImageUrl: '/uploads/docqrcodes/a.png' }],
+        [{ label: 'A', redirectUrl: '', scanImageUrl: '/uploads/docqrcodes/a.png' }]
+      )
+    ).toBe(true)
+    expect(optionsEqual([{ label: 'A', redirectUrl: '' }], [{ label: 'A', redirectUrl: '', scanImageUrl: '' }])).toBe(true)
+    expect(
+      optionsEqual(
+        [{ label: 'A', redirectUrl: '', scanImageUrl: '/uploads/docqrcodes/a.png' }],
+        [{ label: 'A', redirectUrl: '' }]
+      )
+    ).toBe(false)
   })
 })
 

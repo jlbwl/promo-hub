@@ -44,6 +44,10 @@ export interface AiPreviewItem {
   productId: string | null
   link: string
   linkDecoded: boolean
+  /** 资料里的多个码（按文档顺序）；单码资料不返回，行为与旧版一致 */
+  linkItems?: AiLinkItem[]
+  /** 做单提交后展示的小程序码图片（无则空） */
+  scanImageUrl?: string
   description: string
   options: ProductOption[]
   /** 下架产品本次更新后重新上架 */
@@ -54,6 +58,21 @@ export interface AiPreviewItem {
   nearMisses?: Array<{ rowIndex: number; label: string; score: number }>
   /** 该预览行对应的资料文件名（人工指定时回传） */
   docFileNames?: string[]
+}
+
+/** 多码资料里单个码的展示项（服务端按文档顺序返回） */
+export interface AiLinkItem {
+  order: number
+  /** 用途标签：下载幻影分身 / 去开户 / 链接1 */
+  label: string
+  /** 解出的网址；小程序码为空串 */
+  url: string
+  /** qr=标准二维码，miniprogram=微信小程序码 */
+  kind: 'qr' | 'miniprogram' | 'unknown'
+  /** task=主做单入口，aux=辅助前置步骤，unknown=判断不出 */
+  role: 'task' | 'aux' | 'unknown'
+  /** 来源展示文案：二维码 / 微信小程序码 / 未识别 */
+  source: string
 }
 
 export interface AiSheetSummary {
