@@ -56,6 +56,25 @@
       placeholder
       :before-change="onBeforeTabChange"
     >
+      <!-- 白色底形：胶囊 + 中间随搜索键拱起的凸台，两块同色由同一个 drop-shadow 投出一体投影，
+           不会叠出接缝；放在最底层，不参与点击与 Tab 语义 -->
+      <div
+        class="tabbar-dock-shape"
+        aria-hidden="true"
+      >
+        <span class="tabbar-dock-shape__bar" />
+        <!-- 凸台轮廓用三次贝塞尔：两端与平沿水平相切，拱顶水平，接缝处没有折角 -->
+        <svg
+          class="tabbar-dock-shape__bump"
+          viewBox="0 0 120 44"
+          width="120"
+          height="44"
+          aria-hidden="true"
+        >
+          <path d="M0 24h24c14 0 18-24 36-24s22 24 36 24h24v20H0Z" />
+        </svg>
+      </div>
+
       <van-tabbar-item
         to="/home"
         name="home"
@@ -399,6 +418,7 @@ watch(
 }
 
 // 纯白大圆角容器：与屏幕底边脱开、左右留白收窄，靠柔和投影浮起；
+// 底色与投影都交给 .tabbar-dock-shape（胶囊 + 凸台合成一块白、一个投影），
 // 原 Vant 的顶部细线 / 贴底色 / 固定贴底布局在这里全部替换
 :deep(.van-tabbar.van-tabbar--fixed) {
   right: 12px;
@@ -409,15 +429,46 @@ watch(
   height: var(--tabbar-dock-height);
   padding: 0 4px;
   border: none;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+// 白色底形：胶囊 + 中间凸台
+:deep(.tabbar-dock-shape) {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  // 投影只对「胶囊 ∪ 凸台」的轮廓算一次，接缝处不会出现断口
+  filter:
+    drop-shadow(0 16px 22px rgba(60, 45, 25, 0.16))
+    drop-shadow(0 4px 8px rgba(60, 45, 25, 0.08));
+}
+
+:deep(.tabbar-dock-shape__bar) {
+  position: absolute;
+  inset: 0;
   border-radius: 32px;
   background: var(--surface);
-  box-shadow:
-    0 20px 40px -24px rgba(60, 45, 25, 0.55),
-    0 6px 16px -10px rgba(60, 45, 25, 0.18);
+}
+
+// 凸台：与 FAB 同心的一段拱形（宽 120 / 拱高 24），两端与容器平沿水平相切，
+// 拱顶比平沿高 24px、比 FAB 上沿再高 6px，形成一圈同色白环
+:deep(.tabbar-dock-shape__bump) {
+  position: absolute;
+  top: -24px;
+  left: 50%;
+  width: 120px;
+  height: 44px;
+  fill: var(--surface);
+  transform: translateX(-50%);
 }
 
 // 两侧 Tab：浅灰线性图标在上、文案在下；选中换成实心图标 + 品牌棕
 :deep(.van-tabbar-item) {
+  position: relative;
+  z-index: 1;
   flex: 1 1 0;
   min-width: 0;
   color: var(--tabbar-idle);
@@ -450,11 +501,11 @@ watch(
   min-width: 0;
 }
 
-// 凸起的搜索键：暖棕圆形 FAB 圆心落在容器上沿（一半在容器外），
+// 凸起的搜索键：暖棕圆形 FAB 坐在容器中间的白色凸台上（与凸台同心，露出上沿 18px）；
 // 暖光 + 内阴影做出立体的凸出感；只出现在移动端底栏形态，桌面端由顶部导航 + 大厅搜索入口承担
 .tabbar-search-fab {
   position: fixed;
-  bottom: calc(var(--tabbar-dock-gap) + env(safe-area-inset-bottom, 0px) + var(--tabbar-dock-height) - 30px);
+  bottom: calc(var(--tabbar-dock-gap) + env(safe-area-inset-bottom, 0px) + var(--tabbar-dock-height) - 42px);
   left: 50%;
   z-index: 101;
   display: grid;
