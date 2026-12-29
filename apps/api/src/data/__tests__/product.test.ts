@@ -82,6 +82,26 @@ describe('data/product.ts', () => {
       expect(lastParams()).toEqual(['新产品', 199, 19900, 'p_1'])
     })
 
+    it('只改非价格字段时 UPDATE 不触碰价格列（旧产品渠道价保持 NULL）', async () => {
+      setupColumnExists()
+      await updateProduct('p_1', { title: '新产品' })
+
+      const sql = lastSql()
+      expect(sql).not.toContain('channelPrice')
+      expect(sql).not.toContain('price = ?')
+      expect(lastParams()).toEqual(['新产品', 'p_1'])
+    })
+
+    it('写渠道价时同步写分镜像', async () => {
+      setupColumnExists()
+      await updateProduct('p_1', { channelPrice: 14 })
+
+      const sql = lastSql()
+      expect(sql).toContain('channelPrice = ?')
+      expect(sql).toContain('channelPriceCents = ?')
+      expect(lastParams()).toEqual([14, 1400, 'p_1'])
+    })
+
     it('images/options 字段经 serialize 序列化为 JSON 字符串', async () => {
       setupColumnExists()
       await updateProduct('p_1', { images: ['https://a.png'], options: [{ label: '红' }] })

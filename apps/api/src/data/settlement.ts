@@ -117,6 +117,8 @@ export interface SettlementOrderRow {
   productName: string | null
   optionLabel: string | null
   productPrice: number | string | null
+  /** 下单时固化的渠道价（分）：经理→平台结算基数；NULL 表示历史订单（按 productPrice 兜底） */
+  channelPriceCents?: number | string | null
   userName: string | null
   userPhone: string | null
   teamName: string | null
@@ -140,7 +142,7 @@ export interface SettlementCandidateRow extends SettlementOrderRow {
   commissionId: string | null
   commissionAmount: number | string | null
   commissionStatus: string | null
-  /** 经理端应付金额（分）：驳回单为 0，其余为推广费全额 */
+  /** 经理端应付金额（分）：驳回单为 0，其余为渠道价（缺渠道价的历史订单回退到推广费） */
   payableAmountCents: number | string
 }
 
@@ -308,7 +310,8 @@ export async function readOrdersForSettlement(ids: string[]): Promise<Settlement
   if (ids.length === 0) return []
   const placeholders = ids.map(() => '?').join(', ')
   return (await query(
-    `SELECT id, userId, managerId, productName, optionLabel, productPrice, userName, userPhone,
+    `SELECT id, userId, managerId, productName, optionLabel, productPrice, channelPriceCents,
+            userName, userPhone,
             teamName, fundAccount, status, payoutBatchId, reviewedAt, createdAt,
             EXISTS (SELECT 1 FROM commission_settlements cs WHERE cs.orderId = orders.id) AS hasCommissionSettlement
      FROM orders WHERE id IN (${placeholders}) AND deleted = 0`,
@@ -367,11 +370,11 @@ export async function readSettlementCandidates(
   if (total === 0) return { list: [], total }
 
   const list = (await query(
-    `SELECT o.id, o.userId, o.managerId, o.productName, o.optionLabel, o.productPrice,
+    `SELECT o.id, o.userId, o.managerId, o.productName, o.optionLabel, o.productPrice, o.channelPriceCents,
             o.userName, o.userPhone, o.teamName, o.fundAccount, o.status, o.payoutBatchId,
             o.reviewedAt, o.createdAt,
             CASE WHEN o.status = 'rejected' THEN 0
-                 ELSE ROUND(COALESCE(o.productPrice, 0) * 100) END AS payableAmountCents,
+                 ELSE COALESCE(o.channelPriceCents, ROUND(COALESCE(o.productPrice, 0) * 100)) END AS payableAmountCents,
             c.id AS commissionId, c.amount AS commissionAmount, c.status AS commissionStatus
      FROM orders o
      LEFT JOIN commissions c ON c.orderId = o.id

@@ -5,7 +5,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import type { FormItemRule } from 'element-plus'
 import { ElMessage } from 'element-plus'
-import { get, post } from '@promo/shared/utils/request'
+import { get, post, put } from '@promo/shared/utils/request'
 import { useProductEdit } from '../useProductEdit'
 
 const routeState = vi.hoisted(() => ({ params: {} as Record<string, string> }))
@@ -107,7 +107,7 @@ describe('保存产品的发布人', () => {
     api.formRef.value = { validate: vi.fn().mockResolvedValue(true) } as never
     api.form.title = '测试产品'
     api.form.description = '<p>hello</p>'
-    api.form.price = 10
+    api.form.channelPrice = 10
     api.form.stock = 1
 
     await api.handleSave()
@@ -128,7 +128,7 @@ describe('复合码标记保存', () => {
     api.formRef.value = { validate: vi.fn().mockResolvedValue(true) } as never
     api.form.title = '测试产品'
     api.form.description = '<p>hello</p>'
-    api.form.price = 10
+    api.form.channelPrice = 10
     api.form.stock = 1
     api.addOption()
     api.updateOptionField(0, 'label', '中行三方一拖三数据单')
@@ -155,7 +155,7 @@ describe('小程序码图保留', () => {
     api.formRef.value = { validate: vi.fn().mockResolvedValue(true) } as never
     api.form.title = '测试产品'
     api.form.description = '<p>hello</p>'
-    api.form.price = 10
+    api.form.channelPrice = 10
     api.form.stock = 1
     api.form.options = [
       { label: '华兴二类户', limit: '', redirectUrl: '', scanImageUrl: '/uploads/docqrcodes/a.png', compoundCode: false },
@@ -173,6 +173,46 @@ describe('小程序码图保留', () => {
       compoundCode: false,
     })
     expect(payload.options[1]).not.toHaveProperty('scanImageUrl')
+  })
+})
+
+describe('渠道价写入口径', () => {
+  const prepare = () => {
+    routeState.params = { id: 'p1' }
+    localStorage.setItem('manager_info', JSON.stringify({ id: 'mgr1', name: '经理A' }))
+    const api = useProductEdit()
+    api.formRef.value = { validate: vi.fn().mockResolvedValue(true) } as never
+    api.form.title = '旧产品'
+    api.form.description = '<p>hello</p>'
+    return api
+  }
+
+  it('编辑旧产品不改价时 payload 不带渠道价与价格，保持 channelPrice 为 NULL', async () => {
+    vi.mocked(put).mockResolvedValueOnce({ code: 0, data: {} } as never)
+    const api = prepare()
+    // 旧产品打开后渠道价留空 = 未改价
+    expect(api.form.channelPrice).toBeUndefined()
+
+    await api.handleSave()
+
+    const payload = vi.mocked(put).mock.calls[0][1] as Record<string, unknown>
+    expect(payload).not.toHaveProperty('channelPrice')
+    expect(payload).not.toHaveProperty('price')
+    expect(api.priceEdited.value).toBe(false)
+  })
+
+  it('编辑时明确填了渠道价才提交渠道价，且不提交放单价', async () => {
+    vi.mocked(put).mockResolvedValueOnce({ code: 0, data: {} } as never)
+    const api = prepare()
+    api.channelPriceDiff.value = 2
+    api.form.channelPrice = 12
+    expect(api.userPrice.value).toBe(10)
+
+    await api.handleSave()
+
+    const payload = vi.mocked(put).mock.calls[0][1] as Record<string, unknown>
+    expect(payload.channelPrice).toBe(12)
+    expect(payload).not.toHaveProperty('price')
   })
 })
 

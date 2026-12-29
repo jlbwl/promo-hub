@@ -10,7 +10,9 @@ import type { OrderRow } from '../data-memory.js'
 type TxConn = Parameters<Parameters<typeof withTransaction>[0]>[0]
 
 /** 数据库原始行：额外携带分镜像列 */
-type OrderDbRow = OrderRow & { productPriceCents?: number | string | null }
+type OrderDbRow = OrderRow & {
+  productPriceCents?: number | string | null
+}
 
 // 显式列名：避免 SELECT * 随迁移新增列被动改变返回结构；
 // productPrice 为 DECIMAL，mysql2 默认返回字符串，读取时统一归一为 number。
@@ -36,9 +38,29 @@ function normalizeOrderRow(row: OrderDbRow): OrderRow {
 
 /** 动态 SET 时同步维护分镜像列 */
 function pushMoneyMirror(key: string, val: unknown, sets: string[], values: unknown[]): void {
-  if (key !== 'productPrice') return
-  sets.push('productPriceCents = ?')
-  values.push(toCents(val))
+  if (key === 'productPrice') {
+    sets.push('productPriceCents = ?')
+    values.push(toCents(val))
+    return
+  }
+  if (key === 'channelPrice') {
+    sets.push('channelPriceCents = ?')
+    values.push(toCents(val))
+  }
+}
+
+/**
+ * 渠道价（元）：分优先、回退元；两者都缺失返回 null。
+ * null = 迁移前的历史订单，结算按 productPrice 兜底（差价 0）。
+ */
+function readChannelPriceYuan(cents: unknown, yuan: unknown): number | null {
+  if (cents !== null && cents !== undefined && cents !== '') {
+    const value = Number(cents)
+    if (Number.isFinite(value)) return value / 100
+  }
+  if (yuan === null || yuan === undefined || yuan === '') return null
+  const value = Number(yuan)
+  return Number.isFinite(value) ? value : null
 }
 
 export async function readOrders(): Promise<OrderRow[]> {
@@ -75,10 +97,18 @@ export async function readOrdersForExport(
     [...values, limit]
   )) as Array<OrderDbRow & { userTeamName?: string | null }>
 
-  return rows.map((row) => ({
-    ...normalizeOrderRow(row),
-    userTeamName: row.userTeamName,
-  }))
+  return rows.map((row) => {
+    // 渠道价只给导出用（o.* 会带回来），普通订单读取的列清单不含它，避免透给推广者端
+    const { channelPriceCents, channelPrice, ...rest } = row as OrderDbRow & {
+      channelPrice?: unknown
+      channelPriceCents?: unknown
+    }
+    return {
+      ...normalizeOrderRow(rest as OrderDbRow),
+      channelPrice: readChannelPriceYuan(channelPriceCents, channelPrice),
+      userTeamName: row.userTeamName,
+    }
+  })
 }
 
 // 订单中"用户+团队名称"去重组合（用于后台筛选用户下拉选项）
@@ -280,21 +310,21 @@ export async function writeOrders(orders: OrderRow[]): Promise<void> {
     const existing = await queryOne('SELECT id FROM orders WHERE id = ?', [o.id])
     if (existing) {
       await query(
-        `UPDATE orders SET productId=?, userId=?, managerId=?, employeeId=?, productName=?, productPrice=?, productPriceCents=?, optionLabel=?, redirectUrl=?, userName=?, userPhone=?, teamName=?, fundAccount=?, status=?, reviewedAt=?, rejectReason=?, addedToPaymentAt=?, settledAt=?, transferredFromManager=?, transferredAt=?, managedBy=?, stockDeducted=?, isCompoundCode=?, compoundDedupeKey=? WHERE id=?`,
-        [o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.stockDeducted ?? null, o.isCompoundCode ? 1 : 0, o.compoundDedupeKey || null, o.id]
+        `UPDATE orders SET productId=?, userId=?, managerId=?, employeeId=?, productName=?, productPrice=?, productPriceCents=?, channelPrice=?, channelPriceCents=?, optionLabel=?, redirectUrl=?, userName=?, userPhone=?, teamName=?, fundAccount=?, status=?, reviewedAt=?, rejectReason=?, addedToPaymentAt=?, settledAt=?, transferredFromManager=?, transferredAt=?, managedBy=?, stockDeducted=?, isCompoundCode=?, compoundDedupeKey=? WHERE id=?`,
+        [o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.channelPrice ?? null, toCents(o.channelPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.stockDeducted ?? null, o.isCompoundCode ? 1 : 0, o.compoundDedupeKey || null, o.id]
       )
     } else {
       await query(
-        `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, settledAt, transferredFromManager, transferredAt, managedBy, isCompoundCode, compoundDedupeKey, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-        [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.isCompoundCode ? 1 : 0, o.compoundDedupeKey || null]
+        `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, channelPrice, channelPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, settledAt, transferredFromManager, transferredAt, managedBy, isCompoundCode, compoundDedupeKey, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.channelPrice ?? null, toCents(o.channelPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.isCompoundCode ? 1 : 0, o.compoundDedupeKey || null]
       )
     }
   }
 }
 
 export async function insertOrder(o: OrderRow, conn?: TxConn): Promise<void> {
-  const sql = `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, status, dedupeKey, compoundDedupeKey, mergedIntoId, mergedAt, mergedCount, stockDeducted, isCompoundCode, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`
-  const params = [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.status || 'pending', o.dedupeKey || null, o.compoundDedupeKey || null, o.mergedIntoId || null, o.mergedAt || null, o.mergedCount || 0, o.stockDeducted ?? 0, o.isCompoundCode ? 1 : 0]
+  const sql = `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, channelPrice, channelPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, status, dedupeKey, compoundDedupeKey, mergedIntoId, mergedAt, mergedCount, stockDeducted, isCompoundCode, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`
+  const params = [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.channelPrice ?? null, toCents(o.channelPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.status || 'pending', o.dedupeKey || null, o.compoundDedupeKey || null, o.mergedIntoId || null, o.mergedAt || null, o.mergedCount || 0, o.stockDeducted ?? 0, o.isCompoundCode ? 1 : 0]
   if (conn) {
     await conn.query(sql, params)
     return

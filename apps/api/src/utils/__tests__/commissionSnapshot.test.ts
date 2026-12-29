@@ -93,6 +93,50 @@ describe('buildCommissionSnapshot 快照构造', () => {
     expect(snapshot.tailAmountCents).toBe(6666)
   })
 
+  it('渠道价缺失时按放单价兜底：快照差价 0，佣金拆分不变', () => {
+    const snapshot = buildCommissionSnapshot({
+      orderId: 'o_channel_null',
+      productId: 'p_1',
+      productName: '历史产品',
+      priceCents: 19900,
+      prepayRatio: 30,
+    })
+
+    expect(snapshot.channelPriceCents).toBe(19900)
+    expect(snapshot.productPriceCents).toBe(19900)
+    expect(snapshot.prepayAmountCents + snapshot.tailAmountCents).toBe(19900)
+  })
+
+  it('渠道价高于放单价时落库双价，且不参与预付/尾款拆分', () => {
+    const snapshot = buildCommissionSnapshot({
+      orderId: 'o_channel',
+      productId: 'p_1',
+      productName: '双价产品',
+      priceCents: 19900,
+      channelPriceCents: 20100,
+      prepayRatio: 30,
+    })
+
+    expect(snapshot.productPriceCents).toBe(19900)
+    expect(snapshot.channelPriceCents).toBe(20100)
+    expect(snapshot.prepayAmountCents).toBe(5970)
+    expect(snapshot.tailAmountCents).toBe(13930)
+    expect(snapshot.calcFactors).toMatchObject({ priceYuan: 199, channelPriceYuan: 201 })
+  })
+
+  it('渠道价低于放单价视为脏数据：回退到放单价，不产生负差价', () => {
+    const snapshot = buildCommissionSnapshot({
+      orderId: 'o_channel_bad',
+      productId: 'p_1',
+      productName: '脏数据产品',
+      priceCents: 19900,
+      channelPriceCents: 100,
+      prepayRatio: null,
+    })
+
+    expect(snapshot.channelPriceCents).toBe(19900)
+  })
+
   it('比例为空或 0：不预付，尾款等于全额', () => {
     for (const ratio of [null, 0]) {
       const snapshot = buildCommissionSnapshot({

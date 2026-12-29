@@ -91,17 +91,28 @@
           <!-- 价格与库存 -->
           <el-form-item
             class="grid-price"
-            label="推广费"
-            prop="price"
+            label="渠道价"
+            prop="channelPrice"
           >
             <el-input-number
-              v-model="form.price"
+              v-model="form.channelPrice"
               :min="0"
               :precision="2"
               :step="0.01"
               controls-position="right"
               style="width: 100%;"
             />
+            <div class="form-tip">
+              <template v-if="isEdit && !priceEdited">
+                当前用户端推广费 ¥{{ (currentPrice ?? 0).toFixed(2) }}；留空或保持原值即不改价，不会写入渠道价
+              </template>
+              <template v-else-if="userPrice !== null">
+                用户端推广费 ¥{{ (userPrice ?? 0).toFixed(2) }}（渠道价 − {{ channelPriceDiff }} 元，保存后自动计算）
+              </template>
+              <template v-else>
+                用户端推广费 = 渠道价 − {{ channelPriceDiff }} 元，填写后自动计算
+              </template>
+            </div>
           </el-form-item>
           <el-form-item
             class="grid-stock"
@@ -197,6 +208,10 @@ const {
   formRef,
   form,
   formRules,
+  channelPriceDiff,
+  userPrice,
+  priceEdited,
+  currentPrice,
   categories,
   categoriesLoading,
   categoriesError,

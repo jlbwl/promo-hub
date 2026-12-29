@@ -44,6 +44,15 @@ export interface EnvConfig {
     /** 单价统一扣减金额（分）；默认 200 = 2 元 */
     priceDeductionCents: number
   }
+  /**
+   * 渠道价 / 放单价 双价口径。
+   * 只在「写入产品」时参与推导：手工录入渠道价 → 放单价 = 渠道价 − 差价；
+   * 已落库的订单与佣金快照各自固化两个价，改该配置不影响历史单据。
+   */
+  channelPrice: {
+    /** 渠道价与放单价的固定差价（分）；默认 200 = 2 元，0 表示不做差价 */
+    diffCents: number
+  }
 }
 
 export interface EnvParseResult {
@@ -184,6 +193,16 @@ export function parseEnv(source: Record<string, string | undefined> = process.en
     issues
   )
 
+  // 渠道价 − 放单价 的固定差价：按分存储，业务侧不直接读 process.env
+  const channelPriceDiffCents = parseYuanCentsInRange(
+    'CHANNEL_PRICE_DIFF',
+    source.CHANNEL_PRICE_DIFF,
+    200,
+    0,
+    1000000,
+    issues
+  )
+
   if (issues.length > 0) {
     throw new Error(`环境变量校验失败：\n - ${issues.join('\n - ')}`)
   }
@@ -218,6 +237,9 @@ export function parseEnv(source: Record<string, string | undefined> = process.en
       },
       aiWorkbench: {
         priceDeductionCents,
+      },
+      channelPrice: {
+        diffCents: channelPriceDiffCents,
       },
     },
     warnings,

@@ -29,7 +29,7 @@ import { toCents, type SettlementOperator } from './SettlementService.js'
  *
  * 与旧批次 funding 的区别：
  * - 独立载体 platform_receipts，不写 settlement_batches / settlement_items；
- * - 应缴金额由系统按周期内审核通过订单推广费全额计算，允许管理员调整并留痕；
+ * - 应缴金额由系统按周期内审核通过订单渠道价合计计算，允许管理员调整并留痕；
  * - 默认 unregistered（应缴未登记），必须经理登记 + 平台确认后才算已到账；
  * - 凭证 scope = receipt_funding，沿用私有目录与鉴权下载。
  */
@@ -494,7 +494,7 @@ export class PlatformReceiptService {
       '周期开始',
       '周期结束',
       '订单数',
-      '推广费全额(元)',
+      '渠道价合计(元)',
       '退款冲减(元)',
       '冲正冲减(元)',
       '抵扣冲减(元)',

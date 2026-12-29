@@ -55,13 +55,53 @@ export function useProductEdit() {
     title: '',
     description: '',
     category: '',
-    price: 0,
+    /**
+     * 渠道价（元）：经理与平台结算的单价；保存时由服务端减去差价得到用户端放单价。
+     * 编辑旧产品时留空表示「本次不改价」：不写渠道价、不转口径，避免顺手补价。
+     */
+    channelPrice: undefined as number | undefined,
     // -1 = 不限量；0 = 售罄；正整数 = 剩余数量
     stock: -1,
     cover: '',
     options: [] as ProductOptionItem[],
     requireName: false,
     requirePhone: false
+  })
+
+  // 渠道价与放单价的固定差价（元）：由服务端下发，前端不硬编码
+  const channelPriceDiff = ref(0)
+  // 打开编辑页时产品已有的渠道价（分）；null = 历史产品未落渠道价
+  const initialChannelPriceCents = ref<number | null>(null)
+  // 产品当前在用的放单价（元）：编辑态「不改价」时用于给出准确提示
+  const currentPrice = ref<number | null>(null)
+
+  // 表单里填的渠道价（分）：留空返回 null
+  const channelPriceCents = computed<number | null>(() => {
+    const raw = form.channelPrice
+    if (raw === undefined || raw === null) return null
+    const cents = Math.round(Number(raw) * 100)
+    return Number.isFinite(cents) ? cents : null
+  })
+
+  /**
+   * 本次是否真的改了价格：
+   * - 新建：填了渠道价才算改价
+   * - 编辑：留空、或与打开时的渠道价一致，都视为没改价（不写渠道价列）
+   */
+  const priceEdited = computed(() => {
+    const cents = channelPriceCents.value
+    if (cents === null) return false
+    if (!isEdit.value) return true
+    return cents !== initialChannelPriceCents.value
+  })
+
+  // 用户端展示价 = 渠道价 − 差价；没改价时直接显示当前放单价，改价时给推导预览
+  const userPrice = computed<number | null>(() => {
+    if (!priceEdited.value) return currentPrice.value
+    const cents = channelPriceCents.value
+    if (cents === null) return null
+    const price = cents - Math.round(channelPriceDiff.value * 100)
+    return price > 0 ? price / 100 : 0
   })
 
   // 表单校验规则
@@ -87,8 +127,26 @@ export function useProductEdit() {
     category: [
       { required: true, message: '请选择产品分类', trigger: 'change' }
     ],
-    price: [
-      { required: true, message: '请输入推广费', trigger: 'blur' }
+    channelPrice: [
+      {
+        validator: (_rule, value, callback) => {
+          // 编辑态留空 = 本次不改价（保持原放单价与渠道价），允许保存
+          if (value === undefined || value === null || value === '') {
+            if (isEdit.value) return callback()
+            return callback(new Error('请输入渠道价'))
+          }
+          const diff = Number(channelPriceDiff.value) || 0
+          const cents = Number(value)
+          if (!Number.isFinite(cents)) {
+            return callback(new Error('渠道价格式不正确'))
+          }
+          if (cents < diff) {
+            return callback(new Error(`渠道价不能低于差价 ${diff} 元`))
+          }
+          callback()
+        },
+        trigger: 'blur'
+      }
     ]
   }
 
@@ -241,7 +299,11 @@ export function useProductEdit() {
         title: form.title,
         description: optimizedDescription,
         category: form.category,
-        price: form.price,
+        // 只有明确改了价格才提交渠道价：放单价由服务端按「渠道价 − 差价」推导。
+        // 旧产品原样保存不带渠道价，避免「保存即补价」。
+        ...(priceEdited.value && channelPriceCents.value !== null
+          ? { channelPrice: channelPriceCents.value / 100 }
+          : {}),
         stock: form.stock ?? -1,
         coverImage: form.cover,
         options: form.options.filter(o => o.label.trim()).map(({ label, limit, redirectUrl, scanImageUrl, compoundCode }) => ({
@@ -324,11 +386,18 @@ export function useProductEdit() {
       const res = await get<Product>(`/products/${route.params.id}`)
       if (res.data) {
         const p = res.data
+        // 历史产品未落渠道价时保持留空：原样保存不改价，就不会被动转入双价口径
+        const initialCents =
+          p.channelPrice === null || p.channelPrice === undefined
+            ? null
+            : Math.round(Number(p.channelPrice) * 100)
+        initialChannelPriceCents.value = initialCents
+        currentPrice.value = Number(p.price) || 0
         Object.assign(form, {
           title: p.title || '',
           description: p.description || '',
           category: p.category || '',
-          price: p.price || 0,
+          channelPrice: initialCents === null ? undefined : initialCents / 100,
           stock: p.stock ?? -1,
           cover: p.coverImage || '',
           options: (p.options || []).map((option) => ({
@@ -349,7 +418,20 @@ export function useProductEdit() {
     }
   }
 
-  onMounted(() => {
+  // 渠道价口径（差价）由服务端下发：取不到时按 0 处理，保存仍以服务端推导结果为准
+  const fetchPriceMeta = async () => {
+    try {
+      const res = await get<{ channelPriceDiff: number }>('/products/price-meta')
+      channelPriceDiff.value = Number(res.data?.channelPriceDiff) || 0
+    } catch (error) {
+      logger.error('获取渠道价差价失败:', error)
+      channelPriceDiff.value = 0
+    }
+  }
+
+  onMounted(async () => {
+    // 详情预填依赖差价，必须先取口径再取详情
+    await fetchPriceMeta()
     fetchCategories()
     fetchProductDetail()
   })
@@ -358,6 +440,10 @@ export function useProductEdit() {
     formRef,
     form,
     formRules,
+    channelPriceDiff,
+    userPrice,
+    priceEdited,
+    currentPrice,
     categories,
     categoriesLoading,
     categoriesError,

@@ -115,6 +115,7 @@ describe('insertCommissionSnapshotTx 快照写入', () => {
       productId: 'p1',
       productNameSnapshot: '产品A',
       productPriceCents: 19900,
+      channelPriceCents: 19900,
       prepayRatio: 30,
       prepayAmountCents: 5970,
       tailAmountCents: 13930,
@@ -126,14 +127,16 @@ describe('insertCommissionSnapshotTx 快照写入', () => {
     expect(params[4]).toBe(19900)
     // 双写：分镜像之后紧跟元镜像
     expect(params[5]).toBe(199)
-    expect(params[6]).toBe(30)
+    expect(params[6]).toBe(19900)
+    expect(params[7]).toBe(199)
+    expect(params[8]).toBe(30)
     // v1 快照：基础比例回填为最终比例，等级加点与特批为 0
-    expect(params[11]).toBe(30)
-    expect(params[12]).toBe(0)
-    expect(params[13]).toBe(0)
-    expect(params[14]).toBe('')
+    expect(params[13]).toBe(30)
+    expect(params[14]).toBe(0)
     expect(params[15]).toBe(0)
-    expect(params[16]).toBe(JSON.stringify({ schemaVersion: 1 }))
+    expect(params[16]).toBe('')
+    expect(params[17]).toBe(0)
+    expect(params[18]).toBe(JSON.stringify({ schemaVersion: 1 }))
   })
 
   it('v2 快照落库基础比例、等级加点、等级码与冻结标记', async () => {
@@ -144,6 +147,7 @@ describe('insertCommissionSnapshotTx 快照写入', () => {
       productId: 'p1',
       productNameSnapshot: '产品A',
       productPriceCents: 19900,
+      channelPriceCents: 20100,
       prepayRatio: 70,
       prepayAmountCents: 13930,
       tailAmountCents: 5970,
@@ -156,13 +160,16 @@ describe('insertCommissionSnapshotTx 快照写入', () => {
     })
 
     const params = conn.query.mock.calls[0][1] as unknown[]
-    expect(params[6]).toBe(70)
-    expect(params[11]).toBe(60)
-    expect(params[12]).toBe(10)
-    expect(params[13]).toBe(0)
-    expect(params[14]).toBe('silver')
+    // 渠道价与放单价各自落库，渠道价不参与佣金拆分
+    expect(params[4]).toBe(19900)
+    expect(params[6]).toBe(20100)
+    expect(params[8]).toBe(70)
+    expect(params[13]).toBe(60)
+    expect(params[14]).toBe(10)
     expect(params[15]).toBe(0)
-    expect(params[16]).toBe(
+    expect(params[16]).toBe('silver')
+    expect(params[17]).toBe(0)
+    expect(params[18]).toBe(
       JSON.stringify({ schemaVersion: 2, appliedBonusPoints: 10 })
     )
   })

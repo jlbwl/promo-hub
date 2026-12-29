@@ -49,6 +49,12 @@ export interface Product {
   images?: string[]
   price: number
   originalPrice?: number
+  /**
+   * 渠道价（元）：渠道经理与平台结算的单价。
+   * null/undefined 表示历史产品未落渠道价，结算按放单价（price）处理，差价 0。
+   * 仅管理员/经理可见，用户端响应会被抹掉。
+   */
+  channelPrice?: number | null
   /** 预付比例 0-100；null/undefined 表示未配置（不预付），0 表示明确不预付 */
   prepayRatio?: number | null
   category: string

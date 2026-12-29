@@ -82,7 +82,11 @@ export function buildPeriodKey(periodStart: string, periodEnd: string): string {
 }
 
 /**
- * 系统应缴金额：周期内合格订单推广费全额 − 已发生冲减。
+ * 系统应缴金额：周期内合格订单渠道价全额 − 已发生冲减。
+ *
+ * 渠道价（orders.channelPriceCents）是渠道经理与平台的结算基数，与用户端放单价
+ * （orders.productPriceCents，也是佣金基数）相差 CHANNEL_PRICE_DIFF；历史订单没有
+ * 渠道价时回退到放单价（差价 0），保证「历史不补价」。
  *
  * 合格订单：orders.deleted = 0，status ∈ approved / pending_payment / settled，
  * reviewedAt 落在 [periodStart 00:00, periodEnd + 1 天)。
@@ -93,7 +97,7 @@ export function buildPeriodKey(periodStart: string, periodEnd: string): string {
  * - 抵扣：direction = -1 且 offsetOrderId <> '' 的金额（平台以推广者欠款抵扣其应付佣金），
  *   与冲正分开归类，同一笔负数流水只计一次；
  * - 被驳回订单本身不在合格集合内，全额不计入，也不会再重复扣退款；
- * - 每单应缴下限 0，再汇总，避免单笔冲减超过该单推广费时倒挂。
+ * - 每单应缴下限 0，再汇总，避免单笔冲减超过该单渠道价时倒挂。
  */
 export async function computeManagerDueAmount(params: {
   managerId: string
@@ -122,7 +126,7 @@ export async function computeManagerDueAmount(params: {
             COALESCE(SUM(t.offsetCents), 0) AS offsetAmountCents,
             COALESCE(SUM(GREATEST(t.baseCents - t.refundCents - t.reversalCents - t.offsetCents, 0)), 0) AS amountCents
      FROM (
-       SELECT CAST(ROUND(COALESCE(o.productPrice, 0) * 100) AS SIGNED) AS baseCents,
+       SELECT CAST(COALESCE(o.channelPriceCents, ROUND(COALESCE(o.productPrice, 0) * 100)) AS SIGNED) AS baseCents,
               COALESCE(r.refundCents, 0) AS refundCents,
               CASE WHEN COALESCE(r.refundCents, 0) > 0 THEN 0 ELSE COALESCE(v.reversalCents, 0) END AS reversalCents,
               COALESCE(v.offsetCents, 0) AS offsetCents

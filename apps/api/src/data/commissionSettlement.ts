@@ -32,6 +32,8 @@ export interface CommissionSnapshotRow {
   productId: string
   productNameSnapshot: string
   productPriceCents: number | string
+  /** 渠道价（分）：经理→平台结算基数；迁移前的快照为 NULL，读取时按 productPriceCents 兜底 */
+  channelPriceCents?: number | string | null
   prepayRatio: number | string | null
   prepayAmountCents: number | string
   tailAmountCents: number | string
@@ -267,11 +269,12 @@ export async function insertCommissionSnapshotTx(
 ): Promise<void> {
   await conn.query(
     `INSERT INTO commission_snapshots
-      (id, orderId, productId, productNameSnapshot, productPriceCents, productPrice, prepayRatio,
+      (id, orderId, productId, productNameSnapshot, productPriceCents, productPrice,
+       channelPriceCents, channelPrice, prepayRatio,
        prepayAmountCents, prepayAmount, tailAmountCents, tailAmount,
        basePrepayRatio, levelBonusPoints, specialBonusPoints, levelCodeSnapshot, prepayFrozenSnapshot,
        calcFactors, createdAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
     [
       draft.id,
       draft.orderId,
@@ -279,6 +282,8 @@ export async function insertCommissionSnapshotTx(
       draft.productNameSnapshot,
       draft.productPriceCents,
       toYuan(draft.productPriceCents),
+      draft.channelPriceCents,
+      toYuan(draft.channelPriceCents),
       draft.prepayRatio,
       draft.prepayAmountCents,
       toYuan(draft.prepayAmountCents),

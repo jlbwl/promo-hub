@@ -13,9 +13,11 @@ import { hasProductTeamScopeColumn } from './productTeamScope.js'
 
 // products 表原始行结构：价格/库存列可能返回字符串，requireName/requirePhone 以 0/1 存储，
 // images/options 为 JSON 序列化字符串（读取后经 deserialize 还原）
-type ProductRow = Omit<Product, 'price' | 'originalPrice' | 'prepayRatio' | 'stock' | 'images' | 'options' | 'requireName' | 'requirePhone'> & {
+type ProductRow = Omit<Product, 'price' | 'originalPrice' | 'prepayRatio' | 'stock' | 'images' | 'options' | 'requireName' | 'requirePhone' | 'channelPrice'> & {
   price?: number | string | null
   priceCents?: number | string | null
+  channelPrice?: number | string | null
+  channelPriceCents?: number | string | null
   originalPrice?: number | string | null
   prepayRatio?: number | string | null
   stock?: number | string | null
@@ -23,6 +25,20 @@ type ProductRow = Omit<Product, 'price' | 'originalPrice' | 'prepayRatio' | 'sto
   options?: string | null
   requireName?: number | boolean | null
   requirePhone?: number | boolean | null
+}
+
+/**
+ * 渠道价读取：分优先、缺分回退元；两者都缺失返回 null。
+ * 返回 null 表示「历史产品未落渠道价」，结算侧按放单价处理（差价 0），不能用 0 兜底。
+ */
+function readNullableYuan(cents: unknown, yuan: unknown): number | null {
+  if (cents !== null && cents !== undefined && cents !== '') {
+    const value = Number(cents)
+    if (Number.isFinite(value)) return value / 100
+  }
+  if (yuan === null || yuan === undefined || yuan === '') return null
+  const value = Number(yuan)
+  return Number.isFinite(value) ? value : null
 }
 
 /** 同链接冲突校验用的已上架产品行（已解析价格与选项） */
@@ -47,6 +63,7 @@ export async function readProducts(): Promise<Product[]> {
   return rows.map(row => ({
     ...row,
     price: readYuan(row.priceCents, row.price),
+    channelPrice: readNullableYuan(row.channelPriceCents, row.channelPrice),
     originalPrice: Number(row.originalPrice) || 0,
     prepayRatio: dbPrepayRatio(row.prepayRatio),
     stock: stockFromRow(row.stock),
@@ -63,6 +80,7 @@ export async function readProduct(id: string): Promise<Product | null> {
   return {
     ...row,
     price: readYuan(row.priceCents, row.price),
+    channelPrice: readNullableYuan(row.channelPriceCents, row.channelPrice),
     originalPrice: Number(row.originalPrice) || 0,
     prepayRatio: dbPrepayRatio(row.prepayRatio),
     stock: stockFromRow(row.stock),
@@ -82,13 +100,15 @@ export async function writeProducts(products: Product[]): Promise<void> {
     if (existing) {
       let updateColumns = [
         'title=?', 'description=?', 'coverImage=?', 'images=?', 'price=?', 'priceCents=?',
+        'channelPrice=?', 'channelPriceCents=?',
         'originalPrice=?', 'prepayRatio=?', 'category=?', 'status=?', 'managerId=?', 'stock=?',
         'options=?', 'publishedBy=?', 'publishedAt=?', 'offlineReason=?',
         'offlineAt=?', 'requireName=?', 'requirePhone=?', 'updatedAt=NOW()'
       ]
       let updateValues: (string | number | null)[] = [
         p.title || '', p.description || '', p.coverImage || '', serialize(p.images),
-        p.price || 0, toCents(p.price), p.originalPrice || 0, dbPrepayRatio(p.prepayRatio), p.category || '', p.status || 'draft',
+        p.price || 0, toCents(p.price), p.channelPrice ?? null, toCents(p.channelPrice),
+        p.originalPrice || 0, dbPrepayRatio(p.prepayRatio), p.category || '', p.status || 'draft',
         p.managerId || '', p.stock ?? -1, serialize(p.options), p.publishedBy || '',
         formatMySQLDateTime(p.publishedAt), p.offlineReason || '', formatMySQLDateTime(p.offlineAt),
         p.requireName ? 1 : 0, p.requirePhone ? 1 : 0, p.id
@@ -109,13 +129,15 @@ export async function writeProducts(products: Product[]): Promise<void> {
       )
     } else {
       let insertColumns = [
-        'id', 'title', 'description', 'coverImage', 'images', 'price', 'priceCents', 'originalPrice',
+        'id', 'title', 'description', 'coverImage', 'images', 'price', 'priceCents',
+        'channelPrice', 'channelPriceCents', 'originalPrice',
         'prepayRatio', 'category', 'status', 'managerId', 'stock', 'options', 'publishedBy',
         'publishedAt', 'offlineReason', 'offlineAt', 'requireName', 'requirePhone', 'createdAt'
       ]
       let insertValues: (string | number | null)[] = [
         p.id, p.title || '', p.description || '', p.coverImage || '', serialize(p.images),
-        p.price || 0, toCents(p.price), p.originalPrice || 0, dbPrepayRatio(p.prepayRatio), p.category || '', p.status || 'draft',
+        p.price || 0, toCents(p.price), p.channelPrice ?? null, toCents(p.channelPrice),
+        p.originalPrice || 0, dbPrepayRatio(p.prepayRatio), p.category || '', p.status || 'draft',
         p.managerId || '', p.stock ?? -1, serialize(p.options), p.publishedBy || '',
         formatMySQLDateTime(p.publishedAt), p.offlineReason || '', formatMySQLDateTime(p.offlineAt),
         p.requireName ? 1 : 0, p.requirePhone ? 1 : 0
@@ -146,7 +168,7 @@ export async function insertProduct(p: Product): Promise<void> {
   const hasCategoryId = await columnExists('products', 'categoryId')
   const hasCategoryNameSnapshot = await columnExists('products', 'categoryNameSnapshot')
 
-  const columns: string[] = ['id', 'title', 'description', 'coverImage', 'images', 'price', 'priceCents', 'originalPrice', 'prepayRatio', 'category']
+  const columns: string[] = ['id', 'title', 'description', 'coverImage', 'images', 'price', 'priceCents', 'channelPrice', 'channelPriceCents', 'originalPrice', 'prepayRatio', 'category']
   const values: (string | number | null)[] = [
     p.id,
     p.title || '',
@@ -155,6 +177,8 @@ export async function insertProduct(p: Product): Promise<void> {
     serialize(p.images),
     p.price || 0,
     toCents(p.price),
+    p.channelPrice ?? null,
+    toCents(p.channelPrice),
     p.originalPrice || 0,
     dbPrepayRatio(p.prepayRatio),
     p.category || ''
@@ -200,7 +224,7 @@ export async function insertProduct(p: Product): Promise<void> {
  * 防止调用方意外传入任意 key 拼接进 SQL（mass assignment / SQL 注入纵深防御）。
  */
 const PRODUCT_MUTABLE_FIELDS = new Set([
-  'title', 'description', 'coverImage', 'images', 'price', 'originalPrice', 'prepayRatio',
+  'title', 'description', 'coverImage', 'images', 'price', 'channelPrice', 'originalPrice', 'prepayRatio',
   'category', 'categoryId', 'categoryNameSnapshot', 'status', 'managerId',
   'stock', 'options', 'publishedBy', 'publishedAt', 'offlineReason', 'offlineAt',
   'requireName', 'requirePhone',
@@ -221,6 +245,13 @@ export async function updateProduct(id: string, fields: object): Promise<void> {
     if (key === 'price') {
       values.push(val ?? '')
       sets.push('priceCents = ?')
+      values.push(toCents(val))
+      continue
+    }
+    if (key === 'channelPrice') {
+      // 渠道价缺失必须写 NULL（= 历史产品未落渠道价），不能用 0 兜底
+      values.push(val ?? null)
+      sets.push('channelPriceCents = ?')
       values.push(toCents(val))
       continue
     }
@@ -430,6 +461,7 @@ export async function getProductsPaginated(params: {
       list: products.map(product => ({
         ...product,
         price: readYuan(product.priceCents, product.price),
+        channelPrice: readNullableYuan(product.channelPriceCents, product.channelPrice),
         originalPrice: Number(product.originalPrice) || 0,
         prepayRatio: dbPrepayRatio(product.prepayRatio),
         stock: stockFromRow(product.stock),
@@ -510,6 +542,7 @@ export async function getProductsPaginated(params: {
         list: products.map(product => ({
           ...product,
           price: readYuan((product as ProductRow).priceCents, product.price),
+          channelPrice: readNullableYuan((product as ProductRow).channelPriceCents, (product as ProductRow).channelPrice),
           originalPrice: Number(product.originalPrice) || 0,
           stock: stockFromRow(product.stock),
           requireName: Boolean(Number(product.requireName)),

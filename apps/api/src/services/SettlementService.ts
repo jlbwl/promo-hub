@@ -65,6 +65,7 @@ import {
 } from '../data/index.js'
 import { formatMySQLDateTime, toBeijingText } from '../data/utils.js'
 import { toVoucherApiUrl } from '../utils/settlementVoucherStorage.js'
+import { resolveChannelPriceCents } from '../utils/channelPrice.js'
 import { maskPhone } from '../utils/phone.js'
 import { toTeamPaymentView } from '../utils/dailyOrders.js'
 import logger from '../utils/logger.js'
@@ -477,13 +478,17 @@ export class SettlementService {
     const items = orders.map((order) => {
       // 驳回单按 0 元计入，不产生应付；其余订单必须价格合法
       const isRejected = order.status === 'rejected'
-      const cents = isRejected ? 0 : toCents(order.productPrice)
-      if (cents === null) {
+      const priceCents = isRejected ? 0 : toCents(order.productPrice)
+      if (priceCents === null) {
         conflict('INVALID_ORDER_PRICE', '存在价格非法的订单，无法生成结算金额', {
           orderId: order.id,
           productPrice: order.productPrice,
         })
       }
+      // 双价口径：gross = 放单价（订单金额），fee = 渠道价 − 放单价（平台差价），payable = 渠道价（本批应收）
+      // 历史订单没有渠道价时 resolve 会回退到放单价，差价 0
+      const channelCents = isRejected ? 0 : resolveChannelPriceCents(order.channelPriceCents, priceCents)
+      const feeCents = channelCents - priceCents
       return {
         id: randomUUID(),
         orderId: order.id,
@@ -493,9 +498,9 @@ export class SettlementService {
         payeePhoneSnapshot: order.userPhone || '',
         payeeAccountSnapshot: order.fundAccount || '',
         productNameSnapshot: [order.productName, order.optionLabel].filter(Boolean).join(' / ').slice(0, 500),
-        grossAmountCents: isRejected ? 0 : cents,
-        feeCents: 0,
-        payableAmountCents: cents,
+        grossAmountCents: priceCents,
+        feeCents,
+        payableAmountCents: channelCents,
       }
     })
     const totalPayableCents = items.reduce((sum, item) => sum + item.payableAmountCents, 0)
@@ -1045,6 +1050,7 @@ export class SettlementService {
       '收款账号',
       '产品',
       '订单金额(元)',
+      '差价(元)',
       '应付金额(元)',
       '已付金额(元)',
       '明细状态',
@@ -1062,6 +1068,7 @@ export class SettlementService {
         row.payeeAccountSnapshot,
         row.productNameSnapshot,
         centsToYuan(Number(row.grossAmountCents) || 0),
+        centsToYuan(Number(row.feeCents) || 0),
         centsToYuan(Number(row.payableAmountCents) || 0),
         centsToYuan(Number(row.paidAmountCents) || 0),
         row.status,

@@ -294,7 +294,7 @@ describe('PlatformReceiptService', () => {
 
     expect(csv.startsWith('\uFEFF')).toBe(true)
     expect(csv).toContain('"收款单号"')
-    expect(csv).toContain('"推广费全额(元)"')
+    expect(csv).toContain('"渠道价合计(元)"')
     expect(csv).toContain('"退款冲减(元)"')
     expect(csv).toContain('"冲正冲减(元)"')
     expect(csv).toContain('"抵扣冲减(元)"')

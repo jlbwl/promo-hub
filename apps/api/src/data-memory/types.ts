@@ -22,6 +22,11 @@ export type OrderRow = Omit<Order, 'deleted' | 'deletedAt'> & {
    * 唯一索引 uniq_orders_compound_dedupe_key 兜底并发重复点击。
    */
   compoundDedupeKey?: string | null
+  /**
+   * 下单时固化的渠道价（元）：渠道经理→平台结算基数。
+   * 只在下单写入与结算读取时使用，不进任何对外订单响应（避免把平台毛利透给推广者）。
+   */
+  channelPrice?: number | null
 }
 
 export interface AdminRow {

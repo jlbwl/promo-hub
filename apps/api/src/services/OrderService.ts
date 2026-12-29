@@ -49,6 +49,7 @@ import type { OrderRow } from '../data-memory.js'
 import { buildOrderDedupeKey } from '../utils/orderDedupe.js'
 import { maskPhone } from '../utils/phone.js'
 import { buildCommissionSnapshot } from '../utils/commissionSnapshot.js'
+import { resolveChannelPriceCents } from '../utils/channelPrice.js'
 import { isUnlimitedStock, UNLIMITED_STOCK } from '../utils/stock.js'
 import {
   OPTION_QUOTA_OCCUPYING_STATUSES,
@@ -733,6 +734,16 @@ export class OrderServiceImpl implements OrderService {
     })
     const dedupeKey = isCompoundCode ? null : normalDedupeKey
 
+    // 双价口径：放单价是产品价（用户展示 + 佣金基数），渠道价是经理→平台结算基数。
+    // 历史产品没有渠道价（NULL）时按放单价兜底，差价 0，不做回溯补价。
+    const priceCents = Math.round((Number(product.price) || 0) * 100)
+    const channelPriceCents = resolveChannelPriceCents(
+      product.channelPrice === null || product.channelPrice === undefined
+        ? null
+        : Math.round(Number(product.channelPrice) * 100),
+      priceCents
+    )
+
     const buildOrderBase = (): Omit<OrderRow, 'status'> => ({
       // O13：随机段改用 crypto.randomUUID，保留时间前缀便于人工识别
       id: `o_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 8)}`,
@@ -742,6 +753,8 @@ export class OrderServiceImpl implements OrderService {
       employeeId: '',
       productName: product.title,
       productPrice: product.price,
+      // 订单固化渠道价：结算不再回查产品，避免产品改价影响历史订单
+      channelPrice: channelPriceCents / 100,
       optionLabel: cleanOptionLabel,
       redirectUrl: cleanRedirectUrl,
       userName: cleanName,
@@ -800,6 +813,7 @@ export class OrderServiceImpl implements OrderService {
           productId: product.id,
           productName: product.title,
           priceCents: Math.round((Number(product.price) || 0) * 100),
+          channelPriceCents,
           prepayRatio: product.prepayRatio ?? null,
         })
         await withTransaction(async (conn) => {

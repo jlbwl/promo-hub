@@ -240,7 +240,7 @@
           size="small"
           type="warning"
         >
-          单价统一扣减 {{ preview.priceDeduction }} 元
+          价格表单价为渠道价，入库与用户端按渠道价扣减 {{ preview.priceDeduction }} 元
         </el-tag>
       </div>
 

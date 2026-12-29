@@ -39,6 +39,18 @@ export function validateProductFields(body: Record<string, unknown>): string | n
     }
   }
 
+  // 渠道价：与价格同区间、同精度；放单价由服务层按「渠道价 − 差价」推导，不在此处校验
+  const rawChannelPrice = body.channelPrice
+  if (rawChannelPrice !== undefined && rawChannelPrice !== null && rawChannelPrice !== '') {
+    const channelPrice = Number(rawChannelPrice)
+    if (!Number.isFinite(channelPrice) || channelPrice < PRODUCT_PRICE_MIN || channelPrice > PRODUCT_PRICE_MAX) {
+      return `渠道价需在 ${PRODUCT_PRICE_MIN}-${PRODUCT_PRICE_MAX} 之间`
+    }
+    if (Math.abs(channelPrice * 100 - Math.round(channelPrice * 100)) > 1e-6) {
+      return '渠道价最多保留两位小数'
+    }
+  }
+
   const rawStock = body.stock
   if (rawStock !== undefined && rawStock !== null && rawStock !== '') {
     const stock = Number(rawStock)
@@ -75,6 +87,13 @@ export function normalizeProductFields(body: Record<string, unknown>): Record<st
   const rawPrice = body.price ?? body.productPrice
   if (rawPrice !== undefined && rawPrice !== null && rawPrice !== '') {
     normalized.price = Number(rawPrice)
+  }
+
+  // 渠道价：存在即归一化为数字；空值不下发该字段，避免把「未填写」写成 NULL 覆盖已有渠道价
+  if (body.channelPrice !== undefined && body.channelPrice !== null && body.channelPrice !== '') {
+    normalized.channelPrice = Number(body.channelPrice)
+  } else {
+    delete normalized.channelPrice
   }
 
   if (Object.prototype.hasOwnProperty.call(body, 'stock')) {

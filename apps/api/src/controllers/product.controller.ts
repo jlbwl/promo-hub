@@ -11,6 +11,7 @@ import { teamNameKeyOf } from '../services/TeamNameService.js'
 import { readDispatchTagByProductId } from '../data/dispatchSnapshot.js'
 import logger from '../utils/logger.js'
 import { ResourcePermissionChecker } from '../middleware/resourcePermission.js'
+import { env } from '../config/env.js'
 
 /**
  * 访客脱敏：公开产品读接口在无有效身份时不下发真实价格。
@@ -20,8 +21,19 @@ export const maskProductPriceForGuest = (product: Product): PublicProduct => ({
   ...product,
   price: null,
   originalPrice: null,
+  // 渠道价属于平台与渠道经理的结算价，访客一律不下发
+  channelPrice: null,
   priceMasked: true,
 })
+
+/**
+ * 渠道价脱敏：只有管理员/经理能看到渠道价，用户端（含已登录普通用户）一律置空。
+ * 返回新对象，避免修改服务层缓存中的产品对象（缓存对象会被多个角色复用）。
+ */
+export const hideChannelPriceForUser = <T extends Product>(product: T): T =>
+  product.channelPrice === undefined || product.channelPrice === null
+    ? product
+    : ({ ...product, channelPrice: null } as T)
 
 /**
  * 用户端产品大厅：附加「一键派单」产出的变更水印标签。
@@ -104,8 +116,11 @@ export const getProducts = async (req: Request, res: Response): Promise<void> =>
       teamKey,
     })
 
-    // 访客（无有效身份）不下发真实价格；已登录用户/经理/管理员保持原值
-    const visibleList: PublicProduct[] = user ? list : list.map(maskProductPriceForGuest)
+    // 访客（无有效身份）不下发真实价格；已登录用户/经理/管理员保持原值。
+    // 渠道价只对管理员/经理下发，普通用户即使登录也脱敏。
+    const visibleList: PublicProduct[] = user
+      ? list.map((product) => (canViewUnpublished ? product : hideChannelPriceForUser(product)))
+      : list.map(maskProductPriceForGuest)
 
     // 仅用户端大厅（访客/普通用户）附加派单变更水印；
     // 管理员/经理产品管理视图不附带，避免把对比标记混进后台数据
@@ -119,6 +134,14 @@ export const getProducts = async (req: Request, res: Response): Promise<void> =>
     })
     sendServerError(res, error, '获取失败')
   }
+}
+
+/**
+ * 渠道价口径元数据：前端表单用「渠道价 − 差价」实时预览用户端推广费。
+ * 差价只从服务端下发，避免前端硬编码 2 元后与后端配置漂移。
+ */
+export const getPriceMeta = async (_req: Request, res: Response): Promise<void> => {
+  sendSuccess(res, { channelPriceDiff: env.channelPrice.diffCents / 100 })
 }
 
 /**
@@ -169,8 +192,11 @@ export const getProductById = async (req: Request, res: Response): Promise<void>
     }
 
     product.sales = sales
-    // 访客（无有效身份）不下发真实价格；已登录用户/经理/管理员保持原值
-    sendSuccess(res, user ? product : maskProductPriceForGuest(product))
+    // 访客（无有效身份）不下发真实价格；已登录用户只脱敏渠道价；经理/管理员保持原值
+    if (!user) {
+      return sendSuccess(res, maskProductPriceForGuest(product))
+    }
+    sendSuccess(res, canViewUnpublished ? product : hideChannelPriceForUser(product))
   } catch (error) {
     logger.error('[ProductController] 获取产品详情失败', {
       productId: id,

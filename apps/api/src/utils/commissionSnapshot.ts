@@ -68,6 +68,8 @@ export interface CommissionSnapshotInput {
   productId: string
   productName: string
   priceCents: number
+  /** 渠道价（分）：经理→平台结算基数；缺失/小于放单价时按放单价兜底（历史不补价） */
+  channelPriceCents?: number | null
   prepayRatio: number | null
 }
 
@@ -77,6 +79,8 @@ export interface CommissionSnapshotDraft {
   productId: string
   productNameSnapshot: string
   productPriceCents: number
+  /** 渠道价（分）：只作结算依据，不参与佣金拆分 */
+  channelPriceCents: number
   prepayRatio: number | null
   prepayAmountCents: number
   tailAmountCents: number
@@ -127,6 +131,15 @@ function splitPrepayAmount(priceCents: number, ratio: number | null): {
 export function buildCommissionSnapshot(input: CommissionSnapshotInput): CommissionSnapshotDraft {
   const { priceCents, baseRatio: prepayRatio } = assertSnapshotBase(input)
   const { ratioBps, prepayAmountCents, tailAmountCents } = splitPrepayAmount(priceCents, prepayRatio)
+  // 渠道价只影响应收（经理→平台），不参与预付/尾款拆分；
+  // 缺失或低于放单价时按放单价兜底，保证「差价 >= 0」且历史订单不补价
+  const channelPriceCents =
+    input.channelPriceCents !== null &&
+    input.channelPriceCents !== undefined &&
+    Number.isSafeInteger(input.channelPriceCents) &&
+    input.channelPriceCents >= priceCents
+      ? input.channelPriceCents
+      : priceCents
 
   return {
     id: `csnap_${randomUUID().replace(/-/g, '')}`,
@@ -134,6 +147,7 @@ export function buildCommissionSnapshot(input: CommissionSnapshotInput): Commiss
     productId: input.productId,
     productNameSnapshot: (input.productName || '').slice(0, 500),
     productPriceCents: priceCents,
+    channelPriceCents,
     prepayRatio,
     prepayAmountCents,
     tailAmountCents,
@@ -147,6 +161,7 @@ export function buildCommissionSnapshot(input: CommissionSnapshotInput): Commiss
       ratioBps,
       rounding: 'round_half_up',
       priceYuan: priceCents / 100,
+      channelPriceYuan: channelPriceCents / 100,
     },
   }
 }

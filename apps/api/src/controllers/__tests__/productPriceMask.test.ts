@@ -37,7 +37,7 @@ vi.mock('../../utils/logger.js', () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
 
-import { getProducts, getProductById } from '../product.controller.js'
+import { getProducts, getProductById, getPriceMeta } from '../product.controller.js'
 
 const product: Product = {
   id: 'p1',
@@ -46,6 +46,8 @@ const product: Product = {
   coverImage: '',
   price: 99,
   originalPrice: 129,
+  // 渠道价只对管理员/经理下发，普通用户与访客一律脱敏
+  channelPrice: 101,
   category: 'c1',
   status: 'published',
   stock: 10,
@@ -91,7 +93,7 @@ describe('产品列表价格脱敏', () => {
     expect(product.price).toBe(99)
   })
 
-  it('登录用户仍返回真实价格', async () => {
+  it('登录用户仍返回真实价格，但渠道价被脱敏', async () => {
     const res = createRes()
     await getProducts(
       { query: {}, user: { id: 'u1', role: 'user' } } as unknown as Request,
@@ -101,6 +103,19 @@ describe('产品列表价格脱敏', () => {
     const body = bodyOf(res)
     expect(body.data.list?.[0].price).toBe(99)
     expect(body.data.list?.[0].priceMasked).toBeUndefined()
+    // 渠道价是平台与渠道经理的结算价，不能透给推广者
+    expect(body.data.list?.[0].channelPrice).toBeNull()
+  })
+
+  it('经理能看到渠道价', async () => {
+    const res = createRes()
+    await getProducts(
+      { query: {}, user: { id: 'm1', role: 'manager' } } as unknown as Request,
+      res
+    )
+
+    const body = bodyOf(res)
+    expect(body.data.list?.[0].channelPrice).toBe(101)
   })
 })
 
@@ -128,5 +143,15 @@ describe('产品详情价格脱敏', () => {
     const body = bodyOf(res)
     expect(body.data.price).toBe(99)
     expect(body.data.priceMasked).toBeUndefined()
+  })
+})
+
+describe('渠道价口径元数据', () => {
+  it('下发服务端配置的差价，供经理端实时预览用户端推广费', async () => {
+    const res = createRes()
+    await getPriceMeta({} as Request, res)
+
+    const body = bodyOf(res) as unknown as { data: { channelPriceDiff: number } }
+    expect(body.data.channelPriceDiff).toBe(2)
   })
 })

@@ -37,9 +37,54 @@ import {
 } from '../utils/optionQuota.js'
 import { formatBeijingDateTime } from '../utils/timezone.js'
 import { optionsEqual } from '../utils/aiWorkbench/options.js'
+import { env } from '../config/env.js'
+import { pairFromChannelPriceCents, pairFromPriceCents, priceYuanToCents } from '../utils/channelPrice.js'
 
 /** 携带做单量的产品（列表场景） */
 export type ProductWithSales = Product & { sales: number }
+
+/**
+ * 渠道价 / 放单价 写入口径（唯一入口）。
+ *
+ * - 传 channelPrice：视为渠道价，放单价 = 渠道价 − 差价（手工录入、经理改价都走这条）；
+ * - 只传 price：视为放单价，渠道价 = 放单价 + 差价（兼容未改造的旧客户端与 AI 工作台）；
+ * - 都不传：返回 null，表示本次不动价格（也不动渠道价，历史产品继续按放单价结算）。
+ *
+ * 差价来自 CHANNEL_PRICE_DIFF，只在写入时参与推导；已落库的订单与快照各自固化两个价。
+ */
+function resolvePriceWrite(
+  data: { channelPrice?: unknown; price?: unknown },
+  diffCents: number
+): { price: number; channelPrice: number } | null {
+  const hasChannel = data.channelPrice !== undefined && data.channelPrice !== null && data.channelPrice !== ''
+  const hasPrice = data.price !== undefined && data.price !== null && data.price !== ''
+
+  const result = hasChannel
+    ? (() => {
+        const cents = priceYuanToCents(data.channelPrice)
+        return cents === null
+          ? ({ ok: false, reason: 'INVALID_CHANNEL_PRICE' } as const)
+          : pairFromChannelPriceCents(cents, diffCents)
+      })()
+    : hasPrice
+      ? (() => {
+          const cents = priceYuanToCents(data.price)
+          return cents === null ? ({ ok: false, reason: 'INVALID_PRICE' } as const) : pairFromPriceCents(cents, diffCents)
+        })()
+      : null
+
+  if (result === null) return null
+  if (!result.ok) {
+    if (result.reason === 'NEGATIVE_PRICE') {
+      throwBadRequest(`渠道价不能低于差价 ${diffCents / 100} 元，请调整渠道价`)
+    }
+    throwBadRequest('价格格式不正确，请检查渠道价')
+  }
+  return {
+    price: result.value.priceCents / 100,
+    channelPrice: result.value.channelPriceCents / 100,
+  }
+}
 
 /**
  * 新写入的预付比例上限为 85%（R2）。
@@ -100,6 +145,8 @@ export interface ProductCreateData {
   title: string
   description?: string
   price?: number
+  /** 渠道价（元）：渠道经理与平台结算单价；传了就按「渠道价 − 差价」推导 price */
+  channelPrice?: number
   /** 预付佣金比例 0-100；空值表示不预付 */
   prepayRatio?: number | null
   category?: string
@@ -119,6 +166,8 @@ export interface ProductUpdateData {
   title?: string
   description?: string
   price?: number
+  /** 渠道价（元）：传了就按「渠道价 − 差价」推导 price；与 price 同传时以渠道价为准 */
+  channelPrice?: number
   originalPrice?: number
   /** 预付佣金比例 0-100；null 表示不预付 */
   prepayRatio?: number | null
@@ -282,6 +331,9 @@ export class ProductServiceImpl implements ProductService {
     }
     assertPrepayRatioWritable(productData.prepayRatio)
 
+    // 双价口径：传渠道价就按「渠道价 − 差价」落库，只传 price 则按「放单价 + 差价」反推渠道价
+    const pricePair = resolvePriceWrite(productData, env.channelPrice.diffCents)
+
     const title = (productData.title || '').trim()
 
     if (!title) {
@@ -329,6 +381,7 @@ export class ProductServiceImpl implements ProductService {
     const product = {
       id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       ...productData,
+      ...(pricePair ? { price: pricePair.price, channelPrice: pricePair.channelPrice } : {}),
       options: normalizeProductOptions(productData.options),
       managerId: managerId,
       stock,
@@ -432,6 +485,13 @@ export class ProductServiceImpl implements ProductService {
     }
 
     let updatedFields: ProductUpdateData = { ...updateData }
+    // 双价口径：本次传了渠道价（或只有 price）就成对重写；只改标题/库存/状态时保持原有渠道价，
+    // 历史产品（渠道价为 NULL）继续按放单价结算，不因一次无关编辑被补价
+    const pricePair = resolvePriceWrite(updateData, env.channelPrice.diffCents)
+    if (pricePair) {
+      updatedFields.price = pricePair.price
+      updatedFields.channelPrice = pricePair.channelPrice
+    }
     if (Object.prototype.hasOwnProperty.call(updateData, 'options')) {
       updatedFields.options = normalizeProductOptions(updateData.options)
     }

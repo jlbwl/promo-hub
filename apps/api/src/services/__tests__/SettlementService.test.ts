@@ -147,6 +147,54 @@ describe('SettlementService', () => {
     expect(txInput.items[0].grossAmountCents).toBe(9950)
   })
 
+  it('订单带渠道价时：应付取渠道价、差价单独入 fee、订单金额仍是放单价', async () => {
+    dataMocks.readOrdersForSettlement.mockResolvedValue([
+      { ...approvedOrder, channelPriceCents: 10150 },
+    ])
+    dataMocks.readManager.mockResolvedValue({ id: 'm1', name: '张经理', teamName: '一队' })
+    dataMocks.readSettlementBatchByIdempotencyKey
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(batchRow)
+    dataMocks.createSettlementBatchTx.mockResolvedValue({
+      ok: true,
+      batchNo: 'ST20261115000001',
+    })
+
+    await service.createBatch({ orderIds: ['o1'], remark: '', idempotencyKey: 'k1' }, manager)
+
+    const txInput = dataMocks.createSettlementBatchTx.mock.calls[0][0] as {
+      totalPayableCents: number
+      items: Array<{ payableAmountCents: number; grossAmountCents: number; feeCents: number }>
+    }
+    // 放单价 99.50 不变，渠道价 101.50，差价 2.00 归平台
+    expect(txInput.items[0].grossAmountCents).toBe(9950)
+    expect(txInput.items[0].feeCents).toBe(200)
+    expect(txInput.items[0].payableAmountCents).toBe(10150)
+    expect(txInput.totalPayableCents).toBe(10150)
+  })
+
+  it('渠道价低于放单价（脏数据）时回退到放单价，不产生负差价', async () => {
+    dataMocks.readOrdersForSettlement.mockResolvedValue([
+      { ...approvedOrder, channelPriceCents: 9000 },
+    ])
+    dataMocks.readManager.mockResolvedValue({ id: 'm1', name: '张经理', teamName: '一队' })
+    dataMocks.readSettlementBatchByIdempotencyKey
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(batchRow)
+    dataMocks.createSettlementBatchTx.mockResolvedValue({
+      ok: true,
+      batchNo: 'ST20261115000001',
+    })
+
+    await service.createBatch({ orderIds: ['o1'], remark: '', idempotencyKey: 'k1' }, manager)
+
+    const txInput = dataMocks.createSettlementBatchTx.mock.calls[0][0] as {
+      items: Array<{ payableAmountCents: number; feeCents: number }>
+    }
+    expect(txInput.items[0].feeCents).toBe(0)
+    expect(txInput.items[0].payableAmountCents).toBe(9950)
+  })
+
   it('待发放且未入批的订单可以生成批次', async () => {
     dataMocks.readOrdersForSettlement.mockResolvedValue([
       { ...approvedOrder, status: 'pending_payment' },

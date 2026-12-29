@@ -287,6 +287,40 @@ describe('ProductService', () => {
       )
     })
 
+    it('手工录入渠道价：放单价 = 渠道价 − 差价，两个价同时落库', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(queryOne).mockResolvedValueOnce(null)
+      vi.mocked(insertProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p_new' } as never)
+
+      await productService.createProduct({ title: '渠道价产品', channelPrice: 12, managerId: 'm1' })
+
+      expect(insertProduct).toHaveBeenCalledWith(
+        expect.objectContaining({ price: 10, channelPrice: 12 })
+      )
+    })
+
+    it('只传 price（旧客户端 / AI 工作台）：价格不变，渠道价 = 放单价 + 差价', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(queryOne).mockResolvedValueOnce(null)
+      vi.mocked(insertProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p_new' } as never)
+
+      await productService.createProduct({ title: '存量口径产品', price: 12, managerId: 'm1' })
+
+      expect(insertProduct).toHaveBeenCalledWith(
+        expect.objectContaining({ price: 12, channelPrice: 14 })
+      )
+    })
+
+    it('渠道价低于差价时拒绝创建，不触达数据层', async () => {
+      await expect(
+        productService.createProduct({ title: '低价产品', channelPrice: 1, managerId: 'm1' })
+      ).rejects.toThrow('渠道价不能低于差价 2 元')
+
+      expect(insertProduct).not.toHaveBeenCalled()
+    })
+
     it('经理不能创建 admin_offline 状态，publishedBy 强制为本人', async () => {
       vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
       vi.mocked(queryOne).mockResolvedValueOnce(null)
@@ -414,6 +448,45 @@ describe('ProductService', () => {
       vi.mocked(queryOne).mockResolvedValue(null)
 
       await expect(productService.updateProduct('p999', 'm1', {})).rejects.toThrow('产品不存在')
+    })
+
+    it('经理按渠道价改价：放单价同步按差价下调，两个价一起写回', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({
+        id: 'p1',
+        managerId: 'm1',
+        status: 'published',
+        title: '原产品',
+        price: 10,
+        priceCents: 1000,
+      })
+      vi.mocked(updateProduct).mockResolvedValue({ id: 'p1' } as never)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p1', price: 12, channelPrice: 14 } as never)
+
+      await productService.updateProduct('p1', 'm1', { channelPrice: 14 }, 'manager')
+
+      expect(updateProduct).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ price: 12, channelPrice: 14 })
+      )
+    })
+
+    it('只改标题等非价格字段时不改渠道价（历史产品不被补价）', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({
+        id: 'p1',
+        managerId: 'm1',
+        status: 'published',
+        title: '原产品',
+        price: 10,
+        priceCents: 1000,
+      })
+      vi.mocked(updateProduct).mockResolvedValue({ id: 'p1' } as never)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p1' } as never)
+
+      await productService.updateProduct('p1', 'm1', { title: '新标题' }, 'manager')
+
+      const patch = vi.mocked(updateProduct).mock.calls[0][1] as Record<string, unknown>
+      expect(patch.channelPrice).toBeUndefined()
+      expect(patch.price).toBeUndefined()
     })
 
     it('经理提交 admin_offline 商品上架时生成审核工单，商品保持下架态', async () => {

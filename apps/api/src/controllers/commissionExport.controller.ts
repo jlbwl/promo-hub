@@ -25,6 +25,7 @@ const CSV_HEADER = [
   '客户姓名',
   '手机号',
   '推广费(元)',
+  '渠道价(元)',
   '订单状态',
   '已收单',
   '预付金额(元)',
@@ -90,6 +91,10 @@ function buildCsvRow(
     order.userName || '',
     maskPhone(order.userPhone),
     order.status === 'rejected' ? '0.00' : yuanText(order.productPrice),
+    // 渠道价：经理→平台结算基数；历史订单没有渠道价时留空，表示「按推广费结算、无差价」
+    order.status === 'rejected' || order.channelPrice === null || order.channelPrice === undefined
+      ? ''
+      : yuanText(order.channelPrice),
     orderStatusText(order.status),
     received ? '是' : '否',
     centsText(prepay),
