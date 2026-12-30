@@ -168,7 +168,7 @@ const COPIES = 3
 const RADIUS = 1.45
 const STEP_ANGLE = 36
 /** 每个槽位后退的纵深（单位：卡宽）：比圆弧公式更陡，侧卡明显缩一档 */
-const DEPTH = 0.4
+const DEPTH = 0.56
 /** 指示点上限：超过这个数量改用序号，避免圆点挤成一条线 */
 const DOT_LIMIT = 12
 /** 拖动判定阈值（px）：小于该位移视为点击 */
@@ -476,7 +476,7 @@ onBeforeUnmount(() => {
   // 卡片宽度是整条弧线的基准：弧线半径、纵深、卡片高度都由它等比推导
   --ring-card-w: clamp(160px, 48vw, 248px);
   // 透视距离越小、弧线越明显：侧卡的收窄与后退幅度都靠它放大
-  --ring-perspective: 620px;
+  --ring-perspective: 520px;
 
   padding: 4px 0 0;
 }
@@ -841,7 +841,7 @@ onBeforeUnmount(() => {
 @include desktop {
   .fav-ring {
     --ring-card-w: 282px;
-    --ring-perspective: 1100px;
+    --ring-perspective: 950px;
   }
 }
 </style>
