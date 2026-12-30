@@ -4,6 +4,7 @@
       v-if="show"
       ref="panelRootRef"
       class="hall-search"
+      :class="{ 'is-flip-hidden': hidden }"
       role="dialog"
       aria-modal="true"
       aria-label="搜索产品"
@@ -136,35 +137,11 @@
                 v-for="product in results"
                 :key="product.id"
               >
-                <button
-                  type="button"
-                  class="result-row"
-                  @click="selectResult(product)"
-                >
-                  <img
-                    v-if="product.cover"
-                    class="result-thumb"
-                    :src="product.cover"
-                    :alt="product.title"
-                    loading="lazy"
-                  >
-                  <span
-                    v-else
-                    class="result-thumb result-thumb--empty"
-                  />
-                  <span class="result-main">
-                    <span class="result-title">{{ product.title }}</span>
-                    <span class="result-meta">{{ product.category || '产品' }}</span>
-                  </span>
-                  <span
-                    v-if="!maskPrice && !product.priceMasked && product.price !== null"
-                    class="result-price"
-                  ><span class="cur">¥</span>{{ product.price }}</span>
-                  <span
-                    v-else-if="product.priceMasked"
-                    class="result-price result-price--guest"
-                  >登录后查看</span>
-                </button>
+                <SearchResultRow
+                  :product="product"
+                  :mask-price="maskPrice"
+                  @click="selectResult(product, $event)"
+                />
               </li>
             </ul>
           </section>
@@ -295,6 +272,21 @@
   </Transition>
 </template>
 
+<script lang="ts">
+import type { PanelProduct } from './SearchResultRow.vue'
+import type { CardFlipOrigin } from './ProductCardFlip.vue'
+
+/**
+ * 选中搜索结果时抛给大厅的载荷：
+ * 手机端据此原位翻卡（product 用于渲染正面，origin 是被点卡片的视口矩形）
+ */
+export interface SearchSelectPayload {
+  id: string
+  product?: PanelProduct
+  origin?: CardFlipOrigin | null
+}
+</script>
+
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -302,6 +294,7 @@ import { get } from '@promo/shared/utils/request'
 import { showToast } from 'vant'
 import type { CartItem, Product } from '@promo/shared/types'
 import { useUser } from '../composables/useLocalStorage'
+import SearchResultRow from './SearchResultRow.vue'
 
 /**
  * 产品大厅「聚焦搜索」半屏悬浮面板。
@@ -315,28 +308,25 @@ import { useUser } from '../composables/useLocalStorage'
  * 高度取比例，保证搜索框不被顶出屏幕、面板底边贴住键盘上沿（详见 syncKeyboardInset）。
  */
 
-interface PanelProduct {
-  id: string
-  title: string
-  category: string
-  cover: string
-  price: number | null
-  priceMasked: boolean
-}
-
 interface SearchPanelProps {
   show: boolean
   /** 登录用户手动隐藏价格：面板结果与收藏同步遮挡 */
   maskPrice?: boolean
+  /**
+   * 翻卡期间的面板形态：保持挂载、关键词、结果与滚动位置，仅做视觉隐藏，
+   * 让翻卡覆盖层独占屏幕（翻回正面后原样出现）
+   */
+  hidden?: boolean
 }
 
 const props = withDefaults(defineProps<SearchPanelProps>(), {
   maskPrice: false,
+  hidden: false,
 })
 
 const emit = defineEmits<{
   (e: 'update:show', value: boolean): void
-  (e: 'select-product', product: { id: string }): void
+  (e: 'select-product', payload: SearchSelectPayload): void
   (e: 'submit-order'): void
   (e: 'login-required'): void
 }>()
@@ -652,9 +642,23 @@ const showFavorites = () => {
   }
 }
 
-const selectResult = (product: PanelProduct) => {
+/**
+ * 选中搜索结果：记住关键词，并把「被点卡片的视口矩形」一起抛出，
+ * 大厅手机端据此让卡片原地翻成详情背面
+ */
+const selectResult = (product: PanelProduct, event?: MouseEvent) => {
   rememberKeyword(keyword.value)
-  emit('select-product', { id: product.id })
+  const el = event?.currentTarget as HTMLElement | null | undefined
+  const rect = el?.getBoundingClientRect()
+  emit('select-product', {
+    id: product.id,
+    product,
+    origin: rect && rect.width > 0 && rect.height > 0
+      ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+      : null,
+  })
+  // 收起软键盘：翻卡是整屏呈现，键盘留在屏上会压掉详情底部操作栏
+  inputRef.value?.blur()
 }
 
 const selectFavorite = (item: CartItem) => {
@@ -750,6 +754,13 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   background: rgba(36, 28, 20, 0.34);
+}
+
+// 翻卡期间：只做视觉隐藏，面板仍挂载 —— 关键词、结果列表与滚动位置全部保留，
+// 翻回正面时原样出现（面板层级 2200 高于翻卡覆盖层，必须让位）
+.hall-search.is-flip-hidden {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .hall-search__panel {
@@ -942,8 +953,8 @@ onBeforeUnmount(() => {
   list-style: none;
 }
 
-.history-row,
-.result-row {
+// 结果行的视觉在 SearchResultRow 里（与翻卡正面共用），这里只保留列表与历史行
+.history-row {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -980,60 +991,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.result-thumb {
-  flex: 0 0 auto;
-  width: 48px;
-  height: 36px;
-  border-radius: 6px;
-  object-fit: cover;
-  background: var(--surface-2);
-}
-
-.result-thumb--empty {
-  border: 1px solid var(--line-soft);
-}
-
-.result-main {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.result-title {
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--ink);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.result-meta {
-  font-size: 10.5px;
-  color: var(--faint);
-}
-
-.result-price {
-  flex: 0 0 auto;
-  font-size: 13px;
-  font-weight: 750;
-  color: var(--profit);
-  font-variant-numeric: tabular-nums;
-
-  .cur {
-    font-size: 9.5px;
-    font-weight: 600;
-  }
-}
-
-.result-price--guest {
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--brand);
 }
 
 // 进场：遮罩淡入 + 面板从底部上滑；收起时原路返回

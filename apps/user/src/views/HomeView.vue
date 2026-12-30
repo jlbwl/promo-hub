@@ -213,7 +213,7 @@
                 :key="product.id"
                 :product="product"
                 :data-product-id="product.id"
-                :class="{ 'is-flip-source': flipProduct?.id === product.id }"
+                :class="{ 'is-flip-source': flipHallProduct?.id === product.id }"
                 :category-name="getCategoryName(product.category, product.categoryNameSnapshot)"
                 :mask-price="priceHidden"
                 :mask-prepay="prepayHidden"
@@ -245,19 +245,34 @@
     <ProductCardFlip
       v-if="flipProduct"
       :product="flipProduct"
-      :category-name="getCategoryName(flipProduct.category, flipProduct.categoryNameSnapshot)"
-      :mask-price="priceHidden"
-      :mask-prepay="prepayHidden"
       :origin="flipOrigin"
       :closing="flipClosing"
+      :opaque-backdrop="flipSource === 'search'"
       @close="requestFlipClose"
       @closed="handleFlipClosed"
-    />
+    >
+      <!-- 正面按来源给：大厅网格卡片 / 搜索结果卡片，都与被点的那张完全一致 -->
+      <template #front>
+        <SearchResultRow
+          v-if="flipSearchProduct"
+          :product="flipSearchProduct"
+          :mask-price="priceHidden"
+        />
+        <ProductCard
+          v-else-if="flipHallProduct"
+          :product="flipHallProduct"
+          :category-name="getCategoryName(flipHallProduct.category, flipHallProduct.categoryNameSnapshot)"
+          :mask-price="priceHidden"
+          :mask-prepay="prepayHidden"
+        />
+      </template>
+    </ProductCardFlip>
 
     <!-- 聚焦搜索面板：从底部上滑的半屏毛玻璃面板，关闭后回到大厅原页面 -->
     <SearchPanel
       v-model:show="searchVisible"
       :mask-price="priceHidden"
+      :hidden="flipHidesSearchPanel"
       @select-product="handleSearchSelect"
       @submit-order="handleQuickSubmission"
       @login-required="handleSearchLoginRequired"
@@ -277,7 +292,8 @@ import ProductCard from '../components/ProductCard.vue'
 import ProductCardFlip, { type CardFlipOrigin } from '../components/ProductCardFlip.vue'
 import CategoryList from '../components/CategoryList.vue'
 import UsageGuideButton from '../components/UsageGuideButton.vue'
-import SearchPanel from '../components/SearchPanel.vue'
+import SearchPanel, { type SearchSelectPayload } from '../components/SearchPanel.vue'
+import SearchResultRow, { type PanelProduct } from '../components/SearchResultRow.vue'
 import FavoriteCoverflow from '../components/FavoriteCoverflow.vue'
 import { HOME_USAGE_GUIDE } from '../components/usageGuides'
 import { useUser } from '../composables/useLocalStorage'
@@ -778,11 +794,17 @@ const handleCategorySelect = (categoryId: string) => {
 }
 
 /**
- * 面板里选中产品：先收起面板，再按大厅既有规则（访客引导登录）进入详情
+ * 面板里选中产品
+ * 移动端登录用户：面板保持打开（仅让位隐藏），搜索结果卡片原位翻卡；
+ * 桌面端与访客：保持原行为（先收起面板，再按大厅规则进入详情 / 引导登录）
  */
-const handleSearchSelect = (product: { id: string }) => {
-  closeHallSearch()
-  goToDetail(product)
+const handleSearchSelect = (payload: SearchSelectPayload) => {
+  if (isDesktopViewport.value || !localStorage.getItem('user_token') || !payload.product) {
+    closeHallSearch()
+    goToDetail(payload)
+    return
+  }
+  openSearchFlip(payload)
 }
 
 /**
@@ -842,12 +864,25 @@ const goToDetail = (product: { id: string }) => {
 /** 翻卡状态在 URL 上的参数名：一条记录对应一次翻卡，返回键/系统手势即翻回正面 */
 const FLIP_QUERY_KEY = 'card'
 
+/** 卡片来源：大厅网格 / 搜索面板结果（决定正面渲染与面板是否让位） */
+const flipSource = ref<'hall' | 'search'>('hall')
+/** 大厅网格里被翻开的卡片 */
+const flipHallProduct = ref<HomeProduct | null>(null)
+/** 搜索结果里被翻开的卡片 */
+const flipSearchProduct = ref<PanelProduct | null>(null)
 /** 当前翻开的卡片（null 表示正面朝上） */
-const flipProduct = ref<HomeProduct | null>(null)
+const flipProduct = computed(
+  () => flipHallProduct.value ?? flipSearchProduct.value ?? null
+)
 /** 卡片在视口中的起始矩形：正面从这里起翻，翻回时回到这里 */
 const flipOrigin = ref<CardFlipOrigin | null>(null)
 /** 已开始翻回正面：等翻卡组件播完收起动画再卸载 */
 const flipClosing = ref(false)
+/**
+ * 搜索面板让位：翻卡时面板仍是「打开」状态（关键词、结果、滚动位置全保留），
+ * 只做视觉隐藏 —— 面板层级 2200 高于翻卡覆盖层，不隐藏就会盖住详情
+ */
+const flipHidesSearchPanel = computed(() => !!flipProduct.value && flipSource.value === 'search')
 
 /** 去掉翻卡参数后的 query：直链进入等无法后退的场景原地清理，不新增历史记录 */
 const stripFlipQuery = (query: LocationQuery): LocationQueryRaw => {
@@ -879,17 +914,35 @@ const canGoBack = (): boolean => {
 }
 
 /**
- * 打开翻卡
- * 记录卡片位置后压入一条历史记录：返回键 / 系统返回手势天然对应「翻回正面」，
- * 大厅组件不卸载、不重新取数，滚动位置保持原样
+ * 压入一条翻卡历史记录：一条记录对应一次翻卡，
+ * 返回键 / 系统返回手势天然对应「翻回正面」，大厅与面板都不会被卸载重建
  */
+const pushFlipHistory = (productId: string): void => {
+  void Promise.resolve(
+    router.push({ path: route.path, query: { ...route.query, [FLIP_QUERY_KEY]: productId } })
+  ).catch(() => {})
+}
+
+/** 打开翻卡：大厅网格卡片，位置从卡片自身量出来 */
 const openFlip = (product: HomeProduct): void => {
   if (flipProduct.value || flipClosing.value) return
+  flipSource.value = 'hall'
   flipOrigin.value = measureCard(product.id)
-  flipProduct.value = product
-  void Promise.resolve(
-    router.push({ path: route.path, query: { ...route.query, [FLIP_QUERY_KEY]: product.id } })
-  ).catch(() => {})
+  flipHallProduct.value = product
+  pushFlipHistory(product.id)
+}
+
+/**
+ * 打开翻卡：搜索结果卡片
+ * 位置与产品数据都由搜索面板给出；面板保持挂载（仅隐藏），翻回后关键词、
+ * 结果列表、面板与列表滚动位置原样恢复
+ */
+const openSearchFlip = (payload: SearchSelectPayload): void => {
+  if (flipProduct.value || flipClosing.value || !payload.product) return
+  flipSource.value = 'search'
+  flipOrigin.value = payload.origin ?? null
+  flipSearchProduct.value = payload.product
+  pushFlipHistory(payload.id)
 }
 
 /** 请求翻回正面：先播收起动画，历史记录在这里一并消费掉 */
@@ -906,9 +959,10 @@ const requestFlipClose = (): void => {
   ).catch(() => {})
 }
 
-/** 收起动画结束：卸载翻卡，大厅卡片恢复显示，停留在原位置 */
+/** 收起动画结束：卸载翻卡，来源卡片恢复显示（大厅卡片 / 搜索面板），停留在原位置 */
 const handleFlipClosed = (): void => {
-  flipProduct.value = null
+  flipHallProduct.value = null
+  flipSearchProduct.value = null
   flipOrigin.value = null
   flipClosing.value = false
 }
@@ -926,7 +980,8 @@ const syncFlipFromQuery = (): void => {
   if (flipProduct.value) return
   const target = products.value.find(item => item.id === cardId)
   if (!target) {
-    // 列表已就绪却没有该产品（已下架/已删除）：清掉无效参数，不留下一条空记录
+    // 列表已就绪却没有该产品（已下架/已删除，或来自搜索面板的历史记录）：
+    // 原地清掉参数，不留下一条空记录
     if (!loading.value && products.value.length > 0) {
       void Promise.resolve(
         router.replace({ path: route.path, query: stripFlipQuery(route.query) })
@@ -935,8 +990,9 @@ const syncFlipFromQuery = (): void => {
     return
   }
   // 历史前进 / 直链进入：拿不到卡片位置，按视口中心起翻
+  flipSource.value = 'hall'
   flipOrigin.value = null
-  flipProduct.value = target
+  flipHallProduct.value = target
 }
 
 watch(() => route.query[FLIP_QUERY_KEY], syncFlipFromQuery, { immediate: true })

@@ -116,7 +116,13 @@ describe('实时搜索', () => {
     expect(results[1].text()).toContain('珍珠耳钉')
 
     await results[0].trigger('click')
-    expect(wrapper.emitted('select-product')?.[0]).toEqual([{ id: 'p1' }])
+    // 载荷带上面板里的产品数据与卡片矩形：大厅据此原位翻卡
+    expect(wrapper.emitted('select-product')?.[0]).toEqual([
+      expect.objectContaining({
+        id: 'p1',
+        product: expect.objectContaining({ id: 'p1', title: '珍珠项链' }),
+      }),
+    ])
   })
 
   it('访客价格被服务端脱敏时展示「登录后查看」', async () => {
@@ -169,7 +175,9 @@ describe('我的收藏', () => {
     expect(rows[0].text()).toContain('珍珠项链')
 
     await rows[0].trigger('click')
-    expect(wrapper.emitted('select-product')?.[0]).toEqual([{ id: 'p1' }])
+    expect(wrapper.emitted('select-product')?.[0]).toEqual([
+      expect.objectContaining({ id: 'p1' }),
+    ])
   })
 
   it('访客点击收藏给出登录引导', async () => {

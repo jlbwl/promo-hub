@@ -24,6 +24,7 @@ declare module 'vue' {
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SearchPanel: typeof import('./src/components/SearchPanel.vue')['default']
+    SearchResultRow: typeof import('./src/components/SearchResultRow.vue')['default']
     UsageGuideButton: typeof import('./src/components/UsageGuideButton.vue')['default']
     UserAvatar: typeof import('./src/components/UserAvatar.vue')['default']
     VanActionBar: typeof import('vant/es')['ActionBar']

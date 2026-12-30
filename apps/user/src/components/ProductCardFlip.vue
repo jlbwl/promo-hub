@@ -1,16 +1,16 @@
 <template>
   <!--
-    产品卡片翻卡：正面是产品大厅里的同一张卡片，绕竖轴翻出后露出背面的产品详情。
+    产品卡片翻卡：正面由调用方给出（大厅卡片 / 搜索结果卡片），绕竖轴翻出后露出背面的产品详情。
     背面是完整的详情页（复用 ProductDetailView），全屏铺满可视区并内部独立滚动。
   -->
   <Teleport to="body">
     <div
       class="card-flip"
-      :class="{ 'is-open': isOpen, 'is-interactive': interactive }"
+      :class="{ 'is-open': isOpen, 'is-interactive': interactive, 'is-opaque': opaqueBackdrop }"
       :style="stageStyle"
       role="dialog"
       aria-modal="true"
-      :aria-label="`${product.title} 产品详情`"
+      :aria-label="`${product.title || '产品'} 详情`"
     >
       <!-- 纸色底衬：翻到一半时挡住大厅，避免卡片背后透出列表 -->
       <div
@@ -18,18 +18,13 @@
         aria-hidden="true"
       />
 
-      <!-- 正面：与大厅卡片同款渲染，只作视觉，不接收任何交互 -->
+      <!-- 正面：与来源卡片同款渲染，只作视觉，不接收任何交互 -->
       <div
         class="card-flip__face card-flip__face--front"
         aria-hidden="true"
         inert
       >
-        <ProductCard
-          :product="product"
-          :category-name="categoryName"
-          :mask-price="maskPrice"
-          :mask-prepay="maskPrepay"
-        />
+        <slot name="front" />
       </div>
 
       <!-- 背面：产品详情本体 -->
@@ -65,7 +60,6 @@ export interface CardFlipOrigin {
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import ProductCard, { type ProductCardProduct } from './ProductCard.vue'
 import ProductDetailSkeleton from './ProductDetailSkeleton.vue'
 
 /**
@@ -75,23 +69,23 @@ import ProductDetailSkeleton from './ProductDetailSkeleton.vue'
 const ProductDetailView = defineAsyncComponent(() => import('../views/ProductDetailView.vue'))
 
 interface CardFlipProps {
-  /** 被翻开的卡片数据（正面按它渲染，背面按它的 id 取详情） */
-  product: ProductCardProduct
-  categoryName?: string
-  maskPrice?: boolean
-  maskPrepay?: boolean
+  /** 被翻开的卡片（只用 id 取详情、title 作无障碍名称；正面由 front 插槽渲染） */
+  product: { id: string; title?: string }
   /** 卡片当前位置：缺省（历史前进/直链进入）时按视口中心起翻 */
   origin?: CardFlipOrigin | null
   /** 由父级通知「开始翻回正面」，动画结束后 emit('closed') 供父级卸载 */
   closing?: boolean
+  /**
+   * 底衬一上来就不透明：翻卡来自悬浮面板（搜索面板）时，底下不是大厅而是被隐藏的面板，
+   * 必须立刻用纸色铺满，避免翻到一半透出大厅
+   */
+  opaqueBackdrop?: boolean
 }
 
 const props = withDefaults(defineProps<CardFlipProps>(), {
-  categoryName: '',
-  maskPrice: false,
-  maskPrepay: false,
   origin: null,
-  closing: false
+  closing: false,
+  opaqueBackdrop: false
 })
 
 const emit = defineEmits<{
@@ -268,6 +262,12 @@ $flip-ease: cubic-bezier(0.33, 0.78, 0.3, 1);
   opacity: 1;
 }
 
+// 来自悬浮面板：底衬立即不透明（面板已让位，不能透出大厅）
+.card-flip.is-opaque .card-flip__backdrop {
+  opacity: 1;
+  transition: none;
+}
+
 // 两张面孔都不接交互：交互只在翻完后交给背面（is-interactive）
 .card-flip__face {
   position: absolute;
@@ -287,7 +287,13 @@ $flip-ease: cubic-bezier(0.33, 0.78, 0.3, 1);
   transform: rotateY(0deg) scale(1);
   transition: transform $flip-duration $flip-ease;
 
+  // 正面插槽内容按正面矩形铺满：大厅卡片撑满高度，搜索结果行宽度随矩形
   :deep(.product-card) {
+    height: 100%;
+  }
+
+  :deep(.result-row) {
+    width: 100%;
     height: 100%;
   }
 }

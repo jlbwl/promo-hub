@@ -5,15 +5,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import type { ProductCardProduct } from '../ProductCard.vue'
 import ProductCardFlip from '../ProductCardFlip.vue'
 
 enableAutoUnmount(afterEach)
-
-// 正面渲染的是真实 ProductCard：它按路由重新求值收藏按钮可见性
-vi.mock('vue-router', () => ({
-  useRoute: () => ({ path: '/home' }),
-}))
 
 // 背面复用详情页：这里只关心「挂没挂上详情、它的关闭事件有没有接出来」
 vi.mock('../../views/ProductDetailView.vue', async () => {
@@ -41,17 +35,7 @@ vi.mock('../../views/ProductDetailView.vue', async () => {
   }
 })
 
-const product: ProductCardProduct = {
-  id: 'p1',
-  title: '产品1',
-  price: 10,
-  coverImage: '',
-  cover: '',
-  description: '',
-  category: 'test',
-  status: 'published',
-  createdAt: '2026-01-01 00:00:00',
-}
+const product = { id: 'p1', title: '产品1' }
 
 const originalMatchMedia = window.matchMedia
 
@@ -69,10 +53,14 @@ const mockReducedMotion = (reduce: boolean) => {
   })) as unknown as typeof window.matchMedia
 }
 
+// 正面由调用方通过插槽给出：这里用一段简单标记验证「插槽内容被渲染在正面」
+const frontSlot = '<div class="front-stub">产品1</div>'
+
 // 组件通过 Teleport 挂到 body：就地挂载后直接查 body 下的节点
 const mountFlip = (props: Record<string, unknown> = {}) =>
   mount(ProductCardFlip, {
     props: { product, ...props },
+    slots: { front: frontSlot },
     attachTo: document.body,
   })
 
@@ -102,7 +90,7 @@ describe('正反面结构', () => {
     await settle()
 
     const front = query('.card-flip__face--front')
-    expect(front?.querySelector('.product-card')).not.toBeNull()
+    expect(front?.querySelector('.front-stub')).not.toBeNull()
     expect(front?.textContent).toContain('产品1')
     expect(query('.detail-stub')?.dataset.productId).toBe('p1')
   })

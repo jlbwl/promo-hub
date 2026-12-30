@@ -8,7 +8,7 @@ import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/t
 import HomeView from '../HomeView.vue'
 import { get, post, del, put } from '@promo/shared/utils/request'
 import { resetPriceVisibility } from '../../composables/usePriceVisibility'
-import { resetHallSearch } from '../../composables/useHallSearch'
+import { openHallSearch, resetHallSearch } from '../../composables/useHallSearch'
 
 enableAutoUnmount(afterEach)
 
@@ -89,6 +89,7 @@ const SearchPanelStub = defineComponent({
   props: {
     show: { type: Boolean, default: false },
     maskPrice: { type: Boolean, default: false },
+    hidden: { type: Boolean, default: false },
   },
   emits: ['update:show', 'select-product', 'submit-order', 'login-required'],
   template: '<div class="search-panel-stub" />',
@@ -1137,6 +1138,63 @@ describe('移动端翻卡', () => {
     await flushPromises()
     expect(wrapper.findComponent({ name: 'ProductCardFlip' }).exists()).toBe(false)
     expect(wrapper.find('.is-flip-source').exists()).toBe(false)
+  })
+
+  it('移动端点搜索结果卡片：原地翻卡，搜索面板保持打开且只做让位隐藏', async () => {
+    mockViewport(false)
+    mockHall()
+    const wrapper = mountHome()
+    await flushPromises()
+
+    openHallSearch()
+    await flushPromises()
+    expect(wrapper.findComponent(SearchPanelStub).props('show')).toBe(true)
+
+    wrapper.findComponent(SearchPanelStub).vm.$emit('select-product', {
+      id: 'p1',
+      product: { id: 'p1', title: '产品1', category: '', cover: '', price: 10, priceMasked: false },
+      origin: { left: 20, top: 420, width: 350, height: 54 },
+    })
+    await flushPromises()
+
+    // 不整页跳转：压入一条翻卡记录，位置沿用搜索结果卡片的矩形
+    expect(routerMock.push).toHaveBeenCalledWith({ path: '/home', query: { card: 'p1' } })
+    expect(routerMock.push).not.toHaveBeenCalledWith('/product/p1')
+    const flip = wrapper.findComponent({ name: 'ProductCardFlip' })
+    expect(flip.exists()).toBe(true)
+    expect(flip.props('origin')).toEqual({ left: 20, top: 420, width: 350, height: 54 })
+    // 面板让位：底衬不透明，避免翻到一半透出大厅
+    expect(flip.props('opaqueBackdrop')).toBe(true)
+    // 面板仍是打开状态，只是视觉隐藏；大厅卡片不参与隐藏
+    expect(wrapper.findComponent(SearchPanelStub).props('show')).toBe(true)
+    expect(wrapper.findComponent(SearchPanelStub).props('hidden')).toBe(true)
+    expect(wrapper.find('.is-flip-source').exists()).toBe(false)
+
+    // 翻回正面：面板原样恢复（仍打开、不再隐藏）
+    routeMock.query.card = 'p1'
+    flip.vm.$emit('close')
+    await flushPromises()
+    flip.vm.$emit('closed')
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'ProductCardFlip' }).exists()).toBe(false)
+    expect(wrapper.findComponent(SearchPanelStub).props('show')).toBe(true)
+    expect(wrapper.findComponent(SearchPanelStub).props('hidden')).toBe(false)
+  })
+
+  it('桌面端点搜索结果仍保持原行为：收起面板并整页进入详情', async () => {
+    mockViewport(true)
+    mockHall()
+    const wrapper = mountHome()
+    await flushPromises()
+    openHallSearch()
+    await flushPromises()
+
+    wrapper.findComponent(SearchPanelStub).vm.$emit('select-product', { id: 'p1' })
+    await flushPromises()
+
+    expect(routerMock.push).toHaveBeenCalledWith('/product/p1')
+    expect(wrapper.findComponent(SearchPanelStub).props('show')).toBe(false)
+    expect(wrapper.findComponent({ name: 'ProductCardFlip' }).exists()).toBe(false)
   })
 
   it('桌面端保持整页跳转详情页，不出现翻卡', async () => {
