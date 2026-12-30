@@ -67,6 +67,15 @@
       </el-button>
       <div style="flex: 1;" />
       <el-button
+        type="warning"
+        plain
+        :loading="offlineAllLoading"
+        :disabled="offlineAllLoading"
+        @click="handleOfflineAll"
+      >
+        一键下架
+      </el-button>
+      <el-button
         type="primary"
         icon="Plus"
         @click="$router.push('/products/create')"
@@ -137,6 +146,16 @@
         @click="$router.push('/products/create')"
       >
         新建产品
+      </el-button>
+      <el-button
+        type="warning"
+        plain
+        class="mobile-offline-btn"
+        :loading="offlineAllLoading"
+        :disabled="offlineAllLoading"
+        @click="handleOfflineAll"
+      >
+        一键下架
       </el-button>
     </div>
 
@@ -503,6 +522,8 @@ const pageRef = ref<HTMLElement | null>(null)
 
 // 加载状态
 const loading = ref(false)
+// 一键下架进行中：按钮 loading + 防连点
+const offlineAllLoading = ref(false)
 const categoriesLoading = ref(false)
 // 列表加载失败信息（移动端展示可重试提示）
 const loadError = ref('')
@@ -760,6 +781,60 @@ const handleToggleStatus = async (row: Product, newStatus: ProductStatus) => {
   }
 }
 
+// 一键下架结果：与服务端返回同源，前端只负责展示数量
+interface BatchOfflineResult {
+  total: number
+  successCount: number
+  failureCount: number
+}
+
+/**
+ * 一键下架：把本人名下全部已发布产品置为下架。
+ * 操作范围由服务端按登录态（token）中的经理身份限定，前端不传 managerId；
+ * 这里先用列表接口取已发布总数，用于二次确认时明确告知影响范围。
+ */
+const handleOfflineAll = async () => {
+  if (offlineAllLoading.value) return
+  offlineAllLoading.value = true
+  try {
+    const countRes = await get<PaginatedResponse<ProductApiItem>>('/products', {
+      status: 'published',
+      page: 1,
+      pageSize: 1,
+    })
+    const publishedTotal = countRes.data?.total || 0
+    if (publishedTotal <= 0) {
+      ElMessage.info('当前没有已发布的产品')
+      return
+    }
+
+    await ElMessageBox.confirm(
+      `将下架您名下全部 ${publishedTotal} 个已发布产品，下架后用户端将无法下单。`,
+      '一键下架',
+      {
+        confirmButtonText: '确定下架',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    )
+
+    const res = await put<BatchOfflineResult>('/products/offline-all')
+    const result = res.data
+    if (result?.failureCount) {
+      ElMessage.warning(`已下架 ${result.successCount} 个，${result.failureCount} 个失败`)
+    } else {
+      ElMessage.success(`已下架 ${result?.successCount ?? 0} 个产品`)
+    }
+    fetchData()
+  } catch (error) {
+    if (error !== 'cancel') {
+      ElMessage.error(getErrorMessage(error, '一键下架失败'))
+    }
+  } finally {
+    offlineAllLoading.value = false
+  }
+}
+
 // 查看下架理由：管理员下架与系统同链接冲突强制下架都写下架原因
 const showOfflineReason = (row: Product) => {
   const title = row.status === 'admin_offline' ? '管理员下架理由' : '下架理由'
@@ -953,6 +1028,12 @@ watch(searchStatus, (status) => {
       }
 
       .mobile-create-btn {
+        width: 100%;
+        margin-left: 0;
+      }
+
+      // 一键下架为批量危险操作，与新建按钮同宽并保持描边样式，避免误触
+      .mobile-offline-btn {
         width: 100%;
         margin-left: 0;
       }

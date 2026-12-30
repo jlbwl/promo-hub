@@ -305,6 +305,45 @@ export const updateProductById = async (req: Request, res: Response): Promise<vo
 }
 
 /**
+ * 一键下架：把当前登录经理名下全部已发布产品置为下架。
+ * 经理身份只认 token，忽略客户端传入的 managerId/productIds，
+ * 服务层查询同时按 managerId 限定，确保只能操作本人（团队）产品。
+ * @param req - HTTP请求对象（无需业务参数）
+ * @param res - HTTP响应对象，返回成功/失败数量与失败明细
+ */
+export const offlineAllProducts = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const user = req.user
+    if (!user || user.role !== 'manager') {
+      return sendError(res, '仅渠道经理可执行一键下架', 403)
+    }
+
+    logger.info('[ProductController] 一键下架全部已发布产品', { managerId: user.id })
+    const result = await productService.offlineAllPublished(user.id)
+    logger.info('[ProductController] 一键下架完成', {
+      managerId: user.id,
+      total: result.total,
+      successCount: result.successCount,
+      failureCount: result.failureCount,
+    })
+
+    const message =
+      result.total === 0
+        ? '当前没有已发布的产品'
+        : result.failureCount > 0
+          ? `已下架 ${result.successCount} 个，${result.failureCount} 个失败`
+          : `已下架 ${result.successCount} 个产品`
+    sendSuccess(res, result, message)
+  } catch (error) {
+    logger.error('[ProductController] 一键下架失败', {
+      managerId: req.user?.id,
+      error: getErrorMessage(error),
+    })
+    sendServerError(res, error, '一键下架失败')
+  }
+}
+
+/**
  * 删除产品
  * 验证产品存在性和归属权限，只有产品所有者才能删除
  * @param req - HTTP请求对象，包含产品ID（req.params.id）和经理ID（req.query.managerId）

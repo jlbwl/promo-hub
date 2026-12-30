@@ -5,6 +5,7 @@ import {
   getPriceMeta,
   createProduct,
   updateProductById,
+  offlineAllProducts,
   deleteProductById
 } from '../controllers/product.controller.js'
 import { requireManager, requireAuth } from '../middleware/auth.js'
@@ -27,6 +28,10 @@ router.post(
   requireManager,
   createProduct
 )
+
+// 一键下架 - 只能下架当前经理名下已发布产品；必须放在 /products/:id 之前，
+// 否则 "offline-all" 会被当成产品 ID。身份只认 token，接口内不再接受 managerId。
+router.put('/products/offline-all', requireManager, offlineAllProducts)
 
 // 更新产品 - 使用资源级权限验证
 router.put(

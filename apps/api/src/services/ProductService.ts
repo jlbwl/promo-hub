@@ -12,6 +12,7 @@ import {
   updateProduct,
   deleteProduct,
   getProductsPaginated,
+  query,
   queryOne,
 } from '../data/index.js'
 import { deserialize } from '../data/utils.js'
@@ -19,7 +20,16 @@ import { CacheService, CacheKeys, CacheTTL, getCacheService as getGlobalCacheSer
 import { productListingRequestService } from './ProductListingRequestService.js'
 import { productLinkConflictService } from './ProductLinkConflictService.js'
 import { DatabaseService } from './DatabaseService.js'
-import { ErrorCode, throwNotFound, throwBadRequest, throwForbidden, throwConflict, type Product, type ProductOption } from '@promo/shared'
+import {
+  ErrorCode,
+  getErrorMessage,
+  throwNotFound,
+  throwBadRequest,
+  throwForbidden,
+  throwConflict,
+  type Product,
+  type ProductOption,
+} from '@promo/shared'
 import {
   MANAGER_WRITABLE_STATUSES,
   isValidProductStatus,
@@ -42,6 +52,21 @@ import { pairFromChannelPriceCents, pairFromPriceCents, priceYuanToCents } from 
 
 /** 携带做单量的产品（列表场景） */
 export type ProductWithSales = Product & { sales: number }
+
+/** 一键下架的单条失败明细：失败不影响其它产品 */
+export interface ProductBatchOfflineFailure {
+  productId: string
+  productTitle: string
+  reason: string
+}
+
+/** 一键下架结果：前端据此展示成功/失败数量 */
+export interface ProductBatchOfflineResult {
+  total: number
+  successCount: number
+  failureCount: number
+  failures: ProductBatchOfflineFailure[]
+}
 
 /**
  * 渠道价 / 放单价 写入口径（唯一入口）。
@@ -232,6 +257,8 @@ export interface ProductService {
   ): Promise<Product | null>
 
   deleteProduct(id: string, managerId: string): Promise<void>
+
+  offlineAllPublished(managerId: string): Promise<ProductBatchOfflineResult>
 }
 
 @injectable()
@@ -618,6 +645,46 @@ export class ProductServiceImpl implements ProductService {
 
     await this.cache.delete(CacheKeys.PRODUCT_DETAIL(id))
     await this.cache.deletePattern('product:list:*')
+  }
+
+  /**
+   * 一键下架：把指定经理名下全部已发布产品改为 offline。
+   *
+   * - managerId 必须由调用方从登录态（token）取得，不接受客户端传入，
+   *   查询条件同时限定 managerId，从根本上避免操作到他人产品；
+   * - 逐条复用 updateProduct，状态流转、经理权限边界、缓存失效与单条下架完全一致；
+   * - 单条失败只记入失败清单，不影响其它产品。
+   */
+  async offlineAllPublished(managerId: string): Promise<ProductBatchOfflineResult> {
+    // 产品由经理逐条创建，单人名下数量有天然上限，一次取回 id/title 后逐条下架即可；
+    // 「一键下架」语义要求覆盖全部已发布产品，因此这里不做分页截断。
+    const rows = (await query(
+      'SELECT id, title FROM products WHERE managerId = ? AND status = ? ORDER BY createdAt DESC',
+      [managerId, 'published']
+    )) as Array<{ id: string; title: string }>
+
+    const failures: ProductBatchOfflineFailure[] = []
+    let successCount = 0
+
+    for (const row of rows) {
+      try {
+        await this.updateProduct(row.id, managerId, { status: 'offline' }, 'manager')
+        successCount += 1
+      } catch (error) {
+        failures.push({
+          productId: row.id,
+          productTitle: row.title,
+          reason: getErrorMessage(error, '下架失败'),
+        })
+      }
+    }
+
+    return {
+      total: rows.length,
+      successCount,
+      failureCount: failures.length,
+      failures,
+    }
   }
 }
 

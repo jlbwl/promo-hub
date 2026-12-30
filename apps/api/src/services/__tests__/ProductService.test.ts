@@ -86,6 +86,7 @@ vi.mock('../../data/index.js', () => ({
   readProduct: vi.fn(),
   readProducts: vi.fn(),
   readOrders: vi.fn(),
+  query: vi.fn(),
   queryOne: vi.fn(),
   insertProduct: vi.fn(),
   updateProduct: vi.fn(),
@@ -101,6 +102,7 @@ import {
   readProduct,
   readProducts,
   readOrders,
+  query,
   queryOne,
   insertProduct,
   updateProduct,
@@ -760,6 +762,73 @@ describe('ProductService', () => {
           )
         ).rejects.toThrow('选项限制做单量必须为非负整数')
       }
+    })
+  })
+
+  describe('offlineAllPublished', () => {
+    /** 让 updateProduct 内部查询到的存量产品均为已发布且属于 m1 */
+    const mockExistingPublishedRows = () => {
+      vi.mocked(queryOne).mockImplementation(async (_sql: string, params?: unknown[]) => {
+        const id = String(params?.[0] || '')
+        return { id, managerId: 'm1', status: 'published', title: `产品${id}` }
+      })
+      vi.mocked(readProduct).mockImplementation(async (id: string) => ({ id, status: 'offline' }) as never)
+    }
+
+    it('只按 managerId 查询本人已发布产品，逐条下架并返回成功数量', async () => {
+      vi.mocked(query).mockResolvedValue([
+        { id: 'p1', title: '产品一' },
+        { id: 'p2', title: '产品二' },
+      ])
+      mockExistingPublishedRows()
+      vi.mocked(updateProduct).mockResolvedValue(undefined)
+
+      const result = await productService.offlineAllPublished('m1')
+
+      expect(query).toHaveBeenCalledWith(
+        expect.stringContaining('WHERE managerId = ? AND status = ?'),
+        ['m1', 'published']
+      )
+      expect(updateProduct).toHaveBeenCalledTimes(2)
+      expect(updateProduct).toHaveBeenCalledWith('p1', expect.objectContaining({ status: 'offline' }))
+      expect(updateProduct).toHaveBeenCalledWith('p2', expect.objectContaining({ status: 'offline' }))
+      expect(result).toEqual({ total: 2, successCount: 2, failureCount: 0, failures: [] })
+    })
+
+    it('单条失败不阻断其它产品，失败原因随结果返回', async () => {
+      vi.mocked(query).mockResolvedValue([
+        { id: 'p1', title: '产品一' },
+        { id: 'p2', title: '产品二' },
+        { id: 'p3', title: '产品三' },
+      ])
+      mockExistingPublishedRows()
+      vi.mocked(updateProduct).mockImplementation(async (id: string) => {
+        if (id === 'p2') throw new Error('该商品已被管理员下架，仅管理员可恢复')
+        return undefined
+      })
+
+      const result = await productService.offlineAllPublished('m1')
+
+      expect(result.total).toBe(3)
+      expect(result.successCount).toBe(2)
+      expect(result.failureCount).toBe(1)
+      expect(result.failures).toEqual([
+        {
+          productId: 'p2',
+          productTitle: '产品二',
+          reason: '该商品已被管理员下架，仅管理员可恢复',
+        },
+      ])
+      expect(updateProduct).toHaveBeenCalledWith('p3', expect.objectContaining({ status: 'offline' }))
+    })
+
+    it('没有已发布产品时返回全 0，不触发任何写入', async () => {
+      vi.mocked(query).mockResolvedValue([])
+
+      const result = await productService.offlineAllPublished('m1')
+
+      expect(result).toEqual({ total: 0, successCount: 0, failureCount: 0, failures: [] })
+      expect(updateProduct).not.toHaveBeenCalled()
     })
   })
 
