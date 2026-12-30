@@ -368,6 +368,107 @@ export interface ParseGridOptions {
   headerSourceIndex?: number
 }
 
+/** 列对齐时参与统计的数据行数（够用即可，避免被表尾噪声影响） */
+const ALIGN_SAMPLE_ROWS = 8
+
+/** 字段值的「形状」：只用于续页列对齐的投票，不参与字段校验 */
+const FIELD_SHAPES: Partial<Record<FieldKey, (text: string) => boolean>> = {
+  marginAccount: (text) => isNumberLike(text),
+  bankCardNo: (text) => isNumberLike(text),
+  openDate: (text) => DATE_PATTERN.test(text),
+  salespersonCode: (text) => /^\d{6,12}$/.test(text),
+  brokerCode: (text) => /^\d{1,5}$/.test(text),
+  branchCode: (text) => /^\d{1,6}$/.test(text),
+  brokerName: (text) => text.includes('证券') && text.length >= 4,
+  branchName: (text) => text.includes('营业部') || text.includes('证券营') || text.includes('分公司'),
+  customerName: (text) => /^[\u4e00-\u9fa5*]{2,6}$/.test(text),
+}
+
+/** 脱敏卡号/账号或长数字：形状判断（日期 8 位、营销编号 8 位都不算） */
+function isNumberLike(text: string): boolean {
+  const value = normalizeMaskedNumber(text)
+  return MASKED_NUMBER_PATTERN.test(value) || PLAIN_NUMBER_PATTERN.test(value)
+}
+
+export interface ColumnAlignment {
+  columns: Map<FieldKey, number>
+  /** 依据「卡号 + 开户日期 + 券商名称」都对齐成功才算可信 */
+  confident: boolean
+  /** 调整过的列（用于提示文案） */
+  notes: string[]
+}
+
+/**
+ * 续页列对齐：表头页与本页的列数/列起点可能不同（真实样本里同一张报表，
+ * 表头页「券商营业部编号」被 OCR 拆成两格 → 多出 1 列，续页却是 10 列），
+ * 此时直接套用表头页的列号会整体错位（卡号落到客户名称列）。
+ *
+ * 做法：用各字段的「值形状」（卡号/账号是脱敏长数字、开户日期是 8 位日期、
+ * 券商名称含「证券」等）在本页数据上投票选列，距离表头页列号最近者优先。
+ * 只有卡号 + 开户日期 + 券商名称都选到列时才认定对齐可信，否则仍按「列结构不匹配」转人工。
+ */
+export function alignContinuationColumns(base: HeaderMapping, grid: TableGrid): ColumnAlignment {
+  const sampleRows: number[] = []
+  for (let row = 0; row < grid.rowCount && sampleRows.length < ALIGN_SAMPLE_ROWS; row += 1) {
+    const hasCell = grid.cells.some(
+      (cell) => cell.row <= row && cell.row + cell.rowSpan - 1 >= row && compactText(cell.text)
+    )
+    if (hasCell) sampleRows.push(row)
+  }
+
+  const columns = new Map<FieldKey, number>(base.columns)
+  const notes: string[] = []
+  const decided = new Set<FieldKey>()
+  for (const [field, baseCol] of base.columns) {
+    const shape = FIELD_SHAPES[field]
+    if (!shape || sampleRows.length === 0) continue
+    let best: { col: number; ratio: number; distance: number } | null = null
+    for (let col = 0; col < grid.colCount; col += 1) {
+      let total = 0
+      let hits = 0
+      for (const row of sampleRows) {
+        const text = compactText(cellTextAt(grid, row, col))
+        if (!text) continue
+        total += 1
+        if (shape(text)) hits += 1
+      }
+      if (total === 0) continue
+      const ratio = hits / total
+      if (ratio < 0.6) continue
+      const distance = Math.abs(col - baseCol)
+      if (!best || ratio > best.ratio + 1e-9 || (Math.abs(ratio - best.ratio) < 1e-9 && distance < best.distance)) {
+        best = { col, ratio, distance }
+      }
+    }
+    if (!best) continue
+    decided.add(field)
+    if (best.col !== baseCol) {
+      columns.set(field, best.col)
+      notes.push(`${FIELD_LABELS[field]}：第 ${baseCol + 1} 列 → 第 ${best.col + 1} 列`)
+    }
+  }
+
+  // 客户名称列本身没有稳定「形状」：若它落到了卡号/账号/日期等强形状字段的列上，
+  // 说明本页根本没有独立的姓名列（姓名被 OCR 并进了营业部名称），直接让位，
+  // 由营业部名称尾部还原逻辑处理，避免把卡号当成姓名。
+  const nameCol = columns.get('customerName')
+  if (nameCol !== undefined) {
+    const occupied = ['bankCardNo', 'marginAccount', 'openDate', 'salespersonCode', 'brokerName']
+      .map((field) => columns.get(field as FieldKey))
+      .filter((col): col is number => col !== undefined)
+    if (occupied.includes(nameCol)) columns.delete('customerName')
+  }
+
+  const brokerCol = columns.get('brokerName')
+  const cardCol = columns.get('bankCardNo')
+  const dateCol = columns.get('openDate')
+  // 只有「券商名称 + 卡号 + 开户日期」都在本页数据上真的校验到了，才算对齐可信
+  const confident = decided.has('brokerName') && decided.has('bankCardNo') && decided.has('openDate') &&
+    brokerCol !== undefined && cardCol !== undefined && dateCol !== undefined &&
+    cardCol !== dateCol && cardCol !== brokerCol
+  return { columns, confident, notes }
+}
+
 /**
  * 网格 → 明细行。imageIndex 用于行标识与多图溯源。
  *
@@ -394,11 +495,23 @@ export function parseCommissionGrid(
 
   const inherited = !ownHeader
   let structureIssue: string | undefined
+  let columns = header.columns
   if (inherited) {
     warnings.push(`本页无表头，已按「第 ${options.headerSourceIndex ?? 1} 张」的表头列映射解析`)
     if (options.inheritedColCount !== undefined && options.inheritedColCount !== grid.colCount) {
-      structureIssue = `列结构不匹配（表头 ${options.inheritedColCount} 列 / 本页 ${grid.colCount} 列），需人工核对`
-      warnings.push(structureIssue)
+      // 列数不一致：先用「值形状」在本页重新对齐，避免整体错位（卡号落到客户名称列）
+      const alignment = alignContinuationColumns(header, grid)
+      if (alignment.confident) {
+        columns = alignment.columns
+        warnings.push(
+          alignment.notes.length > 0
+            ? `本页列数与表头页不一致（表头 ${options.inheritedColCount} 列 / 本页 ${grid.colCount} 列），已按内容重新对齐：${alignment.notes.join('；')}`
+            : `本页列数与表头页不一致（表头 ${options.inheritedColCount} 列 / 本页 ${grid.colCount} 列），已按内容核对各列位置一致`
+        )
+      } else {
+        structureIssue = `列结构不匹配（表头 ${options.inheritedColCount} 列 / 本页 ${grid.colCount} 列），且无法按内容自动对齐，需人工核对`
+        warnings.push(structureIssue)
+      }
     }
   }
 
@@ -407,7 +520,7 @@ export function parseCommissionGrid(
   // 续页从第 0 行开始就是数据；有表头页从表头下一行开始
   const startRow = inherited ? 0 : header.row + 1
   for (let row = startRow; row < grid.rowCount; row += 1) {
-    const { values, raw } = readRowFields(grid, row, header.columns)
+    const { values, raw } = readRowFields(grid, row, columns)
     const broker = compactText(values.brokerName ?? '')
     const recoveredNotes: string[] = []
     // 客户名称常被 OCR 并进「券商营业部名称」列：先做确定性的重新切分，再校验
@@ -439,7 +552,7 @@ export function parseCommissionGrid(
       rowWarnings.push(...recoveredNotes)
     }
     // 低置信：格式校验之外，再叠加词块置信度
-    for (const field of header.columns.keys()) {
+    for (const field of columns.keys()) {
       const text = raw[field]
       if (!text) continue
       const confidence = cellConfidence(text, blocks)

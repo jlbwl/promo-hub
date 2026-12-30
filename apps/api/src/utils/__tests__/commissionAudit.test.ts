@@ -393,6 +393,105 @@ describe('匹配判定', () => {
   })
 })
 
+describe('续页列结构与表头页错位时按内容重新对齐', () => {
+  // 真实样本 430 页：表头「券商营业部编号」被 OCR 拆成两格 → 表头页 11 列；
+  // 续页 431 只有 10 列且缺「序号/客户名称」两格，直接套用表头页列号会整体错位
+  const baseGrid: TableGrid = {
+    rowCount: 2,
+    colCount: 11,
+    cells: [
+      { row: 0, col: 0, rowSpan: 1, colSpan: 1, text: '序号' },
+      { row: 0, col: 1, rowSpan: 1, colSpan: 1, text: '保证金账号' },
+      { row: 0, col: 2, rowSpan: 1, colSpan: 1, text: '券商编号' },
+      { row: 0, col: 3, rowSpan: 1, colSpan: 1, text: '券商名称' },
+      { row: 0, col: 4, rowSpan: 1, colSpan: 1, text: '券商营业部编号' },
+      { row: 0, col: 5, rowSpan: 1, colSpan: 1, text: '号' },
+      { row: 0, col: 6, rowSpan: 1, colSpan: 1, text: '券商营业部名称' },
+      { row: 0, col: 7, rowSpan: 1, colSpan: 1, text: '客户名称' },
+      { row: 0, col: 8, rowSpan: 1, colSpan: 1, text: '银行卡号' },
+      { row: 0, col: 9, rowSpan: 1, colSpan: 1, text: '开户日期' },
+      { row: 0, col: 10, rowSpan: 1, colSpan: 1, text: '营销人员编号' },
+      { row: 1, col: 0, rowSpan: 1, colSpan: 1, text: '1' },
+      { row: 1, col: 1, rowSpan: 1, colSpan: 1, text: '88881050****4904' },
+      { row: 1, col: 2, rowSpan: 1, colSpan: 1, text: '105' },
+      { row: 1, col: 3, rowSpan: 1, colSpan: 1, text: '国投证券股份有限公司' },
+      { row: 1, col: 4, rowSpan: 1, colSpan: 1, text: '9066' },
+      { row: 1, col: 6, rowSpan: 1, colSpan: 1, text: '西安朱雀大街证券营业部' },
+      { row: 1, col: 7, rowSpan: 1, colSpan: 1, text: '鲁*锋' },
+      { row: 1, col: 8, rowSpan: 1, colSpan: 1, text: '62170012900****3664' },
+      { row: 1, col: 9, rowSpan: 1, colSpan: 1, text: '20261127' },
+      { row: 1, col: 10, rowSpan: 1, colSpan: 1, text: '78578519' },
+    ],
+  }
+
+  // 续页：无序号列、无客户名称列（姓名被并进营业部名称），卡号在第 8 列
+  const continuation: TableGrid = {
+    rowCount: 1,
+    colCount: 10,
+    cells: [
+      { row: 0, col: 1, rowSpan: 1, colSpan: 1, text: '88880130****4445' },
+      { row: 0, col: 2, rowSpan: 1, colSpan: 1, text: '013' },
+      { row: 0, col: 3, rowSpan: 1, colSpan: 1, text: '国泰海通证券股份有限公司' },
+      { row: 0, col: 4, rowSpan: 1, colSpan: 1, text: '4301' },
+      { row: 0, col: 5, rowSpan: 1, colSpan: 1, text: '国泰海通证券湖南长沙五一大道第一一一证券营朱*' },
+      { row: 0, col: 7, rowSpan: 1, colSpan: 1, text: '62153403008****0209' },
+      { row: 0, col: 8, rowSpan: 1, colSpan: 1, text: '20261204' },
+      { row: 0, col: 9, rowSpan: 1, colSpan: 1, text: '78578519' },
+    ],
+  }
+
+  it('按内容对齐后续页字段不错位，且不再判「列结构不匹配」', () => {
+    const result = parseCommissionGrids([
+      { imageIndex: 0, fileName: '430.jpg', grid: baseGrid, blocks: [] },
+      { imageIndex: 1, fileName: '431.jpg', grid: continuation, blocks: [] },
+    ])
+    const row = result.rows.find((item) => item.imageIndex === 1)
+    expect(row).toBeDefined()
+    expect(row?.structureIssue).toBeUndefined()
+    expect(row?.marginAccount).toBe('88880130****4445')
+    expect(row?.bankCardNo).toBe('62153403008****0209')
+    expect(row?.openDate).toBe('20261204')
+    expect(row?.salespersonCode).toBe('78578519')
+    expect(row?.brokerKey).toBe('国泰海通证券')
+    expect(row?.customerName).toBe('朱*')
+    expect(result.warnings.join('')).toContain('已按内容重新对齐')
+  })
+
+  it('对齐后的续页行可以正常命中（真实样本：朱* ↔ 朱婕 国泰海通待审核）', () => {
+    const result = parseCommissionGrids([
+      { imageIndex: 0, fileName: '430.jpg', grid: baseGrid, blocks: [] },
+      { imageIndex: 1, fileName: '431.jpg', grid: continuation, blocks: [] },
+    ])
+    const preview = matchCommissionRows(result.rows, [
+      orderOf({ id: 'o_zhujie', optionLabel: '国泰海通证券', userName: '朱婕', productName: '建行三方-数据z' }),
+    ])
+    const target = preview.find((row) => row.customerName === '朱*')
+    expect(target?.status).toBe('matched')
+    expect(target?.orderId).toBe('o_zhujie')
+  })
+
+  it('内容不足以对齐时仍标「列结构不匹配」并禁止自动审核', () => {
+    const broken: TableGrid = {
+      rowCount: 1,
+      colCount: 6,
+      cells: [
+        { row: 0, col: 0, rowSpan: 1, colSpan: 1, text: '88880130****4445' },
+        { row: 0, col: 1, rowSpan: 1, colSpan: 1, text: '国泰海通证券股份有限公司' },
+        { row: 0, col: 2, rowSpan: 1, colSpan: 1, text: '朱*' },
+      ],
+    }
+    const result = parseCommissionGrids([
+      { imageIndex: 0, fileName: '430.jpg', grid: baseGrid, blocks: [] },
+      { imageIndex: 1, fileName: '431.jpg', grid: broken, blocks: [] },
+    ])
+    const warnings = result.warnings.join('\n')
+    expect(warnings).toContain('列结构不匹配')
+    expect(warnings).toContain('无法按内容自动对齐')
+    // 该页不产出可信行：解析不出字段的行直接跳过，并提示原因，不会带着错位字段进入审核
+    expect(result.rows.every((row) => row.imageIndex === 0)).toBe(true)
+  })
+})
+
 describe('客户名称被 OCR 并进营业部名称列（真实样本 431 页）', () => {
   it('客户名称列为空、营业部名称尾部带姓名时还原并标注来源', () => {
     const grid = buildGrid([
