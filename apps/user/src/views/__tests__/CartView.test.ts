@@ -163,18 +163,6 @@ describe('收藏环形轮播中的已下架产品', () => {
     )
   })
 
-  it('「直接做单」按钮作用在当前居中卡上，同样带 order=1 跳转', async () => {
-    const wrapper = mountCart()
-    await flushPromises()
-
-    await wrapper.find('.ring-actions__primary').trigger('click')
-    await flushPromises()
-
-    expect(push).toHaveBeenCalledWith(
-      expect.objectContaining({ path: '/product/p_c1', query: expect.objectContaining({ order: '1' }) })
-    )
-  })
-
   it('产品已被删除（状态为空串）时同样按已下架处理', async () => {
     answerWith([makeItem({ id: 'c3', productId: 'p_gone', productStatus: '' })])
 

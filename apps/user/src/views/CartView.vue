@@ -48,34 +48,12 @@
             @update:active-index="handleActiveIndexChange"
           />
 
-          <!-- 居中卡的操作条：做单与单项取消收藏，批量移除仍在底部操作条 -->
-          <div
-            v-if="!manageMode"
-            class="ring-actions"
-          >
-            <van-button
-              round
-              size="small"
-              class="ring-actions__ghost"
-              @click="handleRemoveActive"
-            >
-              取消收藏
-            </van-button>
-            <van-button
-              type="primary"
-              round
-              size="small"
-              class="ring-actions__primary"
-              @click="handleOrderActive"
-            >
-              直接做单
-            </van-button>
-          </div>
+          <!-- 管理模式下给一句提示：移除走底部「批量移除」，页面上不再有单项按钮 -->
           <p
-            v-else
+            v-if="manageMode"
             class="ring-tip"
           >
-            勾选要移除的收藏，用底部「批量移除」一起取消
+            点卡片勾选要移除的收藏，用底部「批量移除」一起取消
           </p>
         </template>
 
@@ -221,11 +199,6 @@ const activeIndex = ref(0)
 // 全选基数必须是「当前可见」的收藏：筛选态下不能把看不见的项一起勾上
 const allSelected = computed(
   () => visibleItems.value.length > 0 && selectedIds.value.length === visibleItems.value.length
-)
-
-/** 轮播停留的那张收藏：做单 / 取消收藏都作用在它身上 */
-const activeItem = computed<CartItemEntity | null>(
-  () => visibleItems.value[activeIndex.value] || null
 )
 
 /**
@@ -383,43 +356,6 @@ const handleOrder = (item: CartItemEntity) => {
   })
 }
 
-/** 操作条：对当前居中卡直接做单 */
-const handleOrderActive = () => {
-  if (!activeItem.value) return
-  handleOrder(activeItem.value)
-}
-
-/**
- * 取消单条收藏
- */
-const handleRemove = async (item: CartItemEntity) => {
-  try {
-    const res = await del(`/cart/${item.id}`)
-    if (res.code === 0) {
-      showToast('已取消收藏')
-      // 从列表中移除
-      const index = cartItems.value.findIndex(i => i.id === item.id)
-      if (index > -1) {
-        cartItems.value.splice(index, 1)
-      }
-    } else {
-      showToast(res.message || '取消收藏失败')
-    }
-  } catch (error) {
-    logger.error('[CartView] 取消收藏失败:', error)
-    showToast(getErrorMessage(error, '取消收藏失败'))
-  }
-}
-
-/** 操作条：取消当前居中卡的收藏 */
-const handleRemoveActive = async () => {
-  if (!activeItem.value) return
-  await handleRemove(activeItem.value)
-  // 删掉的是最后一张时，游标回退到新的末位，避免操作条指向不存在的卡片
-  const last = visibleItems.value.length - 1
-  if (activeIndex.value > last) activeIndex.value = Math.max(last, 0)
-}
-
 /**
  * 批量移除所选收藏
  */
@@ -490,32 +426,6 @@ onMounted(() => {
   }
 }
 
-// 居中卡操作条：取消收藏靠左收缩，直接做单占满剩余宽度
-.ring-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 max(14px, env(safe-area-inset-left));
-  margin-top: 4px;
-
-  .ring-actions__ghost {
-    flex: none;
-    height: 34px;
-    padding: 0 16px;
-    font-size: 12px;
-    color: var(--ink-2);
-    background: var(--surface);
-    border-color: var(--line);
-  }
-
-  .ring-actions__primary {
-    flex: 1;
-    height: 34px;
-    font-size: 13px;
-    letter-spacing: 0.04em;
-  }
-}
-
 .ring-tip {
   margin: 6px 0 0;
   text-align: center;
@@ -561,7 +471,7 @@ onMounted(() => {
   }
 }
 
-// 桌面 / 宽屏：轮播与操作条限宽居中，固定操作条跟随内容宽度
+// 桌面 / 宽屏：轮播限宽居中，固定操作条跟随内容宽度
 @include desktop {
   .cart-content {
     max-width: 880px;
@@ -571,12 +481,6 @@ onMounted(() => {
     &.has-batch-bar {
       padding-bottom: calc(80px + env(safe-area-inset-bottom));
     }
-  }
-
-  .ring-actions {
-    max-width: 360px;
-    margin: 6px auto 0;
-    padding: 0;
   }
 
   // 桌面端底部 Tabbar 已隐藏，操作条直接贴底
