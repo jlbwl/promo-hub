@@ -45,6 +45,15 @@ export const analyzeCommissionAudit = async (req: Request, res: Response): Promi
       return
     }
 
+    // 手工指定表头来源（0 起，对应上传顺序）：仅接受非负整数，其它形态忽略走自动判定
+    const rawHeaderIndex = (req.body ?? {}).headerImageIndex
+    const parsedHeaderIndex = Number(rawHeaderIndex)
+    const headerImageIndex =
+      rawHeaderIndex !== undefined && rawHeaderIndex !== null && rawHeaderIndex !== '' &&
+      Number.isInteger(parsedHeaderIndex) && parsedHeaderIndex >= 0
+        ? parsedHeaderIndex
+        : undefined
+
     const result = await commissionAuditService.analyze({
       managerId: user.id,
       images: files.map((file) => ({
@@ -53,6 +62,7 @@ export const analyzeCommissionAudit = async (req: Request, res: Response): Promi
         mimetype: file.mimetype,
         buffer: file.buffer,
       })),
+      ...(headerImageIndex === undefined ? {} : { headerImageIndex }),
     })
 
     const suffix = result.summary.matched > 0 ? `识别完成，${result.summary.matched} 条唯一命中` : '识别完成，未发现唯一命中'

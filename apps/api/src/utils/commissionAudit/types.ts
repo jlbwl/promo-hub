@@ -39,6 +39,11 @@ export interface CommissionAuditRow {
   amount: number | null
   /** 识别置信度偏低/格式不合法的字段中文名（空数组表示全部通过格式校验） */
   lowConfidenceFields: string[]
+  /**
+   * 列结构问题：续页（无表头）的列数与表头页不一致时给出具体差异，
+   * 该页所有行都禁止自动勾选，必须人工核对。
+   */
+  structureIssue?: string
   /** 行级提醒（如序号粘连、字段缺失） */
   warnings: string[]
   /** 该行拼回的原文，供人工排查 */
@@ -126,6 +131,8 @@ export interface CommissionAuditAnalyzeResult {
   summary: CommissionAuditSummary
   rows: CommissionAuditPreviewRow[]
   images: CommissionAuditImage[]
+  /** 实际使用的表头来源（0 起，多图续页共用这套列映射）；未识别到表头为 null */
+  headerImageIndex: number | null
   /** 批次级提醒：识别质量、重复上传、忽略的重复图片等 */
   warnings: string[]
 }

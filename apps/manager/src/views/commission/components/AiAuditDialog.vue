@@ -33,7 +33,26 @@
           选择截图
         </el-button>
       </el-upload>
-      <span class="upload-hint">支持 1-5 张 JPG / PNG，单张 ≤ 8MB</span>
+      <span class="upload-hint">支持 1-5 张 JPG / PNG，单张 ≤ 8MB；多页截图可一起上传，续页自动沿用首页表头</span>
+      <el-select
+        v-if="files.length > 1"
+        :model-value="headerImageIndex === null ? 'auto' : String(headerImageIndex)"
+        class="header-source-select"
+        size="small"
+        :disabled="analyzing || committing"
+        @update:model-value="handleHeaderSourceChange"
+      >
+        <el-option
+          label="表头来源：自动（第一张带表头的图）"
+          value="auto"
+        />
+        <el-option
+          v-for="(file, index) in files"
+          :key="`header-${index}`"
+          :label="`表头来源：第 ${index + 1} 张（${file.name}）`"
+          :value="String(index)"
+        />
+      </el-select>
       <el-button
         type="primary"
         plain
@@ -224,6 +243,12 @@
               >
                 低置信字段：{{ row.lowConfidenceFields.join('、') }}
               </div>
+              <div
+                v-if="row.structureIssue"
+                class="structure-issue"
+              >
+                {{ row.structureIssue }}
+              </div>
             </div>
           </template>
         </el-table-column>
@@ -291,6 +316,7 @@ const {
   files,
   analyzing,
   committing,
+  headerImageIndex,
   preview,
   results,
   selected,
@@ -343,6 +369,11 @@ const rowClassName = ({ row }: { row: AiAuditRow }): string => {
 
 const handleFileChange = (uploadFile: { raw?: File }): void => {
   if (uploadFile.raw) addFiles([uploadFile.raw])
+}
+
+/** 表头来源切换：auto → null（服务端自动判定第一张带表头的图） */
+const handleHeaderSourceChange = (value: string | number): void => {
+  headerImageIndex.value = value === 'auto' ? null : Number(value)
 }
 
 const handleAnalyze = async (): Promise<void> => {
@@ -455,6 +486,15 @@ defineExpose({ open })
 .low-confidence {
   font-size: 12px;
   color: var(--el-color-warning);
+}
+
+.structure-issue {
+  font-size: 12px;
+  color: var(--el-color-danger);
+}
+
+.header-source-select {
+  min-width: 240px;
 }
 
 .muted {

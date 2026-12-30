@@ -49,6 +49,8 @@ export interface AiAuditRow {
   salespersonCode: string
   amount: number | null
   lowConfidenceFields: string[]
+  /** 续页列结构与表头页不一致时的说明（该页行禁止自动审核） */
+  structureIssue?: string
   warnings: string[]
   rawText: string
   status: AiAuditMatchStatus
@@ -76,6 +78,8 @@ export interface AiAuditAnalyzeResult {
   summary: AiAuditSummary
   rows: AiAuditRow[]
   images: Array<{ fileName: string; width: number; height: number; tableFound: boolean; rowCount: number }>
+  /** 实际使用的表头来源（0 起）；无表头为 null */
+  headerImageIndex: number | null
   warnings: string[]
 }
 
@@ -127,6 +131,8 @@ export function useCommissionAiAudit() {
   const files = ref<File[]>([])
   const analyzing = ref(false)
   const committing = ref(false)
+  /** 手工指定的表头来源（0 起）；null 表示自动取第一张带表头的图 */
+  const headerImageIndex = ref<number | null>(null)
   const preview = ref<AiAuditAnalyzeResult | null>(null)
   const results = ref<AiAuditCommitResult | null>(null)
   /** 逐行勾选状态 */
@@ -169,17 +175,28 @@ export function useCommissionAiAudit() {
     if (next.length > MAX_IMAGES) {
       ElMessage.warning(`单次最多上传 ${MAX_IMAGES} 张截图`)
       files.value = next.slice(0, MAX_IMAGES)
+      clampHeaderIndex()
       return
     }
     files.value = next
+    clampHeaderIndex()
+  }
+
+  /** 表头来源图序不能越界（删图后自动回落到「自动」） */
+  const clampHeaderIndex = (): void => {
+    if (headerImageIndex.value !== null && headerImageIndex.value >= files.value.length) {
+      headerImageIndex.value = null
+    }
   }
 
   const removeFile = (index: number): void => {
     files.value = files.value.filter((_, i) => i !== index)
+    clampHeaderIndex()
   }
 
   const clearFiles = (): void => {
     files.value = []
+    headerImageIndex.value = null
   }
 
   const analyze = async (): Promise<void> => {
@@ -192,6 +209,8 @@ export function useCommissionAiAudit() {
     try {
       const form = new FormData()
       for (const file of files.value) form.append('images', file)
+      // 续页（无表头）默认继承第一张带表头的图；手工指定时把图序带上去
+      if (headerImageIndex.value !== null) form.append('headerImageIndex', String(headerImageIndex.value))
       const res = await post<AiAuditAnalyzeResult>('/commission-audit/analyze', form, {
         headers: { 'Content-Type': 'multipart/form-data' },
         // 多图 + 云端 OCR，放宽超时
@@ -263,6 +282,7 @@ export function useCommissionAiAudit() {
 
   const reset = (): void => {
     files.value = []
+    headerImageIndex.value = null
     preview.value = null
     results.value = null
     selected.value = {}
@@ -273,6 +293,7 @@ export function useCommissionAiAudit() {
     files,
     analyzing,
     committing,
+    headerImageIndex,
     preview,
     results,
     selected,

@@ -212,6 +212,16 @@ export function matchCommissionRows(
 ): CommissionAuditPreviewRow[] {
   const preview = rows.map((row) => ({ ...row, ...matchRow(row, orders) }))
 
+  // 续页列结构不匹配：字段可能整体错位，命中结果一律降级为「待确认」，禁止自动勾选
+  for (const row of preview) {
+    if (!row.structureIssue) continue
+    if (row.status === 'matched') {
+      row.status = 'suggested'
+      row.fallback = true
+    }
+    row.reason = `${row.reason}；${row.structureIssue}`
+  }
+
   // 同一订单被多行命中
   const orderHits = new Map<string, CommissionAuditPreviewRow[]>()
   for (const row of preview) {

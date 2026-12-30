@@ -71,6 +71,7 @@ function previewOf(rows: AiAuditRow[]): AiAuditAnalyzeResult {
     },
     rows,
     images: [],
+    headerImageIndex: 0,
     warnings: [],
   }
 }

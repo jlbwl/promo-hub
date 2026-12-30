@@ -113,23 +113,55 @@ function headerFieldOf(text: string): FieldKey | null {
   return null
 }
 
-interface HeaderMapping {
+/** 表头映射：列语义 + 列数基准（续页继承时用于列结构比对） */
+export interface HeaderMapping {
   /** 表头所在行号（取最后一个命中行，兼容「序号」独占一行、其余列在下一行） */
   row: number
   /** 字段 → 列号 */
   columns: Map<FieldKey, number>
+  /** 表头页的表格总列数 */
+  colCount: number
 }
 
-/** 在网格中定位表头：必须能定位到券商名称 + 客户名称 + 卡号/账号，否则视为未找到 */
-function detectHeader(grid: TableGrid): HeaderMapping | null {
-  // 表头可能横跨两行：先按行收集，再合并（后出现的行覆盖先出现的同名列）
-  const byRow = new Map<number, Map<FieldKey, number>>()
+/**
+ * 表头兜底别名：只在「逐格精确命中」失败后启用，用于 OCR 把表头拆字/近似字的情况
+ * （`银行卡 号`、`银行卡` + `号` 分两格）。保守起见，已识别到的字段不再被别名覆盖。
+ */
+const HEADER_ALIASES: Array<{ key: FieldKey; test: (text: string) => boolean }> = [
+  { key: 'branchCode', test: (text) => text.includes('营业部') && text.includes('编号') },
+  { key: 'branchName', test: (text) => text.includes('营业部') && (text.includes('名称') || text === '营业部') },
+  { key: 'brokerName', test: (text) => text.includes('券商') && (text.includes('名称') || text.includes('全称')) },
+  { key: 'customerName', test: (text) => text.includes('客户') },
+  { key: 'bankCardNo', test: (text) => text.includes('卡号') },
+  { key: 'marginAccount', test: (text) => text.includes('保证金') || text.includes('资金账') },
+  { key: 'openDate', test: (text) => text.includes('开户日') },
+  { key: 'salespersonCode', test: (text) => text.includes('营销') || text.includes('客户经理') },
+]
+
+/** 相邻格拼接的最大格数：表头被拆成 2-3 格时仍能拼回原词 */
+const MAX_HEADER_JOIN_CELLS = 3
+
+/** 判断一行是否已凑齐「可作为表头」的关键列 */
+function isHeaderComplete(columns: Map<FieldKey, number>): boolean {
+  if (!columns.has('brokerName') || !columns.has('customerName')) return false
+  return columns.has('bankCardNo') || columns.has('marginAccount')
+}
+
+/**
+ * 在网格中定位表头：必须能定位到券商名称 + 客户名称 + 卡号/账号，否则视为未找到。
+ *
+ * 兼容三种 OCR 噪声：
+ * - 表头横跨两行（`序号` 独占一行、其余列在下一行）→ 逐行合并；
+ * - 表头文字带空格/被拆行（`银行卡 号`）→ 格内空白先压缩再匹配；
+ * - 表头被拆成相邻两格（`银行卡` | `号`）→ 相邻格拼接 + 别名兜底。
+ */
+export function detectHeaderMapping(grid: TableGrid): HeaderMapping | null {
+  const byRow = new Map<number, TableGridCell[]>()
   for (const cell of grid.cells) {
-    const field = headerFieldOf(cell.text)
-    if (!field) continue
-    const rowMap = byRow.get(cell.row) ?? new Map<FieldKey, number>()
-    if (!rowMap.has(field)) rowMap.set(field, cell.col)
-    byRow.set(cell.row, rowMap)
+    if (!compactText(cell.text)) continue
+    const list = byRow.get(cell.row) ?? []
+    list.push(cell)
+    byRow.set(cell.row, list)
   }
   if (byRow.size === 0) return null
 
@@ -137,17 +169,31 @@ function detectHeader(grid: TableGrid): HeaderMapping | null {
   const merged = new Map<FieldKey, number>()
   let headerRow = rows[0]
   for (const row of rows) {
-    const rowMap = byRow.get(row) as Map<FieldKey, number>
-    for (const [field, col] of rowMap) merged.set(field, col)
+    const cells = [...(byRow.get(row) ?? [])].sort((a, b) => a.col - b.col)
+    // pass A：逐格精确命中
+    for (const cell of cells) {
+      const field = headerFieldOf(cell.text)
+      if (field && !merged.has(field)) merged.set(field, cell.col)
+    }
+    // pass B：相邻格拼接（兼容表头被拆格），只补尚未识别的字段
+    for (let index = 0; index < cells.length; index += 1) {
+      const parts = [compactText(cells[index].text)]
+      const limit = Math.min(index + MAX_HEADER_JOIN_CELLS, cells.length)
+      for (let next = index + 1; next < limit; next += 1) {
+        parts.push(compactText(cells[next].text))
+        const label = parts.join('')
+        const field = headerFieldOf(label) ?? HEADER_ALIASES.find((alias) => alias.test(label))?.key ?? null
+        if (field && !merged.has(field)) merged.set(field, cells[index].col)
+      }
+    }
     // 关键列齐备时即认定为表头（避免把数据行里偶尔出现的「姓名」当表头）
-    if (merged.has('brokerName') && merged.has('customerName') && (merged.has('bankCardNo') || merged.has('marginAccount'))) {
+    if (isHeaderComplete(merged)) {
       headerRow = row
       break
     }
   }
-  if (!merged.has('brokerName') || !merged.has('customerName')) return null
-  if (!merged.has('bankCardNo') && !merged.has('marginAccount')) return null
-  return { row: headerRow, columns: merged }
+  if (!isHeaderComplete(merged)) return null
+  return { row: headerRow, columns: merged, colCount: grid.colCount }
 }
 
 /** 单元格置信度：取与之文字匹配的词块最低置信度；无词块信息返回 null（不据此判低） */
@@ -247,25 +293,59 @@ export interface ParseGridResult {
   /** 该图的解析提醒（表头缺失、跳过行等） */
   warnings: string[]
   headerFound: boolean
+  /** 本页自身识别到的表头；续页继承时为 null */
+  header: HeaderMapping | null
+}
+
+/** 续页继承表头的参数 */
+export interface ParseGridOptions {
+  /** 本页无表头时使用的表头映射（来自表头页） */
+  inherited?: HeaderMapping
+  /** 表头页列数：与本页列数不一致时按「列结构不匹配」处理 */
+  inheritedColCount?: number
+  /** 表头来源图序（1 起，仅用于提示文案） */
+  headerSourceIndex?: number
 }
 
 /**
  * 网格 → 明细行。imageIndex 用于行标识与多图溯源。
+ *
+ * 有表头用自身表头；无表头（续页）用 options.inherited 继承；两者都没有时
+ * 返回空行 + 可操作提示，由批次层汇总给操作者。
  */
 export function parseCommissionGrid(
   grid: TableGrid,
   imageIndex: number,
-  blocks: OcrBlock[] = []
+  blocks: OcrBlock[] = [],
+  options: ParseGridOptions = {}
 ): ParseGridResult {
   const warnings: string[] = []
-  const header = detectHeader(grid)
+  const ownHeader = detectHeaderMapping(grid)
+  const header = ownHeader ?? options.inherited ?? null
   if (!header) {
-    return { rows: [], warnings: ['未在截图中识别到「券商名称 / 客户名称 / 银行卡号」表头'], headerFound: false }
+    return {
+      rows: [],
+      warnings: ['未在本页识别到表头（券商名称/客户名称/银行卡号），也没有可继承的表头'],
+      headerFound: false,
+      header,
+    }
+  }
+
+  const inherited = !ownHeader
+  let structureIssue: string | undefined
+  if (inherited) {
+    warnings.push(`本页无表头，已按「第 ${options.headerSourceIndex ?? 1} 张」的表头列映射解析`)
+    if (options.inheritedColCount !== undefined && options.inheritedColCount !== grid.colCount) {
+      structureIssue = `列结构不匹配（表头 ${options.inheritedColCount} 列 / 本页 ${grid.colCount} 列），需人工核对`
+      warnings.push(structureIssue)
+    }
   }
 
   const rows: CommissionAuditRow[] = []
   let dataRowIndex = 0
-  for (let row = header.row + 1; row < grid.rowCount; row += 1) {
+  // 续页从第 0 行开始就是数据；有表头页从表头下一行开始
+  const startRow = inherited ? 0 : header.row + 1
+  for (let row = startRow; row < grid.rowCount; row += 1) {
     const { values, raw } = readRowFields(grid, row, header.columns)
     const broker = compactText(values.brokerName ?? '')
     const customer = compactText(values.customerName ?? '')
@@ -313,6 +393,7 @@ export function parseCommissionGrid(
       salespersonCode: compactText(values.salespersonCode ?? ''),
       amount: parseAmount(values.amount),
       lowConfidenceFields: low,
+      ...(structureIssue ? { structureIssue } : {}),
       warnings: rowWarnings,
       rawText,
     })
@@ -320,21 +401,68 @@ export function parseCommissionGrid(
   }
 
   if (rows.length === 0) warnings.push('表头识别成功，但没有解析出任何数据行')
-  return { rows, warnings, headerFound: true }
+  return { rows, warnings, headerFound: true, header: ownHeader }
 }
 
-/** 多图解析：行标识带上图序，警告带上图名 */
+/** 无表头时的可操作提示：告诉操作者怎么补救，而不是直接失败 */
+const NO_HEADER_HINT =
+  '未在截图中识别到表头（券商名称/客户名称/银行卡号）。请连同带表头的首页截图一起上传（多页截图会按首页表头解析续页），或在预览里手动指定提供表头的截图'
+
+/**
+ * 多图解析：以「本批次第一张带表头的图」为表头基准，续页（无表头）按同一套列映射解析。
+ *
+ * - 行标识 `${imageIndex}-${rowIndex}` 能看出属于第几张图；
+ * - 续页列数与表头页不一致时，该页所有行标 structureIssue（列结构不匹配），禁止自动审核；
+ * - 全批次都没有表头时返回空行 + 可操作提示。
+ */
 export function parseCommissionGrids(
-  grids: Array<{ imageIndex: number; fileName: string; grid: TableGrid; blocks: OcrBlock[] }>
-): { rows: CommissionAuditRow[]; warnings: string[] } {
+  grids: Array<{ imageIndex: number; fileName: string; grid: TableGrid; blocks: OcrBlock[] }>,
+  options: { headerImageIndex?: number } = {}
+): {
+  rows: CommissionAuditRow[]
+  warnings: string[]
+  headerFound: boolean
+  /** 实际使用的表头来源图序（0 起），无表头为 null */
+  headerImageIndex: number | null
+} {
   const rows: CommissionAuditRow[] = []
   const warnings: string[] = []
-  for (const item of grids) {
-    const parsed = parseCommissionGrid(item.grid, item.imageIndex, item.blocks)
+  if (grids.length === 0) return { rows, warnings, headerFound: false, headerImageIndex: null }
+
+  const headers = grids.map((item) => detectHeaderMapping(item.grid))
+
+  // 表头基准：显式指定的图优先，其次本批次第一张带表头的图
+  const explicit = options.headerImageIndex
+  let baseIndex = -1
+  if (explicit !== undefined && Number.isInteger(explicit)) {
+    baseIndex = headers.findIndex((header, index) => Boolean(header) && grids[index].imageIndex === explicit)
+  }
+  const explicitFound = baseIndex >= 0
+  if (!explicitFound) baseIndex = headers.findIndex((header) => header !== null)
+  if (explicit !== undefined && !explicitFound && baseIndex >= 0) {
+    warnings.push(`指定的表头来源（第 ${explicit + 1} 张）未识别到表头，已改用「第 ${grids[baseIndex].imageIndex + 1} 张」`)
+  }
+
+  const baseHeader = baseIndex >= 0 ? headers[baseIndex] : null
+  const baseGrid = baseIndex >= 0 ? grids[baseIndex] : null
+  if (!baseHeader || !baseGrid) {
+    return { rows, warnings: [NO_HEADER_HINT], headerFound: false, headerImageIndex: null }
+  }
+  const baseImageIndex = baseGrid.imageIndex + 1
+  const multiImage = new Set(grids.map((item) => item.imageIndex)).size > 1
+
+  for (let index = 0; index < grids.length; index += 1) {
+    const item = grids[index]
+    const inherited = headers[index] ? undefined : baseHeader
+    const parsed = parseCommissionGrid(item.grid, item.imageIndex, item.blocks, {
+      ...(inherited
+        ? { inherited, inheritedColCount: baseHeader.colCount, headerSourceIndex: baseImageIndex }
+        : {}),
+    })
     for (const warning of parsed.warnings) {
-      warnings.push(grids.length > 1 ? `「${item.fileName}」${warning}` : warning)
+      warnings.push(multiImage ? `「${item.fileName}」${warning}` : warning)
     }
     rows.push(...parsed.rows)
   }
-  return { rows, warnings }
+  return { rows, warnings, headerFound: true, headerImageIndex: baseGrid.imageIndex }
 }

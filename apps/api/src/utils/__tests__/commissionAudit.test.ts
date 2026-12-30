@@ -9,10 +9,12 @@ import {
   brokerNamesCompatible,
   brokerKeyOf,
   compareMaskedNumber,
+  detectHeaderMapping,
   matchCommissionRows,
   nameMaskCompatible,
   normalizeBrokerName,
   parseCommissionGrid,
+  parseCommissionGrids,
   summarizeAuditRows,
   type CommissionAuditRow,
   type MatchableOrder,
@@ -129,6 +131,137 @@ describe('截图表格解析', () => {
     }, 0)
     expect(parsed.headerFound).toBe(false)
     expect(parsed.rows).toHaveLength(0)
+  })
+})
+
+/** 续页网格：无表头，直接从数据行开始（与真实样本 431 一致） */
+function buildContinuationGrid(rows: string[][], colCount = 10): TableGrid {
+  const cells = rows.flatMap((row, rowIndex) =>
+    row.map((text, colIndex) => ({ row: rowIndex, col: colIndex, rowSpan: 1, colSpan: 1, text }))
+  )
+  return { rowCount: rows.length, colCount, cells }
+}
+
+const PAGE1_ROWS = [
+  ['1', '88881050****4904', '105', '国投证券股份有限公司', '9066', '西安朱雀大街证券营业部', '鲁*锋', '62170012900****3664', '20261127', '78578519'],
+  ['2', '88880790****6380', '79', '东吴证券股份有限公司', '750', '长沙人民中路证券营业部', '吴*晓', '62170030201****4516', '20261130', '78578519'],
+]
+
+const PAGE2_ROWS = [
+  ['35', '88880210****0181', '021', '东方证券股份有限公司', '0613', '东方证券股份有限公司长沙芙蓉南路证券营业部', '瞿*伟', '62153403004****3314', '20261204', '78578519'],
+  ['36', '88880780****1621', '078', '中国银河证券股份有限公司', '13403', '柳州友谊路证券营业部', '吴*晓', '62170030201****4516', '20261204', '78578519'],
+]
+
+describe('多图：续页继承首页表头', () => {
+  it('续页无表头时按首页列映射解析并与首页合并', () => {
+    const result = parseCommissionGrids([
+      { imageIndex: 0, fileName: 'page1.jpg', grid: buildGrid(PAGE1_ROWS), blocks: [] },
+      { imageIndex: 1, fileName: 'page2.jpg', grid: buildContinuationGrid(PAGE2_ROWS), blocks: [] },
+    ])
+
+    expect(result.headerFound).toBe(true)
+    expect(result.headerImageIndex).toBe(0)
+    expect(result.rows).toHaveLength(4)
+    // 行标识能看出属于第几张图
+    expect(result.rows.map((row) => row.rowKey)).toEqual(['0-0', '0-1', '1-0', '1-1'])
+    // 续页字段对齐（券商/客户/卡号都落在正确列）
+    const page2Row = result.rows[2]
+    expect(page2Row.imageIndex).toBe(1)
+    expect(page2Row.brokerKey).toBe('东方证券')
+    expect(page2Row.customerName).toBe('瞿*伟')
+    expect(page2Row.bankCardNo).toBe('62153403004****3314')
+    expect(page2Row.marginAccount).toBe('88880210****0181')
+    expect(page2Row.structureIssue).toBeUndefined()
+    expect(result.warnings.some((warning) => warning.includes('本页无表头'))).toBe(true)
+  })
+
+  it('续页列数与表头不一致时标「列结构不匹配」并禁止自动审核', () => {
+    const narrow = PAGE2_ROWS.map((row) => row.slice(0, 8))
+    const result = parseCommissionGrids([
+      { imageIndex: 0, fileName: 'page1.jpg', grid: buildGrid(PAGE1_ROWS), blocks: [] },
+      { imageIndex: 1, fileName: 'page2.jpg', grid: buildContinuationGrid(narrow, 8), blocks: [] },
+    ])
+
+    const page2Row = result.rows.find((row) => row.imageIndex === 1)
+    expect(page2Row?.structureIssue).toContain('列结构不匹配')
+    expect(page2Row?.structureIssue).toContain('10 列')
+    expect(page2Row?.structureIssue).toContain('8 列')
+
+    // 命中也要降级为「待确认」，不允许自动勾选
+    const preview = matchCommissionRows(result.rows, [
+      orderOf({ id: 'o_df', optionLabel: '东方证券', userName: '瞿章伟' }),
+    ])
+    const target = preview.find((row) => row.customerName === '瞿*伟')
+    expect(target?.status).toBe('suggested')
+    expect(target?.fallback).toBe(true)
+    expect(target?.reason).toContain('列结构不匹配')
+  })
+
+  it('单张无表头截图给出可操作提示而不是直接失败', () => {
+    const result = parseCommissionGrids([
+      { imageIndex: 0, fileName: 'page2.jpg', grid: buildContinuationGrid(PAGE2_ROWS), blocks: [] },
+    ])
+    expect(result.headerFound).toBe(false)
+    expect(result.rows).toHaveLength(0)
+    expect(result.headerImageIndex).toBeNull()
+    expect(result.warnings.join('')).toContain('请连同带表头的首页截图一起上传')
+  })
+
+  it('可手工指定表头来源截图', () => {
+    // 第一张为续页、第二张才带表头：指定第 2 张（下标 1）为表头来源
+    const result = parseCommissionGrids([
+      { imageIndex: 0, fileName: 'page2.jpg', grid: buildContinuationGrid(PAGE2_ROWS), blocks: [] },
+      { imageIndex: 1, fileName: 'page1.jpg', grid: buildGrid(PAGE1_ROWS), blocks: [] },
+    ], { headerImageIndex: 1 })
+    expect(result.headerImageIndex).toBe(1)
+    expect(result.rows).toHaveLength(4)
+  })
+
+  it('指定的表头来源没有表头时回退到自动判定并提示', () => {
+    const result = parseCommissionGrids([
+      { imageIndex: 0, fileName: 'page1.jpg', grid: buildGrid(PAGE1_ROWS), blocks: [] },
+      { imageIndex: 1, fileName: 'page2.jpg', grid: buildContinuationGrid(PAGE2_ROWS), blocks: [] },
+    ], { headerImageIndex: 1 })
+    expect(result.headerImageIndex).toBe(0)
+    expect(result.warnings.join('')).toContain('未识别到表头')
+  })
+})
+
+describe('表头识别兼容 OCR 拆字', () => {
+  it('表头带空格（银行卡 号）仍能命中', () => {
+    const grid: TableGrid = {
+      rowCount: 2,
+      colCount: 3,
+      cells: [
+        { row: 0, col: 0, rowSpan: 1, colSpan: 1, text: '券商名称' },
+        { row: 0, col: 1, rowSpan: 1, colSpan: 1, text: '客户名称' },
+        { row: 0, col: 2, rowSpan: 1, colSpan: 1, text: '银行卡 号' },
+        { row: 1, col: 0, rowSpan: 1, colSpan: 1, text: '国投证券股份有限公司' },
+        { row: 1, col: 1, rowSpan: 1, colSpan: 1, text: '鲁*锋' },
+        { row: 1, col: 2, rowSpan: 1, colSpan: 1, text: '62170012900****3664' },
+      ],
+    }
+    const header = detectHeaderMapping(grid)
+    expect(header?.columns.get('bankCardNo')).toBe(2)
+    expect(parseCommissionGrid(grid, 0).rows[0].bankCardNo).toBe('62170012900****3664')
+  })
+
+  it('表头被拆成相邻两格（银行卡 | 号）仍能命中', () => {
+    const grid: TableGrid = {
+      rowCount: 2,
+      colCount: 4,
+      cells: [
+        { row: 0, col: 0, rowSpan: 1, colSpan: 1, text: '券商名称' },
+        { row: 0, col: 1, rowSpan: 1, colSpan: 1, text: '客户名称' },
+        { row: 0, col: 2, rowSpan: 1, colSpan: 1, text: '银行卡' },
+        { row: 0, col: 3, rowSpan: 1, colSpan: 1, text: '号' },
+        { row: 1, col: 0, rowSpan: 1, colSpan: 1, text: '国投证券股份有限公司' },
+        { row: 1, col: 1, rowSpan: 1, colSpan: 1, text: '鲁*锋' },
+        { row: 1, col: 2, rowSpan: 1, colSpan: 1, text: '62170012900****3664' },
+      ],
+    }
+    const header = detectHeaderMapping(grid)
+    expect(header?.columns.get('bankCardNo')).toBe(2)
   })
 })
 

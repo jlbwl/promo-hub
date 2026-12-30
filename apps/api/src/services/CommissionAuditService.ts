@@ -57,6 +57,11 @@ export interface AnalyzeImageInput {
 export interface AnalyzeInput {
   managerId: string
   images: AnalyzeImageInput[]
+  /**
+   * 手工指定表头来源（0 起，对应上传顺序）。
+   * 不传时默认取本批次第一张带表头的截图；续页（无表头）自动共用这套列映射。
+   */
+  headerImageIndex?: number
 }
 
 export interface CommitInput {
@@ -162,12 +167,16 @@ class CommissionAuditService {
       auditImages.push({ fileName: image.fileName, width, height, tableFound, rowCount, storageKey, fileHash })
     }
 
+    let headerImageIndex: number | null = null
     if (gridItems.length > 0) {
       const parsed = parseCommissionGrids(
-        gridItems.map((item) => ({ imageIndex: item.imageIndex, fileName: item.fileName, grid: item.grid, blocks: item.blocks }))
+        gridItems.map((item) => ({ imageIndex: item.imageIndex, fileName: item.fileName, grid: item.grid, blocks: item.blocks })),
+        // 手工指定表头来源（续页多时用于纠正自动判定）；未指定时按第一张带表头的图
+        input.headerImageIndex === undefined ? {} : { headerImageIndex: input.headerImageIndex }
       )
       rows.push(...parsed.rows)
       warnings.push(...parsed.warnings)
+      headerImageIndex = parsed.headerImageIndex
     }
     // 回填每张图的行数，便于前端展示识别概况
     for (let index = 0; index < auditImages.length; index += 1) {
@@ -197,6 +206,7 @@ class CommissionAuditService {
       summary: summarizeAuditRows(preview),
       rows: preview,
       images: auditImages,
+      headerImageIndex,
       warnings,
     }
 
