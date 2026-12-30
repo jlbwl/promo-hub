@@ -21,9 +21,10 @@ import type {
   CommissionAuditSummary,
 } from './types.js'
 import { brokerNamesCompatible } from './broker.js'
-import { compareMaskedNumber, isMaskedText, nameMaskCompatible } from './mask.js'
+import { compareMaskedNumber, isMaskedText, nameMaskCompatible, normalizeMaskedNumber, splitMasked } from './mask.js'
+import { isUsableCustomerName } from './table.js'
 
-/** 可参与匹配的佣金记录（来自 orders，已按渠道经理与删除标记过滤） */
+/** 可参与匹配的佣金记录（来自 orders，已按渠道经理过滤） */
 export interface MatchableOrder {
   id: string
   productName: string
@@ -33,12 +34,49 @@ export interface MatchableOrder {
   amount: number
   status: string
   createdAt: string
+  /** 已删除：不参与命中，只用于把「未命中」解释成「记录已被删除」 */
+  deleted?: boolean
+}
+
+/**
+ * 开户日期与做单日期的默认时间窗（天）。
+ *
+ * 业务事实：客户做单当天的数据可能过几天才在券商报表里出合格记录，
+ * 因此不能要求开户日期与做单日期同日。真实样本（建行_阿哲 57 条命中记录）的
+ * 分布是「开户日期 - 做单日期 = 0 天 55 条、1 天 2 条」，默认取 3 天留出余量，
+ * 可由 COMMISSION_AUDIT_DATE_WINDOW_DAYS 覆盖。
+ */
+export const DEFAULT_OPEN_DATE_WINDOW_DAYS = 3
+
+export interface MatchOptions {
+  /** 开户日期与做单时间允许相差的天数（越小越严） */
+  dateWindowDays?: number
 }
 
 /** 候选订单摘要最多展示条数 */
 const MAX_CANDIDATES = 5
 /** 关键字段：这些字段低置信时不自动勾选，必须人工核对 */
 const KEY_FIELDS = ['券商名称', '客户名称']
+
+/** YYYYMMDD / YYYY-MM-DD → 当天 0 点的时间戳；无法解析返回 null */
+function parseDay(value: string): number | null {
+  const digits = String(value ?? '').replace(/\D/g, '')
+  if (digits.length < 8) return null
+  const year = Number(digits.slice(0, 4))
+  const month = Number(digits.slice(4, 6))
+  const day = Number(digits.slice(6, 8))
+  if (!year || !month || !day) return null
+  const time = Date.parse(`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}T00:00:00+08:00`)
+  return Number.isFinite(time) ? time : null
+}
+
+/** 做单日期 - 开户日期（天）；任一缺失返回 null */
+function dayGap(openDate: string, createdAt: string): number | null {
+  const open = parseDay(openDate)
+  const created = parseDay(createdAt)
+  if (open === null || created === null) return null
+  return Math.round((created - open) / 86400000)
+}
 
 function toCandidate(order: MatchableOrder): CommissionAuditCandidate {
   return {
@@ -59,21 +97,38 @@ function lowConfidenceKeyFields(row: CommissionAuditRow): string[] {
 }
 
 /** 单行匹配（不含跨行重复判定） */
-export function matchRow(row: CommissionAuditRow, orders: MatchableOrder[]): CommissionAuditMatch {
+export function matchRow(
+  row: CommissionAuditRow,
+  orders: MatchableOrder[],
+  options: MatchOptions = {}
+): CommissionAuditMatch {
   const nameMasked = isMaskedText(row.customerName)
+  const dateWindowDays = options.dateWindowDays ?? DEFAULT_OPEN_DATE_WINDOW_DAYS
 
-  // 1) 券商 + 客户名称圈定候选
-  const sameCustomer = orders.filter((order) => {
+  // 1) 券商 + 客户名称圈定候选（已删除记录单独留作解释，绝不参与命中）
+  const sameCustomerAll = orders.filter((order) => {
     if (!brokerNamesCompatible(row.brokerName, order.optionLabel)) return false
     return nameMaskCompatible(row.customerName, order.userName)
   })
+  const sameCustomer = sameCustomerAll.filter((order) => !order.deleted)
 
   if (sameCustomer.length === 0) {
-    // 券商命中但姓名不匹配：给出可解释原因，便于操作者判断是脱敏规则不同还是数据未同步
-    const sameBroker = orders.filter((order) => brokerNamesCompatible(row.brokerName, order.optionLabel))
-    const reason = sameBroker.length > 0
-      ? `「${row.brokerKey || row.brokerName}」下有 ${sameBroker.length} 条记录，但没有客户名称匹配「${row.customerName}」的记录`
-      : `本渠道佣金记录中没有券商「${row.brokerKey || row.brokerName}」`
+    const deletedHits = sameCustomerAll
+    const sameBroker = orders.filter(
+      (order) => !order.deleted && brokerNamesCompatible(row.brokerName, order.optionLabel)
+    )
+    let reason: string
+    if (deletedHits.length > 0) {
+      // 截图里有这条数据，但库内对应记录已被删除：必须说清是数据被删，而不是识别错了
+      reason = `匹配到的记录已被删除（${deletedHits
+        .slice(0, MAX_CANDIDATES)
+        .map((order) => `${order.optionLabel}·${order.userName}`)
+        .join('、')}），本渠道没有其他可审核记录；请核实是否被合并或误删`
+    } else if (sameBroker.length > 0) {
+      reason = `「${row.brokerKey || row.brokerName}」下有 ${sameBroker.length} 条记录，但没有客户名称匹配「${row.customerName}」的记录`
+    } else {
+      reason = `本渠道佣金记录中没有券商「${row.brokerKey || row.brokerName}」`
+    }
     return {
       status: 'not_found',
       orderId: null,
@@ -166,24 +221,32 @@ export function matchRow(row: CommissionAuditRow, orders: MatchableOrder[]): Com
   }
 
   const openDate = row.openDate
-  const dateMatched = openDate
-    ? pending.filter((order) => order.createdAt.slice(0, 10).replace(/-/g, '') >= openDate)
-    : []
+  // 时间窗：开户日期 ≥ 做单日期，且相差不超过 N 天（N 可配置）。
+  // 只用于「收窄候选」，不作为拒绝理由——客户做单后几天才出合格记录是常态。
+  const inWindow = (order: MatchableOrder): boolean => {
+    const gap = openDate ? dayGap(openDate, order.createdAt) : null
+    return gap !== null && gap <= 0 && gap >= -dateWindowDays
+  }
+  const dateMatched = openDate ? pending.filter(inWindow) : []
   if (dateMatched.length === 1) {
     return {
       status: 'suggested',
       orderId: dateMatched[0].id,
       matchedFields: ['券商名称', '客户名称', '开户日期'],
-      reason: `券商+客户名称命中 ${pending.length} 条，按「开户日期不晚于做单时间」收窄为 1 条；开户与做单未必同天，请人工确认`,
+      reason: `券商+客户名称命中 ${pending.length} 条，按「开户日期不早于做单日期且相差 ≤ ${dateWindowDays} 天」收窄为 1 条；时间窗只用于收窄，请人工确认`,
       candidates: [toCandidate(dateMatched[0])],
       fallback: true,
     }
   }
 
   const hasAccountInDb = pending.some((order) => order.fundAccount)
+  const outsideWindow = openDate ? pending.filter((order) => !inWindow(order)).length : 0
+  const windowNote = openDate && outsideWindow > 0
+    ? `；其中 ${outsideWindow} 条与开户日期相差超过 ${dateWindowDays} 天（时间窗只用于收窄，不作为拒绝理由）`
+    : ''
   const reason = hasAccountInDb
-    ? `券商+客户名称命中 ${pending.length} 条，且账号/金额均无法唯一区分，需人工核对`
-    : `券商+客户名称命中 ${pending.length} 条；库内无银行卡号与资金账号，无法区分（信息不足，需人工核对）`
+    ? `券商+客户名称命中 ${pending.length} 条，且账号/金额均无法唯一区分，需人工核对${windowNote}`
+    : `券商+客户名称命中 ${pending.length} 条；库内无银行卡号与资金账号，无法区分（信息不足，需人工核对）${windowNote}`
   return {
     status: 'ambiguous',
     orderId: null,
@@ -192,6 +255,47 @@ export function matchRow(row: CommissionAuditRow, orders: MatchableOrder[]): Com
     candidates: pending.slice(0, MAX_CANDIDATES).map(toCandidate),
     fallback: false,
   }
+}
+
+/** 批次内按卡号回填客户名称时，要求的最小可见位数（避免过短的可见段把两个人并成一个） */
+const MIN_CARD_VISIBLE_FOR_BACKFILL = 6
+
+/**
+ * 批次内「同卡号 → 同客户」回填。
+ *
+ * 真实样本里会出现客户名称整格丢失（`丁`）但卡号完整的情况；同一张银行卡在
+ * 同一批截图里出现多次时，这些行必然是同一位客户，用同批已成功识别的姓名回填
+ * 是确定性的（且会标注「按本批同卡号回填」），不引入库外猜测。
+ */
+function backfillCustomerNames(rows: CommissionAuditRow[]): CommissionAuditRow[] {
+  const cardToNames = new Map<string, Set<string>>()
+  const cardKeyOf = (row: CommissionAuditRow): string => {
+    const parts = splitMasked(row.bankCardNo)
+    if (parts.visibleDigits < MIN_CARD_VISIBLE_FOR_BACKFILL) return ''
+    if (parts.prefix.length < MIN_CARD_VISIBLE_FOR_BACKFILL && parts.suffix.length < MIN_CARD_VISIBLE_FOR_BACKFILL) return ''
+    return normalizeMaskedNumber(row.bankCardNo)
+  }
+  for (const row of rows) {
+    const key = cardKeyOf(row)
+    if (!key || !isUsableCustomerName(row.customerName)) continue
+    const set = cardToNames.get(key) ?? new Set<string>()
+    set.add(row.customerName)
+    cardToNames.set(key, set)
+  }
+  return rows.map((row) => {
+    if (isUsableCustomerName(row.customerName)) return row
+    const key = cardKeyOf(row)
+    const names = key ? cardToNames.get(key) : undefined
+    if (!names || names.size !== 1) return row
+    const name = [...names][0]
+    return {
+      ...row,
+      customerName: name,
+      lowConfidenceFields: row.lowConfidenceFields.filter((field) => field !== '客户名称'),
+      recoveredFields: [...(row.recoveredFields ?? []), '客户名称'],
+      warnings: [...row.warnings, `客户名称按本批同卡号数据回填为「${name}」`],
+    }
+  })
 }
 
 /** 截图内同一「券商+客户+卡号/账号」指纹：出现多条说明截图重复或同一客户多单 */
@@ -208,9 +312,17 @@ function signatureOf(row: CommissionAuditRow): string {
  */
 export function matchCommissionRows(
   rows: CommissionAuditRow[],
-  orders: MatchableOrder[]
+  orders: MatchableOrder[],
+  options: MatchOptions = {}
 ): CommissionAuditPreviewRow[] {
-  const preview = rows.map((row) => ({ ...row, ...matchRow(row, orders) }))
+  const prepared = backfillCustomerNames(rows)
+  const preview = prepared.map((row) => {
+    const matched = { ...row, ...matchRow(row, orders, options) }
+    if (row.recoveredFields && row.recoveredFields.length > 0) {
+      matched.reason = `${matched.reason}；${row.recoveredFields.join('、')}由相邻列还原，请核对截图原文`
+    }
+    return matched
+  })
 
   // 续页列结构不匹配：字段可能整体错位，命中结果一律降级为「待确认」，禁止自动勾选
   for (const row of preview) {

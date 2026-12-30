@@ -228,6 +228,67 @@ interface RowFields {
   raw: Partial<Record<FieldKey, string>>
 }
 
+/**
+ * 客户名称是否可用：2-6 位汉字/脱敏符，且不能是纯汉字单字（截断）。
+ * 明文姓名（部分券商导出未脱敏）同样接受。
+ */
+export function isUsableCustomerName(value: string): boolean {
+  return /^[\u4e00-\u9fa5*]{2,6}$/.test(compactText(value))
+}
+
+/** 脱敏姓名片段：1 个汉字 + 1-3 个 `*` + 0-2 个汉字（`鲁*锋` / `周*` / `朱*`） */
+const MASKED_NAME_TAIL = /[\u4e00-\u9fa5]\*{1,3}[\u4e00-\u9fa5]{0,2}$/
+
+/**
+ * 从「券商营业部名称」尾部还原客户名称。
+ *
+ * 真实样本里 OCR 会把客户名称并进营业部名称单元格（`…证券营周*`、`…营业部刘*滔`），
+ * 此时客户名称列为空。营业部名称本身不会以「姓+*」结尾，所以从尾部按最短合规片段
+ * 还原是确定性的重新切分，不涉及任何猜测；还原结果会在预览里显式标注来源。
+ */
+function customerNameFromBranch(branchName: string): string {
+  if (!branchName) return ''
+  for (let length = 2; length <= 6; length += 1) {
+    if (branchName.length < length) break
+    const tail = branchName.slice(-length)
+    if (/^[\u4e00-\u9fa5]\*{1,3}[\u4e00-\u9fa5]{0,2}$/.test(tail) && MASKED_NAME_TAIL.test(tail)) return tail
+  }
+  return ''
+}
+
+/**
+ * 客户名称列的粘连清理：
+ * - 单元格以「营业部名称末字」开头（`…证券营` + `营瞿*伟`）→ 去掉重复的首字；
+ * - 客户名称列为空/被截断（`丁`）→ 尝试从营业部名称尾部还原。
+ *
+ * 还原动作进 recoveredFields，由前端显式标注「已从营业部名称还原」，不静默改写。
+ */
+function normalizeCustomerName(
+  customer: string,
+  branch: string
+): { value: string; recovered: boolean; note: string } {
+  let value = customer
+  let note = ''
+  // 首字重复：上一列末尾字符被并进本列
+  if (value.length > 2 && branch.endsWith(value.slice(0, 1))) {
+    const trimmed = value.slice(1)
+    if (trimmed.includes('*') || /^[\u4e00-\u9fa5]{2,4}$/.test(trimmed)) {
+      value = trimmed
+      note = `去除了与营业部名称粘连的首字「${customer.slice(0, 1)}」`
+    }
+  }
+  if (isUsableCustomerName(value)) return { value, recovered: Boolean(note), note }
+  const fromBranch = customerNameFromBranch(branch)
+  if (fromBranch) {
+    return {
+      value: fromBranch,
+      recovered: true,
+      note: `客户名称列为空/被截断，已从「券商营业部名称」尾部还原为「${fromBranch}」`,
+    }
+  }
+  return { value, recovered: false, note }
+}
+
 /** 读取一行数据：按表头列映射取值 */
 function readRowFields(grid: TableGrid, row: number, columns: Map<FieldKey, number>): RowFields {
   const values: Partial<Record<FieldKey, string>> = {}
@@ -348,6 +409,14 @@ export function parseCommissionGrid(
   for (let row = startRow; row < grid.rowCount; row += 1) {
     const { values, raw } = readRowFields(grid, row, header.columns)
     const broker = compactText(values.brokerName ?? '')
+    const recoveredNotes: string[] = []
+    // 客户名称常被 OCR 并进「券商营业部名称」列：先做确定性的重新切分，再校验
+    const nameFix = normalizeCustomerName(compactText(values.customerName ?? ''), compactText(values.branchName ?? ''))
+    if (nameFix.note) {
+      values.customerName = nameFix.value
+      raw.customerName = nameFix.value
+      recoveredNotes.push(nameFix.note)
+    }
     const customer = compactText(values.customerName ?? '')
     const card = compactText(values.bankCardNo ?? '')
     const account = compactText(values.marginAccount ?? '')
@@ -363,6 +432,12 @@ export function parseCommissionGrid(
     }
 
     const { low, warnings: rowWarnings } = validateFields(values)
+    if (recoveredNotes.length > 0) {
+      // 还原字段已不再是低置信（值本身就是截图里的内容），但必须显式告知来源
+      const index = low.indexOf(FIELD_LABELS.customerName)
+      if (index >= 0 && customer) low.splice(index, 1)
+      rowWarnings.push(...recoveredNotes)
+    }
     // 低置信：格式校验之外，再叠加词块置信度
     for (const field of header.columns.keys()) {
       const text = raw[field]
@@ -393,6 +468,7 @@ export function parseCommissionGrid(
       salespersonCode: compactText(values.salespersonCode ?? ''),
       amount: parseAmount(values.amount),
       lowConfidenceFields: low,
+      recoveredFields: recoveredNotes.length > 0 ? [FIELD_LABELS.customerName] : [],
       ...(structureIssue ? { structureIssue } : {}),
       warnings: rowWarnings,
       rawText,

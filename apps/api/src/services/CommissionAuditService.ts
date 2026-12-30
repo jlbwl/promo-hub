@@ -22,6 +22,7 @@ import { isAliyunOcrConfigured, recognizeTableGrids } from './AliyunOcrService.j
 import { withRedisLock } from '../utils/redisLock.js'
 import { hashImage, saveCommissionAuditImage } from '../utils/commissionAuditStorage.js'
 import {
+  DEFAULT_OPEN_DATE_WINDOW_DAYS,
   matchCommissionRows,
   parseCommissionGrids,
   summarizeAuditRows,
@@ -94,7 +95,18 @@ function toMatchableOrders(rows: Awaited<ReturnType<typeof readOrdersForCommissi
     amount: row.productPrice,
     status: row.status,
     createdAt: row.createdAt,
+    deleted: row.deleted,
   }))
+}
+
+/**
+ * 开户日期与做单日期的时间窗（天）：`COMMISSION_AUDIT_DATE_WINDOW_DAYS`，默认 3。
+ * 客户做单当天不一定当天出合格记录，所以不能强制同日；非法值回退默认值。
+ */
+function readDateWindowDays(): number {
+  const raw = Number(process.env.COMMISSION_AUDIT_DATE_WINDOW_DAYS)
+  if (!Number.isFinite(raw) || raw < 0) return DEFAULT_OPEN_DATE_WINDOW_DAYS
+  return Math.min(Math.floor(raw), 30)
 }
 
 class CommissionAuditService {
@@ -185,7 +197,7 @@ class CommissionAuditService {
 
     // 匹配池只取本渠道经理名下订单（权限边界：绝不跨渠道）
     const orders = toMatchableOrders(await readOrdersForCommissionAudit(input.managerId))
-    const preview = matchCommissionRows(rows, orders)
+    const preview = matchCommissionRows(rows, orders, { dateWindowDays: readDateWindowDays() })
 
     // 重复上传提示：同一张图 24 小时内再传，说明可能重复提交
     const cache = getCacheService()

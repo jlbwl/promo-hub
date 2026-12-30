@@ -204,22 +204,26 @@ export interface CommissionAuditOrderRow {
   productPrice: number
   status: string
   createdAt: string
+  /** 是否已删除：不参与命中，仅用于把「未命中」解释成「记录已被删除」 */
+  deleted: boolean
 }
 
 /**
  * 读取某渠道经理名下参与审单匹配的订单。
  *
- * 权限边界：只按 managerId 精确过滤，绝不做跨渠道读取；已删除与已合并（去重）订单不参与。
+ * 权限边界：只按 managerId 精确过滤，绝不做跨渠道读取。
  * 已审核/已发放/已驳回的订单也要读出来：截图重复上传时用于给出「已审核」而不是「未命中」。
+ * 已删除订单也读出来（只用于解释原因，永远不会被审核）：截图里出现被删除的记录时，
+ * 操作者需要看到「记录已被删除」而不是含糊的「未命中」。
  */
 export async function readOrdersForCommissionAudit(
   managerId: string,
   limit = 2000
 ): Promise<CommissionAuditOrderRow[]> {
   const rows = (await query(
-    `SELECT id, productName, optionLabel, userName, fundAccount, productPrice, productPriceCents, status, createdAt
+    `SELECT id, productName, optionLabel, userName, fundAccount, productPrice, productPriceCents, status, createdAt, deleted
      FROM orders
-     WHERE managerId = ? AND deleted = 0 AND status <> 'merged'
+     WHERE managerId = ? AND status <> 'merged'
      ORDER BY createdAt DESC
      LIMIT ?`,
     [managerId, limit]
@@ -233,6 +237,7 @@ export async function readOrdersForCommissionAudit(
     productPriceCents?: number | string | null
     status?: string | null
     createdAt?: string | Date | null
+    deleted?: number | string | boolean | null
   }>
 
   return rows.map((row) => ({
@@ -244,6 +249,7 @@ export async function readOrdersForCommissionAudit(
     productPrice: readYuan(row.productPriceCents, row.productPrice),
     status: row.status || '',
     createdAt: formatDate(row.createdAt ?? null),
+    deleted: Number(row.deleted ?? 0) === 1,
   }))
 }
 

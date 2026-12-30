@@ -49,6 +49,8 @@ export interface AiAuditRow {
   salespersonCode: string
   amount: number | null
   lowConfidenceFields: string[]
+  /** 由相邻列还原的字段（如客户名称被 OCR 并进营业部名称列），前端标注来源 */
+  recoveredFields?: string[]
   /** 续页列结构与表头页不一致时的说明（该页行禁止自动审核） */
   structureIssue?: string
   warnings: string[]

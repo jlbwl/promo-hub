@@ -150,10 +150,23 @@
         </el-table-column>
         <el-table-column
           label="客户名称"
-          width="96"
+          width="110"
         >
           <template #default="{ row }">
             {{ row.customerName || '--' }}
+            <el-tooltip
+              v-if="row.recoveredFields?.includes('客户名称')"
+              :content="row.warnings?.filter((item: string) => item.includes('客户名称')).join('；') || '客户名称由相邻列还原，请核对截图原文'"
+              placement="top"
+            >
+              <el-tag
+                size="small"
+                type="warning"
+                effect="plain"
+              >
+                还原
+              </el-tag>
+            </el-tooltip>
           </template>
         </el-table-column>
         <el-table-column

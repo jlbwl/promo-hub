@@ -392,3 +392,129 @@ describe('匹配判定', () => {
     expect(summary.matched + summary.duplicate + summary.notFound).toBe(2)
   })
 })
+
+describe('客户名称被 OCR 并进营业部名称列（真实样本 431 页）', () => {
+  it('客户名称列为空、营业部名称尾部带姓名时还原并标注来源', () => {
+    const grid = buildGrid([
+      ['19', '88880130****4922', '013', '国泰海通证券股份有限公司', '4301', '国泰海通证券湖南长沙五一大道第一证券营周*', '', '162146729200****6774', '20261202', '78578519'],
+    ])
+    const row = parseCommissionGrid(grid, 0).rows[0]
+    expect(row.customerName).toBe('周*')
+    expect(row.recoveredFields).toEqual(['客户名称'])
+    expect(row.lowConfidenceFields).not.toContain('客户名称')
+    expect(row.warnings.join('')).toContain('从「券商营业部名称」尾部还原')
+  })
+
+  it('客户名称带营业部末字粘连时去掉重复首字', () => {
+    const grid = buildGrid([
+      ['22', '88880310****3352', '031', '光大证券股份有限公司', '1238', '光大证券股份有限公司重庆财富大道证券营', '营瞿*伟', '62153403004****3314', '20261204', '78578519'],
+    ])
+    const row = parseCommissionGrid(grid, 0).rows[0]
+    expect(row.customerName).toBe('瞿*伟')
+    expect(row.recoveredFields).toEqual(['客户名称'])
+  })
+
+  it('还原后的行仍可命中候选，并在原因里说明「由相邻列还原」', () => {
+    const grid = buildGrid([
+      ['22', '88880310****3352', '031', '光大证券股份有限公司', '1238', '光大证券股份有限公司重庆财富大道证券营瞿*伟', '', '62153403004****3314', '20261204', '78578519'],
+    ])
+    const rows = parseCommissionGrid(grid, 0).rows
+    const preview = matchCommissionRows(rows, [orderOf({ optionLabel: '光大证券', userName: '瞿章伟' })])
+    expect(preview[0].customerName).toBe('瞿*伟')
+    expect(preview[0].status).toBe('matched')
+    expect(preview[0].reason).toContain('由相邻列还原')
+  })
+
+  it('营业部名称只以「业部」等普通字结尾时不做还原，仍标低置信', () => {
+    const grid = buildGrid([
+      ['30', '88880050****4876', '1005', '国信证券股份有限公司', '1005', '国信证券股份有限公司北京昌平证券营业部', '丁', '62170030201****0976', '20261204', '78578519'],
+    ])
+    const row = parseCommissionGrid(grid, 0).rows[0]
+    expect(row.customerName).toBe('丁')
+    expect(row.lowConfidenceFields).toContain('客户名称')
+  })
+})
+
+describe('批次内同卡号回填客户名称', () => {
+  it('同一张卡在本批只对应一个客户时回填姓名并标注', () => {
+    const rows = [
+      rowOf({ rowKey: '0-0', customerName: '丁*', brokerName: '国都证券股份有限公司', brokerKey: '国都证券', bankCardNo: '62170030201****0976' }),
+      rowOf({
+        rowKey: '1-0',
+        imageIndex: 1,
+        customerName: '丁',
+        brokerName: '国信证券股份有限公司',
+        brokerKey: '国信证券',
+        bankCardNo: '62170030201****0976',
+        lowConfidenceFields: ['客户名称'],
+      }),
+    ]
+    const preview = matchCommissionRows(rows, [orderOf({ id: 'o_gx', optionLabel: '国信证券', userName: '丁伟' })])
+    const target = preview.find((row) => row.rowKey === '1-0')
+    expect(target?.customerName).toBe('丁*')
+    expect(target?.recoveredFields).toEqual(['客户名称'])
+    expect(target?.lowConfidenceFields).not.toContain('客户名称')
+    expect(target?.status).toBe('matched')
+    expect(target?.reason).toContain('由相邻列还原')
+  })
+
+  it('同卡号在本批对应多个客户时不回填（避免张冠李戴）', () => {
+    const rows = [
+      rowOf({ rowKey: '0-0', customerName: '丁*', bankCardNo: '62170030201****0976' }),
+      rowOf({ rowKey: '0-1', customerName: '丁*伟', bankCardNo: '62170030201****0976' }),
+      rowOf({ rowKey: '1-0', imageIndex: 1, customerName: '丁', bankCardNo: '62170030201****0976', lowConfidenceFields: ['客户名称'] }),
+    ]
+    const preview = matchCommissionRows(rows, [orderOf()])
+    expect(preview.find((row) => row.rowKey === '1-0')?.customerName).toBe('丁')
+  })
+})
+
+describe('已删除记录的解释', () => {
+  it('命中已删除记录时明确说明「已被删除」，且不产生可审核的 orderId', () => {
+    const result = matchCommissionRows([rowOf()], [orderOf({ deleted: true })])
+    expect(result[0].status).toBe('not_found')
+    expect(result[0].orderId).toBeNull()
+    expect(result[0].reason).toContain('已被删除')
+    expect(result[0].matchedFields).toEqual([])
+  })
+})
+
+describe('开户日期与做单时间的时间窗', () => {
+  // 开户日期 20261204；o_a 做单早 1 天（窗内），o_b 做单早 14 天（窗外）
+  const twoOrders = (): MatchableOrder[] => [
+    orderOf({ id: 'o_a', createdAt: '2026-12-03 09:00:00' }),
+    orderOf({ id: 'o_b', createdAt: '2026-11-20 09:00:00' }),
+  ]
+
+  it('窗口内唯一候选只作为待确认，不自动勾选', () => {
+    const result = matchCommissionRows([rowOf({ openDate: '20261204' })], twoOrders(), { dateWindowDays: 3 })
+    expect(result[0].status).toBe('suggested')
+    expect(result[0].orderId).toBe('o_a')
+    expect(result[0].fallback).toBe(true)
+    expect(result[0].reason).toContain('≤ 3 天')
+  })
+
+  it('窗口可配置：收紧到 0 天后无法区分时仍标「需人工核对」，而不是未命中', () => {
+    const result = matchCommissionRows([rowOf({ openDate: '20261204' })], twoOrders(), { dateWindowDays: 0 })
+    expect(result[0].status).toBe('ambiguous')
+    expect(result[0].orderId).toBeNull()
+    expect(result[0].reason).toContain('时间窗只用于收窄，不作为拒绝理由')
+  })
+
+  it('开户日期与做单日期同日时命中（默认窗口包含 0 天）', () => {
+    const orders = [orderOf({ id: 'o_same', createdAt: '2026-12-04 09:00:00' })]
+    const result = matchCommissionRows([rowOf({ openDate: '20261204' })], orders)
+    expect(result[0].status).toBe('matched')
+  })
+
+  it('开户日期早于做单日期时不被直接拒绝，只作为收窄依据', () => {
+    const orders = [
+      orderOf({ id: 'o_x', createdAt: '2026-12-08 09:00:00' }),
+      orderOf({ id: 'o_y', createdAt: '2026-12-09 09:00:00' }),
+    ]
+    const result = matchCommissionRows([rowOf({ openDate: '20261204' })], orders)
+    expect(result[0].status).toBe('ambiguous')
+    expect(result[0].candidates).toHaveLength(2)
+    expect(result[0].reason).toContain('时间窗只用于收窄')
+  })
+})
