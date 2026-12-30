@@ -139,20 +139,12 @@ export function matchRow(
     }
   }
 
-  // 2) 已审核记录不参与自动勾选：重复上传同一张截图时这里会命中
+  // 2) 同名脱敏候选多条（真实样本：吴春晓 / 吴佳晓 / 吴君 脱敏后都是「吴*晓」「吴*」）：
+  //    先用开户日期在「全部候选（含已删除）」上定位——必须早于「只看待审核」判断，
+  //    否则截图里属于吴佳晓（已审核）的那行会被错误地算到吴春晓（待审核）头上；
+  //    全部候选都已审核时，也要说清定位到的是哪一位、哪条订单。
+  //    取「开户日期与做单时间最接近」的那条，唯一命中时才据此定性；并列则继续往下走。
   const pending = sameCustomer.filter((order) => order.status === 'pending')
-  if (pending.length === 0) {
-    const latest = sameCustomer[0]
-    return {
-      status: 'already_reviewed',
-      orderId: null,
-      matchedFields: ['券商名称', '客户名称'],
-      reason: `命中的记录当前状态为「${latest.status}」，不是待审核；若为重复上传可忽略`,
-      candidates: sameCustomer.slice(0, MAX_CANDIDATES).map(toCandidate),
-      fallback: false,
-    }
-  }
-
   const lowKeyFields = lowConfidenceKeyFields(row)
   const lowKeyText = lowKeyFields.length > 0 ? `${lowKeyFields.join('、')}识别置信度偏低，需人工核对` : ''
 
@@ -164,10 +156,6 @@ export function matchRow(
     return gap !== null && gap <= 0 && gap >= -dateWindowDays
   }
 
-  // 3) 同名脱敏候选多条（真实样本：吴春晓 / 吴佳晓 / 吴君 脱敏后都是「吴*晓」「吴*」）：
-  //    先用开户日期在「全部候选（含已删除）」上定位——必须在「只看待审核」之前判断，
-  //    否则截图里属于吴佳晓（已审核）的那行会被错误地算到吴春晓（待审核）头上。
-  //    取「开户日期与做单时间最接近」的那条，唯一命中时才据此定性；并列则继续往下走。
   if (sameCustomerAll.length > 1 && openDate) {
     const dated = sameCustomerAll
       .map((order) => ({ order, gap: dayGap(openDate, order.createdAt) }))
@@ -201,6 +189,19 @@ export function matchRow(
           fallback: false,
         }
       }
+    }
+  }
+
+  // 3) 已审核记录不参与自动勾选：重复上传同一张截图时这里会命中
+  if (pending.length === 0) {
+    const latest = sameCustomer[0]
+    return {
+      status: 'already_reviewed',
+      orderId: null,
+      matchedFields: ['券商名称', '客户名称'],
+      reason: `命中的记录当前状态为「${latest.status}」，不是待审核；若为重复上传可忽略`,
+      candidates: sameCustomer.slice(0, MAX_CANDIDATES).map(toCandidate),
+      fallback: false,
     }
   }
 
