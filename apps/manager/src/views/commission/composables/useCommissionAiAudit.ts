@@ -1,0 +1,295 @@
+/**
+ * 佣金「AI 一键审单」状态与请求编排
+ *
+ * 主流程：上传截图 → 服务端识别 + 匹配 → 预览（逐条展示识别明细、匹配到的佣金记录、
+ * 命中字段与原因）→ 操作者勾选 → 二次确认 → 批量通过审核。
+ *
+ * 勾选规则（与服务端结论一致，前端不自行放宽）：
+ * - matched            默认勾选
+ * - suggested/ambiguous/conflict  默认不勾选，需人工核对后手动勾选（可从候选中指定订单）
+ * - not_found/already_reviewed/duplicate  不可勾选
+ */
+import { computed, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { post } from '@promo/shared/utils/request'
+import { getErrorMessage } from '@promo/shared/utils/errors'
+
+export type AiAuditMatchStatus =
+  | 'matched'
+  | 'suggested'
+  | 'ambiguous'
+  | 'conflict'
+  | 'not_found'
+  | 'already_reviewed'
+  | 'duplicate'
+
+export interface AiAuditCandidate {
+  orderId: string
+  productName: string
+  optionLabel: string
+  userName: string
+  fundAccount: string
+  amount: number
+  status: string
+  createdAt: string
+}
+
+export interface AiAuditRow {
+  rowKey: string
+  imageIndex: number
+  rowIndex: number
+  seqNo: string
+  brokerName: string
+  brokerKey: string
+  branchName: string
+  customerName: string
+  bankCardNo: string
+  marginAccount: string
+  openDate: string
+  salespersonCode: string
+  amount: number | null
+  lowConfidenceFields: string[]
+  warnings: string[]
+  rawText: string
+  status: AiAuditMatchStatus
+  orderId: string | null
+  matchedFields: string[]
+  reason: string
+  candidates: AiAuditCandidate[]
+  fallback: boolean
+}
+
+export interface AiAuditSummary {
+  total: number
+  matched: number
+  suggested: number
+  ambiguous: number
+  conflict: number
+  notFound: number
+  alreadyReviewed: number
+  duplicate: number
+}
+
+export interface AiAuditAnalyzeResult {
+  batchToken: string
+  expiresAt: number
+  summary: AiAuditSummary
+  rows: AiAuditRow[]
+  images: Array<{ fileName: string; width: number; height: number; tableFound: boolean; rowCount: number }>
+  warnings: string[]
+}
+
+export interface AiAuditCommitRowResult {
+  rowKey: string
+  orderId: string
+  ok: boolean
+  code: string
+  message: string
+}
+
+export interface AiAuditCommitResult {
+  results: AiAuditCommitRowResult[]
+  summary: { success: number; failed: number }
+}
+
+/** 结果状态中文文案 */
+const STATUS_LABELS: Record<AiAuditMatchStatus, string> = {
+  matched: '唯一命中',
+  suggested: '待确认命中',
+  ambiguous: '多条命中',
+  conflict: '字段冲突',
+  not_found: '未命中',
+  already_reviewed: '已审核',
+  duplicate: '重复数据',
+}
+
+/** 结果状态标签类型 */
+const STATUS_TYPES: Record<AiAuditMatchStatus, 'success' | 'warning' | 'danger' | 'info'> = {
+  matched: 'success',
+  suggested: 'warning',
+  ambiguous: 'warning',
+  conflict: 'danger',
+  not_found: 'info',
+  already_reviewed: 'info',
+  duplicate: 'danger',
+}
+
+export const auditStatusLabel = (status: AiAuditMatchStatus): string => STATUS_LABELS[status] ?? status
+export const auditStatusType = (status: AiAuditMatchStatus): 'success' | 'warning' | 'danger' | 'info' =>
+  STATUS_TYPES[status] ?? 'info'
+
+/** 允许勾选审核的状态：未命中/已审核/重复数据一律不允许（服务端同样会拒绝） */
+const SELECTABLE: AiAuditMatchStatus[] = ['matched', 'suggested', 'ambiguous', 'conflict']
+
+const MAX_IMAGES = 5
+
+export function useCommissionAiAudit() {
+  const files = ref<File[]>([])
+  const analyzing = ref(false)
+  const committing = ref(false)
+  const preview = ref<AiAuditAnalyzeResult | null>(null)
+  const results = ref<AiAuditCommitResult | null>(null)
+  /** 逐行勾选状态 */
+  const selected = ref<Record<string, boolean>>({})
+  /** 逐行人工指定的订单（多条命中/字段冲突时使用） */
+  const chosenOrder = ref<Record<string, string>>({})
+
+  /** 某行当前生效的订单：人工指定优先，其次服务端唯一命中 */
+  const effectiveOrderId = (row: AiAuditRow): string => chosenOrder.value[row.rowKey] || row.orderId || ''
+
+  const canSelect = (row: AiAuditRow): boolean =>
+    SELECTABLE.includes(row.status) && Boolean(effectiveOrderId(row))
+
+  const rows = computed(() => preview.value?.rows ?? [])
+
+  const selectedRows = computed(() => rows.value.filter((row) => selected.value[row.rowKey]))
+
+  const selectedPayload = computed(() =>
+    selectedRows.value
+      .map((row) => ({ rowKey: row.rowKey, orderId: effectiveOrderId(row) }))
+      .filter((item) => item.orderId)
+  )
+
+  const selectableCount = computed(() => rows.value.filter((row) => canSelect(row)).length)
+
+  /** 加图：单次最多 5 张，同一次选择里内容重复的交给服务端提示 */
+  const addFiles = (incoming: File[]): void => {
+    const images = incoming.filter((file) => file.type.startsWith('image/'))
+    if (images.length === 0) {
+      ElMessage.warning('请选择 JPG / PNG 格式的截图')
+      return
+    }
+    const next = [...files.value]
+    for (const file of images) {
+      const exists = next.some(
+        (item) => item.name === file.name && item.size === file.size && item.lastModified === file.lastModified
+      )
+      if (!exists) next.push(file)
+    }
+    if (next.length > MAX_IMAGES) {
+      ElMessage.warning(`单次最多上传 ${MAX_IMAGES} 张截图`)
+      files.value = next.slice(0, MAX_IMAGES)
+      return
+    }
+    files.value = next
+  }
+
+  const removeFile = (index: number): void => {
+    files.value = files.value.filter((_, i) => i !== index)
+  }
+
+  const clearFiles = (): void => {
+    files.value = []
+  }
+
+  const analyze = async (): Promise<void> => {
+    if (files.value.length === 0) {
+      ElMessage.warning('请先上传佣金明细截图')
+      return
+    }
+    analyzing.value = true
+    results.value = null
+    try {
+      const form = new FormData()
+      for (const file of files.value) form.append('images', file)
+      const res = await post<AiAuditAnalyzeResult>('/commission-audit/analyze', form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        // 多图 + 云端 OCR，放宽超时
+        timeout: 180_000,
+      })
+      preview.value = res.data
+      selected.value = {}
+      chosenOrder.value = {}
+      for (const row of res.data.rows) {
+        // 只有「唯一命中且无低置信关键字段」的行默认勾选，其余一律人工确认
+        selected.value[row.rowKey] = row.status === 'matched'
+      }
+      if (res.data.rows.length === 0) {
+        ElMessage.warning('未从截图中解析出明细行，请确认截图清晰且包含表头')
+      } else {
+        ElMessage.success(`识别完成：共 ${res.data.rows.length} 行，唯一命中 ${res.data.summary.matched} 行`)
+      }
+    } catch (error) {
+      ElMessage.error(getErrorMessage(error, '识别失败，请稍后重试'))
+    } finally {
+      analyzing.value = false
+    }
+  }
+
+  const toggleRow = (row: AiAuditRow, value: boolean): void => {
+    if (!canSelect(row)) {
+      selected.value[row.rowKey] = false
+      if (value) ElMessage.warning('该行未匹配到可审核的佣金记录，请先在佣金列表中人工核对')
+      return
+    }
+    selected.value[row.rowKey] = value
+  }
+
+  /** 人工指定订单（多条命中时从候选中挑一条） */
+  const pickOrder = (row: AiAuditRow, orderId: string): void => {
+    chosenOrder.value = { ...chosenOrder.value, [row.rowKey]: orderId }
+    selected.value[row.rowKey] = Boolean(orderId)
+  }
+
+  const commit = async (): Promise<AiAuditCommitResult | null> => {
+    if (!preview.value) return null
+    if (selectedPayload.value.length === 0) {
+      ElMessage.warning('请先勾选要审核的记录')
+      return null
+    }
+    committing.value = true
+    try {
+      const res = await post<AiAuditCommitResult>(
+        '/commission-audit/commit',
+        { batchToken: preview.value.batchToken, rows: selectedPayload.value },
+        { timeout: 120_000 }
+      )
+      results.value = res.data
+      const { success, failed } = res.data.summary
+      // 提交后批次已被认领：清空勾选与预览，迫使重新识别后再操作
+      preview.value = null
+      selected.value = {}
+      chosenOrder.value = {}
+      if (failed > 0) ElMessage.warning(`已审核 ${success} 条，${failed} 条未通过，请查看原因`)
+      else ElMessage.success(`已审核 ${success} 条`)
+      return res.data
+    } catch (error) {
+      ElMessage.error(getErrorMessage(error, '审核失败，请重试'))
+      return null
+    } finally {
+      committing.value = false
+    }
+  }
+
+  const reset = (): void => {
+    files.value = []
+    preview.value = null
+    results.value = null
+    selected.value = {}
+    chosenOrder.value = {}
+  }
+
+  return {
+    files,
+    analyzing,
+    committing,
+    preview,
+    results,
+    selected,
+    chosenOrder,
+    rows,
+    selectedRows,
+    selectedPayload,
+    selectableCount,
+    effectiveOrderId,
+    canSelect,
+    addFiles,
+    removeFile,
+    clearFiles,
+    analyze,
+    toggleRow,
+    pickOrder,
+    commit,
+    reset,
+  }
+}

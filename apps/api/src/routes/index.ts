@@ -23,6 +23,7 @@ import notificationRoutes from './notification.routes.js'
 import managerNotificationRoutes from './managerNotification.routes.js'
 import managerApplicationRoutes from './managerApplication.routes.js'
 import aiWorkbenchRoutes from './aiWorkbench.routes.js'
+import commissionAuditRoutes from './commissionAudit.routes.js'
 
 const router: Router = Router()
 
@@ -62,5 +63,7 @@ router.use(managerNotificationRoutes)
 router.use(managerApplicationRoutes)
 // 渠道经理 AI 工作台：价格表 + 资料文件识别预览与变更提交
 router.use(aiWorkbenchRoutes)
+// 渠道经理佣金 AI 一键审单：截图识别 + 逐条匹配预览，人工确认后批量通过审核
+router.use(commissionAuditRoutes)
 
 export default router

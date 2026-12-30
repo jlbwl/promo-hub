@@ -1,0 +1,153 @@
+/**
+ * 佣金「AI 一键审单」类型定义
+ *
+ * 截图识别的每个字段都必须能追溯到截图原文；识别不出/格式不合法的字段
+ * 进 lowConfidenceFields，由前端显式标黄，绝不静默猜测。
+ */
+
+/** 截图识别出的单行明细（仅来自截图，不含任何库内推断） */
+export interface CommissionAuditRow {
+  /** 批次内唯一行标识：`${imageIndex}-${rowIndex}` */
+  rowKey: string
+  /** 第几张截图（0 起） */
+  imageIndex: number
+  /** 表格内数据行号（0 起） */
+  rowIndex: number
+  /** 序号：仅用于展示与人工核对，OCR 常把序号与相邻列粘连，异常时进 warnings */
+  seqNo: string
+  /** 券商名称原样，如「国投证券股份有限公司」 */
+  brokerName: string
+  /** 归一化券商短名，如「国投证券」，用于与佣金记录的选项（optionLabel）比对 */
+  brokerKey: string
+  /** 券商营业部名称 */
+  branchName: string
+  /** 券商编号 */
+  brokerCode: string
+  /** 券商营业部编号 */
+  branchCode: string
+  /** 客户名称原样（截图为脱敏值，如「鲁*锋」） */
+  customerName: string
+  /** 银行卡号原样（截图为脱敏值，如「62170012900****3664」） */
+  bankCardNo: string
+  /** 保证金账号（业务上等同资金账号）原样（截图为脱敏值） */
+  marginAccount: string
+  /** 开户日期原样（YYYYMMDD） */
+  openDate: string
+  /** 营销人员编号 */
+  salespersonCode: string
+  /** 截图含金额列时才有值；本券商报表无金额列，此时为 null */
+  amount: number | null
+  /** 识别置信度偏低/格式不合法的字段中文名（空数组表示全部通过格式校验） */
+  lowConfidenceFields: string[]
+  /** 行级提醒（如序号粘连、字段缺失） */
+  warnings: string[]
+  /** 该行拼回的原文，供人工排查 */
+  rawText: string
+}
+
+/**
+ * 匹配结果状态：
+ * - matched          唯一命中，可勾选审核
+ * - suggested        唯一命中但用了兜底规则（金额/时间/账号），必须人工确认
+ * - ambiguous        多条命中且库内缺卡号/资金账号，无法区分（信息不足，需人工核对）
+ * - conflict         唯一候选但字段冲突（如库内资金账号与截图不一致）
+ * - not_found        本渠道待审核记录里没有候选
+ * - already_reviewed 命中的记录已审核/已发放/已驳回（常见于重复上传同一张截图）
+ * - duplicate        同一佣金记录被本批多条截图数据命中，全部转人工
+ */
+export type CommissionAuditMatchStatus =
+  | 'matched'
+  | 'suggested'
+  | 'ambiguous'
+  | 'conflict'
+  | 'not_found'
+  | 'already_reviewed'
+  | 'duplicate'
+
+/** 候选佣金记录摘要（用于人工挑选与结果核对） */
+export interface CommissionAuditCandidate {
+  orderId: string
+  productName: string
+  optionLabel: string
+  userName: string
+  /** 库内资金账号（多数历史订单为空，空串表示无法用于比对） */
+  fundAccount: string
+  amount: number
+  status: string
+  createdAt: string
+}
+
+/** 单行匹配结果 */
+export interface CommissionAuditMatch {
+  status: CommissionAuditMatchStatus
+  /** matched/suggested 时的命中订单；其余状态为 null */
+  orderId: string | null
+  /** 命中的字段中文名，如 ['券商名称','客户名称'] */
+  matchedFields: string[]
+  /** 结果说明（前端直接展示） */
+  reason: string
+  /** 候选订单（最多 5 条），供人工挑选 */
+  candidates: CommissionAuditCandidate[]
+  /** 是否使用了兜底规则（兜底命中的行默认不勾选） */
+  fallback: boolean
+}
+
+/** 预览行 = 识别明细 + 匹配结果 */
+export interface CommissionAuditPreviewRow extends CommissionAuditRow, CommissionAuditMatch {}
+
+export interface CommissionAuditSummary {
+  total: number
+  matched: number
+  suggested: number
+  ambiguous: number
+  conflict: number
+  notFound: number
+  alreadyReviewed: number
+  duplicate: number
+}
+
+/** 单张截图的识别概况 */
+export interface CommissionAuditImage {
+  fileName: string
+  width: number
+  height: number
+  /** 是否识别到表格结构 */
+  tableFound: boolean
+  rowCount: number
+  /** 私有存储文件名（不含目录），仅服务端使用 */
+  storageKey: string
+  /** 内容指纹，用于重复上传检测 */
+  fileHash: string
+}
+
+export interface CommissionAuditAnalyzeResult {
+  batchToken: string
+  expiresAt: number
+  summary: CommissionAuditSummary
+  rows: CommissionAuditPreviewRow[]
+  images: CommissionAuditImage[]
+  /** 批次级提醒：识别质量、重复上传、忽略的重复图片等 */
+  warnings: string[]
+}
+
+/** 提交审核的单行入参：由操作者在预览里确认的「截图行 → 佣金记录」 */
+export interface CommissionAuditCommitRowInput {
+  rowKey: string
+  orderId: string
+}
+
+export interface CommissionAuditCommitRowResult {
+  rowKey: string
+  orderId: string
+  ok: boolean
+  /** 结果码：OK / FAIL_*  */
+  code: string
+  message: string
+  /** 成功时的订单摘要（客户 · 产品 · 金额），供操作日志使用 */
+  orderSummary?: string
+}
+
+export interface CommissionAuditCommitResult {
+  results: CommissionAuditCommitRowResult[]
+  summary: { success: number; failed: number }
+}

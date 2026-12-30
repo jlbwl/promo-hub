@@ -280,3 +280,101 @@ export async function recognizeSheetWords(image: Buffer): Promise<SheetWordOcrRe
   }
   return { words: [], width, height, mode: 'none' }
 }
+
+// ===== 佣金审单：整表网格识别（行列结构 + 词块置信度）=====
+
+/** 表格单元格（行列 0 起，span ≥ 1） */
+export interface OcrTableGridCell {
+  row: number
+  col: number
+  rowSpan: number
+  colSpan: number
+  text: string
+}
+
+export interface OcrTableGrid {
+  rowCount: number
+  colCount: number
+  cells: OcrTableGridCell[]
+}
+
+export interface OcrTableResult {
+  /** 识别到的表格网格（一张截图可能识别出多张表） */
+  grids: OcrTableGrid[]
+  /** 词块：仅文本与置信度，用于给单元格标注低置信 */
+  blocks: Array<{ text: string; confidence?: number }>
+  width: number
+  height: number
+}
+
+function toSpan(start: unknown, end: unknown): { start: number; span: number } {
+  const from = Math.max(0, toNumber(start))
+  const to = Math.max(from, toNumber(end))
+  return { start: from, span: to - from + 1 }
+}
+
+/**
+ * 识别整表网格（佣金审单用）。
+ *
+ * 与 recognizeSheetWords 的区别：
+ * - 表格结构取自 `data.subImages[].tableInfo`（阿里云对整页图片会把结果放在
+ *   subImages 里，价格表那条链路只读 data.blockInfo，遇到分图时会拿不到结构化结果）；
+ * - 单元格保留行列号与合并跨度，便于按表头文字定位列，不依赖像素坐标做列切分。
+ */
+export async function recognizeTableGrids(image: Buffer): Promise<OcrTableResult> {
+  const prepared = await sharp(image)
+    .rotate()
+    .resize({ width: OCR_MAX_WIDTH, withoutEnlargement: true })
+    .jpeg({ quality: 92 })
+    .toBuffer()
+  const metadata = await sharp(prepared).metadata()
+  const width = metadata.width ?? 0
+  const height = metadata.height ?? 0
+
+  const request = new ocrSdk.RecognizeAllTextRequest({
+    type: process.env.ALIYUN_OCR_TYPE || DEFAULT_OCR_TYPE,
+    advancedConfig: { outputCharInfo: true, outputTable: true } as ocrSdk.RecognizeAllTextRequestAdvancedConfig
+  })
+  request.body = Readable.from([prepared])
+
+  const response = await getAliyunOcrClient().recognizeAllText(request)
+  const data = asRecord(asRecord(response.body)?.data) ?? {}
+  // 整页识别结果可能在 subImages 里（分图），也可能直接挂在 data 上；两处都收
+  const containers: UnknownRecord[] = [data, ...asArray(data.subImages).map((item) => asRecord(item)).filter((item): item is UnknownRecord => Boolean(item))]
+
+  const grids: OcrTableGrid[] = []
+  const blocks: Array<{ text: string; confidence?: number }> = []
+  for (const container of containers) {
+    for (const rawTable of asArray(asRecord(container.tableInfo)?.tableDetails)) {
+      const table = asRecord(rawTable)
+      if (!table) continue
+      const cells: OcrTableGridCell[] = []
+      for (const rawCell of asArray(table.cellDetails)) {
+        const cell = asRecord(rawCell)
+        if (!cell) continue
+        const text = String(cell.cellContent ?? '').replace(/\s+/g, ' ').trim()
+        if (!text) continue
+        const row = toSpan(cell.rowStart, cell.rowEnd)
+        const col = toSpan(cell.columnStart, cell.columnEnd)
+        cells.push({ row: row.start, col: col.start, rowSpan: row.span, colSpan: col.span, text })
+      }
+      if (cells.length === 0) continue
+      grids.push({
+        rowCount: Math.max(toNumber(table.rowCount), ...cells.map((cell) => cell.row + cell.rowSpan)),
+        colCount: Math.max(toNumber(table.columnCount), ...cells.map((cell) => cell.col + cell.colSpan)),
+        cells
+      })
+    }
+    for (const rawBlock of asArray(asRecord(container.blockInfo)?.blockDetails)) {
+      const block = asRecord(rawBlock)
+      if (!block) continue
+      const text = String(block.blockContent ?? '').replace(/\s+/g, ' ').trim()
+      if (!text) continue
+      const confidence = toNumber(block.blockConfidence)
+      blocks.push({ text, ...(confidence > 0 ? { confidence } : {}) })
+    }
+  }
+
+  info('阿里云 OCR 整表识别完成', { grids: grids.length, cells: grids.reduce((sum, grid) => sum + grid.cells.length, 0), blocks: blocks.length })
+  return { grids, blocks, width, height }
+}

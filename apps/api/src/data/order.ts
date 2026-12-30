@@ -1,6 +1,6 @@
 
 import logger from '../utils/logger.js'
-import { getErrorMessage, throwBadRequest } from '@promo/shared'
+import { formatDate, getErrorMessage, throwBadRequest } from '@promo/shared'
 import type { OrderStats } from '@promo/shared'
 import { query, queryOne, withTransaction } from '../db.js'
 import { likeContains } from '../utils/like.js'
@@ -192,6 +192,59 @@ export async function readOrderUserOptions(): Promise<OrderUserOption[]> {
 export async function readOrder(id: string): Promise<OrderRow | null> {
   const row = (await queryOne(`${ORDER_SELECT} WHERE id = ? AND deleted = 0`, [id])) as OrderRow | null
   return row ? normalizeOrderRow(row) : null
+}
+
+/** 佣金 AI 审单的匹配池行：只读匹配需要的列，避免把整行敏感字段带进内存 */
+export interface CommissionAuditOrderRow {
+  id: string
+  productName: string
+  optionLabel: string
+  userName: string
+  fundAccount: string
+  productPrice: number
+  status: string
+  createdAt: string
+}
+
+/**
+ * 读取某渠道经理名下参与审单匹配的订单。
+ *
+ * 权限边界：只按 managerId 精确过滤，绝不做跨渠道读取；已删除与已合并（去重）订单不参与。
+ * 已审核/已发放/已驳回的订单也要读出来：截图重复上传时用于给出「已审核」而不是「未命中」。
+ */
+export async function readOrdersForCommissionAudit(
+  managerId: string,
+  limit = 2000
+): Promise<CommissionAuditOrderRow[]> {
+  const rows = (await query(
+    `SELECT id, productName, optionLabel, userName, fundAccount, productPrice, productPriceCents, status, createdAt
+     FROM orders
+     WHERE managerId = ? AND deleted = 0 AND status <> 'merged'
+     ORDER BY createdAt DESC
+     LIMIT ?`,
+    [managerId, limit]
+  )) as Array<{
+    id: string
+    productName?: string | null
+    optionLabel?: string | null
+    userName?: string | null
+    fundAccount?: string | null
+    productPrice?: number | string | null
+    productPriceCents?: number | string | null
+    status?: string | null
+    createdAt?: string | Date | null
+  }>
+
+  return rows.map((row) => ({
+    id: row.id,
+    productName: row.productName || '',
+    optionLabel: row.optionLabel || '',
+    userName: row.userName || '',
+    fundAccount: row.fundAccount || '',
+    productPrice: readYuan(row.productPriceCents, row.productPrice),
+    status: row.status || '',
+    createdAt: formatDate(row.createdAt ?? null),
+  }))
 }
 
 export async function getOrderStats(managerId?: string): Promise<OrderStats> {

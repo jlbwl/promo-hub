@@ -18,6 +18,21 @@
       @payment="openPaymentDialog"
     />
 
+    <!-- AI 一键审单入口：截图识别 + 逐条匹配预览，操作者确认后才批量通过审核 -->
+    <div class="audit-entry">
+      <div class="audit-entry__text">
+        <span class="audit-entry__title">AI 一键审单</span>
+        <span class="audit-entry__desc">上传券商明细截图，自动识别并按「券商 + 客户 + 卡号」匹配本渠道佣金记录</span>
+      </div>
+      <el-button
+        type="primary"
+        :icon="MagicStick"
+        @click="aiAuditDialogRef?.open()"
+      >
+        AI 一键审单
+      </el-button>
+    </div>
+
     <!-- 筛选栏 -->
     <FilterBar
       v-model:keyword="filterKeyword"
@@ -75,6 +90,10 @@
       ref="paymentDialogRef"
       @success="refreshAll"
     />
+    <AiAuditDialog
+      ref="aiAuditDialogRef"
+      @approved="refreshAll"
+    />
     <StatDetailDialog
       ref="statDetailDialogRef"
       @approve="handleStatApprove"
@@ -92,6 +111,8 @@ import OrderTable from './components/OrderTable.vue'
 import PaymentDialog from './components/PaymentDialog.vue'
 import StatDetailDialog from './components/StatDetailDialog.vue'
 import MergedOrdersDialog from './components/MergedOrdersDialog.vue'
+import AiAuditDialog from './components/AiAuditDialog.vue'
+import { MagicStick } from '@element-plus/icons-vue'
 import PullRefreshHint from '@promo/shared/components/PullRefreshHint.vue'
 import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import { useCommissionList } from './composables/useCommissionList'
@@ -133,6 +154,8 @@ const hasActiveFilter = computed(() =>
 
 const paymentDialogRef = ref<{ open: () => void } | null>(null)
 const statDetailDialogRef = ref<{ open: (status: string, title: string) => void; refresh: () => Promise<void> } | null>(null)
+// AI 一键审单弹窗：识别预览 → 人工确认 → 批量通过审核
+const aiAuditDialogRef = ref<{ open: () => void } | null>(null)
 
 // 合并前原始记录弹窗（只读，不做任何审核/删除/还原操作）
 const mergedDialogVisible = ref(false)
@@ -212,6 +235,50 @@ const {
 </script>
 
 <style lang="scss" scoped>
+/* AI 一键审单入口：桌面横向、移动端上下排列 */
+.audit-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, rgba(64, 158, 255, 0.12), rgba(64, 158, 255, 0.02));
+  border: 1px solid rgba(64, 158, 255, 0.24);
+
+  &__text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  &__title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #303133;
+  }
+
+  &__desc {
+    font-size: 12px;
+    color: #606266;
+    line-height: 1.4;
+  }
+}
+
+@media (max-width: 768px) {
+  .audit-entry {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 12px;
+
+    :deep(.el-button) {
+      width: 100%;
+    }
+  }
+}
+
 /* 筛选结果提示：桌面与移动端同一位置、同一文案，数字取列表分页 total */
 .filter-result-tip {
   display: flex;

@@ -1,0 +1,509 @@
+<template>
+  <el-dialog
+    v-model="visible"
+    title="AI 一键审单"
+    width="1120px"
+    top="4vh"
+    :close-on-click-modal="false"
+    class="ai-audit-dialog"
+    @closed="handleClosed"
+  >
+    <el-alert
+      type="info"
+      :closable="false"
+      show-icon
+      title="识别结果只是预览，确认后才批量通过审核"
+      description="截图会落到私有目录留痕；识别置信度低的字段、多条命中、字段冲突都会显式标出，不会自动审核。"
+    />
+
+    <div class="upload-row">
+      <el-upload
+        :auto-upload="false"
+        :show-file-list="false"
+        accept="image/*"
+        multiple
+        :disabled="analyzing || committing"
+        :on-change="handleFileChange"
+      >
+        <el-button
+          type="primary"
+          :icon="UploadFilled"
+          :disabled="analyzing || committing"
+        >
+          选择截图
+        </el-button>
+      </el-upload>
+      <span class="upload-hint">支持 1-5 张 JPG / PNG，单张 ≤ 8MB</span>
+      <el-button
+        type="primary"
+        plain
+        :loading="analyzing"
+        :disabled="files.length === 0 || committing"
+        @click="handleAnalyze"
+      >
+        {{ analyzing ? '识别中…' : '开始识别' }}
+      </el-button>
+      <el-button
+        v-if="files.length > 0"
+        :disabled="analyzing || committing"
+        @click="clearFiles"
+      >
+        清空
+      </el-button>
+    </div>
+
+    <div
+      v-if="files.length > 0"
+      class="file-tags"
+    >
+      <el-tag
+        v-for="(file, index) in files"
+        :key="`${file.name}-${index}`"
+        closable
+        type="info"
+        class="file-tag"
+        @close="removeFile(index)"
+      >
+        {{ file.name }}
+      </el-tag>
+    </div>
+
+    <el-alert
+      v-for="(warning, index) in batchWarnings"
+      :key="`warn-${index}`"
+      :title="warning"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="batch-warning"
+    />
+
+    <template v-if="preview">
+      <div class="summary-row">
+        <span class="summary-title">识别 {{ preview.summary.total }} 行</span>
+        <el-tag
+          v-for="item in summaryTags"
+          :key="item.status"
+          :type="item.type"
+          effect="light"
+        >
+          {{ item.label }} {{ item.count }}
+        </el-tag>
+        <span class="summary-tip">默认只勾选「唯一命中」；其余需人工核对后再勾选</span>
+      </div>
+
+      <el-table
+        :data="rows"
+        size="small"
+        border
+        max-height="440"
+        class="audit-table"
+        :row-class-name="rowClassName"
+      >
+        <el-table-column
+          label="审"
+          width="54"
+          align="center"
+        >
+          <template #default="{ row }">
+            <el-checkbox
+              :model-value="Boolean(selected[row.rowKey])"
+              :disabled="!canSelect(row) || committing"
+              @change="(value: string | number | boolean) => toggleRow(row, Boolean(value))"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="截图行"
+          width="76"
+        >
+          <template #default="{ row }">
+            <span>{{ row.imageIndex + 1 }}-{{ row.seqNo || row.rowIndex + 1 }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="券商名称"
+          width="124"
+        >
+          <template #default="{ row }">
+            {{ row.brokerKey || row.brokerName || '--' }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="客户名称"
+          width="96"
+        >
+          <template #default="{ row }">
+            {{ row.customerName || '--' }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="银行卡号"
+          width="176"
+        >
+          <template #default="{ row }">
+            {{ row.bankCardNo || '--' }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="保证金账号"
+          width="166"
+        >
+          <template #default="{ row }">
+            {{ row.marginAccount || '--' }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="开户日期"
+          width="100"
+        >
+          <template #default="{ row }">
+            {{ row.openDate || '--' }}
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="匹配结果"
+          width="108"
+        >
+          <template #default="{ row }">
+            <el-tag
+              :type="auditStatusType(row.status)"
+              effect="light"
+            >
+              {{ auditStatusLabel(row.status) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="佣金记录"
+          min-width="240"
+        >
+          <template #default="{ row }">
+            <el-select
+              v-if="row.candidates.length > 1 && canSelect(row) && !committing"
+              :model-value="effectiveOrderId(row)"
+              placeholder="选择要审核的记录"
+              size="small"
+              class="candidate-select"
+              @update:model-value="(value: string) => pickOrder(row, value)"
+            >
+              <el-option
+                v-for="candidate in row.candidates"
+                :key="candidate.orderId"
+                :value="candidate.orderId"
+                :label="candidateLabel(candidate)"
+              />
+            </el-select>
+            <span v-else-if="resolvedCandidate(row)">
+              {{ candidateLabel(resolvedCandidate(row)!) }}
+            </span>
+            <span
+              v-else
+              class="muted"
+            >--</span>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="命中字段 / 原因"
+          min-width="280"
+        >
+          <template #default="{ row }">
+            <div class="reason-cell">
+              <div
+                v-if="row.matchedFields.length > 0"
+                class="matched-fields"
+              >
+                命中：{{ row.matchedFields.join(' + ') }}
+              </div>
+              <div class="reason-text">
+                {{ row.reason }}
+              </div>
+              <div
+                v-if="row.lowConfidenceFields.length > 0"
+                class="low-confidence"
+              >
+                低置信字段：{{ row.lowConfidenceFields.join('、') }}
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+    </template>
+
+    <div
+      v-if="results"
+      class="result-block"
+    >
+      <div class="result-title">
+        本次审核结果：成功 {{ results.summary.success }} 条，失败 {{ results.summary.failed }} 条
+      </div>
+      <ul class="result-list">
+        <li
+          v-for="item in results.results"
+          :key="`${item.rowKey}-${item.orderId}`"
+          :class="item.ok ? 'is-ok' : 'is-fail'"
+        >
+          {{ item.ok ? '通过' : '未通过' }} · {{ item.orderId }} · {{ item.message }}
+        </li>
+      </ul>
+    </div>
+
+    <template #footer>
+      <el-button @click="visible = false">
+        关闭
+      </el-button>
+      <el-button
+        v-if="preview"
+        type="success"
+        :loading="committing"
+        :disabled="selectedPayload.length === 0 || analyzing"
+        @click="handleCommit"
+      >
+        确认通过已勾选的 {{ selectedPayload.length }} 条
+      </el-button>
+    </template>
+  </el-dialog>
+</template>
+
+<script setup lang="ts">
+/**
+ * 佣金管理页「AI 一键审单」弹窗
+ *
+ * 主流程：上传截图 → 识别 + 匹配预览（逐条展示识别明细、命中的字段、匹配到的佣金记录、
+ * 原因与低置信字段）→ 操作者勾选 → 二次确认 → 批量通过审核。
+ * 识别结果不清空、不改资金状态；提交成功后预览失效，需要重新识别。
+ */
+import { computed, ref } from 'vue'
+import { ElMessageBox } from 'element-plus'
+import { UploadFilled } from '@element-plus/icons-vue'
+import {
+  auditStatusLabel,
+  auditStatusType,
+  useCommissionAiAudit,
+  type AiAuditCandidate,
+  type AiAuditRow,
+} from '../composables/useCommissionAiAudit'
+
+const emit = defineEmits<{ (e: 'approved'): void }>()
+
+const visible = ref(false)
+const {
+  files,
+  analyzing,
+  committing,
+  preview,
+  results,
+  selected,
+  rows,
+  selectedPayload,
+  effectiveOrderId,
+  canSelect,
+  addFiles,
+  removeFile,
+  clearFiles,
+  analyze,
+  toggleRow,
+  pickOrder,
+  commit,
+  reset,
+} = useCommissionAiAudit()
+
+const batchWarnings = computed(() => preview.value?.warnings ?? [])
+
+const summaryTags = computed(() => {
+  const summary = preview.value?.summary
+  if (!summary) return []
+  return [
+    { status: 'matched', label: '唯一命中', count: summary.matched, type: 'success' as const },
+    { status: 'suggested', label: '待确认', count: summary.suggested, type: 'warning' as const },
+    { status: 'ambiguous', label: '多条命中', count: summary.ambiguous, type: 'warning' as const },
+    { status: 'conflict', label: '字段冲突', count: summary.conflict, type: 'danger' as const },
+    { status: 'notFound', label: '未命中', count: summary.notFound, type: 'info' as const },
+    { status: 'alreadyReviewed', label: '已审核', count: summary.alreadyReviewed, type: 'info' as const },
+    { status: 'duplicate', label: '重复数据', count: summary.duplicate, type: 'danger' as const },
+  ].filter((item) => item.count > 0)
+})
+
+const candidateLabel = (candidate: AiAuditCandidate): string =>
+  `${candidate.optionLabel || candidate.productName} · ${candidate.userName || '未知客户'} · ¥${Number(candidate.amount || 0).toFixed(2)} · ${candidate.createdAt.slice(0, 10)}`
+
+/** 当前行已确定的佣金记录（优先人工指定） */
+const resolvedCandidate = (row: AiAuditRow): AiAuditCandidate | null => {
+  const orderId = effectiveOrderId(row)
+  if (!orderId) return null
+  return row.candidates.find((candidate) => candidate.orderId === orderId) ?? null
+}
+
+/** 行底色：冲突/重复标红，待人工标黄 */
+const rowClassName = ({ row }: { row: AiAuditRow }): string => {
+  if (row.status === 'conflict' || row.status === 'duplicate') return 'row-danger'
+  if (row.status === 'ambiguous' || row.status === 'suggested') return 'row-warning'
+  return ''
+}
+
+const handleFileChange = (uploadFile: { raw?: File }): void => {
+  if (uploadFile.raw) addFiles([uploadFile.raw])
+}
+
+const handleAnalyze = async (): Promise<void> => {
+  await analyze()
+}
+
+const handleCommit = async (): Promise<void> => {
+  const count = selectedPayload.value.length
+  if (count === 0) return
+  try {
+    await ElMessageBox.confirm(
+      `确认将已勾选的 ${count} 条记录审核通过？通过后进入待发放流程。`,
+      '确认审核',
+      { confirmButtonText: '确认通过', cancelButtonText: '再看看', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  const result = await commit()
+  if (result && result.summary.success > 0) emit('approved')
+}
+
+const handleClosed = (): void => {
+  // 关闭不清空识别结果：再次打开可以继续看；点「清空」或提交成功后才会重置
+  if (files.value.length === 0 && !preview.value) reset()
+}
+
+const open = (): void => {
+  visible.value = true
+}
+
+defineExpose({ open })
+</script>
+
+<style lang="scss" scoped>
+.upload-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.upload-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.file-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.file-tag {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.batch-warning {
+  margin-top: 10px;
+}
+
+.summary-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 14px 0 10px;
+}
+
+.summary-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.summary-tip {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.audit-table {
+  width: 100%;
+}
+
+.candidate-select {
+  width: 100%;
+}
+
+.reason-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.4;
+}
+
+.matched-fields {
+  font-size: 12px;
+  color: var(--el-color-success);
+}
+
+.reason-text {
+  font-size: 12px;
+  color: var(--el-text-color-regular);
+}
+
+.low-confidence {
+  font-size: 12px;
+  color: var(--el-color-warning);
+}
+
+.muted {
+  color: var(--el-text-color-placeholder);
+}
+
+.result-block {
+  margin-top: 14px;
+}
+
+.result-title {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.result-list {
+  max-height: 160px;
+  overflow: auto;
+  padding-left: 18px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+
+  .is-ok {
+    color: var(--el-color-success);
+  }
+
+  .is-fail {
+    color: var(--el-color-danger);
+  }
+}
+
+:deep(.row-danger) {
+  background-color: var(--el-color-danger-light-9);
+}
+
+:deep(.row-warning) {
+  background-color: var(--el-color-warning-light-9);
+}
+
+@media (max-width: 768px) {
+  :deep(.el-dialog) {
+    width: 96% !important;
+    margin-top: 2vh !important;
+  }
+
+  .summary-tip {
+    display: none;
+  }
+}
+</style>

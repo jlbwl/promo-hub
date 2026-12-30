@@ -1,0 +1,329 @@
+/**
+ * 佣金「AI 一键审单」服务
+ *
+ * 流程（预览 → 确认执行，绝不识别完直接改资金状态）：
+ * 1) analyze：截图 → 阿里云 OCR 整表网格 → 结构化明细 → 按「券商名称 + 脱敏姓名 +
+ *    脱敏卡号/保证金账号」与本人名下佣金记录逐条匹配 → 结果整体缓存（batchToken，30 分钟）。
+ *    截图落私有目录留痕（不进 /uploads）。
+ * 2) commit：只认缓存里的匹配结果，操作者勾选的行才执行；逐行二次校验
+ *    （归属、状态、候选关系）后复用订单审核链路通过审核，并写操作日志。
+ *
+ * 安全边界：
+ * - 匹配池只读当前渠道经理名下订单，任何跨渠道订单都不会进入候选；
+ * - 提交时再次校验订单归属与状态，防止越权与重复审批；
+ * - 低置信字段、兜底命中、多条命中、字段冲突全部显式标注并默认不勾选。
+ */
+import { randomUUID } from 'node:crypto'
+import { AppError, formatDate, getErrorMessage, throwBadRequest } from '@promo/shared'
+import { readOrder, readOrdersForCommissionAudit } from '../data/index.js'
+import { orderService } from './OrderService.js'
+import { getCacheService } from './cache/index.js'
+import { isAliyunOcrConfigured, recognizeTableGrids } from './AliyunOcrService.js'
+import { withRedisLock } from '../utils/redisLock.js'
+import { hashImage, saveCommissionAuditImage } from '../utils/commissionAuditStorage.js'
+import {
+  matchCommissionRows,
+  parseCommissionGrids,
+  summarizeAuditRows,
+} from '../utils/commissionAudit/index.js'
+import type {
+  CommissionAuditAnalyzeResult,
+  CommissionAuditCommitResult,
+  CommissionAuditCommitRowResult,
+  CommissionAuditImage,
+  CommissionAuditPreviewRow,
+  CommissionAuditRow,
+  TableGrid,
+} from '../utils/commissionAudit/index.js'
+import type { MatchableOrder } from '../utils/commissionAudit/match.js'
+import logger from '../utils/logger.js'
+import type { OrderOperator } from './OrderService.js'
+
+/** 单次最多上传截图数 */
+export const MAX_AUDIT_IMAGES = 5
+/** 预览缓存 TTL：与 batchToken 有效期一致 */
+const PREVIEW_TTL_SECONDS = 1800
+/** 重复上传指纹保留时长（24 小时） */
+const UPLOAD_MARK_TTL_SECONDS = 24 * 60 * 60
+/** 单次提交最多审核条数（防御性上限） */
+const MAX_COMMIT_ROWS = 200
+
+export interface AnalyzeImageInput {
+  fileName: string
+  mimetype: string
+  buffer: Buffer
+}
+
+export interface AnalyzeInput {
+  managerId: string
+  images: AnalyzeImageInput[]
+}
+
+export interface CommitInput {
+  managerId: string
+  batchToken: string
+  rows: Array<{ rowKey: string; orderId: string }>
+  operator?: OrderOperator
+}
+
+/** 缓存中的预览（提交只认这份数据，前端无法伪造匹配结论） */
+interface CachedPreview {
+  managerId: string
+  createdAt: number
+  rows: CommissionAuditPreviewRow[]
+}
+
+const previewCacheKey = (managerId: string, batchToken: string): string =>
+  `commission-audit:preview:${managerId}:${batchToken}`
+const uploadMarkKey = (managerId: string, fileHash: string): string =>
+  `commission-audit:upload:${managerId}:${fileHash}`
+
+/** 匹配池：订单行 → 匹配器需要的精简结构 */
+function toMatchableOrders(rows: Awaited<ReturnType<typeof readOrdersForCommissionAudit>>): MatchableOrder[] {
+  return rows.map((row) => ({
+    id: row.id,
+    productName: row.productName,
+    optionLabel: row.optionLabel,
+    userName: row.userName,
+    fundAccount: row.fundAccount,
+    amount: row.productPrice,
+    status: row.status,
+    createdAt: row.createdAt,
+  }))
+}
+
+class CommissionAuditService {
+  /** 识别 + 匹配，产出预览；不写任何业务数据 */
+  async analyze(input: AnalyzeInput): Promise<CommissionAuditAnalyzeResult> {
+    if (!isAliyunOcrConfigured()) {
+      // 未配置 OCR 时明确报错，绝不返回空结果让操作者以为「没有待审数据」
+      throw new AppError(
+        'OCR 服务未配置（缺少 ALIYUN_OCR_ACCESS_KEY_ID / ALIYUN_OCR_ACCESS_KEY_SECRET），无法识别截图',
+        503,
+        503,
+        { reason: 'OCR_UNAVAILABLE' }
+      )
+    }
+
+    const images = input.images.filter((image) => image.buffer && image.buffer.length > 0)
+    if (images.length === 0) throwBadRequest('请上传至少一张佣金明细截图')
+    if (images.length > MAX_AUDIT_IMAGES) {
+      throwBadRequest(`单次最多上传 ${MAX_AUDIT_IMAGES} 张截图，请分批识别`)
+    }
+
+    const warnings: string[] = []
+    // 同一次上传里内容完全相同的图片直接忽略，避免同一条数据被算两遍
+    const seen = new Map<string, string>()
+    const uniqueImages = images.filter((image) => {
+      const hash = hashImage(image.buffer)
+      const previous = seen.get(hash)
+      if (previous) {
+        warnings.push(`「${image.fileName}」与「${previous}」内容完全相同，已忽略后一张`)
+        return false
+      }
+      seen.set(hash, image.fileName)
+      return true
+    })
+
+    const batchToken = randomUUID()
+    const auditImages: CommissionAuditImage[] = []
+    const rows: CommissionAuditRow[] = []
+    const gridItems: Array<{
+      imageIndex: number
+      fileName: string
+      grid: TableGrid
+      blocks: Array<{ text: string; confidence?: number }>
+    }> = []
+
+    for (let index = 0; index < uniqueImages.length; index += 1) {
+      const image = uniqueImages[index]
+      // 先落私有目录留痕：识别失败也要能追溯「这张图曾上传过」
+      const { storageKey, fileHash } = await saveCommissionAuditImage(input.managerId, image.mimetype, image.buffer)
+      let width = 0
+      let height = 0
+      let tableFound = false
+      let rowCount = 0
+      try {
+        const ocr = await recognizeTableGrids(image.buffer)
+        width = ocr.width
+        height = ocr.height
+        if (ocr.grids.length === 0) {
+          warnings.push(`「${image.fileName}」未识别到表格结构，请确认是清晰的表格截图`)
+        } else {
+          tableFound = true
+          for (const grid of ocr.grids) {
+            gridItems.push({ imageIndex: index, fileName: image.fileName, grid, blocks: ocr.blocks })
+          }
+        }
+      } catch (error) {
+        logger.logError(error as Error, 'POST', '/commission-audit/analyze', '')
+        warnings.push(`「${image.fileName}」识别失败：${getErrorMessage(error, 'OCR 调用异常')}`)
+      }
+      auditImages.push({ fileName: image.fileName, width, height, tableFound, rowCount, storageKey, fileHash })
+    }
+
+    if (gridItems.length > 0) {
+      const parsed = parseCommissionGrids(
+        gridItems.map((item) => ({ imageIndex: item.imageIndex, fileName: item.fileName, grid: item.grid, blocks: item.blocks }))
+      )
+      rows.push(...parsed.rows)
+      warnings.push(...parsed.warnings)
+    }
+    // 回填每张图的行数，便于前端展示识别概况
+    for (let index = 0; index < auditImages.length; index += 1) {
+      auditImages[index].rowCount = rows.filter((row) => row.imageIndex === index).length
+    }
+
+    // 匹配池只取本渠道经理名下订单（权限边界：绝不跨渠道）
+    const orders = toMatchableOrders(await readOrdersForCommissionAudit(input.managerId))
+    const preview = matchCommissionRows(rows, orders)
+
+    // 重复上传提示：同一张图 24 小时内再传，说明可能重复提交
+    const cache = getCacheService()
+    for (const image of auditImages) {
+      const key = uploadMarkKey(input.managerId, image.fileHash)
+      const previous = await cache.get<{ at: number; batchToken: string }>(key)
+      if (previous) {
+        warnings.push(
+          `「${image.fileName}」已于 ${formatDate(new Date(previous.at), 'YYYY-MM-DD HH:mm')} 上传识别过（批次 ${previous.batchToken.slice(0, 8)}），本次为重复上传：已审核过的记录会显示「已审核」`
+        )
+      }
+      await cache.set(key, { at: Date.now(), batchToken }, UPLOAD_MARK_TTL_SECONDS)
+    }
+
+    const result: CommissionAuditAnalyzeResult = {
+      batchToken,
+      expiresAt: Date.now() + PREVIEW_TTL_SECONDS * 1000,
+      summary: summarizeAuditRows(preview),
+      rows: preview,
+      images: auditImages,
+      warnings,
+    }
+
+    const cached: CachedPreview = { managerId: input.managerId, createdAt: Date.now(), rows: preview }
+    await cache.set(previewCacheKey(input.managerId, batchToken), cached, PREVIEW_TTL_SECONDS)
+
+    logger.info('[佣金AI审单] 预览生成完成', {
+      managerId: input.managerId,
+      batchToken,
+      images: auditImages.length,
+      rows: preview.length,
+      summary: result.summary,
+    })
+    return result
+  }
+
+  /** 确认执行：只审核操作者勾选且通过二次校验的行 */
+  async commit(input: CommitInput): Promise<CommissionAuditCommitResult> {
+    const batchToken = String(input.batchToken || '').trim()
+    if (!batchToken) throwBadRequest('缺少批次标识，请重新识别')
+    if (!Array.isArray(input.rows) || input.rows.length === 0) throwBadRequest('请勾选要审核的行')
+    if (input.rows.length > MAX_COMMIT_ROWS) throwBadRequest(`单次最多审核 ${MAX_COMMIT_ROWS} 条`)
+
+    const results: CommissionAuditCommitRowResult[] = []
+    let claimed = false
+
+    // 同一经理的提交串行：认领一次预览，避免并发/重复点击重复审核
+    await withRedisLock(
+      `commission-audit:commit:${input.managerId}`,
+      async () => {
+        const cache = getCacheService()
+        const key = previewCacheKey(input.managerId, batchToken)
+        const cached = await cache.get<CachedPreview>(key)
+        if (!cached || cached.managerId !== input.managerId) return
+        await cache.delete(key)
+        claimed = true
+
+        const rowMap = new Map(cached.rows.map((row) => [row.rowKey, row]))
+        const handled = new Set<string>()
+
+        for (const item of input.rows) {
+          const rowKey = String(item.rowKey || '').trim()
+          const orderId = String(item.orderId || '').trim()
+          if (!rowKey || !orderId) {
+            results.push({ rowKey, orderId, ok: false, code: 'FAIL_ROW_INVALID', message: '行标识或订单为空' })
+            continue
+          }
+          if (handled.has(orderId)) {
+            results.push({ rowKey, orderId, ok: false, code: 'FAIL_DUPLICATE_ORDER', message: '同一条佣金记录在本批次重复勾选' })
+            continue
+          }
+          const row = rowMap.get(rowKey)
+          if (!row) {
+            results.push({ rowKey, orderId, ok: false, code: 'FAIL_ROW_NOT_FOUND', message: '预览中不存在该行，请重新识别' })
+            continue
+          }
+          // 只允许审核「该行候选里出现过」的订单：匹配结论来自服务端，前端不能随意指定订单
+          const allowed = row.orderId === orderId || row.candidates.some((candidate) => candidate.orderId === orderId)
+          if (!allowed) {
+            results.push({ rowKey, orderId, ok: false, code: 'FAIL_ORDER_NOT_IN_ROW', message: '该订单不在本行的匹配候选中' })
+            continue
+          }
+
+          try {
+            const order = await readOrder(orderId)
+            if (!order) {
+              results.push({ rowKey, orderId, ok: false, code: 'FAIL_ORDER_NOT_FOUND', message: '订单不存在或已删除' })
+              continue
+            }
+            // 归属二次校验：manager 只能审自己名下订单
+            if (order.managerId !== input.managerId) {
+              results.push({ rowKey, orderId, ok: false, code: 'FAIL_FORBIDDEN', message: '无权操作该订单（不属于当前渠道）' })
+              continue
+            }
+            if (order.status !== 'pending') {
+              results.push({
+                rowKey,
+                orderId,
+                ok: false,
+                code: 'FAIL_STATUS_CHANGED',
+                message: `订单状态已变为「${order.status}」，未重复审核`,
+              })
+              continue
+            }
+
+            await orderService.reviewOrder(orderId, {
+              action: 'approve',
+              // 唯一性已由匹配结论 + 操作者确认决定，这里跳过「同客户同产品」二次拦截
+              force: true,
+              ...(input.operator ? { operator: input.operator } : {}),
+            })
+            handled.add(orderId)
+            results.push({
+              rowKey,
+              orderId,
+              ok: true,
+              code: 'OK',
+              message: '审核通过',
+              orderSummary: `${order.userName || '未知客户'} · ${order.productName || '未命名产品'} · ¥${Number(order.productPrice || 0).toFixed(2)}`,
+            })
+          } catch (error) {
+            results.push({
+              rowKey,
+              orderId,
+              ok: false,
+              code: 'FAIL_REVIEW',
+              message: getErrorMessage(error, '审核失败'),
+            })
+          }
+        }
+      },
+      { ttlSeconds: 180 }
+    )
+
+    if (!claimed) {
+      throw new AppError('预览已失效或已被提交，请重新识别后再审核', 409, 409, { reason: 'PREVIEW_EXPIRED' })
+    }
+
+    const success = results.filter((row) => row.ok).length
+    logger.info('[佣金AI审单] 提交完成', {
+      managerId: input.managerId,
+      batchToken,
+      success,
+      failed: results.length - success,
+    })
+    return { results, summary: { success, failed: results.length - success } }
+  }
+}
+
+export const commissionAuditService = new CommissionAuditService()
