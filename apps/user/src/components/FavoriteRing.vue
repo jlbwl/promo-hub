@@ -51,12 +51,13 @@
             >{{ card.brand }}</span>
 
             <div class="fav-ring__media">
+              <!-- 9 个槽位常驻 DOM，封面直接按需立即加载（等价于不限提前量的预加载），不再走 loading="lazy"：
+                   懒加载的判定跟着 3D 变换后的位置走，快滑时卡片刚转到正面才开始下载，就露出空白 -->
               <img
                 v-if="card.item.coverImage && !brokenCovers.has(card.item.id)"
                 class="fav-ring__cover"
                 :src="card.item.coverImage"
                 :alt="card.item.productName || '收藏产品'"
-                loading="lazy"
                 decoding="async"
                 @error="markCoverBroken(card.item.id)"
               >
@@ -169,8 +170,6 @@ const emit = defineEmits<{
   (e: 'update:activeIndex', index: number): void
 }>()
 
-/** 虚拟卡片份数：三份同序卡片拼成一条虚拟轨道，越界后平移 n 位实现首尾相接 */
-const COPIES = 3
 /**
  * 槽角（deg）：等效 coverflow 的 rotate，一圈 9 个位。
  * 半径取「相邻卡片刚好相切」再放大 8%（留出连接处的边距），
@@ -183,7 +182,11 @@ const CARD_GAP = 1.08
 const RING_RADIUS = (0.5 / Math.tan((STEP_ANGLE * Math.PI) / 360)) * CARD_GAP
 /** 整环俯视倾角（deg）：父级绕水平轴前倾，正圆环被压成斜置椭圆，环的后半圈因此抬到画面上方 */
 const RING_PITCH = -17
-/** 前后各渲染的槽位数：±(180/槽角) 个槽位正好围成一整圈 */
+/**
+ * 渲染范围（单侧槽位数）：±4.5 即整圈 9 个槽位。
+ * 组件没有虚拟列表：收藏里的每一件都常驻 DOM（最多 9 张，不足 9 件时用占位卡补满），
+ * 快速拖动时只改 3D 样式、不新建或销毁节点，卡面图片也就不会重新加载
+ */
 const RING_RANGE = 180 / STEP_ANGLE
 /** 非居中卡的焦外模糊（px）：coverflow 景深的基准值，越靠环的后方越糊 */
 const BLUR_OUT = 2.2
@@ -203,7 +206,10 @@ const { priceHidden } = usePriceVisibility()
 const deckRef = ref<HTMLElement | null>(null)
 const brokenCovers = ref(new Set<string>())
 
-/** 虚拟轨道游标（可为小数）：等于 items 下标偏移 + n，始终落在 [n, 2n) 区间内 */
+/**
+ * 虚拟轨道游标（可为小数）：卡片槽位由它对 n 取模算出，
+ * 所以拖动时它跑多远都不会把卡片甩出渲染范围，只影响「哪一张转到正中」
+ */
 const pos = ref(0)
 const dragging = ref(false)
 /** 归一化瞬间关闭过渡，平移 n 位时不产生可见跳动 */
@@ -373,31 +379,37 @@ const ghosts = computed(() => {
   return list
 })
 
-/** 虚拟轨道上当前需要渲染的卡片（含淡出中的那两张） */
+/**
+ * 整圈要渲染的卡片：按「离镜头最近的槽位」折算每一件收藏的位置。
+ *
+ * 槽位对 n 取模，等于把虚拟轨道绕成环：游标 pos 快速拖动时即使越出 [n, 2n)，
+ * 每件收藏也只是换到等价的槽位，不会像旧的「三份卡片虚拟轨道」那样整批落到渲染范围外
+ * ——那正是快滑时环上突然空一片、停下才补回来的原因。
+ * 同一件收藏在环上只出现一次，key 直接用它自己的 id，归一化平移 n 位也不会重建 DOM。
+ */
 const cards = computed<RingCard[]>(() => {
   const n = count.value
   if (n === 0) return []
-  const range = Math.min(RING_RANGE, realRange.value + 0.6)
   const selectedSet = new Set(props.selectedIds)
   const offlineSet = new Set(props.offlineIds)
   const list: RingCard[] = []
-  for (let copy = 0; copy < COPIES; copy += 1) {
-    for (let index = 0; index < n; index += 1) {
-      const item = props.items[index]
-      const slot = copy * n + index - pos.value
-      if (Math.abs(slot) > range) continue
-      list.push({
-        key: `${copy}-${item.id}`,
-        item,
-        slot,
-        active: Math.abs(slot) < 0.5,
-        offline: offlineSet.has(item.id),
-        selected: selectedSet.has(item.id),
-        brand: brandOf(item),
-        eyebrow: eyebrowOf(item),
-        style: cardStyle(slot),
-      })
-    }
+  for (let index = 0; index < n; index += 1) {
+    const item = props.items[index]
+    const raw = (((index - pos.value) % n) + n) % n
+    // 折到 -n/2 ~ n/2：取离镜头最近的那一侧，永远走短路径
+    const slot = raw > n / 2 ? raw - n : raw
+    if (Math.abs(slot) > RING_RANGE) continue
+    list.push({
+      key: item.id,
+      item,
+      slot,
+      active: Math.abs(slot) < 0.5,
+      offline: offlineSet.has(item.id),
+      selected: selectedSet.has(item.id),
+      brand: brandOf(item),
+      eyebrow: eyebrowOf(item),
+      style: cardStyle(slot),
+    })
   }
   return list
 })
@@ -452,22 +464,52 @@ const cardWidth = (): number => {
   return card?.offsetWidth || 240
 }
 
+/**
+ * 拖动只在每一帧落一次账：
+ * 高频 pointermove（120Hz 屏或鼠标高回报率下可达 200+ 次/秒）如果每次都写 pos，
+ * 就要每帧重算 18 张卡的 3D 内联样式并读一次布局，主线程直接被打满、掉帧。
+ * 这里把最新坐标存下来，用 requestAnimationFrame 合并到下一次绘制
+ */
+let moveRaf = 0
+let latestX = 0
+let latestY = 0
+/** 拖动期间固定卡宽：避免每次换算都读 offsetWidth 触发强制同步布局 */
+let dragCardWidth = 240
+
+const cancelMoveRaf = () => {
+  if (moveRaf) {
+    window.cancelAnimationFrame(moveRaf)
+    moveRaf = 0
+  }
+}
+
+/** 相邻两张卡在环上的横向间距 ≈ 1.06 卡宽：手指拖多远卡片就转多远，不会拖不动/过冲 */
+const applyDrag = () => {
+  pos.value = startPos - (latestX - startX) / (dragCardWidth * 1.06)
+}
+
 const handlePointerDown = (event: PointerEvent) => {
   if (event.pointerType === 'mouse' && event.button !== 0) return
   if (count.value <= 1) return
+  cancelMoveRaf()
   pointerActive = true
   pointerId = event.pointerId
   startX = event.clientX
   startY = event.clientY
+  latestX = startX
+  latestY = startY
   startPos = Math.round(pos.value)
+  dragCardWidth = cardWidth()
   cancelNormalize()
 }
 
 const handlePointerMove = (event: PointerEvent) => {
   if (!pointerActive || event.pointerId !== pointerId) return
-  const deltaX = event.clientX - startX
-  const deltaY = event.clientY - startY
+  latestX = event.clientX
+  latestY = event.clientY
   if (!dragging.value) {
+    const deltaX = latestX - startX
+    const deltaY = latestY - startY
     if (Math.abs(deltaX) < DRAG_START) return
     // 纵向滑动优先让给页面滚动，不抢手势
     if (Math.abs(deltaX) < Math.abs(deltaY)) {
@@ -477,18 +519,26 @@ const handlePointerMove = (event: PointerEvent) => {
     dragging.value = true
     deckRef.value?.setPointerCapture?.(event.pointerId)
   }
-  // 相邻两张卡在环上的横向间距 ≈ 1.06 卡宽：手指拖多远卡片就转多远，不会拖不动/过冲
-  pos.value = startPos - deltaX / (cardWidth() * 1.06)
+  if (!moveRaf) {
+    moveRaf = window.requestAnimationFrame(() => {
+      moveRaf = 0
+      applyDrag()
+    })
+  }
 }
 
 const handlePointerUp = (event: PointerEvent) => {
   if (!pointerActive || event.pointerId !== pointerId) return
   pointerActive = false
+  cancelMoveRaf()
   if (!dragging.value) return
   dragging.value = false
   // 拖动结束浏览器仍会补发 click，这里压制一次，避免误触做单
   clickGuardUntil = Date.now() + CLICK_GUARD_MS
-  const deltaX = event.clientX - startX
+  latestX = event.clientX
+  // 抬手这一下不丢：先补上最后一帧位移，再取整落位
+  applyDrag()
+  const deltaX = latestX - startX
   let target = Math.round(pos.value)
   // 位移不足半张但有明确方向意图时，也走一格
   if (target === startPos && Math.abs(deltaX) > 24) target = startPos + (deltaX < 0 ? 1 : -1)
@@ -501,6 +551,7 @@ const handlePointerUp = (event: PointerEvent) => {
 const handlePointerCancel = () => {
   if (!pointerActive) return
   pointerActive = false
+  cancelMoveRaf()
   if (dragging.value) {
     dragging.value = false
     const n = count.value
@@ -530,6 +581,7 @@ const markCoverBroken = (id: string) => {
 
 onBeforeUnmount(() => {
   cancelNormalize()
+  cancelMoveRaf()
   pointerActive = false
 })
 </script>
@@ -650,6 +702,9 @@ onBeforeUnmount(() => {
 }
 
 .fav-ring__card {
+  // 卡片自己是 3D 变换元素：整段样式变化只走合成线程，快滑时不在主线程重排重绘
+  backface-visibility: hidden;
+
   &:focus-visible {
     outline: 2px solid var(--brand);
     outline-offset: 3px;
