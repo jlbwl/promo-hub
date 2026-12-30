@@ -19,14 +19,6 @@
       >
         已锁定
       </span>
-      <button
-        v-if="state === 'ready'"
-        type="button"
-        class="fav-cf__all"
-        @click="emit('view-all')"
-      >
-        查看全部
-      </button>
     </header>
 
     <!-- 加载中：用卡片骨架占位，首屏不出现空白区 -->
@@ -183,7 +175,6 @@ withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{
   (e: 'select', item: FavoriteSlide): void
-  (e: 'view-all'): void
 }>()
 
 /** 自动播放间隔，与改造前的 Swiper autoplay 保持一致 */
@@ -611,29 +602,6 @@ defineExpose({ load })
   to {
     opacity: 1;
     transform: scale(1);
-  }
-}
-
-.fav-cf__all {
-  margin-left: auto;
-  padding: 3px 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
-  font: inherit;
-  font-size: 11px;
-  line-height: 1.3;
-  color: var(--ink-2);
-  cursor: pointer;
-  transition: all var(--duration) var(--ease);
-
-  &:active {
-    transform: scale(0.96);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--brand);
-    outline-offset: 2px;
   }
 }
 

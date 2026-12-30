@@ -116,7 +116,6 @@
         ref="favoriteCoverflowRef"
         :mask-price="priceHidden"
         @select="handleFavoriteSelect"
-        @view-all="handleFavoriteViewAll"
       />
 
       <!-- 产品列表 -->
@@ -1005,17 +1004,6 @@ const handleFavoriteSelect = (item: FavoriteSlideItem) => {
     return
   }
   goToDetail({ id: item.productId })
-}
-
-/**
- * 轮播「查看全部」：去收藏页，访客先引导登录
- */
-const handleFavoriteViewAll = () => {
-  if (!localStorage.getItem('user_token')) {
-    router.push('/login')
-    return
-  }
-  router.push('/cart')
 }
 
 /**
