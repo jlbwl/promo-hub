@@ -19,7 +19,6 @@ import {
   getMySubmissionSummary,
   getMySubmissionCalendar,
   reviewOrder,
-  settleOrder,
   updateOrderTeamName,
 } from '../controllers/order.controller.js'
 
@@ -59,8 +58,6 @@ router.get('/user/orders/submission-summary', requireAuth, getMySubmissionSummar
 router.get('/user/orders/submission-calendar', requireAuth, getMySubmissionCalendar)
 // 经理/管理员审核订单
 router.put('/orders/:id/review', requireManager, reviewOrder)
-// 经理/管理员结算订单
-router.put('/orders/:id/settle', requireManager, settleOrder)
 // 管理员更新订单团队名称
 router.put('/orders/:id/team-name', requireAdmin, updateOrderTeamName)
 

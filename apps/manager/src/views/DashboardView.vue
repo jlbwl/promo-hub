@@ -163,10 +163,11 @@ import { getManagerId } from '@promo/shared/utils/helpers'
 const router = useRouter()
 
 // 四个统计项对应的明细页与筛选条件：落地后由列表页按 query 应用
+// 「待发放佣金」= 已审核通过但尚未结算的佣金，落库口径对应订单 approved
 const STAT_TARGETS = {
   products: { path: '/products', query: {} },
   publishedProducts: { path: '/products', query: { status: 'published' } },
-  pendingCommissions: { path: '/commissions', query: { status: 'pending_payment' } },
+  pendingCommissions: { path: '/commissions', query: { status: 'approved' } },
   totalCommissions: { path: '/commissions', query: { status: 'settled' } },
 } as const
 

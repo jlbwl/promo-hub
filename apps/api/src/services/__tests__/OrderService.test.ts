@@ -23,8 +23,6 @@ vi.mock('../../data/index.js', () => ({
   readCommissionByOrderId: vi.fn(),
   updateCommission: vi.fn(),
   applyOrderReview: vi.fn(),
-  applyOrderSettlement: vi.fn(),
-  updateOrderIfStatus: vi.fn(),
   findPendingOrderByDedupeKey: vi.fn().mockResolvedValue(null),
   findRecentOrderForCompoundWindow: vi.fn().mockResolvedValue(null),
   findDuplicateOrder: vi.fn().mockResolvedValue(null),
@@ -58,10 +56,8 @@ import {
   restoreOrderStockTx,
   applyOrderMerge,
   applyOrderReview,
-  applyOrderSettlement,
   completeOrderTx,
   rejectOrderSettlementTx,
-  updateOrderIfStatus,
   findPendingOrderByDedupeKey,
   findRecentOrderForCompoundWindow,
   findDuplicateOrder,
@@ -510,7 +506,7 @@ describe('OrderService', () => {
     })
   })
 
-  describe('reviewOrder / settleOrder 订单归属校验', () => {
+  describe('reviewOrder 订单归属校验', () => {
     it('经理不能审核其他团队的订单', async () => {
       vi.mocked(readOrder).mockResolvedValue({ id: 'o1', managerId: 'm2', status: 'pending' } as never)
 
@@ -518,15 +514,6 @@ describe('OrderService', () => {
         orderService.reviewOrder('o1', { action: 'approve', operator: { id: 'm1', role: 'manager' } })
       ).rejects.toMatchObject({ code: 403 })
       expect(applyOrderReview).not.toHaveBeenCalled()
-    })
-
-    it('经理不能结算其他团队的订单', async () => {
-      vi.mocked(readOrder).mockResolvedValue({ id: 'o1', managerId: 'm2', status: 'approved' } as never)
-
-      await expect(
-        orderService.settleOrder('o1', { action: 'pending_payment', operator: { id: 'm1', role: 'manager' } })
-      ).rejects.toMatchObject({ code: 403 })
-      expect(updateOrderIfStatus).not.toHaveBeenCalled()
     })
 
     it('经理可审核本团队订单，管理员不受归属限制', async () => {
@@ -543,12 +530,10 @@ describe('OrderService', () => {
   })
 
   describe('订单状态流转表', () => {
-    it('只登记四条既定流转', () => {
+    it('只登记审核通过与驳回两条既定流转', () => {
       expect(ALLOWED_TRANSITIONS).toEqual({
         approve: { from: 'pending', to: 'approved' },
         reject: { from: 'pending', to: 'rejected' },
-        pending_payment: { from: 'approved', to: 'pending_payment' },
-        paid: { from: 'pending_payment', to: 'settled' },
       })
     })
   })
@@ -663,52 +648,6 @@ describe('OrderService', () => {
         orderService.reviewOrder('o1', { action: 'reject', operator: admin })
       ).rejects.toMatchObject({ code: 400, message: '该订单已审核' })
       expect(applyOrderReview).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('settleOrder 状态流转校验', () => {
-    const admin = { id: 'a1', role: 'admin' as const }
-
-    it('approved 可加入待付款并流转为 pending_payment', async () => {
-      vi.mocked(readOrder).mockResolvedValue({ id: 'o1', managerId: 'm1', status: 'approved' } as never)
-      vi.mocked(updateOrderIfStatus).mockResolvedValue(true)
-
-      const result = await orderService.settleOrder('o1', { action: 'pending_payment', operator: admin })
-
-      expect(updateOrderIfStatus).toHaveBeenCalledWith(
-        'o1',
-        expect.objectContaining({ status: 'pending_payment' }),
-        'approved'
-      )
-      expect(result.status).toBe('pending_payment')
-    })
-
-    it('pending_payment 可确认结算并流转为 settled', async () => {
-      vi.mocked(readOrder).mockResolvedValue({ id: 'o1', managerId: 'm1', status: 'pending_payment' } as never)
-      vi.mocked(applyOrderSettlement).mockResolvedValue(true)
-
-      const result = await orderService.settleOrder('o1', { action: 'paid', operator: admin })
-
-      expect(applyOrderSettlement).toHaveBeenCalled()
-      expect(result.status).toBe('settled')
-    })
-
-    it('pending 不能直接加入待付款（400）', async () => {
-      vi.mocked(readOrder).mockResolvedValue({ id: 'o1', managerId: 'm1', status: 'pending' } as never)
-
-      await expect(
-        orderService.settleOrder('o1', { action: 'pending_payment', operator: admin })
-      ).rejects.toMatchObject({ code: 400, message: '仅已通过的订单可添加到待付款' })
-      expect(updateOrderIfStatus).not.toHaveBeenCalled()
-    })
-
-    it('approved 不能直接确认结算（400）', async () => {
-      vi.mocked(readOrder).mockResolvedValue({ id: 'o1', managerId: 'm1', status: 'approved' } as never)
-
-      await expect(
-        orderService.settleOrder('o1', { action: 'paid', operator: admin })
-      ).rejects.toMatchObject({ code: 400, message: '仅待付款的订单可确认结算' })
-      expect(applyOrderSettlement).not.toHaveBeenCalled()
     })
   })
 

@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Order } from '@promo/shared/types'
 
-import { auditResultText, displayProductPrice, formatTime, getManagerId, maskName, maskPhone, statusTagType, statusText, sumDisplayProductPrice, toOrderListStatusParam } from '../utils'
+import { auditResultText, displayProductPrice, formatTime, getManagerId, maskName, maskPhone, statusTagType, statusText, sumDisplayProductPrice } from '../utils'
 
 beforeEach(() => {
   localStorage.clear()
@@ -26,19 +26,6 @@ describe('statusTagType / statusText', () => {
     expect(statusText('settled')).toBe('已发放')
     expect(statusText('rejected')).toBe('已驳回')
     expect(statusText('unknown')).toBe('unknown')
-  })
-})
-
-describe('toOrderListStatusParam', () => {
-  it('「待发放」展开为已通过 + 待发放的组合状态', () => {
-    expect(toOrderListStatusParam('pending_payment')).toBe('approved,pending_payment')
-  })
-
-  it('其余状态保持单值，空筛选不传参数', () => {
-    expect(toOrderListStatusParam('pending')).toBe('pending')
-    expect(toOrderListStatusParam('approved')).toBe('approved')
-    expect(toOrderListStatusParam('settled')).toBe('settled')
-    expect(toOrderListStatusParam('')).toBeUndefined()
   })
 })
 

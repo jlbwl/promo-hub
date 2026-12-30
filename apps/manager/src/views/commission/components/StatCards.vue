@@ -1,12 +1,11 @@
 <template>
-  <!-- 统计卡片：5 张等分铺满整行 -->
+  <!-- 统计卡片：4 张等分铺满整行 -->
   <div class="stat-cards">
     <el-card
       v-for="card in cards"
       :key="card.status"
       shadow="hover"
       class="stat-card clickable"
-      :class="{ 'has-items': card.isPayment && stats.pendingPayment > 0, 'is-payment': card.isPayment }"
       @click="handleCardClick(card)"
     >
       <div class="stat-content">
@@ -34,19 +33,18 @@
 
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { Document, Clock, CircleCheck, Wallet, SuccessFilled } from '@element-plus/icons-vue'
+import { Document, Clock, CircleCheck, SuccessFilled } from '@element-plus/icons-vue'
 
 // 统计数据
 interface CommissionStats {
   total: number
   pending: number
   approved: number
-  pendingPayment: number
   settled: number
   rejected: number
 }
 
-// 统计卡片配置（isPayment 的卡片点击打开待发放结算弹窗，其余打开明细弹窗）
+// 统计卡片配置（点击打开对应状态的明细弹窗）
 interface StatCardItem {
   status: string
   label: string
@@ -58,7 +56,6 @@ interface StatCardItem {
   iconStyle: string
   badgeText: string
   badgeStyle: string
-  isPayment?: boolean
 }
 
 const props = defineProps<{
@@ -67,14 +64,12 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   select: [status: string, title: string]
-  payment: []
 }>()
 
 const cards: StatCardItem[] = [
   { status: 'all', label: '总订单', title: '总订单', statKey: 'total', icon: Document, iconStyle: 'color: #409eff; background: #ecf5ff;', badgeText: '查看', badgeStyle: '' },
   { status: 'pending', label: '待审核', title: '待审核', statKey: 'pending', icon: Clock, iconStyle: 'color: #e6a23c; background: #fdf6ec;', badgeText: '查看', badgeStyle: 'background: linear-gradient(135deg, #e6a23c, #f5c77e);' },
   { status: 'approved', label: '已通过', title: '已通过', statKey: 'approved', icon: CircleCheck, iconStyle: 'color: #67c23a; background: #f0f9eb;', badgeText: '查看', badgeStyle: 'background: linear-gradient(135deg, #67c23a, #95d475);' },
-  { status: 'pending_payment', label: '待发放', title: '待发放', statKey: 'pendingPayment', icon: Wallet, iconStyle: 'color: #409eff; background: #ecf5ff;', badgeText: '去结算', badgeStyle: '', isPayment: true },
   // 已发放并入已驳回笔数：驳回单不产生推广费，明细中按 0 展示
   { status: 'settled,rejected', label: '已发放', title: '已发放', statKey: 'settled', extraStatKeys: ['rejected'], icon: SuccessFilled, iconStyle: 'color: #67c23a; background: #f0f9eb;', badgeText: '查看', badgeStyle: 'background: linear-gradient(135deg, #67c23a, #95d475);' },
 ]
@@ -87,18 +82,14 @@ const getCardValue = (card: StatCardItem) => {
 
 // 点击卡片
 const handleCardClick = (card: StatCardItem) => {
-  if (card.isPayment) {
-    emit('payment')
-  } else {
-    emit('select', card.status, card.title)
-  }
+  emit('select', card.status, card.title)
 }
 </script>
 
 <style lang="scss" scoped>
 .stat-cards {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 20px;
   margin-bottom: 20px;
 }
@@ -133,15 +124,11 @@ const handleCardClick = (card: StatCardItem) => {
     }
   }
 
-  // 可点击的待付款卡片
+  // 可点击的统计卡片
   &.clickable {
     cursor: pointer;
     transition: all 0.3s;
     border: 2px solid transparent;
-
-    &.has-items {
-      border-color: #409eff;
-    }
   }
 
   .card-badge {
@@ -176,10 +163,10 @@ const handleCardClick = (card: StatCardItem) => {
   }
 }
 
-// 手机：3 列 2 行，「已发放」跨 2 列填满第二行
+// 手机：2 列 2 行，四张卡片等分
 @media (max-width: 768px) {
   .stat-cards {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     margin-bottom: 12px;
   }
@@ -210,20 +197,15 @@ const handleCardClick = (card: StatCardItem) => {
         white-space: nowrap;
       }
 
-      // 3 列宽度下图标与数字争空间，隐藏图标保证 5 位数不溢出、不换行
+      // 窄卡片下图标与数字争空间，隐藏图标保证 5 位数不溢出、不换行
       .stat-icon {
         display: none;
       }
     }
 
-    // 手机端去掉角标，待发放整卡可点（卡高 > 44px）
+    // 手机端去掉角标，整卡可点（卡高 > 44px）
     .card-badge {
       display: none;
-    }
-
-    // 第二行剩一格：「已发放」跨 2 列填满
-    &:last-child {
-      grid-column: span 2;
     }
   }
 }

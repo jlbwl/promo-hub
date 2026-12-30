@@ -1072,63 +1072,6 @@ export const reviewOrder = async (req: Request, res: Response): Promise<void> =>
 }
 
 /**
- * 订单结算（仅添加到待发放）
- * 渠道经理将订单添加到待发放列表。发放（已付款）统一由结算批次完成，
- * 传 action === 'paid' 时固定返回 409（USE_SETTLEMENT_BATCH），不会流转到已付款。
- * @param req - HTTP请求对象，包含订单ID（req.params.id）和结算参数（action）
- * @param res - HTTP响应对象
- * @returns 结算结果
- */
-export const settleOrder = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const orderId = req.params.id as string
-    const { action } = req.body
-
-    if (!action || (action !== 'pending_payment' && action !== 'paid')) {
-      return sendError(res, '无效的结算操作', 400)
-    }
-
-    // 保留 action='paid' 的入口校验与 409 分支（有意保留、当前不启用）：
-    // 发放统一走结算批次，逐笔「确认结算」会绕过批次、凭证与到账确认，故直接拒绝。
-    if (action === 'paid') {
-      return sendError(res, '请通过结算批次完成发放', 409, 409, {
-        reason: 'USE_SETTLEMENT_BATCH',
-      })
-    }
-
-    // 归属校验：经理只能操作本团队订单（service 层依据 operator 判定）
-    const order = await orderService.settleOrder(orderId, {
-      action,
-      ...(req.user ? { operator: { id: req.user.id, role: req.user.role } } : {}),
-    })
-
-    // M3：结算/待发放同样涉及资金状态流转，必须留审计轨迹
-    const customer = order.userName || (order.userPhone ? maskPhone(order.userPhone) : '') || '未知客户'
-    const amount = `¥${Number(order.productPrice || 0).toFixed(2)}`
-    await logAdminOperation(req, {
-      operationType: 'update',
-      targetType: 'order',
-      targetId: order.id,
-      targetName: `${customer} · ${order.productName || '未命名产品'} · ${amount}`,
-      detail: buildAuditDetail({
-        summary: `加入待发放 ${order.id}`,
-        meta: {
-          订单号: order.id,
-          客户: customer,
-          产品: order.productName || '-',
-          金额: amount,
-          结算动作: '加入待发放',
-        },
-      }),
-    })
-
-    sendSuccess(res, null, '已添加到待发放')
-  } catch (error) {
-    sendServerError(res, error, '结算失败')
-  }
-}
-
-/**
  * 更新订单团队名称
  * 管理员可手动修改订单的团队名称
  * @param req - HTTP请求对象，包含订单ID（req.params.id）和团队名称（req.body.teamName）

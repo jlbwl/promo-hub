@@ -3,12 +3,11 @@ import { getErrorMessage } from '@promo/shared/utils/errors'
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { get, put } from '@promo/shared/utils/request'
-import { getManagerId, toOrderListStatusParam } from '../utils'
-import { fetchCandidates } from '../../settlement/api'
+import { getManagerId } from '../utils'
 import type { Order, OrderStats, PaginatedResponse } from '@promo/shared/types'
 
 /**
- * 佣金管理页：筛选、分页、统计与订单审核/添加待发放操作逻辑
+ * 佣金管理页：筛选、分页、统计与订单审核操作逻辑
  */
 export function useCommissionList() {
   // 加载状态
@@ -41,7 +40,6 @@ export function useCommissionList() {
     total: 0,
     pending: 0,
     approved: 0,
-    pendingPayment: 0,
     settled: 0,
     rejected: 0
   })
@@ -61,19 +59,11 @@ export function useCommissionList() {
         stats.total = res.data.total || 0
         stats.pending = res.data.pending || 0
         stats.approved = res.data.approved || 0
-        stats.pendingPayment = res.data.pendingPayment || 0
         stats.settled = res.data.settled || 0
         stats.rejected = res.data.rejected || 0
       }
     } catch (error) {
       logger.error('获取统计数据失败:', error)
-    }
-    // 「待发放」角标与点击后的列表同源：直接取结算候选接口 total
-    try {
-      const candidates = await fetchCandidates({ page: 1, pageSize: 1 })
-      stats.pendingPayment = Number(candidates.total) || 0
-    } catch (error) {
-      logger.error('获取待结算候选统计失败:', error)
     }
   }
 
@@ -85,7 +75,7 @@ export function useCommissionList() {
         page: pagination.page,
         pageSize: pagination.pageSize,
         managerId: getManagerId() || undefined,
-        status: toOrderListStatusParam(filterStatus.value),
+        status: filterStatus.value || undefined,
         keyword: filterKeyword.value || undefined,
         reviewedStartDate: filterReviewDateRange.value?.[0],
         reviewedEndDate: filterReviewDateRange.value?.[1],
@@ -199,7 +189,7 @@ export function useCommissionList() {
         await submitApprove(true)
       }
 
-      ElMessage.success('已确认记录有效，记录待发放')
+      ElMessage.success('已确认记录有效，可在结算管理中生成结算批次')
       fetchStats()
       fetchData()
       return true
@@ -247,28 +237,6 @@ export function useCommissionList() {
     }
   }
 
-  // 添加到待付款
-  const handleAddToPayment = async (row: Order) => {
-    try {
-      await ElMessageBox.confirm(
-        `确认将「${row.productName}」添加到待发放列表？`,
-        '添加到待发放',
-        { confirmButtonText: '确定', cancelButtonText: '取消', type: 'info' }
-      )
-      await put(`/orders/${row.id}/settle`, { action: 'pending_payment' })
-      ElMessage.success('已添加到待发放')
-      fetchStats()
-      fetchData()
-    } catch (error) {
-      if (error !== 'cancel') {
-        const message = getErrorMessage(error, '')
-        if (message) {
-          ElMessage.error(message)
-        }
-      }
-    }
-  }
-
   onMounted(() => {
     fetchStats()
     fetchData()
@@ -295,6 +263,5 @@ export function useCommissionList() {
     handleReset,
     handleApprove,
     handleReject,
-    handleAddToPayment,
   }
 }

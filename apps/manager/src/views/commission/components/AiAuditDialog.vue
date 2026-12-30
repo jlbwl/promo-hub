@@ -398,7 +398,7 @@ const handleCommit = async (): Promise<void> => {
   if (count === 0) return
   try {
     await ElMessageBox.confirm(
-      `确认将已勾选的 ${count} 条记录审核通过？通过后进入待发放流程。`,
+      `确认将已勾选的 ${count} 条记录审核通过？通过后可在结算管理中生成结算批次。`,
       '确认审核',
       { confirmButtonText: '确认通过', cancelButtonText: '再看看', type: 'warning' }
     )

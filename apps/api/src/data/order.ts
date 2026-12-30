@@ -695,37 +695,6 @@ export async function applyOrderReview(
   })
 }
 
-/**
- * 订单结算（事务）：条件更新订单为已结算 + 同步佣金为已发放，原子提交
- * 订单状态条件更新未命中（并发下已结算）时回滚并返回 false
- */
-export async function applyOrderSettlement(
-  orderId: string,
-  settledAt: string,
-  commissionId?: string,
-  paidAt?: string
-): Promise<boolean> {
-  return withTransaction(async (conn) => {
-    // 已进入预付/尾款分期流程的订单只能由 syncOrderSettledTx 置为 settled，
-    // 避免旧批次到账确认绕过「预付 + 尾款都打完」的判定。
-    const [result] = await conn.query(
-      `UPDATE orders SET status = ?, settledAt = ?
-       WHERE id = ? AND status = ?
-         AND NOT EXISTS (SELECT 1 FROM commission_settlements cs WHERE cs.orderId = orders.id)`,
-      ['settled', settledAt, orderId, 'pending_payment']
-    )
-    if ((result as { affectedRows?: number }).affectedRows === 0) return false
-
-    if (commissionId) {
-      await conn.query(
-        'UPDATE commissions SET status = ?, paidAt = ? WHERE id = ?',
-        ['paid', paidAt || settledAt, commissionId]
-      )
-    }
-    return true
-  })
-}
-
 export async function deleteOrder(id: string): Promise<void> {
   // 软删时释放去重键，避免已删除订单占用同键待审核主记录的唯一位置
   await query(

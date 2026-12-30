@@ -2,7 +2,6 @@
  * 佣金管理页筛选结果提示：数字取列表分页 total（与筛选条件同口径），
  * 无结果时明确提示为空
  */
-/* eslint-disable vue/one-component-per-file */
 import { describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, reactive, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -24,7 +23,7 @@ vi.mock('../composables/useCommissionList', () => ({
     filterOnlyDuplicate,
     sortOrder: ref(''),
     pagination,
-    stats: reactive({ total: 0, pending: 0, approved: 0, pendingPayment: 0, settled: 0, rejected: 0 }),
+    stats: reactive({ total: 0, pending: 0, approved: 0, settled: 0, rejected: 0 }),
     tableData: ref([]),
     loadError: ref(''),
     fetchStats: vi.fn(),
@@ -35,7 +34,6 @@ vi.mock('../composables/useCommissionList', () => ({
     handleReset: vi.fn(),
     handleApprove: vi.fn(),
     handleReject: vi.fn(),
-    handleAddToPayment: vi.fn(),
   }),
 }))
 
@@ -67,7 +65,6 @@ const mountView = () => mount(CommissionListView, {
       StatCards: true,
       FilterBar: true,
       OrderTable: true,
-      PaymentDialog: true,
       StatDetailDialog: true,
       MergedOrdersDialog: true,
       PullRefreshHint: true,

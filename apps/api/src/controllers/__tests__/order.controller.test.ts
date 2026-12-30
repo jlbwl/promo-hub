@@ -30,7 +30,6 @@ vi.mock('../../services/index.js', () => ({
     updateUserOrderRemark: vi.fn(),
     getSubmissionCalendarCounts: vi.fn(),
     reviewOrder: vi.fn(),
-    settleOrder: vi.fn(),
     updateOrderTeamName: vi.fn(),
   },
   commissionSettlementService: {
@@ -66,7 +65,6 @@ import {
   saveMyOrderRemark,
   getMySubmissionCalendar,
   reviewOrder,
-  settleOrder,
 } from '../order.controller.js'
 
 const makeReq = (overrides: Partial<Request> & { user?: unknown } = {}): Request =>
@@ -99,7 +97,6 @@ describe('order.controller', () => {
     // M3 审计日志需要读取返回的订单快照，默认给一个最小订单
     const snapshot = { id: 'o_1', userName: '', productName: '', productPrice: 0 } as unknown as OrderRow
     vi.mocked(orderService.reviewOrder).mockResolvedValue(snapshot)
-    vi.mocked(orderService.settleOrder).mockResolvedValue(snapshot)
   })
 
   describe('createOrder 做单归属模型', () => {
@@ -1030,7 +1027,7 @@ describe('order.controller', () => {
     })
   })
 
-  describe('reviewOrder / settleOrder 审核结算', () => {
+  describe('reviewOrder 审核', () => {
     it.each([
       ['无效操作', { action: 'delete' }],
       ['缺少操作', {}],
@@ -1092,44 +1089,6 @@ describe('order.controller', () => {
         force: false,
         operator: { id: 'm_1', role: 'manager', name: '', ip: '', userAgent: '' },
       })
-    })
-
-    it('无效结算操作应返回 400', async () => {
-      const res = makeRes()
-
-      await settleOrder(
-        makeReq({ params: { id: 'o_1' }, body: { action: 'cancel' } }),
-        res
-      )
-
-      expect(res.status).toHaveBeenCalledWith(400)
-    })
-
-    it('结算到待发放透传到 service', async () => {
-      const res = makeRes()
-
-      await settleOrder(
-        makeReq({ params: { id: 'o_1' }, body: { action: 'pending_payment' } }),
-        res
-      )
-
-      expect(orderService.settleOrder).toHaveBeenCalledWith('o_1', {
-        action: 'pending_payment',
-      })
-      expect(jsonPayload(res).message).toBe('已添加到待发放')
-    })
-
-    it('逐笔确认结算被拒绝，必须走结算批次', async () => {
-      const res = makeRes()
-
-      await settleOrder(
-        makeReq({ params: { id: 'o_1' }, body: { action: 'paid' } }),
-        res
-      )
-
-      expect(res.status).toHaveBeenCalledWith(409)
-      expect(jsonPayload(res).data?.reason).toBe('USE_SETTLEMENT_BATCH')
-      expect(orderService.settleOrder).not.toHaveBeenCalled()
     })
   })
 

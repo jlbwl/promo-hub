@@ -15,7 +15,6 @@
     <StatCards
       :stats="stats"
       @select="openStatDetail"
-      @payment="openPaymentDialog"
     />
 
     <!-- AI 一键审单入口：截图识别 + 逐条匹配预览，操作者确认后才批量通过审核 -->
@@ -75,7 +74,6 @@
       @retry="fetchData"
       @approve="handleApprove"
       @reject="handleReject"
-      @add-to-payment="handleAddToPayment"
       @show-merged="handleShowMerged"
     />
 
@@ -86,10 +84,6 @@
     />
 
     <!-- 弹窗组 -->
-    <PaymentDialog
-      ref="paymentDialogRef"
-      @success="refreshAll"
-    />
     <AiAuditDialog
       ref="aiAuditDialogRef"
       @approved="refreshAll"
@@ -108,7 +102,6 @@ import { useRoute, useRouter } from 'vue-router'
 import StatCards from './components/StatCards.vue'
 import FilterBar from './components/FilterBar.vue'
 import OrderTable from './components/OrderTable.vue'
-import PaymentDialog from './components/PaymentDialog.vue'
 import StatDetailDialog from './components/StatDetailDialog.vue'
 import MergedOrdersDialog from './components/MergedOrdersDialog.vue'
 import AiAuditDialog from './components/AiAuditDialog.vue'
@@ -138,7 +131,6 @@ const {
   handleReset,
   handleApprove,
   handleReject,
-  handleAddToPayment,
 } = useCommissionList()
 
 // 是否存在生效中的筛选条件：决定结果提示用「筛选结果」还是「共 N 条」
@@ -152,7 +144,6 @@ const hasActiveFilter = computed(() =>
   )
 )
 
-const paymentDialogRef = ref<{ open: () => void } | null>(null)
 const statDetailDialogRef = ref<{ open: (status: string, title: string) => void; refresh: () => Promise<void> } | null>(null)
 // AI 一键审单弹窗：识别预览 → 人工确认 → 批量通过审核
 const aiAuditDialogRef = ref<{ open: () => void } | null>(null)
@@ -169,7 +160,7 @@ const route = useRoute()
 const router = useRouter()
 
 // 仪表盘统计入口通过 query 带入状态筛选；只接受列表支持的状态值
-const COMMISSION_STATUS_FILTERS = ['pending', 'approved', 'pending_payment', 'settled']
+const COMMISSION_STATUS_FILTERS = ['pending', 'approved', 'settled']
 
 const applyRouteStatusFilter = () => {
   const queryStatus = typeof route.query.status === 'string' ? route.query.status : ''
@@ -209,12 +200,7 @@ const handleStatReject = async (row: Order) => {
   if (await handleReject(row)) await statDetailDialogRef.value?.refresh()
 }
 
-// 打开「待发放 · 生成结算批次」弹窗；是否可入批由弹窗按结算候选实时判断
-const openPaymentDialog = () => {
-  paymentDialogRef.value?.open()
-}
-
-// 订单变更（审核/发放）后统一刷新列表与统计
+// 订单变更（审核通过/驳回）后统一刷新列表与统计
 const refreshAll = () => {
   fetchStats()
   fetchData()

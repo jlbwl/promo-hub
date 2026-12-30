@@ -72,10 +72,6 @@
         value="approved"
       />
       <el-option
-        label="待发放"
-        value="pending_payment"
-      />
-      <el-option
         label="已发放"
         value="settled"
       />
@@ -176,10 +172,6 @@
             <el-option
               label="已通过"
               value="approved"
-            />
-            <el-option
-              label="待发放"
-              value="pending_payment"
             />
             <el-option
               label="已发放"

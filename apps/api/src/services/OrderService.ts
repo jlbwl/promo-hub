@@ -22,9 +22,7 @@ import {
   readProduct,
   readCommissionByOrderId,
   applyOrderReview,
-  applyOrderSettlement,
   findDuplicateOrder,
-  updateOrderIfStatus,
   findPendingOrderByDedupeKey,
   findRecentOrderForCompoundWindow,
   incrementOrderMergedCount,
@@ -328,12 +326,6 @@ export interface OrderReviewParams {
   force?: boolean
 }
 
-export interface OrderSettleParams {
-  /** 'paid' 仅保留类型位，当前控制器固定拦截（409），实际发放统一走结算批次 */
-  action: 'pending_payment' | 'paid'
-  operator?: OrderOperator
-}
-
 export interface OrderService {
   getOrders(params: OrderListParams): Promise<{ list: OrderRow[]; total: number }>
 
@@ -399,8 +391,6 @@ export interface OrderService {
 
   reviewOrder(orderId: string, params: OrderReviewParams): Promise<OrderRow>
 
-  settleOrder(orderId: string, params: OrderSettleParams): Promise<OrderRow>
-
   updateOrderTeamName(orderId: string, teamName: string): Promise<OrderRow>
 }
 
@@ -463,12 +453,12 @@ export type OrderStatus =
   | 'settled'
   | 'merged'
 
-/** 会改变订单状态的动作 */
-export type OrderTransitionAction = 'approve' | 'reject' | 'pending_payment' | 'paid'
+/** 会改变订单状态的动作（发放统一由结算批次完成，不再有逐笔结算动作） */
+export type OrderTransitionAction = 'approve' | 'reject'
 
 /**
  * R8：订单状态流转唯一事实来源。
- * 任何审核/结算动作只允许按此表校验，禁止再在业务代码里散落写 from 状态字面量。
+ * 任何审核动作只允许按此表校验，禁止再在业务代码里散落写 from 状态字面量。
  */
 export const ALLOWED_TRANSITIONS: Record<
   OrderTransitionAction,
@@ -476,16 +466,12 @@ export const ALLOWED_TRANSITIONS: Record<
 > = {
   approve: { from: 'pending', to: 'approved' },
   reject: { from: 'pending', to: 'rejected' },
-  pending_payment: { from: 'approved', to: 'pending_payment' },
-  paid: { from: 'pending_payment', to: 'settled' },
 }
 
 /** 当前状态不允许该流转时的对外提示（与改造前逐字一致） */
 const TRANSITION_REJECT_MESSAGES: Record<OrderTransitionAction, string> = {
   approve: '该订单已审核',
   reject: '该订单已审核',
-  pending_payment: '仅已通过的订单可添加到待付款',
-  paid: '仅待付款的订单可确认结算',
 }
 
 /**
@@ -1409,39 +1395,6 @@ export class OrderServiceImpl implements OrderService {
       reviewedAt: nowMySQL,
       ...(action === 'reject' ? { rejectReason: reason || '推广无效' } : {}),
     }
-  }
-
-  async settleOrder(orderId: string, params: OrderSettleParams): Promise<OrderRow> {
-    const { action, operator } = params
-    const order = await readOrder(orderId)
-    if (!order) {
-      throwNotFound('订单不存在')
-    }
-
-    assertOperatorCanHandle(order, operator)
-
-    const transition = assertTransitionAllowed(action, order.status, '无效的结算操作')
-
-    const nowMySQL = formatMySQLDateTime(new Date())!
-
-    if (action === 'pending_payment') {
-      const updated = await updateOrderIfStatus(orderId, { status: transition.to, addedToPaymentAt: nowMySQL }, transition.from)
-      if (!updated) {
-        throwBadRequest('订单状态已变化，请刷新后重试')
-      }
-      return { ...order, status: transition.to, addedToPaymentAt: nowMySQL }
-    } else if (action === 'paid') {
-      // 保留分支但当前不启用：控制器对 action='paid' 固定返回 409 走结算批次，
-      // 正常请求不会进入这里；若后续恢复逐笔发放，必须与结算批次互斥。
-      // M2：订单状态与佣金状态必须同事务提交，避免「订单已结算但佣金未发放」的不一致
-      const commission = await readCommissionByOrderId(orderId)
-      const updated = await applyOrderSettlement(orderId, nowMySQL, commission?.id, nowMySQL)
-      if (!updated) {
-        throwBadRequest('订单状态已变化，请刷新后重试')
-      }
-      return { ...order, status: transition.to, settledAt: nowMySQL }
-    }
-    throwBadRequest('无效的结算操作')
   }
 
   async updateOrderTeamName(orderId: string, teamName: string): Promise<OrderRow> {

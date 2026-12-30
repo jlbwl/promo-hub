@@ -149,17 +149,6 @@
             </el-tag>
           </div>
         </div>
-
-        <BottomActionBar
-          v-if="row.status === 'approved'"
-        >
-          <el-button
-            type="primary"
-            @click="emit('add-to-payment', row)"
-          >
-            添加到待发放
-          </el-button>
-        </BottomActionBar>
       </article>
 
       <!-- 待审核订单的左滑审核入口（44px 以上触控高度） -->
@@ -385,16 +374,6 @@
                 驳回
               </el-button>
             </template>
-            <template v-else-if="row.status === 'approved'">
-              <el-button
-                type="primary"
-                text
-                size="small"
-                @click="emit('add-to-payment', row)"
-              >
-                添加到待发放
-              </el-button>
-            </template>
             <template v-else>
               <span style="color: #909399; font-size: 13px;">--</span>
             </template>
@@ -425,7 +404,6 @@ import { isMergedOrder, formatMergedOrderTag } from '@promo/shared/utils/constan
 import { maskPhone, formatTime, statusTagType, statusText, displayProductPrice, auditResultText } from '../utils'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import SkeletonList from '@promo/shared/components/SkeletonList.vue'
-import BottomActionBar from '@/components/BottomActionBar.vue'
 import SwipeActionCell from '@promo/shared/components/SwipeActionCell.vue'
 import type { Order } from '@promo/shared/types'
 
@@ -451,7 +429,6 @@ const emit = defineEmits<{
   retry: []
   approve: [row: Order]
   reject: [row: Order]
-  'add-to-payment': [row: Order]
   'show-merged': [row: Order]
 }>()
 
