@@ -257,9 +257,13 @@ const load = async (): Promise<boolean> => {
   try {
     const res = await get<CartItem[]>('/cart', { userId })
     if (seq !== requestSeq) return true
-    const list = (res.data || []).map(item => ({
-      id: item.id,
-      productId: item.productId,
+    // 与收藏页同一套上下架口径：非 published（含产品已删除的空串）视为已下架，
+    // 下架产品直接从轮播移除，不展示也不可点击；字段缺失（旧响应）时不误过滤
+    const list = (res.data || [])
+      .filter(item => item.productStatus === undefined || item.productStatus === 'published')
+      .map(item => ({
+        id: item.id,
+        productId: item.productId,
       productName: item.productName,
       coverImage: item.coverImage || '',
       productPrice: item.productPrice,

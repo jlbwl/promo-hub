@@ -88,6 +88,57 @@ describe('FavoriteCoverflow', () => {
     expect(wrapper.text()).toContain('¥8.5')
   })
 
+  it('收藏中夹带下架产品时只保留在售卡片，下架卡片不可见也不可点', async () => {
+    login()
+    mockGet.mockResolvedValue({
+      code: 0,
+      message: 'ok',
+      data: [
+        cartItem('a'),
+        cartItem('b', { productStatus: 'offline' }),
+        cartItem('c'),
+        // 产品已删除：接口回填空串，同样视为下架
+        cartItem('d', { productStatus: '' }),
+        // 旧响应没有 productStatus：不误判为下架
+        cartItem('e', { productStatus: undefined }),
+      ],
+    })
+    const wrapper = mountCoverflow()
+    await flushPromises()
+
+    expect(wrapper.find('.fav-cf__count').text()).toBe('3 件')
+    expect(visibleLabels(wrapper)).toEqual(['收藏产品 a', '收藏产品 c', '收藏产品 e'])
+    expect(wrapper.text()).not.toContain('收藏产品 b')
+    expect(wrapper.text()).not.toContain('收藏产品 d')
+    // 点击仍然只落在在售产品上
+    await wrapper.find('.fav-slide.is-active').trigger('click')
+    expect(wrapper.emitted('select')?.[0]?.[0]).toMatchObject({
+      productId: 'p_c',
+      productStatus: 'published',
+    })
+  })
+
+  it('收藏全部下架时退回空态，刷新出现在售产品后恢复轮播', async () => {
+    login()
+    mockGet.mockResolvedValue({
+      code: 0,
+      message: 'ok',
+      data: [cartItem('a', { productStatus: 'offline' })],
+    })
+    const wrapper = mountCoverflow()
+    await flushPromises()
+
+    expect(wrapper.find('.fav-cf__fallback').text()).toContain('还没有收藏的产品')
+    expect(wrapper.findAll('.fav-slide')).toHaveLength(0)
+
+    mockGet.mockResolvedValue({ code: 0, message: 'ok', data: [cartItem('b')] })
+    await (wrapper.vm as unknown as { load: () => Promise<boolean> }).load()
+    await flushPromises()
+
+    expect(wrapper.find('.fav-cf__fallback').exists()).toBe(false)
+    expect(activeLabel(wrapper)).toBe('收藏产品 b')
+  })
+
   it('隐藏价格时卡片只显示遮挡文案', async () => {
     login()
     mockGet.mockResolvedValue({ code: 0, message: 'ok', data: [cartItem('a')] })
