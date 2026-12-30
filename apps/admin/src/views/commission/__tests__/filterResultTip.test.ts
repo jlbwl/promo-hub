@@ -1,7 +1,6 @@
 /**
  * 后台佣金管理筛选结果提示：数字取列表分页 total（与筛选条件同口径），无结果明确提示为空
  */
-/* eslint-disable vue/one-component-per-file */
 import { describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, reactive, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
