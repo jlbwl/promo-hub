@@ -9,6 +9,7 @@
       ref="deckRef"
       class="fav-ring__deck"
       :class="{ 'is-dragging': dragging, 'is-snapping': snapping }"
+      :style="{ '--ring-lift': stageLift }"
       tabindex="0"
       @pointerdown="handlePointerDown"
       @pointermove="handlePointerMove"
@@ -169,6 +170,23 @@ const RADIUS = 1.45
 const STEP_ANGLE = 36
 /** 每个槽位后退的纵深（单位：卡宽）：比圆弧公式更陡，侧卡明显缩一档 */
 const DEPTH = 0.56
+/**
+ * 俯视抬升量（单位：卡宽）：镜头在环面上方俯视，环线被压成一个斜置的椭圆，
+ * 按环线的 (1-cosθ) 抬起——正中与紧邻的两张几乎等高，越绕到侧后方抬得越陡、顶边越露，
+ * 读到的就是「一圈卡片立在倾斜台面上」而不是直视的正圆
+ */
+const TILT_LIFT = 1.6
+/** 第 abs 个槽位的抬升量（单位：卡宽，取值越大越高） */
+const liftOf = (abs: number): number => TILT_LIFT * (1 - Math.cos((abs * STEP_ANGLE * Math.PI) / 180))
+/** 卡片随俯视产生的后仰角（deg）：顶面朝后退，越转到侧面的卡片仰得越多 */
+const CARD_PITCH = 3
+/**
+ * 外侧槽位额外加深的系数：环线越转到侧面越「绕到后面去」，
+ * 深度按平方递增，最外侧那张缩得更小，边缘不会留一条等高的「墙」
+ */
+const DEPTH_EASE = 0.45
+/** 第 abs 个槽位的后退深度（单位：卡宽） */
+const depthOf = (abs: number): number => DEPTH * abs + DEPTH_EASE * Math.max(0, abs - 1) ** 2
 /** 指示点上限：超过这个数量改用序号，避免圆点挤成一条线 */
 const DOT_LIMIT = 12
 /** 拖动判定阈值（px）：小于该位移视为点击 */
@@ -201,6 +219,13 @@ const count = computed(() => props.items.length)
 
 /** 单侧可见槽位：收藏少于 3 件时同一产品会在两侧重复出现，只保留居中卡 */
 const maxSide = computed(() => Math.min(VISIBLE_SIDE, Math.floor((count.value - 1) / 2)))
+
+/**
+ * 舞台要在卡片高度之外多留出的抬升量（单位：卡宽）：
+ * 按完整可见的那张侧卡（紧邻中间卡）算高度，更外侧只露一条边的余量卡交给舞台裁掉，
+ * 否则为了那几像素的边缘会在顶部空出一大块
+ */
+const stageLift = computed(() => Number(liftOf(Math.min(maxSide.value, 1)).toFixed(4)))
 
 /** 居中卡下标 */
 const activeIndex = computed(() => {
@@ -277,27 +302,35 @@ const formatPrice = (raw: number): string => {
 
 /**
  * 单张卡片的 3D 位置：x/z 由弧线半径算出，单位是「卡宽」，
- * 写成 var(--ring-card-w) * 系数，断点改卡宽时弧线自动等比缩放
+ * 写成 var(--ring-card-w) * 系数，断点改卡宽时弧线自动等比缩放。
+ * y 是俯视带来的抬升：卡片越靠后（z 越负）抬得越高，整圈因此读作斜置椭圆
  */
 const cardStyle = (slot: number): Record<string, string> => {
   const abs = Math.abs(slot)
   const angle = slot * STEP_ANGLE
   const rad = (angle * Math.PI) / 180
   const x = Math.sin(rad) * RADIUS
-  const z = -abs * DEPTH
+  const z = -depthOf(abs)
+  // 俯视抬升：越绕到侧后方抬得越高，卡片底部离开台面越高、顶边越露
+  const lift = -liftOf(abs)
+  // 后仰也按槽位递进：正中那张始终正对镜头，侧后才慢慢倒向后方
+  const pitch = Math.min(6, abs * CARD_PITCH)
   // 进入视野前先在边缘淡出，卡片被移出渲染窗口时不会「啪」地消失
   const range = maxSide.value + 0.6
   const fade = Math.min(1, Math.max(0, (range - abs) / 0.6))
+  // 更外侧的余量卡只作「环还在继续」的暗示：压得很低，边缘才不像半张卡被硬切
+  const ghost = 1 - Math.min(0.6, Math.max(0, abs - 1) * 0.6)
   // 侧卡主要靠压暗后退（亮度递减），透明度只做轻微衰减，避免整张卡被洗白
-  const opacity = Math.min(1, Math.max(0, 1 - abs * 0.06)) * fade
-  const blur = abs > 1.3 ? Math.min(1.6, (abs - 1.3) * 1.4) : 0
+  const opacity = Math.min(1, Math.max(0, 1 - abs * 0.1)) * fade * ghost
+  // 景深：相邻那张轻微虚化但仍可读（它可能还要被点选），更要紧的最外侧直接推到焦外
+  const blur = abs > 0.9 ? Math.min(2.8, (abs - 0.9) * 2.4) : 0
   // 背光侧阴影：卡片向外转开后，外缘处于背光面，用一层向外加深的渐变把转折画出来；
   // 内缘再压一道窄阴影（被中间卡挡住的受影面），两侧一暗一亮，卡片才像一块弧面上的板
   const shade = Math.min(0.46, abs * 0.24) * fade
   const innerShade = Math.min(0.3, abs * 0.16) * fade
   const outerDir = slot > 0 ? '270deg' : '90deg'
-  return {
-    transform: `translateX(calc(-50% + var(--ring-card-w) * ${x.toFixed(4)})) translateZ(calc(var(--ring-card-w) * ${z.toFixed(4)})) rotateY(${angle.toFixed(2)}deg)`,
+  const style: Record<string, string> = {
+    transform: `translate3d(calc(-50% + var(--ring-card-w) * ${x.toFixed(4)}), calc(var(--ring-card-w) * ${lift.toFixed(4)}), calc(var(--ring-card-w) * ${z.toFixed(4)})) rotateY(${angle.toFixed(2)}deg) rotateX(${pitch.toFixed(2)}deg)`,
     zIndex: String(60 - Math.round(abs * 10)),
     opacity: opacity.toFixed(3),
     filter: `brightness(${(1 - Math.min(abs, 2.2) * 0.11).toFixed(3)})${blur ? ` blur(${blur.toFixed(2)}px)` : ''}`,
@@ -308,6 +341,11 @@ const cardStyle = (slot: number): Record<string, string> => {
     '--shade-op-in': innerShade.toFixed(3),
     '--elev': (1 - Math.min(abs, 2) * 0.32).toFixed(3),
   }
+  // 余量卡被抬到舞台顶边之外，上缘会被舞台硬切；用一层自上而下的遮罩把切边化成渐隐
+  if (abs > 1.2) {
+    style['--ghost-mask'] = 'linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.5) 36%, #000 64%)'
+  }
+  return style
 }
 
 /** 虚拟轨道上当前需要渲染的卡片（只渲染视野附近，避免 3 份卡片全挂到 DOM） */
@@ -483,45 +521,48 @@ onBeforeUnmount(() => {
 
 .fav-ring__deck {
   position: relative;
-  // 多留 18px 给卡片投影，横向溢出在舞台内裁掉，避免卡片把页面撑出横向滚动条
-  height: calc(var(--ring-card-w) * 1.42 + 22px);
+  // 卡片高度 + 俯视抬升量 + 投影留白：椭圆上半圈（被抬高的侧卡）必须留在舞台内
+  height: calc(var(--ring-card-w) * (1.42 + var(--ring-lift, 0)) + 34px);
   padding-bottom: 22px;
   overflow: hidden;
   perspective: var(--ring-perspective);
-  perspective-origin: 50% 46%;
+  // 镜头略高于环心：消失点压在环线上方，俯视的倾斜感才立得住
+  perspective-origin: 50% 42%;
   touch-action: pan-y;
   cursor: grab;
   outline: none;
 
-  // 舞台光：中间一圈暖光、两侧压暗，环形的「隧道」纵深才立得住
+  // 台面光：环心一圈暖光落在倾斜的台面上，两侧压暗把椭圆的两端收进阴影
   &::before {
     content: '';
     position: absolute;
     inset: 0;
     pointer-events: none;
     background:
-      radial-gradient(52% 46% at 50% 54%, rgba(178, 138, 74, 0.16) 0%, rgba(178, 138, 74, 0) 72%),
+      radial-gradient(58% 40% at 50% 62%, rgba(178, 138, 74, 0.2) 0%, rgba(178, 138, 74, 0) 74%),
       linear-gradient(
         90deg,
-        rgba(52, 38, 20, 0.1) 0%,
-        rgba(52, 38, 20, 0.02) 24%,
+        rgba(52, 38, 20, 0.13) 0%,
+        rgba(52, 38, 20, 0.03) 26%,
         rgba(52, 38, 20, 0) 50%,
-        rgba(52, 38, 20, 0.02) 76%,
-        rgba(52, 38, 20, 0.1) 100%
+        rgba(52, 38, 20, 0.03) 74%,
+        rgba(52, 38, 20, 0.13) 100%
       );
   }
 
-  // 落地投影：卡片下方的一团柔光阴影，把整条环「放」在台面上
+  // 台面：卡片立在倾斜的圆台上，台面本身画成一枚淡色椭圆盘，
+  // 盘子的前沿落在中间卡底部，两侧随着卡片一起抬高，俯视的倾斜才有个实物兜底
   &::after {
     content: '';
     position: absolute;
     left: 50%;
-    bottom: 12px;
-    width: calc(var(--ring-card-w) * 1.05);
-    height: calc(var(--ring-card-w) * 0.1);
+    bottom: 10px;
+    width: calc(var(--ring-card-w) * 2.45);
+    height: calc(var(--ring-card-w) * 0.72);
     transform: translateX(-50%);
     border-radius: 50%;
-    background: radial-gradient(closest-side, rgba(44, 31, 16, 0.16), rgba(44, 31, 16, 0));
+    background:
+      radial-gradient(closest-side, rgba(120, 92, 52, 0.16) 0%, rgba(120, 92, 52, 0.07) 62%, rgba(120, 92, 52, 0) 100%);
     pointer-events: none;
   }
 
@@ -547,7 +588,8 @@ onBeforeUnmount(() => {
 
 .fav-ring__card {
   position: absolute;
-  top: 0;
+  // 以舞台底边（台面）为基准落卡：中间卡贴着台面，越靠后的卡片抬得越高
+  bottom: 22px;
   left: 50%;
   width: var(--ring-card-w);
   transform-origin: 50% 50%;
@@ -561,6 +603,9 @@ onBeforeUnmount(() => {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
+  // 只有余量卡带遮罩（--ghost-mask 为空时整条声明无效，不影响正常卡片）
+  -webkit-mask-image: var(--ghost-mask, none);
+  mask-image: var(--ghost-mask, none);
 
   &:focus-visible {
     outline: 2px solid var(--brand);
