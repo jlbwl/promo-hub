@@ -11,10 +11,12 @@ vi.mock('../../db.js', () => dbMocks)
 import {
   applySettlementItemPayment,
   cancelSettlementBatch,
+  confirmSettlementItem,
   createSettlementBatchTx,
   insertSettlementVoucher,
   listCommissionPaidBatches,
   listCommissionPaidBatchItems,
+  reviewSettlementFunding,
 } from '../settlement.js'
 
 interface FakeConn {
@@ -373,5 +375,142 @@ describe('settlement data layer', () => {
       cancelSettlementBatch('b1', { operatorId: 'm1', reason: '' })
     ).resolves.toBe('FUNDING_REGISTERED')
     expect(conn.query).toHaveBeenCalledTimes(1)
+  })
+})
+
+/**
+ * 发放推进口径：不依赖订单停在 pending_payment，而是看订单实际状态与批次归属。
+ * 覆盖逐笔「确认到账」与经理批次「复核通过即完成」两条路径，以及异常状态下不误改订单。
+ */
+describe('结算完成后订单与佣金推进', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const paidItem = {
+    id: 'i1',
+    batchId: 'b1',
+    orderId: 'o1',
+    status: 'paid',
+    active: 1,
+    payableAmountCents: 10000,
+    paidAmountCents: 10000,
+    commissionId: 'c1',
+    orderIdSnapshot: 'o1',
+  }
+
+  /** 按 SQL 语义回包：订单推进、佣金回写、批次计数、回读明细 */
+  function mockConfirmTx(conn: FakeConn, orderAffectedRows: number): void {
+    conn.query.mockImplementation(async (sql: string) => {
+      const text = String(sql)
+      if (text.includes('FROM settlement_items WHERE id = ? FOR UPDATE')) return [[paidItem]]
+      if (text.includes('UPDATE settlement_items')) return [{ affectedRows: 1 }]
+      if (text.includes('UPDATE orders')) return [{ affectedRows: orderAffectedRows }]
+      if (text.includes('UPDATE commissions')) return [{ affectedRows: 1 }]
+      if (text.includes('FROM settlement_items WHERE batchId = ?')) {
+        return [[{ itemCount: 1, paidItemCount: 1, confirmedItemCount: 1, unsettledCount: 0 }]]
+      }
+      if (text.includes('UPDATE settlement_batches')) return [{ affectedRows: 1 }]
+      return [[{ ...paidItem, status: 'confirmed' }]]
+    })
+    setupTransaction(conn)
+  }
+
+  it('订单为 approved（建批不改状态）时确认到账即将订单置为已发放', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    mockConfirmTx(conn, 1)
+
+    const result = await confirmSettlementItem('i1', 'a1')
+
+    expect(result.ok).toBe(true)
+    const orderUpdate = conn.query.mock.calls.find((call) => String(call[0]).includes('UPDATE orders'))
+    const sql = String(orderUpdate?.[0])
+    // 口径：按实际状态推进，不再要求 pending_payment
+    expect(sql).toContain("status IN ('approved', 'pending_payment', 'settled')")
+    expect(sql).toContain('deleted = 0')
+    expect(sql).toContain('payoutBatchId = ?')
+    // 已结算订单幂等，发放时间不被覆盖
+    expect(sql).toContain('settledAt = COALESCE(settledAt, ?)')
+    expect(orderUpdate?.[1]).toEqual([expect.any(String), 'o1', 'b1'])
+  })
+
+  it('订单已结算时确认到账幂等通过，并补齐佣金发放', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    mockConfirmTx(conn, 1)
+
+    const result = await confirmSettlementItem('i1', 'a1')
+
+    expect(result.ok).toBe(true)
+    expect(conn.query.mock.calls.some((call) => String(call[0]).includes('UPDATE commissions'))).toBe(true)
+  })
+
+  it('订单已驳回/已删除/不在本批次时拒绝推进，且不写佣金', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    mockConfirmTx(conn, 0)
+
+    const result = await confirmSettlementItem('i1', 'a1')
+
+    expect(result).toMatchObject({ ok: false, reason: 'ORDER_STATE_CONFLICT' })
+    expect(conn.query.mock.calls.some((call) => String(call[0]).includes('UPDATE commissions'))).toBe(false)
+  })
+
+  function mockReviewTx(conn: FakeConn, settleMode: 'manager_only' | 'legacy_team_payout'): void {
+    conn.query.mockImplementation(async (sql: string) => {
+      const text = String(sql)
+      if (text.includes('FROM settlement_batches WHERE id = ? FOR UPDATE')) {
+        return [[{ id: 'b1', status: 'funded_pending_review', settleMode }]]
+      }
+      if (text.includes('UPDATE orders')) return [{ affectedRows: 2 }]
+      if (text.includes('UPDATE commissions')) return [{ affectedRows: 2 }]
+      return [{ affectedRows: 1 }]
+    })
+    setupTransaction(conn)
+  }
+
+  it('经理批次复核通过即完成发放：批次 completed，并按明细推进订单与佣金', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    mockReviewTx(conn, 'manager_only')
+
+    await expect(reviewSettlementFunding('b1', 'approve', 'a1', '')).resolves.toBe('ok')
+
+    const batchUpdate = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('SET status = ?, fundingConfirmedBy')
+    )
+    expect(batchUpdate?.[1]).toEqual(expect.arrayContaining(['completed']))
+
+    const orderUpdate = conn.query.mock.calls.find((call) => String(call[0]).includes('UPDATE orders o'))
+    const orderSql = String(orderUpdate?.[0])
+    expect(orderSql).toContain('INNER JOIN settlement_items')
+    expect(orderSql).toContain("o.status IN ('approved', 'pending_payment')")
+    expect(orderSql).toContain('o.deleted = 0')
+    expect(orderSql).toContain('o.payoutBatchId = ?')
+    expect(orderSql).toContain('COALESCE(o.settledAt, ?)')
+    // 已驳回 / 已合并 / 已删除不在推进范围内
+    expect(orderSql).not.toContain("'rejected'")
+
+    const commissionUpdate = conn.query.mock.calls.find((call) => String(call[0]).includes('UPDATE commissions c'))
+    expect(String(commissionUpdate?.[0])).toContain("o.status = 'settled'")
+  })
+
+  it('历史团队批次复核通过只置 funded，不推进订单（仍走逐笔确认）', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    mockReviewTx(conn, 'legacy_team_payout')
+
+    await expect(reviewSettlementFunding('b1', 'approve', 'a1', '')).resolves.toBe('ok')
+
+    expect(conn.query.mock.calls.some((call) => String(call[0]).includes('UPDATE orders'))).toBe(false)
+  })
+
+  it('复核驳回不推进订单，批次退回待付款', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    mockReviewTx(conn, 'manager_only')
+
+    await expect(reviewSettlementFunding('b1', 'reject', 'a1', '金额不符')).resolves.toBe('ok')
+
+    const batchUpdate = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('SET status = ?, fundingConfirmedBy')
+    )
+    expect(batchUpdate?.[1]).toEqual(expect.arrayContaining(['pending_funding']))
+    expect(conn.query.mock.calls.some((call) => String(call[0]).includes('UPDATE orders'))).toBe(false)
   })
 })

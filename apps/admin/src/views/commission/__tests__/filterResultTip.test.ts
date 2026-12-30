@@ -22,7 +22,7 @@ vi.mock('../composables/useCommissionAdmin', () => ({
     tableData: ref([]),
     managers: ref([]),
     teamOptions: ref([]),
-    stats: reactive({ total: 0, pending: 0, approved: 0, pendingPayment: 0, settled: 0, rejected: 0 }),
+    stats: reactive({ total: 0, pending: 0, approved: 0, settled: 0, rejected: 0 }),
     fetchData: vi.fn(),
     handleReset: vi.fn(),
     refreshAll: vi.fn(),

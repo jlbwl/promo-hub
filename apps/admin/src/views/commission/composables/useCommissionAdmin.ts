@@ -44,12 +44,12 @@ export function useCommissionAdmin() {
   const managers = ref<Manager[]>([])
   const teamOptions = ref<{ key: string; label: string }[]>([])
 
-  const stats = reactive({ total: 0, pending: 0, approved: 0, pendingPayment: 0, settled: 0, rejected: 0 })
+  const stats = reactive({ total: 0, pending: 0, approved: 0, settled: 0, rejected: 0 })
 
   const fetchStats = async () => {
     try {
       const res = await get<OrderStats>('/orders/stats')
-      if (res.data) Object.assign(stats, { total: res.data.total || 0, pending: res.data.pending || 0, approved: res.data.approved || 0, pendingPayment: res.data.pendingPayment || 0, settled: res.data.settled || 0, rejected: res.data.rejected || 0 })
+      if (res.data) Object.assign(stats, { total: res.data.total || 0, pending: res.data.pending || 0, approved: res.data.approved || 0, settled: res.data.settled || 0, rejected: res.data.rejected || 0 })
     } catch (e) { logger.error(e) }
   }
 

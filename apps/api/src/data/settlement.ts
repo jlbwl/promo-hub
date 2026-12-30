@@ -941,6 +941,36 @@ export async function registerSettlementFunding(
 export type ReviewFundingResult = 'ok' | 'STATUS_CONFLICT'
 
 /**
+ * 批次完成时按明细推进订单与佣金（事务内调用，调用方已锁批次行）。
+ *
+ * 口径：不要求订单处于 pending_payment，而是看订单当前实际状态与批次归属：
+ * - 订单 approved / pending_payment → settled，settledAt 取批次完成时间（已有则保留）；
+ * - 已结算订单不改状态与发放时间，仅补齐佣金；
+ * - 佣金未发放 → paid，paidAt 取批次完成时间（已有则保留）；
+ * - 已驳回 / 已删除 / 已合并 / payoutBatchId 不是本批次 / 明细已作废的订单一律不动。
+ */
+async function settleBatchOrdersTx(conn: TxConn, batchId: string, now: string): Promise<void> {
+  await conn.query(
+    `UPDATE orders o
+     INNER JOIN settlement_items i ON i.orderId = o.id AND i.batchId = ? AND i.active = 1
+     SET o.status = 'settled', o.settledAt = COALESCE(o.settledAt, ?), o.updatedAt = NOW()
+     WHERE o.deleted = 0 AND o.payoutBatchId = ?
+       AND o.status IN ('approved', 'pending_payment')`,
+    [batchId, now, batchId]
+  )
+  // 佣金只回写「订单确实已发放」的明细，避免驳回单 / 未完成的订单被误标已发放
+  await conn.query(
+    `UPDATE commissions c
+     INNER JOIN settlement_items i ON i.orderId = c.orderId AND i.batchId = ? AND i.active = 1
+     INNER JOIN orders o ON o.id = i.orderId
+     SET c.status = 'paid', c.paidAt = COALESCE(c.paidAt, ?)
+     WHERE c.status <> 'paid' AND o.deleted = 0
+       AND o.payoutBatchId = ? AND o.status = 'settled'`,
+    [batchId, now, batchId]
+  )
+}
+
+/**
  * 平台复核收款：approve → funded；reject → 退回 pending_funding。
  * 经理结算（manager_only）没有后续打款步骤，复核通过直接进入 completed。
  * 同步更新批次级凭证复核状态。
@@ -977,6 +1007,13 @@ export async function reviewSettlementFunding(
         ]
       )
       if (affected === 0) throw new TxAbort('STATUS_CONFLICT')
+
+      // 经理批次复核通过即「完成发放」：按批次明细把订单推进为已发放、佣金同步为已发放。
+      // 只推进仍处于可结算状态的订单，已结算订单保留原发放时间；
+      // 已驳回 / 已删除 / 已合并 / 已不在本批次的订单一律不改。
+      if (action === 'approve' && approvedStatus === 'completed') {
+        await settleBatchOrdersTx(conn, batchId, now)
+      }
 
       await conn.query(
         `UPDATE settlement_vouchers
@@ -1212,10 +1249,14 @@ export async function confirmSettlementItem(
       )
       if (affected === 0) throw new TxAbort('STATUS_CONFLICT', current.id)
 
+      // 到账确认即「发放」：按订单实际状态推进，不再要求订单停在 pending_payment。
+      // 建批已不再改订单状态，逐笔确认时订单通常仍是 approved；
+      // 已结算订单幂等通过（保留原发放时间），其余状态（驳回 / 删除 / 已合并 / 不在本批次）一律拒绝。
       const orderAffected = await execUpdate(
         conn,
-        `UPDATE orders SET status = 'settled', settledAt = ?, updatedAt = NOW()
-         WHERE id = ? AND status = 'pending_payment' AND payoutBatchId = ?`,
+        `UPDATE orders SET status = 'settled', settledAt = COALESCE(settledAt, ?), updatedAt = NOW()
+         WHERE id = ? AND deleted = 0 AND payoutBatchId = ?
+           AND status IN ('approved', 'pending_payment', 'settled')`,
         [now, current.orderId, current.batchId]
       )
       if (orderAffected === 0) throw new TxAbort('ORDER_STATE_CONFLICT', current.orderId)

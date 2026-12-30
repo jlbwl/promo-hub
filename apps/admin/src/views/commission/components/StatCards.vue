@@ -1,5 +1,5 @@
 <template>
-  <!-- 统计卡片：5 张等分铺满整行 -->
+  <!-- 统计卡片：4 张等分铺满整行 -->
   <div class="stat-cards">
     <el-card
       v-for="card in cards"
@@ -32,15 +32,15 @@
 </template>
 
 <script setup lang="ts">
-import { Document, Clock, CircleCheck, Wallet, SuccessFilled } from '@element-plus/icons-vue'
+import { Document, Clock, CircleCheck, SuccessFilled } from '@element-plus/icons-vue'
 
 interface StatCardItem {
   status: string
   label: string
   title: string
-  statKey: 'total' | 'pending' | 'approved' | 'pendingPayment' | 'settled' | 'rejected'
+  statKey: 'total' | 'pending' | 'approved' | 'settled' | 'rejected'
   /** 需要合并到本卡片计数的其他状态（如已发放卡片并入已驳回笔数） */
-  extraStatKeys?: ('total' | 'pending' | 'approved' | 'pendingPayment' | 'settled' | 'rejected')[]
+  extraStatKeys?: ('total' | 'pending' | 'approved' | 'settled' | 'rejected')[]
   icon: unknown
   iconStyle: string
   badgeText: string
@@ -53,7 +53,6 @@ const props = defineProps<{
     total: number
     pending: number
     approved: number
-    pendingPayment: number
     settled: number
     rejected: number
   }
@@ -67,7 +66,6 @@ const cards: StatCardItem[] = [
   { status: 'all', label: '总订单', title: '总订单', statKey: 'total', icon: Document, iconStyle: 'color: #409eff; background: #ecf5ff;', badgeText: '查看', badgeStyle: '' },
   { status: 'pending', label: '待审核', title: '待审核', statKey: 'pending', icon: Clock, iconStyle: 'color: #e6a23c; background: #fdf6ec;', badgeText: '查看', badgeStyle: 'background: linear-gradient(135deg, #e6a23c, #f5c77e);' },
   { status: 'approved', label: '已通过', title: '已通过', statKey: 'approved', icon: CircleCheck, iconStyle: 'color: #67c23a; background: #f0f9eb;', badgeText: '查看', badgeStyle: 'background: linear-gradient(135deg, #67c23a, #95d475);' },
-  { status: 'pending_payment', label: '待发放', title: '待付款', statKey: 'pendingPayment', icon: Wallet, iconStyle: 'color: #409eff; background: #ecf5ff;', badgeText: '去结算', badgeStyle: '' },
   // 已发放并入已驳回笔数：驳回单不产生推广费，明细中按 0 展示
   { status: 'settled,rejected', label: '已发放', title: '已发放', statKey: 'settled', extraStatKeys: ['rejected'], icon: SuccessFilled, iconStyle: 'color: #67c23a; background: #f0f9eb;', badgeText: '查看', badgeStyle: 'background: linear-gradient(135deg, #67c23a, #95d475);' },
 ]
@@ -80,7 +78,7 @@ const getCardValue = (card: StatCardItem) => {
 </script>
 
 <style lang="scss" scoped>
-.stat-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 20px; margin-bottom: 20px; }
+.stat-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; margin-bottom: 20px; }
 .stat-card {
   position: relative; cursor: default; min-width: 0;
   .stat-content { display: flex; align-items: center; justify-content: space-between;
@@ -101,10 +99,10 @@ const getCardValue = (card: StatCardItem) => {
   }
 }
 
-// 手机：3 列 2 行，「已发放」跨 2 列填满第二行（与 useIsMobile 的 768 判定对齐）
+// 手机：2 列 2 行，四张卡片等分（与 useIsMobile 的 768 判定对齐）
 @media (max-width: 768px) {
   .stat-cards {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     margin-bottom: 12px;
   }
@@ -137,7 +135,7 @@ const getCardValue = (card: StatCardItem) => {
         white-space: nowrap;
       }
 
-      // 3 列宽度下图标与数字争空间，隐藏图标保证数字不溢出、不换行
+      // 窄卡片下图标与数字争空间，隐藏图标保证数字不溢出、不换行
       .stat-icon {
         display: none;
       }
@@ -146,11 +144,6 @@ const getCardValue = (card: StatCardItem) => {
     // 手机端去掉角标，卡片整体可点
     .card-badge {
       display: none;
-    }
-
-    // 第二行剩一格：「已发放」跨 2 列收口
-    &:last-child {
-      grid-column: span 2;
     }
   }
 }

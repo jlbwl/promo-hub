@@ -890,7 +890,7 @@ export class SettlementService {
     if (!result.ok) {
       if (result.reason === 'NOT_FOUND') throwNotFound('结算明细不存在')
       if (result.reason === 'ORDER_STATE_CONFLICT') {
-        conflict('ORDER_STATE_CONFLICT', '订单状态不是「待打款」，无法确认到账')
+        conflict('ORDER_STATE_CONFLICT', '订单已驳回、已删除或已不在本批次，无法确认到账')
       }
       conflict('INVALID_ITEM_STATUS', '仅已登记打款的明细可以确认到账', {
         status: result.item?.status,
