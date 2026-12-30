@@ -558,14 +558,24 @@ describe('批次内同卡号回填客户名称', () => {
     expect(target?.reason).toContain('由相邻列还原')
   })
 
-  it('同卡号在本批对应多个客户时不回填（避免张冠李戴）', () => {
+  it('同卡号在本批有多个不同姓名的写法时不回填（避免张冠李戴）', () => {
+    const rows = [
+      rowOf({ rowKey: '0-0', customerName: '丁*伟', bankCardNo: '62170030201****0976' }),
+      rowOf({ rowKey: '0-1', customerName: '王*伟', bankCardNo: '62170030201****0976' }),
+      rowOf({ rowKey: '1-0', imageIndex: 1, customerName: '丁', bankCardNo: '62170030201****0976', lowConfidenceFields: ['客户名称'] }),
+    ]
+    const preview = matchCommissionRows(rows, [orderOf()])
+    expect(preview.find((row) => row.rowKey === '1-0')?.customerName).toBe('丁')
+  })
+
+  it('同卡号有「丁*」与更具体的「丁*伟」时取最具体的一版', () => {
     const rows = [
       rowOf({ rowKey: '0-0', customerName: '丁*', bankCardNo: '62170030201****0976' }),
       rowOf({ rowKey: '0-1', customerName: '丁*伟', bankCardNo: '62170030201****0976' }),
       rowOf({ rowKey: '1-0', imageIndex: 1, customerName: '丁', bankCardNo: '62170030201****0976', lowConfidenceFields: ['客户名称'] }),
     ]
     const preview = matchCommissionRows(rows, [orderOf()])
-    expect(preview.find((row) => row.rowKey === '1-0')?.customerName).toBe('丁')
+    expect(preview.find((row) => row.rowKey === '1-0')?.customerName).toBe('丁*伟')
   })
 })
 
@@ -595,6 +605,64 @@ describe('同一佣金记录被本批多行命中（同客户多账户）', () =
     expect(result[1].status).toBe('matched')
     expect(result[1].matchedFields).toContain('保证金账号')
     expect(result[0].status).toBe('duplicate')
+  })
+})
+
+describe('脱敏同名不同人（吴春晓 / 吴佳晓 都是「吴*晓」）', () => {
+  const orders = (): MatchableOrder[] => [
+    orderOf({ id: 'o_jia', optionLabel: '银河证券', userName: '吴佳晓', status: 'approved', createdAt: '2026-11-30 13:28:35' }),
+    orderOf({ id: 'o_chun', optionLabel: '银河证券', userName: '吴春晓', status: 'pending', createdAt: '2026-12-01 12:53:16' }),
+  ]
+  const rowOfWu = (openDate: string, card = '62170030201****4516', account = '88880780****9521'): CommissionAuditRow =>
+    rowOf({
+      brokerName: '中国银河证券股份有限公司',
+      brokerKey: '银河证券',
+      customerName: '吴*晓',
+      openDate,
+      bankCardNo: card,
+      marginAccount: account,
+    })
+
+  it('开户日期指向已审核的那位时，判「已审核」而不是算到另一位的待审核记录上', () => {
+    const result = matchCommissionRows([rowOfWu('20261130')], orders())
+    expect(result[0].status).toBe('already_reviewed')
+    expect(result[0].orderId).toBeNull()
+    expect(result[0].reason).toContain('吴佳晓')
+    expect(result[0].reason).toContain('o_jia')
+  })
+
+  it('开户日期指向待审核的那位时，命中该订单', () => {
+    const result = matchCommissionRows([rowOfWu('20261201')], orders())
+    expect(result[0].status).toBe('matched')
+    expect(result[0].orderId).toBe('o_chun')
+    expect(result[0].reason).toContain('唯一待审核记录为「吴春晓」')
+    expect(result[0].reason).toContain('无法按卡号区分同名客户')
+  })
+
+  it('两行分别属于两个人时，各自落到各自的订单（不互相吞并）', () => {
+    const rows = [
+      rowOfWu('20261130', '62170030201****4516', '88880780****9521'),
+      rowOfWu('20261201', '62170030201****9279', '88880780****9263'),
+    ]
+    const result = matchCommissionRows(rows, orders())
+    expect(result[0].status).toBe('already_reviewed')
+    expect(result[0].reason).toContain('o_jia')
+    expect(result[1].status).toBe('matched')
+    expect(result[1].orderId).toBe('o_chun')
+  })
+
+  it('同卡号回填只按卡号归属，不会把同名另一个人的姓名回填进来', () => {
+    const rows = [
+      rowOf({ rowKey: '0-0', brokerName: '中国银河证券股份有限公司', brokerKey: '银河证券', customerName: '吴佳晓', bankCardNo: '62170030201****4516' }),
+      rowOf({ rowKey: '0-1', brokerName: '中国银河证券股份有限公司', brokerKey: '银河证券', customerName: '吴*晓', bankCardNo: '62170030201****9279' }),
+      rowOf({ rowKey: '0-2', brokerName: '中国银河证券股份有限公司', brokerKey: '银河证券', customerName: '吴*', bankCardNo: '62170030201****4516' }),
+    ]
+    const result = matchCommissionRows(rows, orders())
+    // 卡号与 0-0 相同 → 细化回填为明文「吴佳晓」，而不是同名脱敏的另一位
+    expect(result[2].customerName).toBe('吴佳晓')
+    expect(result[2].recoveredFields).toEqual(['客户名称'])
+    // 卡号不同（0-1）保持自己的脱敏名，不被覆盖
+    expect(result[1].customerName).toBe('吴*晓')
   })
 })
 

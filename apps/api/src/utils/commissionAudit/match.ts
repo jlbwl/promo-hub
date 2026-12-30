@@ -156,9 +156,57 @@ export function matchRow(
   const lowKeyFields = lowConfidenceKeyFields(row)
   const lowKeyText = lowKeyFields.length > 0 ? `${lowKeyFields.join('、')}识别置信度偏低，需人工核对` : ''
 
-  // 3) 候选唯一：账号能比对就比对，冲突即判冲突
-  if (pending.length === 1) {
-    const order = pending[0]
+  const openDate = row.openDate
+  // 时间窗：开户日期 ≥ 做单日期，且相差不超过 N 天（N 可配置）。
+  // 只用于「收窄候选」，不作为拒绝理由——客户做单后几天才出合格记录是常态。
+  const inWindow = (order: MatchableOrder): boolean => {
+    const gap = openDate ? dayGap(openDate, order.createdAt) : null
+    return gap !== null && gap <= 0 && gap >= -dateWindowDays
+  }
+
+  // 3) 同名脱敏候选多条（真实样本：吴春晓 / 吴佳晓 / 吴君 脱敏后都是「吴*晓」「吴*」）：
+  //    先用开户日期在「全部候选（含已删除）」上定位——必须在「只看待审核」之前判断，
+  //    否则截图里属于吴佳晓（已审核）的那行会被错误地算到吴春晓（待审核）头上。
+  //    取「开户日期与做单时间最接近」的那条，唯一命中时才据此定性；并列则继续往下走。
+  if (sameCustomerAll.length > 1 && openDate) {
+    const dated = sameCustomerAll
+      .map((order) => ({ order, gap: dayGap(openDate, order.createdAt) }))
+      .filter((item): item is { order: MatchableOrder; gap: number } =>
+        item.gap !== null && item.gap <= 0 && item.gap >= -dateWindowDays
+      )
+    const nearest = dated.length > 0 ? Math.min(...dated.map((item) => Math.abs(item.gap))) : null
+    const best = nearest === null ? [] : dated.filter((item) => Math.abs(item.gap) === nearest)
+    if (best.length === 1) {
+      const hit = best[0].order
+      if (hit.deleted) {
+        return {
+          status: 'not_found',
+          orderId: null,
+          matchedFields: ['券商名称', '客户名称', '开户日期'],
+          reason: `同名脱敏客户有 ${sameCustomerAll.length} 位，按开户日期 ${openDate} 定位到「${hit.userName}」的记录（订单 ${hit.id}），该记录已被删除；请核实是否被合并或误删`,
+          candidates: sameCustomer.filter((order) => order.status !== 'pending').slice(0, MAX_CANDIDATES).map(toCandidate),
+          fallback: false,
+        }
+      }
+      if (hit.status !== 'pending') {
+        return {
+          status: 'already_reviewed',
+          orderId: null,
+          matchedFields: ['券商名称', '客户名称', '开户日期'],
+          reason: `同名脱敏客户有 ${sameCustomerAll.length} 位（${sameCustomerAll
+            .map((order) => order.userName)
+            .join('、')
+            .slice(0, 60)}），按开户日期 ${openDate} 定位到「${hit.userName}」的记录（订单 ${hit.id}），当前状态为「${hit.status}」，不是待审核；若为重复上传可忽略`,
+          candidates: sameCustomer.slice(0, MAX_CANDIDATES).map(toCandidate),
+          fallback: false,
+        }
+      }
+    }
+  }
+
+  // 4) 候选唯一：账号能比对就比对，冲突即判冲突
+  if (sameCustomer.length === 1) {
+    const order = sameCustomer[0]
     const accountCompare = compareMaskedNumber(row.marginAccount, order.fundAccount)
     if (accountCompare === 'mismatch') {
       return {
@@ -186,7 +234,44 @@ export function matchRow(
     }
   }
 
-  // 4) 候选多条：按「账号 → 金额 → 开户日期」逐级收窄
+  // 5) 同名多条且只有一个待审核：状态本身是最强区分（其余同名记录都已审核过）
+  const pendingCount = pending.length
+  if (pendingCount === 1) {
+    const order = pending[0]
+    const accountCompare = compareMaskedNumber(row.marginAccount, order.fundAccount)
+    if (accountCompare === 'mismatch') {
+      return {
+        status: 'conflict',
+        orderId: null,
+        matchedFields: ['券商名称', '客户名称'],
+        reason: `同名脱敏客户中唯一的待审核记录是「${order.userName}」，但保证金账号不一致（截图「${row.marginAccount}」/ 记录「${order.fundAccount}」），请人工核对`,
+        candidates: pending.map(toCandidate),
+        fallback: false,
+      }
+    }
+    const others = sameCustomer.filter((item) => item.id !== order.id)
+    const matchedFields = ['券商名称', '客户名称']
+    if (accountCompare === 'match') matchedFields.push('保证金账号')
+    const notes: string[] = []
+    if (others.length > 0) {
+      notes.push(
+        `另有 ${others.length} 条同名脱敏记录已审核（${others.map((item) => `${item.userName}·${item.status}`).join('、')}）；库内无银行卡号，无法按卡号区分同名客户，如定位不准请人工核对`
+      )
+    }
+    if (accountCompare === 'unknown') notes.push('库内无可用资金账号，账号未参与校验')
+    if (row.bankCardNo && !order.fundAccount) notes.push('库内无银行卡号，卡号未参与校验')
+    if (lowKeyText) notes.push(lowKeyText)
+    return {
+      status: lowKeyText ? 'suggested' : 'matched',
+      orderId: order.id,
+      matchedFields,
+      reason: [`券商名称 + 客户名称（脱敏）命中，候选中唯一待审核记录为「${order.userName}」`, ...notes].join('；'),
+      candidates: [toCandidate(order), ...others.slice(0, MAX_CANDIDATES - 1).map(toCandidate)],
+      fallback: lowKeyText.length > 0,
+    }
+  }
+
+  // 6) 仍有多个待审核候选：按「账号 → 金额 → 开户日期」逐级收窄
   const accountMatched = pending.filter(
     (order) => compareMaskedNumber(row.marginAccount, order.fundAccount) === 'match'
   )
@@ -220,13 +305,6 @@ export function matchRow(
     }
   }
 
-  const openDate = row.openDate
-  // 时间窗：开户日期 ≥ 做单日期，且相差不超过 N 天（N 可配置）。
-  // 只用于「收窄候选」，不作为拒绝理由——客户做单后几天才出合格记录是常态。
-  const inWindow = (order: MatchableOrder): boolean => {
-    const gap = openDate ? dayGap(openDate, order.createdAt) : null
-    return gap !== null && gap <= 0 && gap >= -dateWindowDays
-  }
   const dateMatched = openDate ? pending.filter(inWindow) : []
   if (dateMatched.length === 1) {
     return {
@@ -283,11 +361,23 @@ function backfillCustomerNames(rows: CommissionAuditRow[]): CommissionAuditRow[]
     cardToNames.set(key, set)
   }
   return rows.map((row) => {
-    if (isUsableCustomerName(row.customerName)) return row
     const key = cardKeyOf(row)
     const names = key ? cardToNames.get(key) : undefined
-    if (!names || names.size !== 1) return row
-    const name = [...names][0]
+    if (!names || names.size === 0) return row
+    const usable = isUsableCustomerName(row.customerName)
+    // 同一张卡在本批出现多个姓名写法时（`吴*` 与 `吴佳晓`），只取最具体的一版；
+    // 若仍不唯一则放弃回填，绝不猜。
+    const pool = [...names].filter(
+      (name) => !usable || nameMaskCompatible(row.customerName, name)
+    )
+    if (pool.length === 0) return row
+    const maxLength = Math.max(...pool.map((name) => name.length))
+    const specific = pool.filter((name) => name.length === maxLength)
+    if (specific.length !== 1) return row
+    const name = specific[0]
+    // 已能用的姓名：只有当同卡号的姓名「更具体」时才细化（`吴*` → `吴佳晓`），
+    // 避免把脱敏同名（吴*晓）误换成另一个人的明文姓名。
+    if (usable && name.length <= row.customerName.length) return row
     return {
       ...row,
       customerName: name,
@@ -347,9 +437,19 @@ export function matchCommissionRows(
   }
   for (const [orderId, list] of orderHits) {
     if (list.length < 2) continue
-    // 主命中优先取「账号已校验通过」的行，否则取行序最靠前的一条（确定性，不随机）
+    // 主命中优先取「账号已校验通过」的行；否则取「开户日期与该记录做单时间最接近」的行
+    // （同名脱敏客户场景下，开户日期最接近的那行才是这条记录本身的截图数据）；
+    // 仍然相同则按图序/行序，保证确定性。
+    const gapOf = (row: CommissionAuditPreviewRow): number => {
+      const candidate = row.candidates.find((item) => item.orderId === orderId)
+      if (!candidate || !row.openDate) return Number.POSITIVE_INFINITY
+      const gap = dayGap(row.openDate, candidate.createdAt)
+      return gap === null ? Number.POSITIVE_INFINITY : Math.abs(gap)
+    }
     const verified = list.filter((row) => row.matchedFields.includes('保证金账号'))
-    const sorted = [...list].sort((a, b) => (a.imageIndex - b.imageIndex) || (a.rowIndex - b.rowIndex))
+    const sorted = [...list].sort(
+      (a, b) => gapOf(a) - gapOf(b) || a.imageIndex - b.imageIndex || a.rowIndex - b.rowIndex
+    )
     const primary = verified.length === 1 ? verified[0] : sorted[0]
     const others = sorted.filter((row) => row !== primary).map((row) => row.rowKey)
     primary.reason = `${primary.reason}；本批另有 ${others.length} 条同客户同券商的截图数据（${others.join('、')}），该佣金记录只审核一次，已由本行占用`
