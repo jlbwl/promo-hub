@@ -334,7 +334,10 @@ export function matchCommissionRows(
     row.reason = `${row.reason}；${row.structureIssue}`
   }
 
-  // 同一订单被多行命中
+  // 同一订单被多行命中：同一客户在同一券商常有多个账户（截图里两行账号不同但客户相同），
+  // 而库内该客户该券商只有一条待审核记录。这条记录只能审核一次，若整组都转人工，
+  // 这条待审核记录就永远审不掉（真实反馈：中国银河证券·吴春晓 卡在两行之间）。
+  // 处理：保留一条「主命中」正常审核，其余标为重复并说明去向，由人工决定是否需要拆单。
   const orderHits = new Map<string, CommissionAuditPreviewRow[]>()
   for (const row of preview) {
     if (!row.orderId) continue
@@ -344,10 +347,18 @@ export function matchCommissionRows(
   }
   for (const [orderId, list] of orderHits) {
     if (list.length < 2) continue
-    for (const row of list) {
+    // 主命中优先取「账号已校验通过」的行，否则取行序最靠前的一条（确定性，不随机）
+    const verified = list.filter((row) => row.matchedFields.includes('保证金账号'))
+    const sorted = [...list].sort((a, b) => (a.imageIndex - b.imageIndex) || (a.rowIndex - b.rowIndex))
+    const primary = verified.length === 1 ? verified[0] : sorted[0]
+    const others = sorted.filter((row) => row !== primary).map((row) => row.rowKey)
+    primary.reason = `${primary.reason}；本批另有 ${others.length} 条同客户同券商的截图数据（${others.join('、')}），该佣金记录只审核一次，已由本行占用`
+    for (const row of sorted) {
+      if (row === primary) continue
       row.status = 'duplicate'
       row.orderId = null
-      row.reason = `同一佣金记录被本批 ${list.length} 条截图数据命中，已全部转人工（订单 ${orderId}）`
+      row.fallback = false
+      row.reason = `与本批 ${primary.rowKey} 行指向同一条佣金记录（订单 ${orderId}），本批该客户只有 1 条待审核记录，已由该行审核；若这两行是不同账户需要拆单，请人工核对`
     }
   }
 

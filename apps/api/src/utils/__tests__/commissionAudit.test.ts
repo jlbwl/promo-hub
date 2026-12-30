@@ -355,12 +355,13 @@ describe('匹配判定', () => {
     expect(result[0].matchedFields).toContain('保证金账号')
   })
 
-  it('同一佣金记录被两条截图数据命中时全部转人工', () => {
+  it('同一佣金记录被两条截图数据命中时保留一条主命中，其余转人工', () => {
     const rows = [rowOf({ rowKey: '0-0' }), rowOf({ rowKey: '0-1' })]
     const result = matchCommissionRows(rows, [orderOf()])
-    expect(result.map((row) => row.status)).toEqual(['duplicate', 'duplicate'])
-    expect(result.every((row) => row.orderId === null)).toBe(true)
-    expect(result[0].reason).toContain('同一佣金记录')
+    expect(result.map((row) => row.status)).toEqual(['matched', 'duplicate'])
+    expect(result[0].orderId).toBe('o_1')
+    expect(result[1].orderId).toBeNull()
+    expect(result[1].reason).toContain('已由该行审核')
   })
 
   it('已审核的记录提示状态而不是重复审核', () => {
@@ -565,6 +566,35 @@ describe('批次内同卡号回填客户名称', () => {
     ]
     const preview = matchCommissionRows(rows, [orderOf()])
     expect(preview.find((row) => row.rowKey === '1-0')?.customerName).toBe('丁')
+  })
+})
+
+describe('同一佣金记录被本批多行命中（同客户多账户）', () => {
+  it('保留一条主命中正常审核，其余标为重复并说明去向', () => {
+    const rows = [
+      rowOf({ rowKey: '0-0', brokerName: '中国银河证券股份有限公司', brokerKey: '银河证券', customerName: '吴*', marginAccount: '88880780****1621' }),
+      rowOf({ rowKey: '0-1', brokerName: '中国银河证券股份有限公司', brokerKey: '银河证券', customerName: '吴*晓', marginAccount: '88880780****9263', bankCardNo: '62170030201****9279' }),
+    ]
+    const orders = [orderOf({ id: 'o_yh', optionLabel: '银河证券', userName: '吴春晓' })]
+    const result = matchCommissionRows(rows, orders)
+    expect(result[0].status).toBe('matched')
+    expect(result[0].orderId).toBe('o_yh')
+    expect(result[0].reason).toContain('已由本行占用')
+    expect(result[1].status).toBe('duplicate')
+    expect(result[1].orderId).toBeNull()
+    expect(result[1].reason).toContain('已由该行审核')
+  })
+
+  it('有一行账号校验通过时优先由该行审核', () => {
+    const rows = [
+      rowOf({ rowKey: '0-0', marginAccount: '' }),
+      rowOf({ rowKey: '0-1', marginAccount: '88881050****4904' }),
+    ]
+    const orders = [orderOf({ id: 'o_lock', fundAccount: '88881050****4904' })]
+    const result = matchCommissionRows(rows, orders)
+    expect(result[1].status).toBe('matched')
+    expect(result[1].matchedFields).toContain('保证金账号')
+    expect(result[0].status).toBe('duplicate')
   })
 })
 
