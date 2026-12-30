@@ -172,17 +172,25 @@ const emit = defineEmits<{
 /** 虚拟卡片份数：三份同序卡片拼成一条虚拟轨道，越界后平移 n 位实现首尾相接 */
 const COPIES = 3
 /**
- * 槽角（deg）：一圈 12 个位，卡片沿真 3D 圆环排布。
- * 半径取「相邻卡片刚好相切」的值 R = (卡宽/2) / tan(槽角/2) ≈ 1.866 卡宽，
+ * 槽角（deg）：等效 coverflow 的 rotate，一圈 9 个位。
+ * 半径取「相邻卡片刚好相切」再放大 8%（留出连接处的边距），
  * 于是每张卡只做 rotateY(槽位×槽角) translateZ(R)，缩放与收窄全部交给浏览器做透视投影
  */
-const STEP_ANGLE = 30
+const STEP_ANGLE = 40
+/** 相邻卡之间留 8% 的空隙 */
+const CARD_GAP = 1.08
 /** 圆环半径（单位：卡宽） */
-const RING_RADIUS = 0.5 / Math.tan((STEP_ANGLE * Math.PI) / 360)
+const RING_RADIUS = (0.5 / Math.tan((STEP_ANGLE * Math.PI) / 360)) * CARD_GAP
 /** 整环俯视倾角（deg）：父级绕水平轴前倾，正圆环被压成斜置椭圆，环的后半圈因此抬到画面上方 */
 const RING_PITCH = -17
-/** 前后各渲染的槽位数：±6 个槽位正好围成一整圈，再远的卡片落在环背面之外 */
-const RING_RANGE = 6
+/** 前后各渲染的槽位数：±(180/槽角) 个槽位正好围成一整圈 */
+const RING_RANGE = 180 / STEP_ANGLE
+/** 非居中卡的焦外模糊（px）：coverflow 景深的基准值，越靠环的后方越糊 */
+const BLUR_OUT = 2.2
+/** 非居中卡的透明度：只有停在中间的那张是「焦点内」的实卡 */
+const OPACITY_OUT = 0.72
+/** 居中卡的轻微放大，让焦点卡从环里「浮」出来 */
+const ACTIVE_SCALE = 1.05
 /** 指示点上限：超过这个数量改用序号，避免圆点挤成一条线 */
 const DOT_LIMIT = 12
 /** 拖动判定阈值（px）：小于该位移视为点击 */
@@ -301,8 +309,8 @@ const formatPrice = (raw: number): string => {
  * 单张卡片的 3D 位置：只做「绕环心转到槽角 + 沿半径推到 R」两件事，
  * 近大远小、侧卡收窄、卡面在屏幕上的朝向，全部由浏览器按父级透视自己算
  */
-const ringTransform = (slot: number, radiusScale = 1): string =>
-  `translate(-50%, -50%) rotateY(${(slot * STEP_ANGLE).toFixed(3)}deg) translateZ(calc(var(--ring-card-w) * ${(RING_RADIUS * radiusScale).toFixed(4)}))`
+const ringTransform = (slot: number, radiusScale = 1, scale = 1): string =>
+  `translate(-50%, -50%) rotateY(${(slot * STEP_ANGLE).toFixed(3)}deg) translateZ(calc(var(--ring-card-w) * ${(RING_RADIUS * radiusScale).toFixed(4)})) scale(${scale})`
 
 const cardStyle = (slot: number): Record<string, string> => {
   const angle = slot * STEP_ANGLE
@@ -310,21 +318,26 @@ const cardStyle = (slot: number): Record<string, string> => {
   // 深度系数：1 = 正对镜头（环的最前点），-1 = 环的正后方；
   // 只用来叠明暗/景深，位置与缩放已经交给 3D 变换
   const far = (1 - Math.cos(rad)) / 2
+  // 停在中间的那张是焦点：不模糊、不透明、轻微放大
+  const focused = Math.abs(slot) < 0.5
   // 离开「真实卡片范围」时淡出，交给占位卡接管，避免同一张卡在环上重复出现
   const fade = Math.min(1, Math.max(0, (realRange.value + 0.55 - Math.abs(slot)) / 0.55))
   // 侧卡的背光面在朝外的一侧；|sinθ| 越大（越转到侧面）背光越重
-  const shade = Math.min(0.44, Math.abs(Math.sin(rad)) * 0.62)
-  const innerShade = Math.min(0.3, Math.abs(Math.sin(rad)) * 0.44)
+  const shade = Math.min(0.58, Math.abs(Math.sin(rad)) * 0.78)
+  const innerShade = Math.min(0.34, Math.abs(Math.sin(rad)) * 0.5)
+  // 景深：焦点外基准 2.2px，越靠环的后方再叠加一层，读到的是镜头焦点之外
+  const blur = focused ? 0 : BLUR_OUT + far * 1.6
   return {
-    transform: ringTransform(slot),
-    opacity: ((1 - far * 0.4) * fade).toFixed(3),
-    filter: `brightness(${(1 - far * 0.4).toFixed(3)})${far > 0.08 ? ` blur(${(far * 3.2).toFixed(2)}px)` : ''}`,
+    transform: ringTransform(slot, 1, focused ? ACTIVE_SCALE : 1),
+    opacity: ((focused ? 1 : OPACITY_OUT * (1 - far * 0.28)) * fade).toFixed(3),
+    // 景深滤镜必须挂在 3D 变换元素本身上：挂到卡面子元素会触发 Chrome 把整个 3D 上下文拍平
+    filter: `brightness(${(focused ? 1 : 0.96 - far * 0.34).toFixed(3)})${blur > 0.05 ? ` blur(${blur.toFixed(2)}px)` : ''}`,
     '--shade-dir': slot > 0 ? '270deg' : '90deg',
     '--shade-op': (shade * fade).toFixed(3),
     '--shade-dir-in': slot > 0 ? '90deg' : '270deg',
     '--shade-op-in': (innerShade * fade).toFixed(3),
     // 远处卡片的落地投影更小更淡
-    '--elev': (1 - far * 0.75).toFixed(3),
+    '--elev': (focused ? 1 : 0.86 - far * 0.5).toFixed(3),
   }
 }
 
@@ -653,14 +666,17 @@ onBeforeUnmount(() => {
   font-size: calc(var(--ring-card-w) * 0.105);
   // 左侧留出竖排品牌名的书脊位
   padding-left: 1.9em;
+  // GPU 合成：卡面单独成层，拖动时不在主线程重绘
+  transform: translateZ(0);
+  backface-visibility: hidden;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--surface);
-  // 投影随槽位收敛：中间卡贴得最近，投影最大；投影会落到两侧被压住的卡片上，形成层次
+  // 深投影：焦点卡投得最重，远处卡片收敛，读出「浮在台面上」
   box-shadow:
-    0 calc(26px * var(--elev, 1)) calc(48px * var(--elev, 1)) -24px rgba(44, 31, 16, 0.52),
-    0 calc(4px * var(--elev, 1)) calc(10px * var(--elev, 1)) -5px rgba(44, 31, 16, 0.3);
+    0 calc(15px * var(--elev, 1)) calc(35px * var(--elev, 1)) rgba(24, 16, 8, 0.42),
+    0 calc(4px * var(--elev, 1)) calc(10px * var(--elev, 1)) -5px rgba(24, 16, 8, 0.34);
   // 卡片自身的厚度：上缘一条浅色高光、下缘一道窄暗边，卡面才不像一张纸
   &::before {
     content: '';
@@ -675,7 +691,7 @@ onBeforeUnmount(() => {
       inset 1px 0 0 rgba(255, 255, 255, 0.6);
   }
 
-  // 背光面：外缘加深 + 内缘受影，把卡片「转过去」的那一面画出来
+  // 背光面：外缘加深 + 内缘受影，把卡片「转过去」的那一面画出来（等效 slideShadow 暗角）
   &::after {
     content: '';
     position: absolute;
@@ -686,13 +702,13 @@ onBeforeUnmount(() => {
     background:
       linear-gradient(
         var(--shade-dir, 90deg),
-        rgba(38, 28, 16, var(--shade-op, 0)) 0%,
-        rgba(38, 28, 16, 0) 54%
+        rgba(14, 9, 4, var(--shade-op, 0)) 0%,
+        rgba(14, 9, 4, 0) 56%
       ),
       linear-gradient(
         var(--shade-dir-in, 90deg),
-        rgba(38, 28, 16, var(--shade-op-in, 0)) 0%,
-        rgba(38, 28, 16, 0) 32%
+        rgba(14, 9, 4, var(--shade-op-in, 0)) 0%,
+        rgba(14, 9, 4, 0) 34%
       );
   }
 }
