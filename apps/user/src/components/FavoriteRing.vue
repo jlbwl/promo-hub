@@ -9,7 +9,6 @@
       ref="deckRef"
       class="fav-ring__deck"
       :class="{ 'is-dragging': dragging, 'is-snapping': snapping }"
-      :style="{ '--ring-lift': stageLift }"
       tabindex="0"
       @pointerdown="handlePointerDown"
       @pointermove="handlePointerMove"
@@ -18,84 +17,97 @@
       @keydown.left.prevent="goPrev"
       @keydown.right.prevent="goNext"
     >
-      <article
-        v-for="card in cards"
-        :key="card.key"
-        class="fav-ring__card"
-        :class="{ 'is-active': card.active, 'is-offline': card.offline }"
-        :style="card.style"
-        :role="manageMode ? 'checkbox' : 'button'"
-        :aria-checked="manageMode ? card.selected : undefined"
-        :aria-hidden="card.active ? undefined : 'true'"
-        :tabindex="card.active ? 0 : -1"
-        :aria-label="card.item.productName || '收藏产品'"
-        @click="handleCardClick(card)"
-        @keydown.enter.prevent="handleCardClick(card)"
-        @keydown.space.prevent="handleCardClick(card)"
+      <div
+        class="fav-ring__ring"
+        :style="{ '--ring-pitch': `${RING_PITCH}deg` }"
       >
-        <div class="fav-ring__body">
-          <span
-            class="fav-ring__spine"
-            aria-hidden="true"
-          >{{ card.brand }}</span>
-
-          <div class="fav-ring__media">
-            <img
-              v-if="card.item.coverImage && !brokenCovers.has(card.item.id)"
-              class="fav-ring__cover"
-              :src="card.item.coverImage"
-              :alt="card.item.productName || '收藏产品'"
-              loading="lazy"
-              decoding="async"
-              @error="markCoverBroken(card.item.id)"
-            >
+        <!-- 占位卡：收藏不够撑满一圈时补足空缺，整圈始终是完整的一个圆 -->
+        <div
+          v-for="ghost in ghosts"
+          :key="ghost.key"
+          class="fav-ring__ghost"
+          :style="ghost.style"
+          aria-hidden="true"
+        />
+        <article
+          v-for="card in cards"
+          :key="card.key"
+          class="fav-ring__card"
+          :class="{ 'is-active': card.active, 'is-offline': card.offline }"
+          :style="card.style"
+          :role="manageMode ? 'checkbox' : 'button'"
+          :aria-checked="manageMode ? card.selected : undefined"
+          :aria-hidden="card.active ? undefined : 'true'"
+          :tabindex="card.active ? 0 : -1"
+          :aria-label="card.item.productName || '收藏产品'"
+          @click="handleCardClick(card)"
+          @keydown.enter.prevent="handleCardClick(card)"
+          @keydown.space.prevent="handleCardClick(card)"
+        >
+          <div class="fav-ring__body">
             <span
-              v-else
-              class="fav-ring__cover-empty"
-            >暂无封面</span>
+              class="fav-ring__spine"
+              aria-hidden="true"
+            >{{ card.brand }}</span>
 
-            <span
-              v-if="card.offline"
-              class="fav-ring__stamp"
-              role="img"
-              aria-label="已下架"
-            >下线了</span>
-          </div>
-
-          <div
-            class="fav-ring__divider"
-            aria-hidden="true"
-          />
-
-          <div class="fav-ring__info">
-            <p class="fav-ring__eyebrow">
-              {{ card.eyebrow }}
-            </p>
-            <h3
-              class="fav-ring__name"
-              :title="card.item.productName"
-            >
-              {{ card.item.productName || '未命名产品' }}
-            </h3>
-            <p class="fav-ring__price">
+            <div class="fav-ring__media">
+              <img
+                v-if="card.item.coverImage && !brokenCovers.has(card.item.id)"
+                class="fav-ring__cover"
+                :src="card.item.coverImage"
+                :alt="card.item.productName || '收藏产品'"
+                loading="lazy"
+                decoding="async"
+                @error="markCoverBroken(card.item.id)"
+              >
               <span
-                v-if="priceHidden"
-                class="fav-ring__price-hidden"
-              >价格已隐藏</span>
-              <template v-else>
-                <span class="cur">¥</span><b>{{ formatPrice(card.item.productPrice) }}</b>
-              </template>
-            </p>
-          </div>
+                v-else
+                class="fav-ring__cover-empty"
+              >暂无封面</span>
 
-          <span
-            v-if="manageMode"
-            class="fav-ring__pick"
-            :class="{ 'is-on': card.selected }"
-            aria-hidden="true"
-          />
-        </div>
-      </article>
+              <span
+                v-if="card.offline"
+                class="fav-ring__stamp"
+                role="img"
+                aria-label="已下架"
+              >下线了</span>
+            </div>
+
+            <div
+              class="fav-ring__divider"
+              aria-hidden="true"
+            />
+
+            <div class="fav-ring__info">
+              <p class="fav-ring__eyebrow">
+                {{ card.eyebrow }}
+              </p>
+              <h3
+                class="fav-ring__name"
+                :title="card.item.productName"
+              >
+                {{ card.item.productName || '未命名产品' }}
+              </h3>
+              <p class="fav-ring__price">
+                <span
+                  v-if="priceHidden"
+                  class="fav-ring__price-hidden"
+                >价格已隐藏</span>
+                <template v-else>
+                  <span class="cur">¥</span><b>{{ formatPrice(card.item.productPrice) }}</b>
+                </template>
+              </p>
+            </div>
+
+            <span
+              v-if="manageMode"
+              class="fav-ring__pick"
+              :class="{ 'is-on': card.selected }"
+              aria-hidden="true"
+            />
+          </div>
+        </article>
+      </div>
     </div>
 
     <!-- 指示器：点数 + 序号，环形一次只居中一张，用户需要知道自己停在第几张 -->
@@ -157,36 +169,20 @@ const emit = defineEmits<{
   (e: 'update:activeIndex', index: number): void
 }>()
 
-/** 同屏最多露出的单侧卡数：环形弧线只够这么宽，再多也看不清 */
-const VISIBLE_SIDE = 2
 /** 虚拟卡片份数：三份同序卡片拼成一条虚拟轨道，越界后平移 n 位实现首尾相接 */
 const COPIES = 3
 /**
- * 弧线半径（单位：卡宽）与每槽旋转角度。
- * 卡片落在半径 R 的圆上，正中一张在圆的最前点，越往两侧越靠后并向内旋转，
- * 配合父级的 perspective 自然产生「渐进缩小 + 侧壁」的立体观感
+ * 槽角（deg）：一圈 12 个位，卡片沿真 3D 圆环排布。
+ * 半径取「相邻卡片刚好相切」的值 R = (卡宽/2) / tan(槽角/2) ≈ 1.866 卡宽，
+ * 于是每张卡只做 rotateY(槽位×槽角) translateZ(R)，缩放与收窄全部交给浏览器做透视投影
  */
-const RADIUS = 1.45
-const STEP_ANGLE = 36
-/** 每个槽位后退的纵深（单位：卡宽）：比圆弧公式更陡，侧卡明显缩一档 */
-const DEPTH = 0.56
-/**
- * 俯视抬升量（单位：卡宽）：镜头在环面上方俯视，环线被压成一个斜置的椭圆，
- * 按环线的 (1-cosθ) 抬起——正中与紧邻的两张几乎等高，越绕到侧后方抬得越陡、顶边越露，
- * 读到的就是「一圈卡片立在倾斜台面上」而不是直视的正圆
- */
-const TILT_LIFT = 1.6
-/** 第 abs 个槽位的抬升量（单位：卡宽，取值越大越高） */
-const liftOf = (abs: number): number => TILT_LIFT * (1 - Math.cos((abs * STEP_ANGLE * Math.PI) / 180))
-/** 卡片随俯视产生的后仰角（deg）：顶面朝后退，越转到侧面的卡片仰得越多 */
-const CARD_PITCH = 3
-/**
- * 外侧槽位额外加深的系数：环线越转到侧面越「绕到后面去」，
- * 深度按平方递增，最外侧那张缩得更小，边缘不会留一条等高的「墙」
- */
-const DEPTH_EASE = 0.45
-/** 第 abs 个槽位的后退深度（单位：卡宽） */
-const depthOf = (abs: number): number => DEPTH * abs + DEPTH_EASE * Math.max(0, abs - 1) ** 2
+const STEP_ANGLE = 30
+/** 圆环半径（单位：卡宽） */
+const RING_RADIUS = 0.5 / Math.tan((STEP_ANGLE * Math.PI) / 360)
+/** 整环俯视倾角（deg）：父级绕水平轴前倾，正圆环被压成斜置椭圆，环的后半圈因此抬到画面上方 */
+const RING_PITCH = -17
+/** 前后各渲染的槽位数：±6 个槽位正好围成一整圈，再远的卡片落在环背面之外 */
+const RING_RANGE = 6
 /** 指示点上限：超过这个数量改用序号，避免圆点挤成一条线 */
 const DOT_LIMIT = 12
 /** 拖动判定阈值（px）：小于该位移视为点击 */
@@ -217,15 +213,16 @@ let startPos = 0
 
 const count = computed(() => props.items.length)
 
-/** 单侧可见槽位：收藏少于 3 件时同一产品会在两侧重复出现，只保留居中卡 */
-const maxSide = computed(() => Math.min(VISIBLE_SIDE, Math.floor((count.value - 1) / 2)))
-
 /**
- * 舞台要在卡片高度之外多留出的抬升量（单位：卡宽）：
- * 按完整可见的那张侧卡（紧邻中间卡）算高度，更外侧只露一条边的余量卡交给舞台裁掉，
- * 否则为了那几像素的边缘会在顶部空出一大块
+ * 真实卡片在环上的范围（单侧槽位数）：收藏够多时整圈都是真卡，
+ * 不够时（比如只有 5 件）只把最近的几张放上去，其余槽位用占位卡补满一圈
  */
-const stageLift = computed(() => Number(liftOf(Math.min(maxSide.value, 1)).toFixed(4)))
+const realRange = computed(() => {
+  const n = count.value
+  // 只有 1~2 件时，同一产品会绕到环的两侧重复出现，只留居中那一张
+  if (n <= 2) return 0
+  return Math.min(RING_RANGE, (n - 1) / 2)
+})
 
 /** 居中卡下标 */
 const activeIndex = computed(() => {
@@ -301,58 +298,73 @@ const formatPrice = (raw: number): string => {
 }
 
 /**
- * 单张卡片的 3D 位置：x/z 由弧线半径算出，单位是「卡宽」，
- * 写成 var(--ring-card-w) * 系数，断点改卡宽时弧线自动等比缩放。
- * y 是俯视带来的抬升：卡片越靠后（z 越负）抬得越高，整圈因此读作斜置椭圆
+ * 单张卡片的 3D 位置：只做「绕环心转到槽角 + 沿半径推到 R」两件事，
+ * 近大远小、侧卡收窄、卡面在屏幕上的朝向，全部由浏览器按父级透视自己算
  */
+const ringTransform = (slot: number, radiusScale = 1): string =>
+  `translate(-50%, -50%) rotateY(${(slot * STEP_ANGLE).toFixed(3)}deg) translateZ(calc(var(--ring-card-w) * ${(RING_RADIUS * radiusScale).toFixed(4)}))`
+
 const cardStyle = (slot: number): Record<string, string> => {
-  const abs = Math.abs(slot)
   const angle = slot * STEP_ANGLE
   const rad = (angle * Math.PI) / 180
-  const x = Math.sin(rad) * RADIUS
-  const z = -depthOf(abs)
-  // 俯视抬升：越绕到侧后方抬得越高，卡片底部离开台面越高、顶边越露
-  const lift = -liftOf(abs)
-  // 后仰也按槽位递进：正中那张始终正对镜头，侧后才慢慢倒向后方
-  const pitch = Math.min(6, abs * CARD_PITCH)
-  // 进入视野前先在边缘淡出，卡片被移出渲染窗口时不会「啪」地消失
-  const range = maxSide.value + 0.6
-  const fade = Math.min(1, Math.max(0, (range - abs) / 0.6))
-  // 更外侧的余量卡只作「环还在继续」的暗示：压得很低，边缘才不像半张卡被硬切
-  const ghost = 1 - Math.min(0.6, Math.max(0, abs - 1) * 0.6)
-  // 侧卡主要靠压暗后退（亮度递减），透明度只做轻微衰减，避免整张卡被洗白
-  const opacity = Math.min(1, Math.max(0, 1 - abs * 0.1)) * fade * ghost
-  // 景深：相邻那张轻微虚化但仍可读（它可能还要被点选），更要紧的最外侧直接推到焦外
-  const blur = abs > 0.9 ? Math.min(2.8, (abs - 0.9) * 2.4) : 0
-  // 背光侧阴影：卡片向外转开后，外缘处于背光面，用一层向外加深的渐变把转折画出来；
-  // 内缘再压一道窄阴影（被中间卡挡住的受影面），两侧一暗一亮，卡片才像一块弧面上的板
-  const shade = Math.min(0.46, abs * 0.24) * fade
-  const innerShade = Math.min(0.3, abs * 0.16) * fade
-  const outerDir = slot > 0 ? '270deg' : '90deg'
-  const style: Record<string, string> = {
-    transform: `translate3d(calc(-50% + var(--ring-card-w) * ${x.toFixed(4)}), calc(var(--ring-card-w) * ${lift.toFixed(4)}), calc(var(--ring-card-w) * ${z.toFixed(4)})) rotateY(${angle.toFixed(2)}deg) rotateX(${pitch.toFixed(2)}deg)`,
-    zIndex: String(60 - Math.round(abs * 10)),
-    opacity: opacity.toFixed(3),
-    filter: `brightness(${(1 - Math.min(abs, 2.2) * 0.11).toFixed(3)})${blur ? ` blur(${blur.toFixed(2)}px)` : ''}`,
-    // 卡片离视线越远投影越小，避免两侧卡片「飘」在纸面上
-    '--shade-dir': outerDir,
-    '--shade-op': shade.toFixed(3),
+  // 深度系数：1 = 正对镜头（环的最前点），-1 = 环的正后方；
+  // 只用来叠明暗/景深，位置与缩放已经交给 3D 变换
+  const far = (1 - Math.cos(rad)) / 2
+  // 离开「真实卡片范围」时淡出，交给占位卡接管，避免同一张卡在环上重复出现
+  const fade = Math.min(1, Math.max(0, (realRange.value + 0.55 - Math.abs(slot)) / 0.55))
+  // 侧卡的背光面在朝外的一侧；|sinθ| 越大（越转到侧面）背光越重
+  const shade = Math.min(0.44, Math.abs(Math.sin(rad)) * 0.62)
+  const innerShade = Math.min(0.3, Math.abs(Math.sin(rad)) * 0.44)
+  return {
+    transform: ringTransform(slot),
+    opacity: ((1 - far * 0.4) * fade).toFixed(3),
+    filter: `brightness(${(1 - far * 0.4).toFixed(3)})${far > 0.08 ? ` blur(${(far * 3.2).toFixed(2)}px)` : ''}`,
+    '--shade-dir': slot > 0 ? '270deg' : '90deg',
+    '--shade-op': (shade * fade).toFixed(3),
     '--shade-dir-in': slot > 0 ? '90deg' : '270deg',
-    '--shade-op-in': innerShade.toFixed(3),
-    '--elev': (1 - Math.min(abs, 2) * 0.32).toFixed(3),
+    '--shade-op-in': (innerShade * fade).toFixed(3),
+    // 远处卡片的落地投影更小更淡
+    '--elev': (1 - far * 0.75).toFixed(3),
   }
-  // 余量卡被抬到舞台顶边之外，上缘会被舞台硬切；用一层自上而下的遮罩把切边化成渐隐
-  if (abs > 1.2) {
-    style['--ghost-mask'] = 'linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.5) 36%, #000 64%)'
-  }
-  return style
 }
 
-/** 虚拟轨道上当前需要渲染的卡片（只渲染视野附近，避免 3 份卡片全挂到 DOM） */
+/**
+ * 占位卡：环上那些没有真实收藏的槽位。
+ * 比真卡略往环心收一点，避免与真卡共面闪烁，同时读作「后面一层的空位」
+ */
+const ghostStyle = (slot: number): Record<string, string> => {
+  const rad = (slot * STEP_ANGLE * Math.PI) / 180
+  const far = (1 - Math.cos(rad)) / 2
+  const fade = Math.min(1, Math.max(0, (Math.abs(slot) - realRange.value - 0.2) / 0.5))
+  return {
+    transform: ringTransform(slot, 0.94),
+    opacity: ((1 - far * 0.55) * fade * 0.75).toFixed(3),
+    filter: `brightness(${(1 - far * 0.45).toFixed(3)})${far > 0.08 ? ` blur(${(far * 3.4).toFixed(2)}px)` : ''}`,
+  }
+}
+
+/** 环上一共多少个槽位（整圈） */
+const SLOT_COUNT = Math.round(360 / STEP_ANGLE)
+
+/** 占位卡槽位：把整圈铺满，收藏够多时被真卡的淡出自然盖掉 */
+const ghosts = computed(() => {
+  if (count.value < 3) return []
+  const list: { key: string; style: Record<string, string> }[] = []
+  for (let k = 0; k < SLOT_COUNT; k += 1) {
+    // 让槽位随整圈一起转，转满一圈后回到同一组角度
+    const slot = k - (((pos.value % SLOT_COUNT) + SLOT_COUNT) % SLOT_COUNT)
+    const normalized = slot > SLOT_COUNT / 2 ? slot - SLOT_COUNT : slot
+    if (Math.abs(normalized) > RING_RANGE) continue
+    list.push({ key: `g${k}`, style: ghostStyle(normalized) })
+  }
+  return list
+})
+
+/** 虚拟轨道上当前需要渲染的卡片（含淡出中的那两张） */
 const cards = computed<RingCard[]>(() => {
   const n = count.value
   if (n === 0) return []
-  const range = maxSide.value + 0.6
+  const range = Math.min(RING_RANGE, realRange.value + 0.6)
   const selectedSet = new Set(props.selectedIds)
   const offlineSet = new Set(props.offlineIds)
   const list: RingCard[] = []
@@ -452,8 +464,8 @@ const handlePointerMove = (event: PointerEvent) => {
     dragging.value = true
     deckRef.value?.setPointerCapture?.(event.pointerId)
   }
-  // 位移换算按「投影后的相邻间距」走，手指拖多远卡片就转多远，不会出现拖不动/过冲
-  pos.value = startPos - deltaX / (cardWidth() * 0.75)
+  // 相邻两张卡在环上的横向间距 ≈ 1.06 卡宽：手指拖多远卡片就转多远，不会拖不动/过冲
+  pos.value = startPos - deltaX / (cardWidth() * 1.06)
 }
 
 const handlePointerUp = (event: PointerEvent) => {
@@ -511,71 +523,69 @@ onBeforeUnmount(() => {
 
 <style scoped lang="scss">
 .fav-ring {
-  // 卡片宽度是整条弧线的基准：弧线半径、纵深、卡片高度都由它等比推导
-  --ring-card-w: clamp(160px, 48vw, 248px);
-  // 透视距离越小、弧线越明显：侧卡的收窄与后退幅度都靠它放大
-  --ring-perspective: 520px;
+  // 卡片宽度是整圈环的基准：半径、卡片高度、舞台高度都由它等比推导
+  --ring-card-w: clamp(96px, 26vw, 210px);
+  // 透视距离：卡片的前后大小阶梯全由它决定，环上的旋转交给 3D 变换
+  --ring-perspective: 1000px;
 
   padding: 4px 0 0;
 }
 
 .fav-ring__deck {
   position: relative;
-  // 卡片高度 + 俯视抬升量 + 投影留白：椭圆上半圈（被抬高的侧卡）必须留在舞台内
-  height: calc(var(--ring-card-w) * (1.42 + var(--ring-lift, 0)) + 34px);
-  padding-bottom: 22px;
+  // 环被压成椭圆后的总高度：后半圈抬到画面上方，前景卡落到画面底部
+  height: calc(var(--ring-card-w) * 2.95);
   overflow: hidden;
   perspective: var(--ring-perspective);
-  // 镜头略高于环心：消失点压在环线上方，俯视的倾斜感才立得住
-  perspective-origin: 50% 42%;
+  perspective-origin: 50% 40%;
   touch-action: pan-y;
   cursor: grab;
   outline: none;
 
-  // 台面光：环心一圈暖光落在倾斜的台面上，两侧压暗把椭圆的两端收进阴影
+  // 台面光：环心一圈暖光，两侧压暗把椭圆的两端收进阴影
   &::before {
     content: '';
     position: absolute;
     inset: 0;
     pointer-events: none;
     background:
-      radial-gradient(58% 40% at 50% 62%, rgba(178, 138, 74, 0.2) 0%, rgba(178, 138, 74, 0) 74%),
+      radial-gradient(56% 34% at 50% 58%, rgba(178, 138, 74, 0.2) 0%, rgba(178, 138, 74, 0) 74%),
       linear-gradient(
         90deg,
-        rgba(52, 38, 20, 0.13) 0%,
+        rgba(52, 38, 20, 0.12) 0%,
         rgba(52, 38, 20, 0.03) 26%,
         rgba(52, 38, 20, 0) 50%,
         rgba(52, 38, 20, 0.03) 74%,
-        rgba(52, 38, 20, 0.13) 100%
+        rgba(52, 38, 20, 0.12) 100%
       );
   }
 
-  // 台面：卡片立在倾斜的圆台上，台面本身画成一枚淡色椭圆盘，
-  // 盘子的前沿落在中间卡底部，两侧随着卡片一起抬高，俯视的倾斜才有个实物兜底
+  // 台面：环心投在台面上的一枚椭圆阴影，把整圈卡片压在同一个平面上
   &::after {
     content: '';
     position: absolute;
     left: 50%;
-    bottom: 10px;
-    width: calc(var(--ring-card-w) * 2.45);
-    height: calc(var(--ring-card-w) * 0.72);
-    transform: translateX(-50%);
+    top: 40%;
+    width: calc(var(--ring-card-w) * 4.4);
+    height: calc(var(--ring-card-w) * 1.5);
+    transform: translate(-50%, -50%);
     border-radius: 50%;
-    background:
-      radial-gradient(closest-side, rgba(120, 92, 52, 0.16) 0%, rgba(120, 92, 52, 0.07) 62%, rgba(120, 92, 52, 0) 100%);
+    background: radial-gradient(closest-side, rgba(96, 72, 40, 0.16) 0%, rgba(96, 72, 40, 0.07) 58%, rgba(96, 72, 40, 0) 100%);
     pointer-events: none;
   }
 
   &.is-dragging {
     cursor: grabbing;
 
-    .fav-ring__card {
+    .fav-ring__card,
+    .fav-ring__ghost {
       transition: none;
     }
   }
 
   // 循环归一化的一帧：游标平移 n 位，关闭过渡让等价布局瞬间就位
-  &.is-snapping .fav-ring__card {
+  &.is-snapping .fav-ring__card,
+  &.is-snapping .fav-ring__ghost {
     transition: none;
   }
 
@@ -586,11 +596,22 @@ onBeforeUnmount(() => {
   }
 }
 
-.fav-ring__card {
+// 环本身：一个零尺寸的 3D 容器，整体前倾，正圆环因此被压成椭圆
+.fav-ring__ring {
   position: absolute;
-  // 以舞台底边（台面）为基准落卡：中间卡贴着台面，越靠后的卡片抬得越高
-  bottom: 22px;
   left: 50%;
+  top: 40%;
+  width: 0;
+  height: 0;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--ring-pitch, -17deg));
+}
+
+.fav-ring__card,
+.fav-ring__ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
   width: var(--ring-card-w);
   transform-origin: 50% 50%;
   // 3D 位置、明暗、景深模糊都由这一段过渡补间
@@ -603,10 +624,19 @@ onBeforeUnmount(() => {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
-  // 只有余量卡带遮罩（--ghost-mask 为空时整条声明无效，不影响正常卡片）
-  -webkit-mask-image: var(--ghost-mask, none);
-  mask-image: var(--ghost-mask, none);
+}
 
+// 占位卡：环上的空位，只留一圈淡淡的纸面与虚线边
+.fav-ring__ghost {
+  height: calc(var(--ring-card-w) * 1.42);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-lg);
+  background: linear-gradient(180deg, var(--surface-2) 0%, var(--surface) 100%);
+  box-shadow: 0 calc(18px * var(--elev, 0.4)) calc(34px * var(--elev, 0.4)) -22px rgba(44, 31, 16, 0.4);
+  pointer-events: none;
+}
+
+.fav-ring__card {
   &:focus-visible {
     outline: 2px solid var(--brand);
     outline-offset: 3px;
@@ -619,8 +649,10 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   height: calc(var(--ring-card-w) * 1.42);
+  // 卡片内的字号随卡宽等比缩放：环变大变小，卡片内的排版比例始终一致
+  font-size: calc(var(--ring-card-w) * 0.105);
   // 左侧留出竖排品牌名的书脊位
-  padding-left: 25px;
+  padding-left: 1.9em;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
@@ -629,6 +661,19 @@ onBeforeUnmount(() => {
   box-shadow:
     0 calc(26px * var(--elev, 1)) calc(48px * var(--elev, 1)) -24px rgba(44, 31, 16, 0.52),
     0 calc(4px * var(--elev, 1)) calc(10px * var(--elev, 1)) -5px rgba(44, 31, 16, 0.3);
+  // 卡片自身的厚度：上缘一条浅色高光、下缘一道窄暗边，卡面才不像一张纸
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      inset 0 -1px 0 rgba(70, 52, 28, 0.16),
+      inset 1px 0 0 rgba(255, 255, 255, 0.6);
+  }
 
   // 背光面：外缘加深 + 内缘受影，把卡片「转过去」的那一面画出来
   &::after {
@@ -662,13 +707,13 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 25px;
-  padding: 12px 0;
+  width: 1.9em;
+  padding: 1em 0;
   border-right: 1px dashed var(--line);
   background: linear-gradient(180deg, var(--gold-soft) 0%, rgba(235, 217, 184, 0) 72%);
   writing-mode: vertical-rl;
   text-orientation: upright;
-  font-size: 9.5px;
+  font-size: 0.78em;
   font-weight: 650;
   letter-spacing: 0.22em;
   color: var(--mast-muted);
@@ -684,7 +729,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px 10px 0;
+  padding: 1em 0.85em 0;
   background: radial-gradient(120% 84% at 50% 26%, #fff 0%, var(--surface-2) 100%);
 }
 
@@ -701,7 +746,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   width: 100%;
   height: 100%;
-  font-size: 11px;
+  font-size: 0.92em;
   letter-spacing: 0.1em;
   color: var(--faint);
 }
@@ -711,14 +756,14 @@ onBeforeUnmount(() => {
   position: absolute;
   top: 50%;
   left: 50%;
-  padding: 0 7px;
+  padding: 0 0.6em;
   border-radius: 2px;
   background: rgba(46, 46, 46, 0.86);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
   color: #fff;
-  font-size: 10.5px;
+  font-size: 0.88em;
   font-weight: 800;
-  line-height: 16px;
+  line-height: 1.45;
   letter-spacing: 0.1em;
   white-space: nowrap;
   transform: translate(-50%, -50%) rotate(-8deg);
@@ -744,18 +789,18 @@ onBeforeUnmount(() => {
 .fav-ring__divider {
   flex: none;
   height: 0;
-  margin: 0 12px 0 0;
+  margin: 0 1em 0 0;
   border-top: 1px dashed var(--line);
 }
 
 .fav-ring__info {
   flex: none;
-  padding: 8px 12px 12px 0;
+  padding: 0.65em 1em 0.9em 0;
 }
 
 .fav-ring__eyebrow {
   margin: 0;
-  font-size: 9px;
+  font-size: 0.75em;
   line-height: 1.4;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -766,9 +811,9 @@ onBeforeUnmount(() => {
 }
 
 .fav-ring__name {
-  margin: 3px 0 0;
+  margin: 0.2em 0 0;
   height: 2.56em;
-  font-size: 15px;
+  font-size: 1.22em;
   font-weight: 700;
   line-height: 1.28;
   letter-spacing: 0.01em;
@@ -783,24 +828,24 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: baseline;
   justify-content: flex-end;
-  margin: 6px 0 0;
+  margin: 0.45em 0 0;
   color: var(--profit);
   font-variant-numeric: tabular-nums;
 
   .cur {
-    font-size: 10px;
+    font-size: 0.82em;
     font-weight: 600;
   }
 
   b {
-    font-size: 19px;
+    font-size: 1.55em;
     font-weight: 780;
     letter-spacing: -0.02em;
   }
 }
 
 .fav-ring__price-hidden {
-  font-size: 11px;
+  font-size: 0.9em;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--brand);
@@ -809,11 +854,11 @@ onBeforeUnmount(() => {
 // 管理模式勾选点：右上角圆形指示，选中后实心打勾
 .fav-ring__pick {
   position: absolute;
-  top: 9px;
-  right: 9px;
+  top: 0.7em;
+  right: 0.7em;
   z-index: 2;
-  width: 19px;
-  height: 19px;
+  width: 1.6em;
+  height: 1.6em;
   border: 1.5px solid var(--line);
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.92);
@@ -826,10 +871,10 @@ onBeforeUnmount(() => {
     &::after {
       content: '';
       position: absolute;
-      top: 3px;
-      left: 6px;
-      width: 4px;
-      height: 8px;
+      top: 18%;
+      left: 34%;
+      width: 26%;
+      height: 48%;
       border: solid #fff;
       border-width: 0 1.5px 1.5px 0;
       transform: rotate(45deg);
@@ -885,8 +930,8 @@ onBeforeUnmount(() => {
 
 @include desktop {
   .fav-ring {
-    --ring-card-w: 282px;
-    --ring-perspective: 950px;
+    --ring-card-w: 240px;
+    --ring-perspective: 1400px;
   }
 }
 </style>
