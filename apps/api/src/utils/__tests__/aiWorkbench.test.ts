@@ -39,6 +39,7 @@ import {
   positionalTitle,
   splitNoteNames,
   stripDuplicateSuffix,
+  stripPlatformBanNotice,
   type DecisionInput,
   type LibraryProduct,
   type SheetOcrPayload
@@ -356,9 +357,19 @@ describe('composeDescription 描述合成', () => {
   })
 
   it('重复段落只保留一次，标题段不写入描述', () => {
-    const duplicated = html.split('禁止发放在下面任何一个平台')
-    expect(duplicated).toHaveLength(2)
+    const duplicated = composeDescription({
+      paragraphs: ['股市有风险，开户需谨慎', '股市有风险，开户需谨慎'],
+      title: '12.24-财通不限三任意卡-数据-12299'
+    })
+    expect(duplicated).toBe('<p>股市有风险，开户需谨慎</p>')
     expect(html).not.toContain('<p>12.24-财通不限三任意卡-数据-12299</p>')
+  })
+
+  it('悬赏平台提示语不进详情页，其余正文保留', () => {
+    expect(html).not.toContain('悬赏平台')
+    expect(html).not.toContain('趣闲赚')
+    expect(html).toContain('<p>股市有风险，开户需谨慎')
+    expect(html).toContain('<p>5：开户码</p>')
   })
 
   it('空输入返回空串，HTML 特殊字符被转义', () => {
@@ -366,6 +377,54 @@ describe('composeDescription 描述合成', () => {
     expect(composeDescription({ paragraphs: ['<script>x</script>'], title: '' })).toBe(
       '<p>&lt;script&gt;x&lt;/script&gt;</p>'
     )
+  })
+
+  it('要求列整段就是提示语时，不写空的「要求：」标签', () => {
+    const noRequirement = composeDescription({
+      requirement: BAN_NOTICE_STANDARD,
+      settlement: '停单后7-30天',
+      paragraphs: [],
+      title: ''
+    })
+    expect(noRequirement).toBe('<p>结算方式：停单后7-30天</p>')
+  })
+})
+
+/** 真实资料里最常见的原文形态 */
+const BAN_NOTICE_STANDARD =
+  '禁止发放在下面任何一个平台，发现之后不会再次合作，也不会结算，秒单，u米，趣闲赚，众人帮，赏帮赚，赚钱了等悬赏平台app'
+
+describe('stripPlatformBanNotice 悬赏平台提示语清洗', () => {
+  it('整段提示语删完返回空串（原文形态）', () => {
+    expect(stripPlatformBanNotice(BAN_NOTICE_STANDARD)).toBe('')
+  })
+
+  it('兼容换行、空格、全角标点、名单顺序与数量不同、大写 APP、句末无标点', () => {
+    const variant =
+      '禁止发放在下面任何一个平台\n\n  发现之后不会再次合作，也不会结算： 秒单、众人帮、赚钱了等悬赏平台APP'
+    expect(stripPlatformBanNotice(variant)).toBe('')
+  })
+
+  it('兼容「严禁/不得」等近义表述与全角字母数字', () => {
+    expect(stripPlatformBanNotice('严禁发放到任何悬赏平台')).toBe('')
+    expect(stripPlatformBanNotice('禁止发放在以下任何一个平台：ｕ米、秒单等悬赏类APP。')).toBe('')
+  })
+
+  it('只删这一段，前后正文按原顺序保留', () => {
+    const text = `股市有风险，开户需谨慎。${BAN_NOTICE_STANDARD}。开户请添加企微。`
+    expect(stripPlatformBanNotice(text)).toBe('股市有风险，开户需谨慎。开户请添加企微。')
+  })
+
+  it('不误伤正常风控/说明文案', () => {
+    const normal = '禁止发放给未成年人，禁止虚假宣传，开户需添加企微'
+    expect(stripPlatformBanNotice(normal)).toBe(normal)
+    expect(stripPlatformBanNotice('悬赏平台类任务不在结算范围')).toBe('悬赏平台类任务不在结算范围')
+  })
+
+  it('多段提示语一次清空，清洗后为空不报错', () => {
+    expect(stripPlatformBanNotice(`${BAN_NOTICE_STANDARD}\n${BAN_NOTICE_STANDARD}`)).toBe('')
+    expect(stripPlatformBanNotice('')).toBe('')
+    expect(stripPlatformBanNotice('   \n  ')).toBe('   \n  ')
   })
 })
 

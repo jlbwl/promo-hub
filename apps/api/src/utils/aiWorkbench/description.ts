@@ -35,6 +35,88 @@ export interface DescriptionInput {
 
 const LINK_INDEX_LABELS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩']
 
+/**
+ * 资料正文里的「禁止发放到悬赏平台」提示语模板。
+ *
+ * 锚点：禁止/严禁…发放/发布…；结尾：悬赏(平台/任务/类/app…)；
+ * 中间限定在同一句内（遇到句末标点即放弃），避免把后文正文一起吞掉。
+ */
+const PLATFORM_BAN_PATTERN_SOURCE =
+  '(?:禁止|严禁|不得|不允许)(?:发放|发布|派发|推广|发往|发到)' +
+  '[^。！？!?；;]{0,80}?' +
+  '悬赏(?:平台|任务|类|app|应用|软件|网站|网)*'
+
+/** 归一化字符与原文下标的对应关系（用于把匹配区间映射回原文整段删除） */
+interface NormalizedText {
+  /** 去掉空白、全角转半角、转小写后的文本 */
+  text: string
+  /** indexMap[i] = text[i] 在原始字符串中的下标 */
+  indexMap: number[]
+}
+
+/**
+ * 归一化：去掉所有空白（含换行/全角空格）、全角 ASCII 转半角、字母转小写。
+ * 这三类差异是同一段提示语在真实文档里最常见的变体来源。
+ */
+function normalizeForMatch(input: string): NormalizedText {
+  let text = ''
+  const indexMap: number[] = []
+  for (let i = 0; i < input.length; i += 1) {
+    const char = input[i]
+    const code = char.charCodeAt(0)
+    if (/\s/.test(char) || code === 0x3000) continue
+    const mapped = code >= 0xff01 && code <= 0xff5e ? String.fromCharCode(code - 0xfee0) : char
+    for (const lower of mapped.toLowerCase()) {
+      text += lower
+      indexMap.push(i)
+    }
+  }
+  return { text, indexMap }
+}
+
+/**
+ * 清洗「禁止发放到悬赏平台」提示语。
+ *
+ * 该段属于内部风控话术（禁止发到秒单、趣闲赚等悬赏平台），不应出现在产品详情页。
+ * 真实文档里它常带变体：换行/空格、全半角标点、平台名单顺序与数量不同、句末有无标点，
+ * 因此不做原文精确匹配，而是归一化后按「禁止发放 … 悬赏平台」区间匹配，
+ * 再映射回原文下标整段删除，保证只删这一段、不动前后正文。
+ *
+ * 删完若只剩标点/空白，返回空串，由调用方按「无内容」跳过（不报错）。
+ */
+export function stripPlatformBanNotice(input: string): string {
+  const raw = String(input ?? '')
+  if (!raw) return ''
+
+  const { text, indexMap } = normalizeForMatch(raw)
+  const ranges: Array<[number, number]> = []
+  for (const match of text.matchAll(new RegExp(PLATFORM_BAN_PATTERN_SOURCE, 'g'))) {
+    const start = match.index ?? 0
+    const end = start + match[0].length
+    // 命中区间最后一个字符 -> 原文下标，+1 得到原文右开边界
+    ranges.push([indexMap[start], indexMap[end - 1] + 1])
+  }
+  if (ranges.length === 0) return raw
+
+  let kept = ''
+  let cursor = 0
+  for (const [start, end] of ranges) {
+    if (start > cursor) kept += raw.slice(cursor, start)
+    cursor = Math.max(cursor, end)
+  }
+  kept += raw.slice(cursor)
+
+  // 删除后可能留下「。。」「。，」这类叠标点：折叠掉，再裁掉段首多余分隔符；
+  // 段尾不裁标点，避免动到正文原有的句末标点
+  const collapsed = kept
+    .replace(/([。.！!？?])[，,、；;：:]+/g, '$1')
+    .replace(/[，,、；;：:]{2,}/g, '，')
+    .replace(/[。.！!？?]{2,}/g, '。')
+    .replace(/^[\s，,、；;：:。.！!？?]+/, '')
+    .replace(/\s+$/, '')
+  return /[\p{L}\p{N}]/u.test(collapsed) ? collapsed : ''
+}
+
 /** 入口段落：带可点链接与用途说明（小程序码没有网址，只能文字说明） */
 function formatLinkParagraph(link: DescriptionLink, index: number): string {
   const prefix = `${LINK_INDEX_LABELS[index] ?? `${index + 1}.`} ${link.label}：`
@@ -67,7 +149,8 @@ export function composeDescription(input: DescriptionInput): string {
   }
 
   const push = (text: string): void => {
-    const normalized = normalizeParagraph(text)
+    // 悬赏平台黑名单提示语属于内部风控话术，不进详情页
+    const normalized = stripPlatformBanNotice(normalizeParagraph(text))
     if (!normalized) return
     if (dedupeKey(normalized) === titleKey) return
     pushHtml(`<p>${escapeHtml(normalized)}</p>`, normalized)
@@ -81,8 +164,11 @@ export function composeDescription(input: DescriptionInput): string {
     })
   }
 
-  if (input.requirement) push(`要求：${input.requirement}`)
-  if (input.settlement) push(`结算方式：${input.settlement}`)
+  // 要求/结算方式整段都是悬赏平台提示语时，清洗后为空就不写「要求：」空标签
+  const requirement = stripPlatformBanNotice(normalizeParagraph(input.requirement ?? ''))
+  if (requirement) push(`要求：${requirement}`)
+  const settlement = stripPlatformBanNotice(normalizeParagraph(input.settlement ?? ''))
+  if (settlement) push(`结算方式：${settlement}`)
   for (const paragraph of input.paragraphs) push(paragraph)
 
   return blocks.join('\n')
