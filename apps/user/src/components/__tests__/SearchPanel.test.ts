@@ -1,5 +1,5 @@
 /**
- * 聚焦搜索面板：历史搜索 / 我的收藏 / 实时搜索结果 / 收起 的交互契约
+ * 聚焦搜索面板：历史搜索 / 实时搜索结果 / 收起 的交互契约
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { defineComponent } from 'vue'
@@ -41,24 +41,6 @@ beforeEach(() => {
   mockGet.mockImplementation((url: string) => {
     if (url === '/products') {
       return Promise.resolve({ code: 0, message: 'ok', data: { list: PRODUCTS, total: PRODUCTS.length } })
-    }
-    if (url === '/cart') {
-      return Promise.resolve({
-        code: 0,
-        message: 'ok',
-        data: [
-          {
-            id: 'cart_1',
-            userId: 'u1',
-            productId: 'p1',
-            productName: '珍珠项链',
-            productPrice: 88,
-            coverImage: 'cover-1.jpg',
-            addedAt: '2026-01-01 00:00:00',
-            productStatus: 'published',
-          },
-        ],
-      })
     }
     return Promise.reject(new Error(`unexpected url ${url}`))
   })
@@ -158,42 +140,39 @@ describe('实时搜索', () => {
   })
 })
 
-describe('我的收藏', () => {
-  it('登录后点击收藏按钮加载 /cart 并展示收藏项', async () => {
-    localStorage.setItem('user_token', 't')
-    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
-
+describe('快捷按钮', () => {
+  it('搜索框右侧只保留历史搜索一个按钮', async () => {
     const wrapper = mountPanel()
     await flushPromises()
 
-    await wrapper.findAll('.quick-btn')[1].trigger('click')
-    await flushPromises()
-
-    expect(mockGet).toHaveBeenCalledWith('/cart', { userId: 'u1' })
-    const rows = wrapper.findAll('.result-row')
-    expect(rows).toHaveLength(1)
-    expect(rows[0].text()).toContain('珍珠项链')
-
-    await rows[0].trigger('click')
-    expect(wrapper.emitted('select-product')?.[0]).toEqual([
-      expect.objectContaining({ id: 'p1' }),
-    ])
+    const quickButtons = wrapper.findAll('.quick-btn')
+    expect(quickButtons).toHaveLength(1)
+    expect(quickButtons[0].attributes('aria-label')).toBe('历史搜索')
+    // 收藏与交单入口已下线，面板里不再有对应内容
+    expect(wrapper.text()).not.toContain('我的收藏')
+    expect(wrapper.text()).not.toContain('登录后可查看收藏')
   })
 
-  it('访客点击收藏给出登录引导', async () => {
+  it('输入关键词后点历史按钮：清空关键词并回到最近搜索', async () => {
+    localStorage.setItem('user_hall_search_history', JSON.stringify(['项链']))
     const wrapper = mountPanel()
     await flushPromises()
 
-    await wrapper.findAll('.quick-btn')[1].trigger('click')
+    await wrapper.find('.hall-search__input').setValue('珍珠')
+    await waitDebounce()
+    await flushPromises()
+    expect(wrapper.findAll('.result-row').length).toBeGreaterThan(0)
+
+    await wrapper.find('.quick-btn').trigger('click')
     await flushPromises()
 
-    expect(wrapper.text()).toContain('登录后可查看收藏')
-    await wrapper.find('.panel-link').trigger('click')
-    expect(wrapper.emitted('login-required')).toHaveLength(1)
+    expect((wrapper.find('.hall-search__input').element as HTMLInputElement).value).toBe('')
+    expect(wrapper.find('.history-row').text()).toContain('项链')
+    expect(wrapper.findAll('.result-row')).toHaveLength(0)
   })
 })
 
-describe('收起与快捷交单', () => {
+describe('收起面板', () => {
   it('点击遮罩收起面板', async () => {
     const wrapper = mountPanel()
     await flushPromises()
@@ -211,14 +190,6 @@ describe('收起与快捷交单', () => {
 
     expect(wrapper.emitted('update:show')?.[0]).toEqual([false])
     expect(JSON.parse(localStorage.getItem('user_hall_search_history') || '[]')).toEqual(['护肤'])
-  })
-
-  it('快捷交单只抛出事件，由大厅页处理跳转', async () => {
-    const wrapper = mountPanel()
-    await flushPromises()
-
-    await wrapper.findAll('.quick-btn')[2].trigger('click')
-    expect(wrapper.emitted('submit-order')).toHaveLength(1)
   })
 })
 

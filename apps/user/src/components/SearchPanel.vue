@@ -70,27 +70,10 @@
             >
               <van-icon name="clock-o" />
             </button>
-            <button
-              type="button"
-              class="quick-btn"
-              :class="{ 'is-active': view === 'favorites' }"
-              aria-label="我的收藏"
-              @click="showFavorites"
-            >
-              <van-icon name="star-o" />
-            </button>
-            <button
-              type="button"
-              class="quick-btn"
-              aria-label="快捷交单"
-              @click="handleQuickSubmission"
-            >
-              <van-icon name="add-o" />
-            </button>
           </div>
         </header>
 
-        <!-- 面板下方：随输入实时刷新 / 历史搜索 / 我的收藏 -->
+        <!-- 面板下方：随输入实时刷新 / 历史搜索 -->
         <div class="hall-search__body">
           <!-- 搜索结果 -->
           <section
@@ -179,93 +162,6 @@
               暂无搜索历史，输入关键词开始搜索
             </p>
           </section>
-
-          <!-- 我的收藏 -->
-          <section
-            v-else
-            class="panel-section"
-          >
-            <div class="section-head">
-              <span>我的收藏</span>
-              <span
-                v-if="favorites.length > 0"
-                class="section-count"
-              >{{ favorites.length }}</span>
-            </div>
-            <p
-              v-if="!loggedIn"
-              class="panel-empty"
-            >
-              登录后可查看收藏
-              <button
-                type="button"
-                class="panel-link"
-                @click="emit('login-required')"
-              >
-                去登录
-              </button>
-            </p>
-            <p
-              v-else-if="favLoading"
-              class="panel-empty"
-            >
-              加载中…
-            </p>
-            <p
-              v-else-if="favError"
-              class="panel-empty"
-            >
-              收藏加载失败
-              <button
-                type="button"
-                class="panel-link"
-                @click="loadFavorites"
-              >
-                重试
-              </button>
-            </p>
-            <p
-              v-else-if="favorites.length === 0"
-              class="panel-empty"
-            >
-              还没有收藏的产品
-            </p>
-            <ul
-              v-else
-              class="result-list"
-            >
-              <li
-                v-for="item in favorites"
-                :key="item.id"
-              >
-                <button
-                  type="button"
-                  class="result-row"
-                  @click="selectFavorite(item)"
-                >
-                  <img
-                    v-if="item.coverImage"
-                    class="result-thumb"
-                    :src="item.coverImage"
-                    :alt="item.productName"
-                    loading="lazy"
-                  >
-                  <span
-                    v-else
-                    class="result-thumb result-thumb--empty"
-                  />
-                  <span class="result-main">
-                    <span class="result-title">{{ item.productName }}</span>
-                    <span class="result-meta">{{ isOffline(item) ? '已下架' : '已收藏' }}</span>
-                  </span>
-                  <span
-                    v-if="!maskPrice && !isOffline(item)"
-                    class="result-price"
-                  ><span class="cur">¥</span>{{ item.productPrice }}</span>
-                </button>
-              </li>
-            </ul>
-          </section>
         </div>
       </section>
     </div>
@@ -291,18 +187,14 @@ export interface SearchSelectPayload {
 import { logger } from '@promo/shared/utils/logger'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { get } from '@promo/shared/utils/request'
-import { showToast } from 'vant'
-import type { CartItem, Product } from '@promo/shared/types'
-import { useUser } from '../composables/useLocalStorage'
+import type { Product } from '@promo/shared/types'
 import SearchResultRow from './SearchResultRow.vue'
 
 /**
  * 产品大厅「聚焦搜索」半屏悬浮面板。
  *
  * - 搜索：输入即实时请求 /products（防抖 250ms，丢弃过期响应），结果在面板下方滚动展示；
- * - 历史搜索：最近 5 条关键词存本地，点击直接发起搜索；
- * - 我的收藏：复用 /cart，点击进入产品详情；
- * - 快捷交单：只抛事件，由大厅页做访客拦截与路由跳转。
+ * - 历史搜索：最近 5 条关键词存本地，点击直接发起搜索。
  *
  * 键盘适配：键盘压缩可视视口时把固定定位的根节点锚到可视视口上，面板高度按可视区
  * 高度取比例，保证搜索框不被顶出屏幕、面板底边贴住键盘上沿（详见 syncKeyboardInset）。
@@ -310,7 +202,7 @@ import SearchResultRow from './SearchResultRow.vue'
 
 interface SearchPanelProps {
   show: boolean
-  /** 登录用户手动隐藏价格：面板结果与收藏同步遮挡 */
+  /** 登录用户手动隐藏价格：面板结果同步遮挡 */
   maskPrice?: boolean
   /**
    * 翻卡期间的面板形态：保持挂载、关键词、结果与滚动位置，仅做视觉隐藏，
@@ -327,8 +219,6 @@ const props = withDefaults(defineProps<SearchPanelProps>(), {
 const emit = defineEmits<{
   (e: 'update:show', value: boolean): void
   (e: 'select-product', payload: SearchSelectPayload): void
-  (e: 'submit-order'): void
-  (e: 'login-required'): void
 }>()
 
 /** 最近搜索关键词：本地保留最近 5 条，点击可直接发起搜索 */
@@ -337,22 +227,14 @@ const HISTORY_LIMIT = 5
 /** 搜索防抖：输入过程中不打断，停手后再请求 */
 const SEARCH_DEBOUNCE = 250
 
-type PanelView = 'search' | 'history' | 'favorites'
-type PanelMode = Exclude<PanelView, 'search'>
-
-const { getUserId } = useUser()
+type PanelView = 'search' | 'history'
 
 const inputRef = ref<HTMLInputElement | null>(null)
 const keyword = ref('')
-const mode = ref<PanelMode>('history')
-const loggedIn = ref(false)
 
 const results = ref<PanelProduct[]>([])
 const searching = ref(false)
 const searchError = ref(false)
-const favorites = ref<CartItem[]>([])
-const favLoading = ref(false)
-const favError = ref(false)
 
 /** 历史关键词：初始化即读本地，面板每次打开时再同步一次 */
 const readHistory = (): string[] => {
@@ -372,8 +254,8 @@ const history = ref<string[]>(readHistory())
 
 const hasKeyword = computed(() => keyword.value.trim().length > 0)
 
-/** 面板下方展示哪一栏：有输入就展示搜索结果，清空后回到上次点选的快捷栏目 */
-const view = computed<PanelView>(() => (hasKeyword.value ? 'search' : mode.value))
+/** 面板下方展示哪一栏：有输入就展示搜索结果，清空后回到历史搜索 */
+const view = computed<PanelView>(() => (hasKeyword.value ? 'search' : 'history'))
 
 /**
  * 键盘适配：iOS（Safari / 微信）软键盘弹起时不改变布局视口，只压缩「可视视口」，
@@ -521,9 +403,6 @@ const toPanelProduct = (product: Product): PanelProduct => {
   }
 }
 
-const isOffline = (item: CartItem): boolean =>
-  item.productStatus !== undefined && item.productStatus !== 'published'
-
 const runSearch = async () => {
   const target = keyword.value.trim()
   searchSeq += 1
@@ -607,39 +486,10 @@ const applyKeyword = (value: string) => {
   void runSearch()
 }
 
-const loadFavorites = async () => {
-  const userId = getUserId()
-  if (!userId) {
-    favorites.value = []
-    favError.value = false
-    return
-  }
-  favLoading.value = true
-  favError.value = false
-  try {
-    const res = await get<CartItem[]>('/cart', { userId })
-    favorites.value = res.data || []
-  } catch (error) {
-    logger.error('[SearchPanel] 加载收藏失败:', error)
-    favError.value = true
-  } finally {
-    favLoading.value = false
-  }
-}
-
+/** 历史搜索：清空当前输入与结果，重新读一次本地关键词，回到历史栏 */
 const showHistory = () => {
   resetSearchState()
-  mode.value = 'history'
   history.value = readHistory()
-}
-
-const showFavorites = () => {
-  resetSearchState()
-  mode.value = 'favorites'
-  loggedIn.value = !!localStorage.getItem('user_token')
-  if (loggedIn.value) {
-    void loadFavorites()
-  }
 }
 
 /**
@@ -661,18 +511,6 @@ const selectResult = (product: PanelProduct, event?: MouseEvent) => {
   inputRef.value?.blur()
 }
 
-const selectFavorite = (item: CartItem) => {
-  if (isOffline(item)) {
-    showToast('该产品已被产品经理下架')
-    return
-  }
-  emit('select-product', { id: item.productId })
-}
-
-const handleQuickSubmission = () => {
-  emit('submit-order')
-}
-
 /** 键盘「搜索 / 完成」键：记录关键词并收起面板 */
 const handleConfirm = () => {
   rememberKeyword(keyword.value)
@@ -689,12 +527,7 @@ watch(
   async (visible) => {
     if (visible) {
       resetSearchState()
-      mode.value = 'history'
       history.value = readHistory()
-      loggedIn.value = !!localStorage.getItem('user_token')
-      if (!loggedIn.value) {
-        favorites.value = []
-      }
       // 自动聚焦并唤起键盘：等面板挂载完成后再聚焦
       await nextTick()
       // 面板已渲染、键盘还没弹起：先把当前可视区高度记成基准，再聚焦唤起键盘

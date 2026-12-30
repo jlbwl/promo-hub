@@ -274,8 +274,6 @@
       :mask-price="priceHidden"
       :hidden="flipHidesSearchPanel"
       @select-product="handleSearchSelect"
-      @submit-order="handleQuickSubmission"
-      @login-required="handleSearchLoginRequired"
     />
   </div>
 </template>
@@ -808,36 +806,6 @@ const handleSearchSelect = (payload: SearchSelectPayload) => {
 }
 
 /**
- * 面板「快捷交单」：访客先引导登录，登录用户直接进交单页
- */
-const handleQuickSubmission = () => {
-  closeHallSearch()
-  if (!localStorage.getItem('user_token')) {
-    showConfirmDialog({
-      title: '提示',
-      message: '访客模式不支持此功能，请登录后使用',
-      confirmButtonText: '去登录',
-      cancelButtonText: '随便逛逛',
-      teleport: 'body',
-    })
-      .then(() => {
-        router.push('/login')
-      })
-      .catch(() => {})
-    return
-  }
-  router.push('/submission')
-}
-
-/**
- * 面板「我的收藏」未登录时的去登录入口
- */
-const handleSearchLoginRequired = () => {
-  closeHallSearch()
-  router.push('/login')
-}
-
-/**
  * 跳转产品详情
  * 访客模式：不进入详情页，弹窗引导登录（做单业绩归属登录者）
  */
@@ -1044,7 +1012,7 @@ const handleFavoriteSelect = (item: FavoriteSlideItem) => {
  */
 const handleFavoriteViewAll = () => {
   if (!localStorage.getItem('user_token')) {
-    handleSearchLoginRequired()
+    router.push('/login')
     return
   }
   router.push('/cart')

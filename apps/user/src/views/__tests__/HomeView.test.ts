@@ -91,7 +91,7 @@ const SearchPanelStub = defineComponent({
     maskPrice: { type: Boolean, default: false },
     hidden: { type: Boolean, default: false },
   },
-  emits: ['update:show', 'select-product', 'submit-order', 'login-required'],
+  emits: ['update:show', 'select-product'],
   template: '<div class="search-panel-stub" />',
 })
 
