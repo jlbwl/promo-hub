@@ -35,16 +35,25 @@ export interface DescriptionInput {
 
 const LINK_INDEX_LABELS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩']
 
+/** 悬赏平台 / 积分墙这一组同义关键词（可带 平台/任务/类/app 等尾词） */
+const PLATFORM_KEYWORD_SOURCE = '(?:积分墙|悬赏)(?:平台|任务|类|app|应用|软件|网站|网)*'
+
 /**
- * 资料正文里的「禁止发放到悬赏平台」提示语模板。
+ * 资料正文里的「禁止发到悬赏平台 / 积分墙」提示语模板。
  *
- * 锚点：禁止/严禁…发放/发布…；结尾：悬赏(平台/任务/类/app…)；
+ * 锚点：禁止/严禁/不得/不允许 + 发放/发布/上/做…；
+ * 关键词：悬赏(平台…)、积分墙，允许「积分墙或悬赏平台」这类并列；
  * 中间限定在同一句内（遇到句末标点即放弃），避免把后文正文一起吞掉。
  */
 const PLATFORM_BAN_PATTERN_SOURCE =
-  '(?:禁止|严禁|不得|不允许)(?:发放|发布|派发|推广|发往|发到)' +
+  '(?:禁止|严禁|不得|不允许)' +
+  '(?:发放|发布|派发|推广|发往|发到|上|做|挂|投放)?' +
   '[^。！？!?；;]{0,80}?' +
-  '悬赏(?:平台|任务|类|app|应用|软件|网站|网)*'
+  PLATFORM_KEYWORD_SOURCE +
+  '(?:[，,或和及、]?' + PLATFORM_KEYWORD_SOURCE + ')*'
+
+/** 提示语前的短标签上限（如「所有项目」「合作注意事项：」），超出即视为正文 */
+const NOTICE_PREFIX_MAX_LENGTH = 12
 
 /** 归一化字符与原文下标的对应关系（用于把匹配区间映射回原文整段删除） */
 interface NormalizedText {
@@ -117,6 +126,29 @@ export function stripPlatformBanNotice(input: string): string {
   return /[\p{L}\p{N}]/u.test(collapsed) ? collapsed : ''
 }
 
+/**
+ * 判断某一整段是否为「禁用提示语段落」。
+ *
+ * 提示语在文档里通常是独立段落，段内只删命中区间会留下「所有项目」「一经发现终止一切合作」
+ * 这类残句，因此这里做段落级判定：命中锚点、且提示语前面只有空串或「合作注意事项：」
+ * 这种短标签时，整段丢弃；正文在提示语之前（如「股市有风险，开户需谨慎。」）则保留正文。
+ */
+export function isPlatformBanNoticeParagraph(input: string): boolean {
+  const raw = String(input ?? '')
+  if (!raw.trim()) return false
+
+  const { text, indexMap } = normalizeForMatch(raw)
+  const match = new RegExp(PLATFORM_BAN_PATTERN_SOURCE).exec(text)
+  if (!match) return false
+
+  // 命中起点之前的原文片段：空串、或「所有项目」「合作注意事项：」这类短标签，
+  // 说明整段都在讲提示语；一旦带句读标点（如「股市有风险，开户需谨慎。」）就按正文处理
+  const prefix = raw.slice(0, indexMap[match.index ?? 0]).trim()
+  if (!prefix) return true
+  if (/[\s，,、；;。.！!？?]/.test(prefix)) return false
+  return prefix.replace(/[：:]/g, '').length <= NOTICE_PREFIX_MAX_LENGTH
+}
+
 /** 入口段落：带可点链接与用途说明（小程序码没有网址，只能文字说明） */
 function formatLinkParagraph(link: DescriptionLink, index: number): string {
   const prefix = `${LINK_INDEX_LABELS[index] ?? `${index + 1}.`} ${link.label}：`
@@ -148,12 +180,16 @@ export function composeDescription(input: DescriptionInput): string {
     blocks.push(html)
   }
 
-  const push = (text: string): void => {
-    // 悬赏平台黑名单提示语属于内部风控话术，不进详情页
-    const normalized = stripPlatformBanNotice(normalizeParagraph(text))
+  // prefix：要求/结算方式的固定前缀，参与去重与输出，但不参与提示语判定
+  const push = (text: string, prefix = ''): void => {
+    const normalized = normalizeParagraph(text)
     if (!normalized) return
-    if (dedupeKey(normalized) === titleKey) return
-    pushHtml(`<p>${escapeHtml(normalized)}</p>`, normalized)
+    // 悬赏平台/积分墙提示语属于内部风控话术，整段命中直接丢弃
+    if (isPlatformBanNoticeParagraph(normalized)) return
+    const content = `${prefix}${stripPlatformBanNotice(normalized)}`
+    if (!/[\p{L}\p{N}]/u.test(content)) return
+    if (dedupeKey(content) === titleKey) return
+    pushHtml(`<p>${escapeHtml(content)}</p>`, content)
   }
 
   // 多码资料：先说明每个码是什么、哪个是开户入口（单码资料 links 为空，输出与旧版一致）
@@ -164,11 +200,8 @@ export function composeDescription(input: DescriptionInput): string {
     })
   }
 
-  // 要求/结算方式整段都是悬赏平台提示语时，清洗后为空就不写「要求：」空标签
-  const requirement = stripPlatformBanNotice(normalizeParagraph(input.requirement ?? ''))
-  if (requirement) push(`要求：${requirement}`)
-  const settlement = stripPlatformBanNotice(normalizeParagraph(input.settlement ?? ''))
-  if (settlement) push(`结算方式：${settlement}`)
+  if (input.requirement) push(input.requirement, '要求：')
+  if (input.settlement) push(input.settlement, '结算方式：')
   for (const paragraph of input.paragraphs) push(paragraph)
 
   return blocks.join('\n')

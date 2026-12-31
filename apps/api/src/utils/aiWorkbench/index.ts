@@ -39,6 +39,7 @@ export {
 } from './match.js'
 export {
   composeDescription,
+  isPlatformBanNoticeParagraph,
   stripPlatformBanNotice,
   DESCRIPTION_MAX_LENGTH,
   type DescriptionLink

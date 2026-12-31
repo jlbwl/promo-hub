@@ -26,6 +26,7 @@ import {
   decideItem,
   decidePositionalItem,
   extractQualifier,
+  isPlatformBanNoticeParagraph,
   linksEqual,
   matchDocToRow,
   noteNameMatchesTitle,
@@ -425,6 +426,62 @@ describe('stripPlatformBanNotice 悬赏平台提示语清洗', () => {
     expect(stripPlatformBanNotice(`${BAN_NOTICE_STANDARD}\n${BAN_NOTICE_STANDARD}`)).toBe('')
     expect(stripPlatformBanNotice('')).toBe('')
     expect(stripPlatformBanNotice('   \n  ')).toBe('   \n  ')
+  })
+
+  it('兼容「积分墙」表述：「禁止/严禁上任何积分墙」「积分墙或悬赏平台」', () => {
+    // 段内区间删除只覆盖提示语本体，剩下的尾句由段落级判定处理
+    expect(stripPlatformBanNotice('严禁上任何积分墙')).toBe('')
+    expect(stripPlatformBanNotice('禁止上任何积分墙，一经发现终止一切合作。')).toBe('一经发现终止一切合作。')
+    expect(isPlatformBanNoticeParagraph('严禁上任何积分墙')).toBe(true)
+    expect(isPlatformBanNoticeParagraph('禁止发放在任何积分墙或悬赏平台！发现一律不结算且终止合作！')).toBe(true)
+    expect(isPlatformBanNoticeParagraph('所有项目禁止上任何积分墙，悬赏平台，一经发现终止一切合作。')).toBe(true)
+    expect(isPlatformBanNoticeParagraph('合作注意事项：所有项目禁止上任何积分墙，悬赏平台，一经发现终止一切合作。')).toBe(
+      true
+    )
+  })
+
+  it('积分墙表述的空白与全半角变体同样命中', () => {
+    expect(isPlatformBanNoticeParagraph('严禁 上 任何 积分墙 或 悬赏 平台')).toBe(true)
+    expect(isPlatformBanNoticeParagraph('严禁上任何积分墙，或悬赏平台。')).toBe(true)
+    expect(isPlatformBanNoticeParagraph('严禁上任何积分墙！')).toBe(true)
+    expect(isPlatformBanNoticeParagraph('禁止做任何积分墙类任务')).toBe(true)
+  })
+
+  it('积分墙/悬赏关键词出现在正文里时不误判', () => {
+    expect(isPlatformBanNoticeParagraph('股市有风险，开户需谨慎')).toBe(false)
+    expect(isPlatformBanNoticeParagraph('悬赏平台类任务不在结算范围')).toBe(false)
+    expect(stripPlatformBanNotice('开户前请确认已通过积分墙审核')).toBe('开户前请确认已通过积分墙审核')
+  })
+})
+
+describe('composeDescription 提示语段落整段丢弃', () => {
+  it('积分墙提示语段落被丢弃，其余段落保留', () => {
+    const html = composeDescription({
+      requirement: '按文件交单',
+      paragraphs: [
+        '特别提示:',
+        '禁止发放在任何积分墙或悬赏平台！发现一律不结算且终止合作！',
+        '开户需谨慎'
+      ],
+      title: ''
+    })
+    expect(html).toBe('<p>要求：按文件交单</p>\n<p>特别提示:</p>\n<p>开户需谨慎</p>')
+  })
+
+  it('正文在前、提示语在后时，只删提示语，正文保留', () => {
+    const html = composeDescription({
+      paragraphs: [`股市有风险，开户需谨慎。${BAN_NOTICE_STANDARD}`],
+      title: ''
+    })
+    expect(html).toBe('<p>股市有风险，开户需谨慎。</p>')
+  })
+
+  it('「所有项目禁止上…」这类以短语开头的提示语整段丢弃', () => {
+    const html = composeDescription({
+      paragraphs: ['所有项目禁止上任何积分墙，悬赏平台，一经发现终止一切合作。', '开户需扫码'],
+      title: ''
+    })
+    expect(html).toBe('<p>开户需扫码</p>')
   })
 })
 
