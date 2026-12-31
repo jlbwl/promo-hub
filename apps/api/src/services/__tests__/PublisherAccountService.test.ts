@@ -4,6 +4,7 @@ const dataMock = vi.hoisted(() => ({
   readPublisherProfileByUserId: vi.fn(),
   readPublisherProfileByManagerId: vi.fn(),
   readManager: vi.fn(),
+  readManagerAccountType: vi.fn(async () => 'publisher'),
   readManagerByPhone: vi.fn(),
   readUser: vi.fn(),
   readPublisherQuota: vi.fn(async () => 1),
@@ -286,6 +287,50 @@ describe('PublisherAccountService.openForUser（后台一键开通）', () => {
         handledBy: '管理员A',
       })
     ).rejects.toMatchObject({ statusCode: 409 })
+  })
+})
+
+describe('PublisherAccountService.getManagerQuota（新建产品按钮禁用口径）', () => {
+  it('放单者已占满名额：canCreate=false，remaining=0（不为负）', async () => {
+    dataMock.readManagerAccountType.mockResolvedValue('publisher')
+    dataMock.readPublisherQuota.mockResolvedValue(1)
+    dataMock.countManagerProducts.mockResolvedValue(1)
+
+    await expect(publisherAccountService.getManagerQuota('m1')).resolves.toEqual({
+      accountType: 'publisher',
+      quota: 1,
+      productCount: 1,
+      remaining: 0,
+      canCreate: false,
+    })
+  })
+
+  it('放单者名额未占满：canCreate=true，剩余名额来自服务端配额', async () => {
+    dataMock.readManagerAccountType.mockResolvedValue('publisher')
+    dataMock.readPublisherQuota.mockResolvedValue(2)
+    dataMock.countManagerProducts.mockResolvedValue(1)
+
+    await expect(publisherAccountService.getManagerQuota('m1')).resolves.toEqual({
+      accountType: 'publisher',
+      quota: 2,
+      productCount: 1,
+      remaining: 1,
+      canCreate: true,
+    })
+  })
+
+  it('普通渠道经理不受名额限制：canCreate=true，且不读放单配额', async () => {
+    dataMock.readManagerAccountType.mockResolvedValue('manager')
+    dataMock.countManagerProducts.mockResolvedValue(9)
+
+    await expect(publisherAccountService.getManagerQuota('m1')).resolves.toEqual({
+      accountType: 'manager',
+      quota: 0,
+      productCount: 9,
+      remaining: 0,
+      canCreate: true,
+    })
+    expect(dataMock.readPublisherQuota).not.toHaveBeenCalled()
   })
 })
 

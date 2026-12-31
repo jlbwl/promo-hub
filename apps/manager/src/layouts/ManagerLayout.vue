@@ -109,6 +109,7 @@
             返回用户端
           </el-button>
           <el-button
+            v-if="!isPublisher"
             type="danger"
             plain
             @click="handleLogout"
@@ -203,6 +204,7 @@
             返回用户端
           </el-button>
           <el-button
+            v-if="!isPublisher"
             type="danger"
             text
             @click="handleLogout"

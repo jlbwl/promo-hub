@@ -89,6 +89,16 @@ export const listPublishers = asyncHandler(async (req: Request, res: Response): 
   sendPagination(res, list, total, page, pageSize)
 })
 
+/** GET /publishers/me/quota —— 经理端放单名额（普通经理 canCreate 恒为 true） */
+export const getMyManagerQuota = asyncHandler(
+  async (req: Request, res: Response): Promise<void> => {
+    if (req.user?.role !== 'manager') {
+      throw new AppError('仅经理端账号可查询放单名额', ErrorCode.FORBIDDEN, HttpStatus.FORBIDDEN)
+    }
+    sendSuccess(res, await publisherAccountService.getManagerQuota(req.user.id), 'success')
+  }
+)
+
 /** PUT /admin/publishers/:managerId/status */
 export const updatePublisherStatus = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {

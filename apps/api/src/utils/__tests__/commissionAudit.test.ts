@@ -4,7 +4,7 @@
  * 用例来自真实截图（`码上通营销签约明细表`）与真实库内数据形状：
  * 客户名称与银行卡号都是脱敏值，库内是明文；库内资金账号几乎为空。
  */
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   brokerNamesCompatible,
   brokerKeyOf,
@@ -27,6 +27,17 @@ import {
   type MatchableOrder,
   type TableGrid,
 } from '../commissionAudit/index.js'
+
+// 「11.29 / 12.1」这类缺年份的日期按「当前年」补全，用例里的期望值都是 2026 年；
+// 固定系统时间，避免跨年后用例随真实日期漂移（产品逻辑不变）。
+beforeAll(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-31T12:00:00+08:00'))
+})
+
+afterAll(() => {
+  vi.useRealTimers()
+})
 
 describe('券商名称归一与比对', () => {
   it('去掉工商主体后缀但保留「证券」', () => {

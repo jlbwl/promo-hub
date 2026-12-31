@@ -11,6 +11,7 @@ import {
   listPublisherProfilesForAdmin,
   queryOne,
   readManager,
+  readManagerAccountType,
   readManagerByPhone,
   readPublisherProfileByManagerId,
   readPublisherProfileByUserId,
@@ -86,6 +87,37 @@ function isDuplicateKeyError(error: unknown): boolean {
 }
 
 export const publisherAccountService = {
+  /**
+   * 经理端自助查询放单名额（产品管理「新建产品」按钮禁用口径）。
+   *
+   * 名额与已占额都以服务端落库数据为准，前端不硬编码；
+   * 普通渠道经理不受名额限制，返回 canCreate=true。
+   */
+  async getManagerQuota(managerId: string): Promise<{
+    accountType: 'manager' | 'publisher'
+    quota: number
+    productCount: number
+    remaining: number
+    canCreate: boolean
+  }> {
+    if (!managerId) throwBadRequest('缺少经理身份，请重新登录')
+    const accountType = await readManagerAccountType(managerId)
+    const productCount = await countManagerProducts(managerId)
+
+    if (accountType !== 'publisher') {
+      return { accountType, quota: 0, productCount, remaining: 0, canCreate: true }
+    }
+
+    const quota = await readPublisherQuota(managerId)
+    return {
+      accountType,
+      quota,
+      productCount,
+      remaining: Math.max(quota - productCount, 0),
+      canCreate: productCount < quota,
+    }
+  },
+
   /** 放单者自助身份：状态 / 名额 / 产品数（产品列表按需带唯一一条） */
   async getSelf(userId: string): Promise<PublisherSelfStatus> {
     const profile = await readPublisherProfileByUserId(userId)

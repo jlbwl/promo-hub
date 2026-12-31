@@ -154,7 +154,7 @@ describe('菜单收口：放单者只保留产品/佣金/结算', () => {
     wrapper.unmount()
   })
 
-  it('放单者顶栏渲染「返回用户端」，普通经理不渲染', async () => {
+  it('放单者顶栏只渲染「返回用户端」，普通经理只渲染「退出登录」', async () => {
     localStorage.setItem('manager_info', JSON.stringify({
       id: 'm_1',
       name: '放单者',
@@ -168,7 +168,8 @@ describe('菜单收口：放单者只保留产品/佣金/结算', () => {
     await flushPromises()
 
     expect(publisherWrapper.text()).toContain('返回用户端')
-    expect(publisherWrapper.text()).toContain('退出登录')
+    // 放单者没有经理端独立登录入口，退出登录统一走「返回用户端」
+    expect(publisherWrapper.text()).not.toContain('退出登录')
     publisherWrapper.unmount()
 
     localStorage.setItem('manager_info', JSON.stringify({

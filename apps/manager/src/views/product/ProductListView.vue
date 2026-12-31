@@ -79,10 +79,16 @@
       <el-button
         type="primary"
         icon="Plus"
+        :disabled="quotaFull"
+        :title="quotaFull ? PUBLISHER_QUOTA_FULL_HINT : undefined"
         @click="$router.push('/products/create')"
       >
         新建产品
       </el-button>
+      <span
+        v-if="quotaFull"
+        class="quota-full-hint"
+      >{{ PUBLISHER_QUOTA_FULL_HINT }}</span>
     </div>
 
     <!-- 搜索栏（移动端）：纵向堆叠，筛选与新建按钮铺满宽度 -->
@@ -144,10 +150,18 @@
         type="primary"
         icon="Plus"
         class="mobile-create-btn"
+        :disabled="quotaFull"
+        :title="quotaFull ? PUBLISHER_QUOTA_FULL_HINT : undefined"
         @click="$router.push('/products/create')"
       >
         新建产品
       </el-button>
+      <p
+        v-if="quotaFull"
+        class="quota-full-hint"
+      >
+        {{ PUBLISHER_QUOTA_FULL_HINT }}
+      </p>
       <el-button
         v-if="!hideOfflineAll"
         type="warning"
@@ -516,6 +530,7 @@ import SkeletonList from '@promo/shared/components/SkeletonList.vue'
 import PullRefreshHint from '@promo/shared/components/PullRefreshHint.vue'
 import SwipeActionCell from '@promo/shared/components/SwipeActionCell.vue'
 import { isPublisherProductActionHidden } from '../../composables/publisherSession'
+import { PUBLISHER_QUOTA_FULL_HINT, usePublisherQuota } from './composables/usePublisherQuota'
 
 const router = useRouter()
 const route = useRoute()
@@ -526,6 +541,9 @@ const { isMobile } = useIsMobile()
  * 批量下架对放单者不可用，直接不渲染，避免点了才报错。
  */
 const hideOfflineAll = isPublisherProductActionHidden('batch-offline-all')
+
+// 放单者名额：新建产品按钮置灰与提示文案，canCreate 只认服务端返回
+const { quotaFull, refresh: refreshPublisherQuota } = usePublisherQuota()
 
 const pageRef = ref<HTMLElement | null>(null)
 
@@ -731,7 +749,7 @@ const handleRetry = () => {
 
 // 下拉刷新：保持在当前页重新拉取
 const handleRefresh = async () => {
-  await fetchData()
+  await Promise.all([fetchData(), refreshPublisherQuota()])
 }
 
 const {
@@ -871,6 +889,8 @@ const handleDelete = async (row: Product) => {
     logger.debug('[删除产品] 响应:', res)
     ElMessage.success('删除成功')
     fetchData()
+    // 删除即释放名额：重新问服务端 canCreate，避免按钮仍停在置灰态
+    void refreshPublisherQuota()
   } catch (error) {
     logger.error('[删除产品] 失败:', error)
     if (error !== 'cancel') {
@@ -910,6 +930,7 @@ onMounted(() => {
   applyRouteStatusFilter()
   fetchCategories()
   fetchData()
+  refreshPublisherQuota()
 })
 
 // 监听路由变化，确保每次进入页面都重新获取数据
@@ -961,6 +982,18 @@ watch(searchStatus, (status) => {
     display: flex;
     justify-content: flex-end;
     margin-top: 16px;
+  }
+
+  // 放单者名额已满：新建产品置灰时在按钮旁给出原因
+  .quota-full-hint {
+    margin: 0 0 0 8px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: #e6a23c;
+  }
+
+  .search-bar--mobile .quota-full-hint {
+    margin: 8px 0 0;
   }
 
   // 移动端分页：居中、单行不换行，320px 下也不溢出

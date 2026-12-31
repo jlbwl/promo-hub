@@ -1,7 +1,8 @@
 import { Router } from 'express'
-import { requireAdmin, requireUser } from '../middleware/auth.js'
+import { requireAdmin, requireManager, requireUser } from '../middleware/auth.js'
 import {
   createMyWorkbenchTicket,
+  getMyManagerQuota,
   getMyPublisherProfile,
   listPublishers,
   openPublisherForUser,
@@ -18,6 +19,8 @@ const router: Router = Router()
 
 router.get('/publishers/me', requireUser, getMyPublisherProfile)
 router.post('/publishers/me/workbench-ticket', requireUser, createMyWorkbenchTicket)
+// 经理端自助查名额：新建产品按钮禁用口径，名额与占额均以服务端为准
+router.get('/publishers/me/quota', requireManager, getMyManagerQuota)
 // 后台放单者管理：列表（手机号脱敏）与对已有用户一键开通
 router.get('/admin/publishers', requireAdmin, listPublishers)
 router.post('/admin/publishers', requireAdmin, openPublisherForUser)

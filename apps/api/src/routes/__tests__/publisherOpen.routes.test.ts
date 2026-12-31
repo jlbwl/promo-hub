@@ -47,6 +47,7 @@ const serviceMock = vi.hoisted(() => ({
   issueWorkbenchTicket: vi.fn(),
   setStatusByManagerId: vi.fn(),
   listPublishers: vi.fn(),
+  getManagerQuota: vi.fn(),
 }))
 
 const auditMock = vi.hoisted(() => ({ logAdminOperation: vi.fn(async () => undefined) }))
@@ -155,6 +156,13 @@ beforeEach(() => {
     phone: '13800138000',
   })
   serviceMock.listPublishers.mockResolvedValue({ list: [], total: 0 })
+  serviceMock.getManagerQuota.mockResolvedValue({
+    accountType: 'publisher',
+    quota: 1,
+    productCount: 1,
+    remaining: 0,
+    canCreate: false,
+  })
 })
 
 describe('POST /admin/publishers 鉴权', () => {
@@ -249,6 +257,42 @@ describe('POST /admin/publishers 开通与留痕', () => {
   })
 })
 
+describe('GET /publishers/me/quota 放单名额', () => {
+  it('无 token：401', async () => {
+    const result = await request('GET', '/publishers/me/quota')
+
+    expect(result.status).toBe(401)
+    expect(serviceMock.getManagerQuota).not.toHaveBeenCalled()
+  })
+
+  it('用户端 token：403（放单名额只给经理端会话查）', async () => {
+    const result = await request('GET', '/publishers/me/quota', {
+      token: accessToken('u1', 'user'),
+    })
+
+    expect(result.status).toBe(403)
+    expect(serviceMock.getManagerQuota).not.toHaveBeenCalled()
+  })
+
+  it('经理 token：按登录态经理 ID 返回 canCreate', async () => {
+    const result = await request('GET', '/publishers/me/quota', {
+      token: accessToken('m1', 'manager'),
+    })
+
+    expect(result.status).toBe(200)
+    expect(serviceMock.getManagerQuota).toHaveBeenCalledWith('m1')
+    expect(result.body.data).toMatchObject({ accountType: 'publisher', canCreate: false })
+  })
+
+  it('管理员 token：403（没有经理身份）', async () => {
+    const result = await request('GET', '/publishers/me/quota', {
+      token: accessToken('a1', 'admin', '管理员A'),
+    })
+
+    expect(result.status).toBe(403)
+    expect(serviceMock.getManagerQuota).not.toHaveBeenCalled()
+  })
+})
 describe('GET /admin/publishers 放单者列表', () => {
   it('无 token：401，不触达服务层', async () => {
     const result = await request('GET', '/admin/publishers')
