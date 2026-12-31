@@ -3,6 +3,7 @@ import { requireAdmin, requireUser } from '../middleware/auth.js'
 import {
   createMyWorkbenchTicket,
   getMyPublisherProfile,
+  openPublisherForUser,
   updatePublisherStatus,
 } from '../controllers/publisher.controller.js'
 
@@ -16,6 +17,8 @@ const router: Router = Router()
 
 router.get('/publishers/me', requireUser, getMyPublisherProfile)
 router.post('/publishers/me/workbench-ticket', requireUser, createMyWorkbenchTicket)
+// 后台对已有用户一键开通（只有用户账号存在且启用时可用，写审核记录 + 操作日志）
+router.post('/admin/publishers', requireAdmin, openPublisherForUser)
 router.put('/admin/publishers/:managerId/status', requireAdmin, updatePublisherStatus)
 
 export default router

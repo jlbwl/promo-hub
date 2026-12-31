@@ -154,6 +154,7 @@ import { resolveAppRedirect } from '@promo/shared/utils/navigation'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import type { Manager } from '@promo/shared/types'
 import IcpFooter from '@promo/shared/components/IcpFooter.vue'
+import { PUBLISHER_LANDING_PATH } from '../composables/publisherSession'
 
 const router = useRouter()
 const route = useRoute()
@@ -238,22 +239,38 @@ const saveLoginState = (data?: ManagerLoginData) => {
 }
 
 /**
- * 管理后台代维护入口：凭一次性票据换取经理登录态。
+ * 一次性票据换取经理登录态。
+ * 两个来源共用同一换取接口：
+ * - 管理后台代维护（`?impersonate=`）；
+ * - 用户端「我要放单」进入工作台（`?publisherTicket=`）。
  * 票据用后失效，换取成功后清掉 URL 中的票据参数，避免被复制或留在历史记录。
  */
-const consumeImpersonateTicket = async (ticket: string) => {
+const consumeLoginTicket = async (ticket: string, source: 'impersonate' | 'publisher') => {
   loading.value = true
   try {
     const res = await post<ManagerLoginData>('/managers/impersonate/exchange', { ticket })
     if (!saveLoginState(res.data)) {
-      ElMessage.error('代维护登录失败：未获取到登录凭证，请重新从管理后台进入')
+      ElMessage.error(
+        source === 'publisher'
+          ? '进入放单工作台失败：未获取到登录凭证，请从用户端重新进入'
+          : '代维护登录失败：未获取到登录凭证，请重新从管理后台进入'
+      )
       await router.replace({ path: '/login' })
       return
     }
-    ElMessage.success('已进入渠道经理后台（代维护）')
-    await router.replace(resolveAppRedirect(route.query.redirect, '/dashboard', import.meta.env.BASE_URL))
+    // 放单者没有仪表盘权限，落地页直接进产品管理（路由守卫也会兜底）
+    const fallback = res.data?.manager?.accountType === 'publisher' ? PUBLISHER_LANDING_PATH : '/dashboard'
+    ElMessage.success(source === 'publisher' ? '已进入放单工作台' : '已进入渠道经理后台（代维护）')
+    await router.replace(resolveAppRedirect(route.query.redirect, fallback, import.meta.env.BASE_URL))
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '代维护登录失败，请重新从管理后台进入'))
+    ElMessage.error(
+      getErrorMessage(
+        error,
+        source === 'publisher'
+          ? '进入放单工作台失败，请从用户端重新进入'
+          : '代维护登录失败，请重新从管理后台进入'
+      )
+    )
     await router.replace({ path: '/login' })
   } finally {
     loading.value = false
@@ -261,9 +278,12 @@ const consumeImpersonateTicket = async (ticket: string) => {
 }
 
 onMounted(() => {
-  const ticket = route.query.impersonate
-  if (typeof ticket === 'string' && ticket) {
-    void consumeImpersonateTicket(ticket)
+  const publisherTicket = route.query.publisherTicket
+  const impersonateTicket = route.query.impersonate
+  if (typeof publisherTicket === 'string' && publisherTicket) {
+    void consumeLoginTicket(publisherTicket, 'publisher')
+  } else if (typeof impersonateTicket === 'string' && impersonateTicket) {
+    void consumeLoginTicket(impersonateTicket, 'impersonate')
   }
 
   syncKeyboardInset()
@@ -325,7 +345,9 @@ const handlePasswordLogin = async () => {
         localStorage.setItem('manager_refresh_token', res.data.refreshToken)
       }
       ElMessage.success('登录成功')
-      const redirect = resolveAppRedirect(route.query.redirect, '/dashboard', import.meta.env.BASE_URL)
+      // 放单者没有仪表盘权限，登录后直接进产品管理
+      const fallback = res.data.manager?.accountType === 'publisher' ? PUBLISHER_LANDING_PATH : '/dashboard'
+      const redirect = resolveAppRedirect(route.query.redirect, fallback, import.meta.env.BASE_URL)
       router.push(redirect)
     }
   } catch (error) {
@@ -381,7 +403,9 @@ const handleSmsLogin = async () => {
         localStorage.setItem('manager_refresh_token', res.data.refreshToken)
       }
       ElMessage.success('登录成功')
-      const redirect = resolveAppRedirect(route.query.redirect, '/dashboard', import.meta.env.BASE_URL)
+      // 放单者没有仪表盘权限，登录后直接进产品管理
+      const fallback = res.data.manager?.accountType === 'publisher' ? PUBLISHER_LANDING_PATH : '/dashboard'
+      const redirect = resolveAppRedirect(route.query.redirect, fallback, import.meta.env.BASE_URL)
       router.push(redirect)
     }
   } catch (error) {

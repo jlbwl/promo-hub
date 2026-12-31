@@ -5,7 +5,7 @@
  * 轮询已改走统一请求层（get + silentAuth），这里直接 mock 请求层，不再 stub 全局 fetch。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { reactive } from 'vue'
+import { defineComponent, reactive } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { get } from '@promo/shared/utils/request'
 import { managerProfile, resetManagerProfile } from '../../composables/useManagerProfile'
@@ -29,9 +29,11 @@ vi.mock('element-plus', () => ({
   ElMessageBox: { confirm: vi.fn() },
 }))
 
-vi.mock('@promo/shared/composables/useIsMobile', () => ({
-  useIsMobile: () => ({ isMobile: { value: false } }),
-}))
+// isMobile 必须是真正的 ref：普通对象在模板里恒为真值，会始终渲染移动骨架
+vi.mock('@promo/shared/composables/useIsMobile', async () => {
+  const { ref } = await import('vue')
+  return { useIsMobile: () => ({ isMobile: ref(false) }) }
+})
 
 vi.mock('../../composables/useSwipeBack', () => ({
   useSwipeBack: vi.fn(),
@@ -39,15 +41,28 @@ vi.mock('../../composables/useSwipeBack', () => ({
 
 import ManagerLayout from '../ManagerLayout.vue'
 
+// el-menu 需要渲染插槽，el-menu-item 把路由 index 渲染成文本，便于断言「菜单收口清单」
+const MenuSlotStub = defineComponent({
+  name: 'ElMenu',
+  template: '<div class="menu-stub"><slot /></div>',
+})
+
+const MenuItemStub = defineComponent({
+  name: 'ElMenuItem',
+  props: { index: { type: String, default: '' } },
+  template: '<div class="menu-item-stub">{{ index }}</div>',
+})
+
 const mountLayout = () => shallowMount(ManagerLayout, {
   global: {
     stubs: {
-      'el-container': true,
-      'el-aside': true,
-      'el-header': true,
-      'el-main': true,
-      'el-menu': true,
-      'el-menu-item': true,
+      // 布局容器必须透传插槽，否则侧边菜单（el-aside 内）不会被渲染
+      'el-container': MenuSlotStub,
+      'el-aside': MenuSlotStub,
+      'el-header': MenuSlotStub,
+      'el-main': MenuSlotStub,
+      'el-menu': MenuSlotStub,
+      'el-menu-item': MenuItemStub,
       'el-icon': true,
       'el-drawer': true,
       'el-button': true,
@@ -93,6 +108,42 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+describe('菜单收口：放单者只保留产品/佣金/结算', () => {
+  const menuIndexes = (wrapper: ReturnType<typeof mountLayout>) =>
+    wrapper.findAll('.menu-item-stub').map(node => node.text())
+
+  it('普通渠道经理：仪表盘/产品/AI/佣金/结算/我的全量渲染', async () => {
+    vi.mocked(get).mockResolvedValue(okResponse(profile('华东一区')))
+
+    const wrapper = mountLayout()
+    await flushPromises()
+
+    expect(menuIndexes(wrapper)).toEqual([
+      '/dashboard', '/products', '/ai-workbench', '/commissions', '/settlements', '/profile',
+    ])
+    wrapper.unmount()
+  })
+
+  it('放单者：仪表盘/AI 工作台/个人中心不渲染（不是仅禁用）', async () => {
+    localStorage.setItem('manager_info', JSON.stringify({
+      id: 'm_1',
+      name: '放单者',
+      phone: '13800138000',
+      teamName: '',
+      accountType: 'publisher',
+    }))
+    vi.mocked(get).mockResolvedValue(okResponse({ ...profile(''), accountType: 'publisher' }))
+
+    const wrapper = mountLayout()
+    await flushPromises()
+
+    expect(menuIndexes(wrapper)).toEqual(['/products', '/commissions', '/settlements'])
+    expect(wrapper.text()).not.toContain('AI 工作台')
+    expect(wrapper.text()).not.toContain('仪表盘')
+    wrapper.unmount()
+  })
 })
 
 describe('顶栏渠道名称自动同步', () => {

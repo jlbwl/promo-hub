@@ -10,7 +10,7 @@ export type NavName = 'home' | 'submission' | 'notifications' | 'profile'
 // 收藏入口已下线（与产品大厅「只看收藏」重复），佣金信息入口已下线（能力整合进「交单中心 - 已收单」），
 // 两者都只保留路由映射，旧链接仍可打开。
 // 收款信息已改为「我的」页内弹层，不再是独立入口与二级页。
-export type NavEntryName = NavName | 'cart' | 'commissions'
+export type NavEntryName = NavName | 'cart' | 'commissions' | 'publisher'
 
 export type NavBadge = 'submission' | 'notifications'
 
@@ -23,6 +23,11 @@ export interface NavItem {
   path: string
   /** 角标数据源，实际数字由布局层注入（收藏数 / 待交单数） */
   badge?: NavBadge
+  /**
+   * 只在桌面侧边菜单出现：底部 Tabbar 与顶部导航不渲染。
+   * 用于「我要放单」这类低频、身份属性强、不能挤占一级 Tab 的入口。
+   */
+  desktopOnly?: boolean
 }
 
 export interface NavGroup {
@@ -63,6 +68,15 @@ export const buildNavGroups = (isLoggedIn: boolean): NavGroup[] => {
           activeIcon: 'bill',
           path: '/notifications',
           badge: 'notifications',
+        },
+        // 「我要放单」：身份属性强、低频，只进桌面侧边菜单，不占底部 Tab、不上首页
+        {
+          name: 'publisher',
+          label: '我要放单',
+          icon: 'shop-o',
+          activeIcon: 'shop',
+          path: '/publisher',
+          desktopOnly: true,
         }
       ]
     })
@@ -73,9 +87,11 @@ export const buildNavGroups = (isLoggedIn: boolean): NavGroup[] => {
   return groups
 }
 
-/** 底部 Tab / 顶部导航用：扁平清单 */
+/** 底部 Tab / 顶部导航用：扁平清单（桌面专属入口不参与） */
 export const buildNavItems = (isLoggedIn: boolean): NavItem[] =>
-  buildNavGroups(isLoggedIn).flatMap(group => group.items)
+  buildNavGroups(isLoggedIn)
+    .flatMap(group => group.items)
+    .filter(item => !item.desktopOnly)
 
 /**
  * 路由 → 导航项高亮。产品详情并入「产品大厅」。
@@ -88,6 +104,7 @@ export const resolveActiveNav = (path: string): NavEntryName | '' => {
   if (path.startsWith('/cart')) return 'cart'
   if (path.startsWith('/submission')) return 'submission'
   if (path.startsWith('/notifications')) return 'notifications'
+  if (path.startsWith('/publisher')) return 'publisher'
   if (path.startsWith('/commissions')) return 'commissions'
   return ''
 }

@@ -23,14 +23,29 @@ describe('userNav · 入口清单', () => {
   it('收款信息不再是侧边二级入口；收藏、佣金入口已下线', () => {
     const all = buildNavGroups(true).flatMap(group => group.items)
     expect(all.map(item => item.name)).toEqual([
-      'home', 'submission', 'notifications', 'profile'
+      'home', 'submission', 'notifications', 'publisher', 'profile'
     ])
     expect(all.map(item => item.label)).not.toContain('收款信息')
     expect(all.map(item => item.label)).not.toContain('我的收藏')
     expect(all.map(item => item.label)).not.toContain('佣金信息')
 
-    // 二级入口下线后，底部 Tab / 顶部导航与侧边菜单完全一致
-    expect(buildNavItems(true).map(item => item.name)).toEqual(all.map(item => item.name))
+    // 底部 Tab / 顶部导航只收一级高频入口；「我要放单」是桌面专属，不参与
+    expect(buildNavItems(true).map(item => item.name)).toEqual([
+      'home', 'submission', 'notifications', 'profile'
+    ])
+  })
+
+  it('「我要放单」只在桌面侧边菜单出现，不占底部 Tab', () => {
+    const publisherItem = buildNavGroups(true)
+      .flatMap(group => group.items)
+      .find(item => item.name === 'publisher')
+
+    expect(publisherItem?.label).toBe('我要放单')
+    expect(publisherItem?.path).toBe('/publisher')
+    expect(publisherItem?.desktopOnly).toBe(true)
+    expect(buildNavItems(true).some(item => item.name === 'publisher')).toBe(false)
+    // 访客（未登录）不展示放单入口
+    expect(buildNavGroups(false).flatMap(group => group.items).some(item => item.name === 'publisher')).toBe(false)
   })
 
   it('角标数据源：交单与结算，收藏角标随入口一并下线', () => {
@@ -58,6 +73,7 @@ describe('userNav · 路由高亮', () => {
     expect(resolveActiveNav('/notifications')).toBe('notifications')
     expect(resolveActiveNav('/profile')).toBe('profile')
     expect(resolveActiveNav('/profile/')).toBe('profile')
+    expect(resolveActiveNav('/publisher')).toBe('publisher')
   })
 
   it('已下线的收款信息旧路由并入「我的」高亮', () => {

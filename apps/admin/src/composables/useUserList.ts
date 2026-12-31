@@ -1,6 +1,6 @@
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { get, put } from '@promo/shared/utils/request'
+import { get, post, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { PaginatedResponse } from '@promo/shared/types'
 import { useSmsConfirm } from './useSmsConfirm'
@@ -101,9 +101,28 @@ export function useUserList() {
     failedMessage: '停用失败'
   })
 
+  /**
+   * 一键开通放单资格：仅对已存在且启用的用户账号可用（服务端二次校验）。
+   * 开通会写入一条放单者审核记录并落操作日志，重复开通由服务端 409 拦截。
+   */
+  const handleOpenPublisher = async (row: UserItem) => {
+    try {
+      await ElMessageBox.confirm(
+        `将为用户「${row.teamName || row.phone}」开通放单资格：名额 1 个、产品需平台审核、订单不支持预付款。确定开通吗？`,
+        '开通放单资格',
+        { confirmButtonText: '确定开通', cancelButtonText: '取消', type: 'warning' }
+      )
+      await post('/admin/publishers', { userId: row.id })
+      ElMessage.success('已开通放单资格，可通知用户在「我的 - 我要放单」进入')
+    } catch (error) {
+      if (error !== 'cancel') {
+        ElMessage.error(getErrorMessage(error, '开通放单资格失败'))
+      }
+    }
+  }
+
   // 切换用户状态
-  const handleToggleUserStatus = async (row: UserItem, newStatus: number) => {
-    if (row.status === newStatus) return
+  const handleToggleUserStatus = async (row: UserItem, newStatus: number) => {    if (row.status === newStatus) return
 
     const action = newStatus === 1 ? '启用' : '禁用'
     try {
@@ -138,6 +157,7 @@ export function useUserList() {
     smsCooldown,
     loadData,
     handleSearch,
+    handleOpenPublisher,
     handleToggleUserStatus,
     handleEditTeamName,
     handleSaveTeamName,

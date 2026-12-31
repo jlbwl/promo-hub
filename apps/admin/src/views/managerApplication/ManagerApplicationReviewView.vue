@@ -122,7 +122,9 @@
         min-width="200"
       >
         <template #default="{ row }">
+          <!-- 后台一键开通的放单者没有证照（线下核验），无证照时不渲染下载入口 -->
           <el-button
+            v-if="row.licenseSize > 0"
             link
             type="primary"
             @click="openDocument(row, 'license')"
@@ -130,12 +132,17 @@
             营业执照
           </el-button>
           <el-button
+            v-if="row.idCardSize > 0"
             link
             type="primary"
             @click="openDocument(row, 'idcard')"
           >
             法人身份证
           </el-button>
+          <span
+            v-if="row.licenseSize === 0 && row.idCardSize === 0"
+            class="muted"
+          >无需证照</span>
         </template>
       </el-table-column>
       <el-table-column
@@ -239,12 +246,14 @@
         </div>
         <div class="card-actions">
           <el-button
+            v-if="row.licenseSize > 0"
             size="small"
             @click="openDocument(row, 'license')"
           >
             营业执照
           </el-button>
           <el-button
+            v-if="row.idCardSize > 0"
             size="small"
             @click="openDocument(row, 'idcard')"
           >

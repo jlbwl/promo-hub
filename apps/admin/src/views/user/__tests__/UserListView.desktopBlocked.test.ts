@@ -54,6 +54,7 @@ vi.mock('../../../composables/useUserList', async () => {
       loadData: vi.fn(),
       handleSearch: vi.fn(),
       handleToggleUserStatus: vi.fn(),
+      handleOpenPublisher: vi.fn(),
       handleEditTeamName: vi.fn(),
       handleSaveTeamName: vi.fn(),
       handleDelete,

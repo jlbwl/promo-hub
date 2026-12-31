@@ -3,7 +3,7 @@ import { AppError, ErrorCode, HttpStatus, throwBadRequest } from '@promo/shared'
 import { asyncHandler, sendSuccess } from '../utils/response.js'
 import { publisherAccountService } from '../services/PublisherAccountService.js'
 import { logAdminOperation } from '../utils/auditLog.js'
-import { buildAuditDetail } from '../utils/auditDetail.js'
+import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
 
 /**
  * 放单者（经理账号子类型）身份与工作台入口。
@@ -35,6 +35,39 @@ export const createMyWorkbenchTicket = asyncHandler(
     const userId = assertUserAccount(req)
     const result = await publisherAccountService.issueWorkbenchTicket(userId)
     sendSuccess(res, result, '票据已签发')
+  }
+)
+
+/** POST /admin/publishers —— 管理员对已有用户一键开通放单资格 */
+export const openPublisherForUser = asyncHandler(
+  async (req: Request, res: Response): Promise<void> => {
+    const userId = String((req.body as { userId?: unknown } | undefined)?.userId ?? '').trim()
+    if (!userId) throwBadRequest('请选择要开通放单资格的用户')
+
+    const result = await publisherAccountService.openForUser({
+      userId,
+      handledBy: req.user?.nickname || req.user?.phone || '未知管理员',
+    })
+
+    await logAdminOperation(req, {
+      operationType: 'create',
+      targetType: 'managerApplication',
+      targetId: result.applicationId,
+      targetName: maskPhone(result.phone),
+      reason: '后台对已有用户一键开通放单资格',
+      detail: buildAuditDetail({
+        summary: '管理员对已有用户一键开通放单资格，已创建放单主体并写入审核记录',
+        meta: {
+          用户ID: result.userId,
+          手机号: maskPhone(result.phone),
+          放单主体ID: result.managerId,
+          审核记录ID: result.applicationId,
+          放单名额: 1,
+        },
+      }),
+    })
+
+    sendSuccess(res, result, '已开通放单资格')
   }
 )
 

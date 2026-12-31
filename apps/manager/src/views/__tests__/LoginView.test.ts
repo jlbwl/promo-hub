@@ -199,6 +199,79 @@ describe('经理端短信登录', () => {  it('接口未返回 token 时不写�
   })
 })
 
+describe('用户端「我要放单」工作台入口', () => {
+  it('携带 publisherTicket：换取登录态并直接落地产品管理（放单者无仪表盘权限）', async () => {
+    queryState.query = { publisherTicket: 'pub-ticket' }
+    vi.mocked(post).mockResolvedValue({
+      code: 0,
+      message: 'ok',
+      data: {
+        manager: { id: 'm1', name: '放单者', phone: '13911112222', accountType: 'publisher' },
+        token: 'pub-token',
+        refreshToken: 'pub-refresh',
+      },
+    } as never)
+
+    mountLogin()
+    await flushPromises()
+
+    expect(post).toHaveBeenCalledWith('/managers/impersonate/exchange', { ticket: 'pub-ticket' })
+    expect(localStorage.getItem('manager_token')).toBe('pub-token')
+    expect(localStorage.getItem('manager_refresh_token')).toBe('pub-refresh')
+    expect(msgSuccess).toHaveBeenCalledWith('已进入放单工作台')
+    expect(replace).toHaveBeenCalledWith('/products')
+  })
+
+  it('票据已失效或资格已停用：提示错误、不写登录态并停留登录页', async () => {
+    queryState.query = { publisherTicket: 'expired-ticket' }
+    vi.mocked(post).mockRejectedValue(new Error('放单资格已停用或不存在，无法进入工作台'))
+
+    mountLogin()
+    await flushPromises()
+
+    expect(localStorage.getItem('manager_token')).toBeNull()
+    expect(localStorage.getItem('manager_info')).toBeNull()
+    expect(msgError).toHaveBeenCalled()
+    expect(replace).toHaveBeenCalledWith({ path: '/login' })
+  })
+
+  it('同时带两个票据参数时优先消费 publisherTicket', async () => {
+    queryState.query = { impersonate: 'imp-ticket', publisherTicket: 'pub-ticket' }
+    vi.mocked(post).mockResolvedValue({
+      code: 0,
+      message: 'ok',
+      data: {
+        manager: { id: 'm1', name: '放单者', phone: '13911112222', accountType: 'publisher' },
+        token: 'pub-token',
+      },
+    } as never)
+
+    mountLogin()
+    await flushPromises()
+
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post).toHaveBeenCalledWith('/managers/impersonate/exchange', { ticket: 'pub-ticket' })
+  })
+})
+
+describe('放单者短信/密码登录', () => {
+  it('放单者短信登录成功：落地产品管理而不是仪表盘', async () => {
+    vi.mocked(post).mockResolvedValue({
+      code: 0,
+      message: 'ok',
+      data: {
+        manager: { id: 'm1', name: '放单者', phone: '13900000000', accountType: 'publisher' },
+        token: 'pub-token',
+      },
+    } as never)
+
+    const wrapper = mountLogin()
+    await submitSmsLogin(wrapper)
+
+    expect(push).toHaveBeenCalledWith('/products')
+  })
+})
+
 describe('管理后台代维护入口', () => {
   it('携带一次性票据进入：自动换取登录态并跳转仪表盘', async () => {
     queryState.query = { impersonate: 'tk-abc' }

@@ -149,10 +149,19 @@
             </el-table-column>
             <el-table-column
               label="操作"
-              min-width="180"
+              min-width="260"
               fixed="right"
             >
               <template #default="{ row }">
+                <el-button
+                  v-if="row.status === 1"
+                  type="primary"
+                  text
+                  size="small"
+                  @click="handleOpenPublisher(row)"
+                >
+                  开通放单
+                </el-button>
                 <el-button
                   type="warning"
                   text
@@ -204,6 +213,7 @@
           @toggle-status="handleToggleUserStatus"
           @delete="handleDelete"
           @payment-card="openPaymentCard"
+          @open-publisher="handleOpenPublisher"
         />
 
         <!-- 分页 -->
@@ -367,6 +377,7 @@ const {
   smsCooldown,
   loadData,
   handleSearch,
+  handleOpenPublisher,
   handleToggleUserStatus,
   handleEditTeamName,
   handleSaveTeamName,

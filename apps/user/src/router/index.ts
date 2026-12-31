@@ -70,6 +70,14 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '个人中心', requiresAuth: true, requiresUser: true, allowGuest: true }
       },
       {
+        // 「我要放单」入口页：三态（未开通 / 已开通 / 已停用）+ 票据进入放单工作台。
+        // 只从「我的」页与桌面侧边菜单进入，不占底部 Tab、不上首页。
+        path: 'publisher',
+        name: 'Publisher',
+        component: () => import('../views/publisher/PublisherEntryView.vue'),
+        meta: { title: '我要放单', requiresAuth: true }
+      },
+      {
         // 收款信息已改为「我的」页内弹层：旧的二级页链接/书签统一回到「我的」
         path: 'profile/payment',
         redirect: '/profile'

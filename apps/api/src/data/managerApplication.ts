@@ -141,6 +141,41 @@ export async function insertManagerApplication(
 }
 
 /**
+ * 事务内新建申请（不读回）。
+ *
+ * 后台「一键开通放单资格」需要把审核记录与账号落库放在同一事务里；
+ * 事务内的行对连接池不可见，因此这里只返回 id，由调用方在事务内继续走审核更新。
+ */
+export async function insertManagerApplicationTx(
+  conn: PoolConnection,
+  input: ManagerApplicationInput
+): Promise<string> {
+  const id = `ma_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 8)}`
+  await conn.query(
+    `INSERT INTO manager_applications
+       (id, phone, accountType, licenseStorageKey, licenseFileName, licenseMime, licenseSize,
+        idCardStorageKey, idCardFileName, idCardMime, idCardSize,
+        teamName, status, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NOW(), NOW())`,
+    [
+      id,
+      input.phone,
+      input.accountType === 'publisher' ? 'publisher' : 'manager',
+      input.licenseStorageKey,
+      input.licenseFileName,
+      input.licenseMime,
+      input.licenseSize,
+      input.idCardStorageKey,
+      input.idCardFileName,
+      input.idCardMime,
+      input.idCardSize,
+      input.teamName || '',
+    ]
+  )
+  return id
+}
+
+/**
  * 审核落库：只允许从 pending 出发，重复点击/并发审核只会有一条生效。
  * @returns 是否真的更新到了这一行（false 表示已被处理过）
  */

@@ -63,6 +63,14 @@
             收款方式
           </button>
           <button
+            v-if="row.status === 1"
+            type="button"
+            class="swipe-action is-success"
+            @click="handleAction(row, 'open-publisher')"
+          >
+            开通放单
+          </button>
+          <button
             v-if="row.status !== 1"
             type="button"
             class="swipe-action is-success"
@@ -111,6 +119,7 @@ const emit = defineEmits<{
   'toggle-status': [row: UserItem, status: number]
   delete: [row: UserItem]
   'payment-card': [row: UserItem]
+  'open-publisher': [row: UserItem]
 }>()
 
 const formatTime = (iso?: string | null, emptyText = '--') => formatTimeBase(iso || undefined, emptyText)
@@ -127,10 +136,17 @@ const handleSwipeOpen = (row: UserItem, open: boolean) => {
 }
 
 // 先收起菜单，再触发页面原有确认流程
-const handleAction = (row: UserItem, action: 'payment' | 'enable' | 'disable' | 'delete') => {
+const handleAction = (
+  row: UserItem,
+  action: 'payment' | 'open-publisher' | 'enable' | 'disable' | 'delete'
+) => {
   openId.value = null
   if (action === 'payment') {
     emit('payment-card', row)
+    return
+  }
+  if (action === 'open-publisher') {
+    emit('open-publisher', row)
     return
   }
   if (action === 'delete') {

@@ -17,11 +17,11 @@ const mountSidebar = (options: {
 })
 
 describe('AppSidebar', () => {
-  it('登录后渲染 4 个一级入口，分组标题齐全', () => {
+  it('登录后渲染 5 个一级入口（含桌面专属「我要放单」），分组标题齐全', () => {
     const wrapper = mountSidebar({ isLoggedIn: true, activeName: 'home' })
     const labels = wrapper.findAll('.app-sidebar__item').map(node => node.text())
     // 收款信息改为「我的」页内弹层，收藏与佣金信息入口也已下线
-    expect(labels).toEqual(['产品大厅', '交单', '结算', '我的'])
+    expect(labels).toEqual(['产品大厅', '交单', '结算', '我要放单', '我的'])
     expect(labels).not.toContain('收款信息')
     expect(labels).not.toContain('我的收藏')
     expect(labels).not.toContain('佣金信息')

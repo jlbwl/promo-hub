@@ -73,7 +73,8 @@ export async function assertPublisherNoUnsettledDue(managerId: string): Promise<
   if (due.receiptCount <= 0 || due.dueAmountCents <= 0) return
   throwConflict(
     `存在未结清应缴（${(due.dueAmountCents / 100).toFixed(2)} 元），` +
-      '请先在「结算管理 - 应缴平台」完成交款后再新建或上架产品'
+      '请先在「结算管理 - 应缴平台」完成交款后再新建或上架产品。' +
+      '注意：应缴单据未确认且应缴大于 0 即视为未结清，即使尚未到交款期限也会拦截'
   )
 }
 

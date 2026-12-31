@@ -12,6 +12,13 @@
         inset
         class="func-group"
       >
+        <!-- 「我要放单」：未开通→我要放单 / 已开通→放单工作台 / 已停用→资格已停用 -->
+        <van-cell
+          :title="publisherEntryTitle"
+          icon="shop-o"
+          is-link
+          @click="handlePublisherEntry"
+        />
         <van-cell
           title="收款信息"
           icon="qr"
@@ -84,7 +91,7 @@
 
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { showToast } from 'vant'
 import { post, clearAuthStorage, getRefreshToken } from '@promo/shared/utils/request'
@@ -98,12 +105,22 @@ import PasswordDialog from './profile/components/PasswordDialog.vue'
 import AboutDialog from './profile/components/AboutDialog.vue'
 import ContactServiceDialog from './profile/components/ContactServiceDialog.vue'
 import { useUserInfo } from './profile/composables/useUserInfo'
+import { usePublisherWorkbench } from './publisher/composables/usePublisherWorkbench'
 
 // 路由实例
 const router = useRouter()
 
 // 用户信息
 const { userInfo, loadUserInfo } = useUserInfo()
+
+// 放单资格状态：「我的」页入口文案与「我要放单」页共用同一份三态口径
+const { status: publisherStatus, loadStatus: loadPublisherStatus } = usePublisherWorkbench()
+
+const publisherEntryTitle = computed(() => {
+  if (publisherStatus.value === 'active') return '放单工作台'
+  if (publisherStatus.value === 'disabled') return '放单资格已停用'
+  return '我要放单'
+})
 
 // 下拉刷新状态
 const refreshing = ref(false)
@@ -116,11 +133,12 @@ const contactServiceRef = ref<{ open: () => void } | null>(null)
 
 onMounted(() => {
   loadUserInfo()
+  void loadPublisherStatus()
 })
 
 // 下拉刷新：重新拉取用户信息，失败时保留已展示的数据
 const onRefresh = async () => {
-  const [success] = await Promise.all([loadUserInfo()])
+  const [success] = await Promise.all([loadUserInfo(), loadPublisherStatus()])
   if (!success) {
     showToast('刷新失败，请稍后重试')
   }
@@ -130,6 +148,11 @@ const onRefresh = async () => {
 // 收款信息：在「我的」页直接打开弹层，不再跳转二级页面
 const openPaymentInfo = () => {
   paymentDialogRef.value?.open()
+}
+
+// 我要放单：进入三态入口页；已开通时由该页签发一次性票据进入放单工作台
+const handlePublisherEntry = () => {
+  router.push('/publisher')
 }
 
 // 修改密码

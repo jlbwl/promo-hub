@@ -250,8 +250,44 @@ describe('团队名编辑', () => {
   })
 })
 
-describe('发送短信验证码', () => {
-  it('发送成功：进入冷却状态', async () => {
+describe('一键开通放单资格', () => {
+  it('确认后按用户 ID 开通，并提示去用户端进入', async () => {
+    boxConfirm.mockResolvedValue('confirm')
+    post.mockResolvedValue({ code: 0, message: 'ok', data: null })
+    const { handleOpenPublisher } = useUserList()
+
+    await handleOpenPublisher(makeUser({ id: 'u1' }))
+
+    expect(post).toHaveBeenCalledWith('/admin/publishers', { userId: 'u1' })
+    const [message, title] = boxConfirm.mock.calls[0] as [string, string]
+    expect(title).toBe('开通放单资格')
+    expect(message).toContain('名额 1 个')
+    expect(message).toContain('订单不支持预付款')
+    expect(msgSuccess).toHaveBeenCalledWith('已开通放单资格，可通知用户在「我的 - 我要放单」进入')
+  })
+
+  it('取消确认：不发请求', async () => {
+    boxConfirm.mockRejectedValue('cancel')
+    const { handleOpenPublisher } = useUserList()
+
+    await handleOpenPublisher(makeUser({ id: 'u1' }))
+
+    expect(post).not.toHaveBeenCalled()
+    expect(msgError).not.toHaveBeenCalled()
+  })
+
+  it('重复开通被服务端拦截（409）：原样展示后端文案', async () => {
+    boxConfirm.mockResolvedValue('confirm')
+    post.mockRejectedValue(new Error('该用户已开通放单资格，无需重复开通'))
+    const { handleOpenPublisher } = useUserList()
+
+    await handleOpenPublisher(makeUser({ id: 'u1' }))
+
+    expect(msgError).toHaveBeenCalledWith('该用户已开通放单资格，无需重复开通')
+  })
+})
+
+describe('发送短信验证码', () => {  it('发送成功：进入冷却状态', async () => {
     vi.useFakeTimers()
     localStorage.setItem('token', 't1')
     post.mockResolvedValue({ code: 0, message: 'ok', data: null })

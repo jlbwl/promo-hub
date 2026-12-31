@@ -2,6 +2,11 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 
 // 布局组件
 import ManagerLayout from '@/layouts/ManagerLayout.vue'
+import {
+  PUBLISHER_LANDING_PATH,
+  canPublisherVisit,
+  isPublisherSession,
+} from '@/composables/publisherSession'
 
 // 路由 meta 字段扩展
 declare module 'vue-router' {
@@ -154,12 +159,18 @@ router.beforeEach((to, _from, next) => {
       next({ name: 'Login', query: { redirect: to.fullPath } })
       return
     }
+    // 放单者收口：只放产品管理 / 佣金 / 结算 / 消息，其余页面（仪表盘、AI 工作台、个人中心）不可达。
+    // 菜单不渲染是主防线，这里兜底手输地址与旧书签；服务端 403 仍是最终约束。
+    if (isPublisherSession() && !canPublisherVisit(to.path)) {
+      next(PUBLISHER_LANDING_PATH)
+      return
+    }
   }
 
   if (to.name === 'Login') {
     const token = localStorage.getItem('manager_token')
-    // 代维护入口携带一次性票据，即使本机已存在其它经理登录态也要先完成票据换取
-    if (token && !to.query.impersonate) {
+    // 代维护 / 放单工作台入口携带一次性票据，即使本机已存在其它经理登录态也要先完成票据换取
+    if (token && !to.query.impersonate && !to.query.publisherTicket) {
       next({ name: 'Dashboard' })
       return
     }

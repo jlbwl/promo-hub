@@ -11,6 +11,7 @@ import {
   updateProduct,
 } from '../data/index.js'
 import { queryOne } from '../db.js'
+import { columnExists } from '../data/utils.js'
 import { getCacheService, CacheKeys } from '../services/cache/index.js'
 import { generateTokens, revokeAllRefreshTokens } from '../middleware/auth.js'
 import { generateSmsCode, saveSmsCode, verifySmsCode, deleteSmsCode } from '../utils/sms.js'
@@ -400,9 +401,13 @@ type AdminStatsRow = {
  */
 export const getAdminStats = async (_req: Request, res: Response): Promise<void> => {
   try {
+    // 渠道数口径与「渠道管理」列表一致：排除放单者（Q9 已决策）。
+    // accountType 列由迁移 20261231120000 新增，缺列环境（未迁移）退回原口径，避免统计整体 500。
+    const hasAccountType = await columnExists('managers', 'accountType')
+    const managerScope = hasAccountType ? " AND accountType <> 'publisher'" : ''
     const sql = `
       SELECT
-        (SELECT COUNT(*) FROM managers WHERE status = 'active') as managerCount,
+        (SELECT COUNT(*) FROM managers WHERE status = 'active'${managerScope}) as managerCount,
         (SELECT COUNT(*) FROM users WHERE status = 'active') as userCount,
         (SELECT COUNT(*) FROM products WHERE status = 'published') as publishedProductCount,
         (SELECT COALESCE(SUM(amount), 0) FROM commissions WHERE status = 'paid') as totalCommission

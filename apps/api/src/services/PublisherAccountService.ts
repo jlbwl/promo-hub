@@ -1,14 +1,19 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import type { PoolConnection } from 'mysql2/promise'
 import { throwBadRequest, throwConflict, throwNotFound } from '@promo/shared'
 import {
   countManagerProducts,
+  insertManager,
+  insertManagerApplicationTx,
   insertPublisherProfile,
   queryOne,
   readManager,
+  readManagerByPhone,
   readPublisherProfileByManagerId,
   readPublisherProfileByUserId,
   readPublisherQuota,
+  readUser,
+  reviewManagerApplication,
   updatePublisherProfileStatus,
 } from '../data/index.js'
 import { withTransaction } from '../db.js'
@@ -55,6 +60,11 @@ export async function activatePublisherProfileTx(
     { userId: input.userId, managerId: input.managerId, source: input.source || 'apply' },
     conn
   )
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  const e = error as { code?: string; errno?: number }
+  return e?.code === 'ER_DUP_ENTRY' || e?.errno === 1062
 }
 
 export const publisherAccountService = {
@@ -120,6 +130,84 @@ export const publisherAccountService = {
       WORKBENCH_TICKET_TTL
     )
     return { ticket, expiresIn: WORKBENCH_TICKET_TTL }
+  },
+
+  /**
+   * 管理员对已有用户一键开通放单资格。
+   *
+   * 与入驻审核同一套留痕：同一事务内新建一条 `manager_applications`（accountType=publisher）
+   * 并走 reviewManagerApplication 置为 approved（写 handledBy / handledAt / managerId）；
+   * 后台开通走线下核验，证照字段留空，不伪造材料。
+   * 只在用户账号存在且启用时可用；重复开通直接 409。
+   */
+  async openForUser(input: {
+    userId: string
+    handledBy: string
+  }): Promise<{ userId: string; managerId: string; applicationId: string; phone: string }> {
+    const user = await readUser(input.userId)
+    if (!user) throwNotFound('用户账号不存在，无法开通放单资格')
+    if (user.status !== 'active') throwBadRequest('该用户账号已被停用，请先恢复用户状态后再开通')
+
+    const existingProfile = await readPublisherProfileByUserId(user.id)
+    if (existingProfile) throwConflict('该用户已开通放单资格，无需重复开通')
+    const existingManager = await readManagerByPhone(user.phone || '')
+    if (existingManager) throwConflict('该手机号已有渠道经理账号，请核实后处理')
+
+    const managerId = `m_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 6)}`
+    // 不含手机号等个人信息；管理端与批次名都能识别这是放单者主体
+    const managerName = `放单者${user.id.slice(-6)}`
+
+    let applicationId = ''
+    try {
+      applicationId = await withTransaction(async (conn) => {
+        await insertManager(
+          {
+            id: managerId,
+            username: managerName,
+            name: managerName,
+            teamName: '',
+            phone: user.phone || '',
+            password: '',
+            role: 'manager',
+            accountType: 'publisher',
+            status: 'active',
+          },
+          conn
+        )
+        await activatePublisherProfileTx(conn, {
+          userId: user.id,
+          managerId,
+          source: 'manual',
+        })
+        const appId = await insertManagerApplicationTx(conn, {
+          phone: user.phone || '',
+          accountType: 'publisher',
+          licenseStorageKey: '',
+          licenseFileName: '',
+          licenseMime: '',
+          licenseSize: 0,
+          idCardStorageKey: '',
+          idCardFileName: '',
+          idCardMime: '',
+          idCardSize: 0,
+          teamName: '',
+        })
+        const updated = await reviewManagerApplication(
+          appId,
+          { status: 'approved', handledBy: input.handledBy, managerId },
+          conn
+        )
+        if (!updated) throwConflict('审核记录写入失败，请重试')
+        return appId
+      })
+    } catch (error) {
+      if (isDuplicateKeyError(error)) {
+        throwConflict('该用户或该手机号已存在放单身份，请核实后处理')
+      }
+      throw error
+    }
+
+    return { userId: user.id, managerId, applicationId, phone: user.phone || '' }
   },
 
   /**

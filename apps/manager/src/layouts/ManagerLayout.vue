@@ -225,6 +225,7 @@ import IcpFooter from '@promo/shared/components/IcpFooter.vue'
 import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 import { useSwipeBack } from '../composables/useSwipeBack'
 import { useManagerLogout } from '../composables/useManagerLogout'
+import { PUBLISHER_MENU_PATHS, isPublisherSession } from '../composables/publisherSession'
 import {
   managerUnreadCount,
   refreshManagerUnread,
@@ -248,7 +249,7 @@ useSwipeBack(() => !drawerVisible.value)
 
 // 菜单配置：桌面侧栏、移动端抽屉与 Tabbar 共用
 // shortLabel 仅用于移动端底部 Tab（5 项并排，避免 4 字文案挤压换行）
-const menuItems = [
+const ALL_MENU_ITEMS = [
   { path: '/dashboard', label: '仪表盘', shortLabel: '仪表', icon: Odometer },
   { path: '/products', label: '产品管理', shortLabel: '产品', icon: Goods },
   { path: '/ai-workbench', label: 'AI 工作台', shortLabel: 'AI', icon: MagicStick },
@@ -256,6 +257,14 @@ const menuItems = [
   { path: '/settlements', label: '结算管理', shortLabel: '结算', icon: Wallet },
   { path: '/profile', label: '个人中心', shortLabel: '我的', icon: User },
 ]
+
+// 放单者收口：只渲染产品管理 / 佣金 / 结算（应缴平台在结算页内），消息走顶栏入口；
+// 仪表盘、AI 工作台、个人中心不渲染（路由守卫同样兜底，服务端 403 是最终约束）
+const menuItems = computed(() =>
+  isPublisherSession()
+    ? ALL_MENU_ITEMS.filter(item => PUBLISHER_MENU_PATHS.includes(item.path as typeof PUBLISHER_MENU_PATHS[number]))
+    : ALL_MENU_ITEMS
+)
 
 // 顶栏渠道名称：桌面/移动共用 managerProfile，管理端改名后由轮询在 5s 内同步
 const managerName = computed(() => managerProfile.teamName || managerProfile.name || '经理')

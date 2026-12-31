@@ -4,10 +4,15 @@ const dataMock = vi.hoisted(() => ({
   readPublisherProfileByUserId: vi.fn(),
   readPublisherProfileByManagerId: vi.fn(),
   readManager: vi.fn(),
+  readManagerByPhone: vi.fn(),
+  readUser: vi.fn(),
   readPublisherQuota: vi.fn(async () => 1),
   countManagerProducts: vi.fn(async () => 0),
   queryOne: vi.fn(async () => null),
+  insertManager: vi.fn(async () => undefined),
   insertPublisherProfile: vi.fn(async () => undefined),
+  insertManagerApplicationTx: vi.fn(async () => 'ma_1'),
+  reviewManagerApplication: vi.fn(async () => true),
   updatePublisherProfileStatus: vi.fn(async () => undefined),
 }))
 
@@ -53,6 +58,10 @@ beforeEach(() => {
   dataMock.readPublisherProfileByUserId.mockResolvedValue(null)
   dataMock.readPublisherProfileByManagerId.mockResolvedValue(null)
   dataMock.readManager.mockResolvedValue({ id: 'm1', status: 'active', accountType: 'publisher' })
+  dataMock.readManagerByPhone.mockResolvedValue(null)
+  dataMock.readUser.mockResolvedValue({ id: 'u1', phone: '13800138000', status: 'active' })
+  dataMock.insertManagerApplicationTx.mockResolvedValue('ma_1')
+  dataMock.reviewManagerApplication.mockResolvedValue(true)
   dataMock.readPublisherQuota.mockResolvedValue(1)
   dataMock.countManagerProducts.mockResolvedValue(0)
   dataMock.queryOne.mockResolvedValue(null)
@@ -120,6 +129,107 @@ describe('PublisherAccountService.issueWorkbenchTicket', () => {
     await expect(publisherAccountService.issueWorkbenchTicket('u1')).rejects.toMatchObject({
       statusCode: 400,
     })
+  })
+})
+
+describe('PublisherAccountService.openForUser（后台一键开通）', () => {
+  it('用户不存在：404，且不写任何账号/档案/审核记录', async () => {
+    dataMock.readUser.mockResolvedValue(null)
+
+    await expect(
+      publisherAccountService.openForUser({ userId: 'u_missing', handledBy: '管理员A' })
+    ).rejects.toMatchObject({ statusCode: 404 })
+
+    expect(txMock.withTransaction).not.toHaveBeenCalled()
+  })
+
+  it('用户已停用：400，不开通', async () => {
+    dataMock.readUser.mockResolvedValue({ id: 'u1', phone: '13800138000', status: 'disabled' })
+
+    await expect(
+      publisherAccountService.openForUser({ userId: 'u1', handledBy: '管理员A' })
+    ).rejects.toMatchObject({ statusCode: 400 })
+    expect(txMock.withTransaction).not.toHaveBeenCalled()
+  })
+
+  it('重复开通：409，提示无需重复开通', async () => {
+    dataMock.readPublisherProfileByUserId.mockResolvedValue(profile)
+
+    await expect(
+      publisherAccountService.openForUser({ userId: 'u1', handledBy: '管理员A' })
+    ).rejects.toMatchObject({ statusCode: 409, message: '该用户已开通放单资格，无需重复开通' })
+    expect(txMock.withTransaction).not.toHaveBeenCalled()
+  })
+
+  it('手机号已有经理账号：409，不创建第二个账号', async () => {
+    dataMock.readManagerByPhone.mockResolvedValue({ id: 'm_exist' })
+
+    await expect(
+      publisherAccountService.openForUser({ userId: 'u1', handledBy: '管理员A' })
+    ).rejects.toMatchObject({ statusCode: 409 })
+    expect(txMock.withTransaction).not.toHaveBeenCalled()
+  })
+
+  it('成功：账号 + 档案 + 审核记录同一事务落库，审核记录置 approved 并带审核人', async () => {
+    const result = await publisherAccountService.openForUser({
+      userId: 'u1',
+      handledBy: '管理员A',
+    })
+
+    expect(result.userId).toBe('u1')
+    expect(result.applicationId).toBe('ma_1')
+    expect(result.phone).toBe('13800138000')
+
+    // 账号：放单者子类型、teamName 置空、手机号沿用用户账号
+    expect(dataMock.insertManager).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: result.managerId,
+        phone: '13800138000',
+        teamName: '',
+        password: '',
+        accountType: 'publisher',
+        status: 'active',
+      }),
+      txMock.conn
+    )
+    // 档案：source=manual 区分后台开通与入驻申请
+    expect(dataMock.insertPublisherProfile).toHaveBeenCalledWith(
+      { userId: 'u1', managerId: result.managerId, source: 'manual' },
+      txMock.conn
+    )
+    // 审核记录：同一套入驻审核留痕（accountType=publisher、无证照）
+    expect(dataMock.insertManagerApplicationTx).toHaveBeenCalledWith(
+      txMock.conn,
+      expect.objectContaining({
+        phone: '13800138000',
+        accountType: 'publisher',
+        licenseStorageKey: '',
+        idCardStorageKey: '',
+      })
+    )
+    expect(dataMock.reviewManagerApplication).toHaveBeenCalledWith(
+      'ma_1',
+      { status: 'approved', handledBy: '管理员A', managerId: result.managerId },
+      txMock.conn
+    )
+  })
+
+  it('并发重复开通撞唯一键：映射为 409', async () => {
+    dataMock.insertManager.mockRejectedValue(
+      Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' })
+    )
+
+    await expect(
+      publisherAccountService.openForUser({ userId: 'u1', handledBy: '管理员A' })
+    ).rejects.toMatchObject({ statusCode: 409 })
+  })
+
+  it('审核记录更新失败（被并发处理）：409，不返回成功', async () => {
+    dataMock.reviewManagerApplication.mockResolvedValue(false)
+
+    await expect(
+      publisherAccountService.openForUser({ userId: 'u1', handledBy: '管理员A' })
+    ).rejects.toMatchObject({ statusCode: 409 })
   })
 })
 
