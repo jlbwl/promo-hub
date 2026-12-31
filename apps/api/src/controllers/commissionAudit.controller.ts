@@ -77,6 +77,42 @@ export const analyzeCommissionAudit = async (req: Request, res: Response): Promi
   }
 }
 
+/** POST /api/commission-audit/import */
+export const importCommissionAudit = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const user = req.user
+    if (!user || user.role !== 'manager') {
+      sendError(res, '仅渠道经理可使用 AI 一键审单', 403)
+      return
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>
+    const text = typeof body.text === 'string' ? body.text : ''
+    const fileName = typeof body.fileName === 'string' ? body.fileName.trim().slice(0, 120) : ''
+    if (!text.trim()) {
+      sendError(res, '请粘贴表格内容（Excel 复制的多行文本）或上传 CSV 文件', 400, 400, { reason: 'EMPTY_TEXT' })
+      return
+    }
+
+    const result = await commissionAuditService.analyzeText({
+      managerId: user.id,
+      text,
+      ...(fileName ? { fileName } : {}),
+    })
+    const suffix = result.summary.matched > 0
+      ? `导入完成，共 ${result.summary.total} 行，${result.summary.matched} 条唯一命中`
+      : `导入完成，共 ${result.summary.total} 行，未发现唯一命中`
+    sendSuccess(res, result, suffix)
+  } catch (error) {
+    const err = error as { code?: unknown; data?: unknown }
+    if (typeof err.code === 'number' && err.code >= 400 && err.code <= 599) {
+      sendError(res, getErrorMessage(error, '导入失败'), err.code, undefined, err.data ?? null)
+      return
+    }
+    logger.error('[佣金AI审单] 导入失败', { error: getErrorMessage(error) })
+    sendServerError(res, error, '导入失败，请稍后重试')
+  }
+}
+
 /** POST /api/commission-audit/commit */
 export const commitCommissionAudit = async (req: Request, res: Response): Promise<void> => {
   try {

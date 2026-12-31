@@ -16,9 +16,11 @@ import {
   nameMaskCompatible,
   normalizeBrokerName,
   parseChannelListGrid,
+  parseChannelRowText,
   parseCommissionGrid,
   parseCommissionGrids,
   parseOrderRemark,
+  parseTabularText,
   summarizeAuditRows,
   type CommissionAuditRow,
   type MatchableOrder,
@@ -954,6 +956,129 @@ describe('渠道清单匹配：库内没有券商维度时按姓名 + 手机号'
     expect(result[0].status).toBe('ambiguous')
     expect(result[1].status).toBe('ambiguous')
     expect(result[1].reason).not.toContain('截图内出现')
+  })
+})
+
+describe('按行识别（低分辨率截图逐行 OCR）的文本解析', () => {
+  it('一行文本按值的形状组装成审单行', () => {
+    const parsed = parseChannelRowText(
+      '12.1 中行三方一拖三数据单 国投 吴春晓 137****0485 322496 金卢比网络 10 合格 是12.31 Z51',
+      { imageIndex: 0, rowIndex: 0, rowKey: '0-b1' }
+    )
+    expect(parsed).not.toBeNull()
+    expect(parsed?.row.openDate).toBe('20261201')
+    expect(parsed?.row.brokerName).toBe('国投')
+    expect(parsed?.row.customerName).toBe('吴春晓')
+    expect(parsed?.row.phone).toBe('137****0485')
+    expect(parsed?.row.branchCode).toBe('322496')
+    expect(parsed?.row.feedback).toBe('合格')
+    expect(parsed?.qualified).toBe(true)
+  })
+
+  it('认不出的词（渠道/单位/结算状态）不会串到姓名或号码上', () => {
+    const parsed = parseChannelRowText('11.29 中泰 柯紫钰 135-7621 277576 金卢比网络 10 无数据', {
+      imageIndex: 0,
+      rowIndex: 1,
+      rowKey: '0-b2',
+    })
+    expect(parsed?.row.customerName).toBe('柯紫钰')
+    expect(parsed?.row.phone).toBe('135-7621')
+    expect(parsed?.row.branchCode).toBe('277576')
+    expect(parsed?.qualified).toBe(false)
+  })
+})
+
+describe('粘贴 / CSV / Markdown 导入解析', () => {
+  const header = '日期\t项目名称\t证券名称\t姓名\t号码\t卡号/营业部（限三需要交）\t渠道\t单位\t数据反馈'
+
+  it('Excel 复制的制表符文本按表头解析', () => {
+    const parsed = parseTabularText(
+      [
+        header,
+        '11.29\t中行三方一拖三数据单\t中泰\t柯紫钰\t135-7621\t277576\t金卢比网络\t10\t合格',
+        '11.29\t中行三方一拖三数据单\t中金\t柯紫钰\t135-7621\t277576\t金卢比网络\t10\t无数据',
+      ].join('\n'),
+      'paste'
+    )
+    expect(parsed.format).toBe('tsv')
+    expect(parsed.usedHeader).toBe(true)
+    expect(parsed.rows).toHaveLength(2)
+    expect(parsed.rows[0].row.brokerName).toBe('中泰')
+    expect(parsed.rows[0].row.customerName).toBe('柯紫钰')
+    expect(parsed.rows[0].row.phone).toBe('135-7621')
+    expect(parsed.rows[0].row.branchCode).toBe('277576')
+    expect(parsed.rows[0].row.openDate).toBe('20261129')
+    expect(parsed.rows[0].row.source).toBe('paste')
+    expect(parsed.rows[1].qualified).toBe(false)
+  })
+
+  it('CSV 支持双引号包裹与内嵌逗号', () => {
+    const parsed = parseTabularText(
+      [
+        '日期,项目名称,证券名称,姓名,号码,卡号,数据反馈',
+        '12.1,"中行三方一拖三,数据单",国投,吴春晓,137****0485,322496,合格',
+      ].join('\n'),
+      'csv'
+    )
+    expect(parsed.format).toBe('csv')
+    expect(parsed.rows).toHaveLength(1)
+    expect(parsed.rows[0].row.projectName).toBe('中行三方一拖三,数据单')
+    expect(parsed.rows[0].row.source).toBe('csv')
+    expect(parsed.rows[0].row.customerName).toBe('吴春晓')
+  })
+
+  it('Markdown 表格：忽略分隔行、处理对齐冒号与空单元格', () => {
+    const parsed = parseTabularText(
+      [
+        '| 日期 | 项目名称 | 证券名称 | 姓名 | 号码 | 卡号/营业部 | 数据反馈 |',
+        '| :--- | :--- | :---: | ---: | --- | --- | --- |',
+        '| 12.2 | 中行三方一拖三数据单 | 3251国投 | 刘洪滔 | 138****0793 | 295594 | 合格 |',
+        '| 12.2 |  | 3251上海 | 刘洪滔 | 138****0793 | 295594 | 合格 |',
+      ].join('\n'),
+      'paste'
+    )
+    expect(parsed.format).toBe('markdown')
+    expect(parsed.usedHeader).toBe(true)
+    expect(parsed.rows).toHaveLength(2)
+    expect(parsed.rows[0].row.brokerKey).toBe('国投证券')
+    expect(parsed.rows[0].row.customerName).toBe('刘洪滔')
+    expect(parsed.rows[1].row.brokerName).toBe('3251上海')
+    // 空的项目名称单元格：不猜，保持为空
+    expect(parsed.rows[1].row.projectName ?? '').toBe('')
+  })
+
+  it('Markdown 单元格两侧多余空格不影响解析', () => {
+    const parsed = parseTabularText(
+      ['|证券名称|姓名|号码|', '|---|---|---|', '|  中泰  |  柯紫钰  |  135-7621  |'].join('\n'),
+      'paste'
+    )
+    expect(parsed.rows[0].row.brokerName).toBe('中泰')
+    expect(parsed.rows[0].row.customerName).toBe('柯紫钰')
+    expect(parsed.rows[0].row.phone).toBe('135-7621')
+  })
+
+  it('没有表头时按值形状推断列，并给出「已推断」提示', () => {
+    const parsed = parseTabularText(
+      ['中泰\t柯紫钰\t135-7621\t277576\t合格', '中金\t柯紫钰\t135-7621\t277576\t无数据'].join('\n'),
+      'paste'
+    )
+    expect(parsed.usedHeader).toBe(false)
+    expect(parsed.rows).toHaveLength(2)
+    expect(parsed.rows[0].row.brokerName).toBe('中泰')
+    expect(parsed.rows[0].row.customerName).toBe('柯紫钰')
+    expect(parsed.warnings.join('；')).toContain('推断列')
+  })
+
+  it('没有姓名/号码/券商的行被跳过并计数', () => {
+    const parsed = parseTabularText([header, '12.1\t中行三方一拖三数据单\t\t\t\t\t金卢比网络\t10\t合格'].join('\n'), 'paste')
+    expect(parsed.rows).toHaveLength(0)
+    expect(parsed.skipped).toBe(1)
+  })
+
+  it('既没有表头也无法推断姓名/号码列时明确报错而不是静默错位', () => {
+    const parsed = parseTabularText(['1\t2\t3', '4\t5\t6'].join('\n'), 'paste')
+    expect(parsed.rows).toHaveLength(0)
+    expect(parsed.warnings.join('；')).toContain('无法按值的形状判断')
   })
 })
 

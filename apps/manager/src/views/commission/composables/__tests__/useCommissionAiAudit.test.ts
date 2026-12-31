@@ -149,4 +149,31 @@ describe('useCommissionAiAudit 勾选规则', () => {
     }
     expect(api.files.value).toHaveLength(5)
   })
+
+  it('粘贴导入走 /commission-audit/import，预览与勾选规则和截图一致', async () => {
+    vi.mocked(post).mockResolvedValueOnce({
+      data: previewOf([rowOf({ source: 'paste' }), rowOf({ rowKey: '0-1', status: 'ambiguous', orderId: null })]),
+    } as never)
+
+    const api = useCommissionAiAudit()
+    api.importText.value = '证券名称\t姓名\t号码\n中泰\t柯紫钰\t135-7621'
+    await api.runImport()
+
+    expect(post).toHaveBeenCalledWith(
+      '/commission-audit/import',
+      { text: api.importText.value },
+      expect.objectContaining({ timeout: expect.any(Number) })
+    )
+    expect(api.preview.value?.rows).toHaveLength(2)
+    // 只有唯一命中默认勾选
+    expect(api.selected.value).toEqual({ '0-0': true, '0-1': false })
+    expect(api.preview.value?.rows[0].source).toBe('paste')
+  })
+
+  it('导入内容为空时不发请求', async () => {
+    vi.mocked(post).mockClear()
+    const api = useCommissionAiAudit()
+    await api.runImport()
+    expect(post).not.toHaveBeenCalled()
+  })
 })

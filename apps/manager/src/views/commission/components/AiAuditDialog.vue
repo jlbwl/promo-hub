@@ -16,76 +16,135 @@
       description="截图会落到私有目录留痕；识别置信度低的字段、多条命中、字段冲突都会显式标出，不会自动审核。"
     />
 
-    <div class="upload-row">
-      <el-upload
-        :auto-upload="false"
-        :show-file-list="false"
-        accept="image/*"
-        multiple
-        :disabled="analyzing || committing"
-        :on-change="handleFileChange"
-      >
-        <el-button
-          type="primary"
-          :icon="UploadFilled"
-          :disabled="analyzing || committing"
-        >
-          选择截图
-        </el-button>
-      </el-upload>
-      <span class="upload-hint">支持 1-5 张 JPG / PNG，单张 ≤ 8MB；多页截图可一起上传，续页自动沿用首页表头</span>
-      <el-select
-        v-if="files.length > 1"
-        :model-value="headerImageIndex === null ? 'auto' : String(headerImageIndex)"
-        class="header-source-select"
-        size="small"
-        :disabled="analyzing || committing"
-        @update:model-value="handleHeaderSourceChange"
-      >
-        <el-option
-          label="表头来源：自动（第一张带表头的图）"
-          value="auto"
-        />
-        <el-option
-          v-for="(file, index) in files"
-          :key="`header-${index}`"
-          :label="`表头来源：第 ${index + 1} 张（${file.name}）`"
-          :value="String(index)"
-        />
-      </el-select>
-      <el-button
-        type="primary"
-        plain
-        :loading="analyzing"
-        :disabled="files.length === 0 || committing"
-        @click="handleAnalyze"
-      >
-        {{ analyzing ? '识别中…' : '开始识别' }}
-      </el-button>
-      <el-button
-        v-if="files.length > 0"
-        :disabled="analyzing || committing"
-        @click="clearFiles"
-      >
-        清空
-      </el-button>
-    </div>
-
-    <div
-      v-if="files.length > 0"
-      class="file-tags"
+    <el-tabs
+      v-model="sourceTab"
+      class="source-tabs"
     >
-      <el-tag
-        v-for="(file, index) in files"
-        :key="`${file.name}-${index}`"
-        closable
-        type="info"
-        class="file-tag"
-        @close="removeFile(index)"
+      <el-tab-pane
+        label="上传截图识别"
+        name="image"
       >
-        {{ file.name }}
-      </el-tag>
-    </div>
+        <div class="upload-row">
+          <el-upload
+            :auto-upload="false"
+            :show-file-list="false"
+            accept="image/*"
+            multiple
+            :disabled="analyzing || committing"
+            :on-change="handleFileChange"
+          >
+            <el-button
+              type="primary"
+              :icon="UploadFilled"
+              :disabled="analyzing || committing"
+            >
+              选择截图
+            </el-button>
+          </el-upload>
+          <span class="upload-hint">支持 1-5 张 JPG / PNG，单张 ≤ 8MB；多页截图可一起上传，续页自动沿用首页表头</span>
+          <el-select
+            v-if="files.length > 1"
+            :model-value="headerImageIndex === null ? 'auto' : String(headerImageIndex)"
+            class="header-source-select"
+            size="small"
+            :disabled="analyzing || committing"
+            @update:model-value="handleHeaderSourceChange"
+          >
+            <el-option
+              label="表头来源：自动（第一张带表头的图）"
+              value="auto"
+            />
+            <el-option
+              v-for="(file, index) in files"
+              :key="`header-${index}`"
+              :label="`表头来源：第 ${index + 1} 张（${file.name}）`"
+              :value="String(index)"
+            />
+          </el-select>
+          <el-button
+            type="primary"
+            plain
+            :loading="analyzing"
+            :disabled="files.length === 0 || committing"
+            @click="handleAnalyze"
+          >
+            {{ analyzing ? '识别中…' : '开始识别' }}
+          </el-button>
+          <el-button
+            v-if="files.length > 0"
+            :disabled="analyzing || committing"
+            @click="clearFiles"
+          >
+            清空
+          </el-button>
+        </div>
+
+        <div
+          v-if="files.length > 0"
+          class="file-tags"
+        >
+          <el-tag
+            v-for="(file, index) in files"
+            :key="`${file.name}-${index}`"
+            closable
+            type="info"
+            class="file-tag"
+            @close="removeFile(index)"
+          >
+            {{ file.name }}
+          </el-tag>
+        </div>
+      </el-tab-pane>
+
+      <el-tab-pane
+        label="粘贴 / 导入表格（不经过 OCR）"
+        name="import"
+      >
+        <div class="import-row">
+          <el-input
+            v-model="importText"
+            type="textarea"
+            :rows="5"
+            resize="vertical"
+            :disabled="analyzing || committing"
+            placeholder="从 Excel/表格里直接复制粘贴（制表符分隔），或粘贴 Markdown 表格（| 证券名称 | 姓名 | … |）；也可以选择右侧的 CSV 文件"
+          />
+          <div class="import-actions">
+            <el-upload
+              :auto-upload="false"
+              :show-file-list="false"
+              accept=".csv,.tsv,.txt,text/csv,text/plain"
+              :disabled="analyzing || committing"
+              :on-change="handleImportFileChange"
+            >
+              <el-button :disabled="analyzing || committing">
+                选择 CSV / TXT
+              </el-button>
+            </el-upload>
+            <el-tag
+              v-if="importFileName"
+              closable
+              type="success"
+              @close="clearImportFile"
+            >
+              {{ importFileName }}
+            </el-tag>
+            <el-button
+              type="primary"
+              plain
+              :loading="analyzing"
+              :disabled="!importText.trim() || committing"
+              @click="handleImport"
+            >
+              {{ analyzing ? '解析中…' : '解析并匹配' }}
+            </el-button>
+          </div>
+          <span class="upload-hint">
+            表头按中文列名识别（证券名称/姓名/号码/卡号·营业部/数据反馈/日期）；没有表头时按值的形状推断列并提示。
+          </span>
+        </div>
+      </el-tab-pane>
+    </el-tabs>
 
     <el-alert
       v-for="(warning, index) in batchWarnings"
@@ -138,6 +197,20 @@
         >
           <template #default="{ row }">
             <span>{{ row.imageIndex + 1 }}-{{ row.seqNo || row.rowIndex + 1 }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column
+          label="来源"
+          width="72"
+        >
+          <template #default="{ row }">
+            <el-tag
+              size="small"
+              :type="row.source === 'image' ? 'info' : 'success'"
+              effect="plain"
+            >
+              {{ sourceLabel(row.source) }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column
@@ -312,7 +385,7 @@
  * 识别结果不清空、不改资金状态；提交成功后预览失效，需要重新识别。
  */
 import { computed, ref } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
 import {
   auditStatusLabel,
@@ -325,10 +398,14 @@ import {
 const emit = defineEmits<{ (e: 'approved'): void }>()
 
 const visible = ref(false)
+/** 录入通道：截图识别 / 粘贴导入（不经过 OCR） */
+const sourceTab = ref<'image' | 'import'>('image')
 const {
   files,
   analyzing,
   committing,
+  importText,
+  importFileName,
   headerImageIndex,
   preview,
   results,
@@ -341,6 +418,7 @@ const {
   removeFile,
   clearFiles,
   analyze,
+  runImport,
   toggleRow,
   pickOrder,
   commit,
@@ -393,6 +471,38 @@ const handleAnalyze = async (): Promise<void> => {
   await analyze()
 }
 
+/** 数据来源标签：截图 / 粘贴 / CSV 导入 */
+const sourceLabel = (source?: 'image' | 'paste' | 'csv'): string => {
+  if (source === 'paste') return '粘贴'
+  if (source === 'csv') return 'CSV'
+  return '截图'
+}
+
+const handleImport = async (): Promise<void> => {
+  await runImport()
+}
+
+/** 选择 CSV/TXT：直接读文本放进输入框，由服务端统一解析 */
+const handleImportFileChange = (uploadFile: { raw?: File }): void => {
+  const file = uploadFile.raw
+  if (!file) return
+  if (file.size > 2 * 1024 * 1024) {
+    ElMessage.warning('文件过大，请拆分后再导入（单次 ≤ 2MB）')
+    return
+  }
+  const reader = new FileReader()
+  reader.onload = () => {
+    importText.value = String(reader.result ?? '')
+    importFileName.value = file.name
+  }
+  reader.onerror = () => ElMessage.error('文件读取失败，请改用粘贴')
+  reader.readAsText(file, 'utf-8')
+}
+
+const clearImportFile = (): void => {
+  importFileName.value = ''
+}
+
 const handleCommit = async (): Promise<void> => {
   const count = selectedPayload.value.length
   if (count === 0) return
@@ -422,6 +532,23 @@ defineExpose({ open })
 </script>
 
 <style lang="scss" scoped>
+.source-tabs {
+  margin-top: 8px;
+}
+
+.import-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.import-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .upload-row {
   display: flex;
   align-items: center;

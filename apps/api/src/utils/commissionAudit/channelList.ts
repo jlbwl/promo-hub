@@ -11,11 +11,12 @@
  * - 多一列「数据反馈」，只有「合格」的行才应该进入审核。
  *
  * 因此这里单独一套表头识别与行解析，产出与券商报表同一套 CommissionAuditRow，
- * 让后续匹配/预览/确认流程完全复用。
+ * 让后续匹配/预览/确认流程完全复用。OCR 表格、按行切分识别、粘贴/CSV/Markdown 导入
+ * 三条来源共用同一套「值 → 字段」判定，口径不会分叉。
  */
 import type { CommissionAuditRow } from './types.js'
 import type { TableGrid } from './table.js'
-import { isBrokerLike, brokerKeyOf } from './broker.js'
+import { brokerKeyOf, isBrokerLike } from './broker.js'
 
 /** 去掉所有空白与不可见字符（表头/单元格里 OCR 常插入空格） */
 function compactText(input: string): string {
@@ -23,7 +24,14 @@ function compactText(input: string): string {
 }
 
 /** 渠道清单的表头列 */
-type ChannelField = 'date' | 'projectName' | 'brokerName' | 'customerName' | 'phone' | 'branchOffice' | 'feedback'
+export type ChannelField =
+  | 'date'
+  | 'projectName'
+  | 'brokerName'
+  | 'customerName'
+  | 'phone'
+  | 'branchOffice'
+  | 'feedback'
 
 export interface ChannelHeader {
   row: number
@@ -42,7 +50,7 @@ const FIELD_LABELS: Record<ChannelField, string> = {
 }
 
 /** 表头文字 → 字段（兼容空格、`V` 下拉箭头、括号说明） */
-function channelFieldOf(text: string): ChannelField | null {
+export function channelFieldOf(text: string): ChannelField | null {
   const value = compactText(text).replace(/[vV▼]/g, '')
   if (!value) return null
   if (value.includes('项目名称')) return 'projectName'
@@ -63,7 +71,7 @@ function channelFieldOf(text: string): ChannelField | null {
  * 只按表头列号读会把姓名读成号码，进而匹配到错误的人。这里用值的形状做二次判定，
  * 表头列号只在「值的长相不矛盾」时采信，绝不为了对上而放宽姓名/券商校验。
  */
-function classifyChannelCell(text: string): ChannelField | null {
+export function classifyChannelCell(text: string): ChannelField | null {
   const value = compactText(text).replace(/[vV▼]/g, '')
   if (!value) return null
   // 表头文字本身不参与数据判定（OCR 常把表头行重复识别到数据区）
@@ -71,7 +79,7 @@ function classifyChannelCell(text: string): ChannelField | null {
   if (/合格|无数据|未合格|待反馈/.test(value)) return 'feedback'
   if (/^\d{1,2}[.\-/月]\d{1,2}$/.test(value)) return 'date'
   if (isBrokerLike(value)) return 'brokerName'
-  if (/^[\d*＊xX\-]{4,20}$/.test(value)) {
+  if (/^[\d*＊xX-]{4,20}$/.test(value)) {
     const digits = value.replace(/\D/g, '')
     if (digits.length >= 7 || value.length >= 11) return 'phone'
     if (/^\d{4,8}$/.test(value)) return 'branchOffice'
@@ -161,19 +169,74 @@ export function isQualifiedFeedback(feedback: string): boolean {
   return value.includes('合格')
 }
 
+export interface ChannelRowInput {
+  imageIndex: number
+  rowIndex: number
+  rowKey: string
+  /** 数据来源：截图 / 粘贴 / CSV 导入，用于在预览里标注 */
+  source?: CommissionAuditRow['source']
+}
+
+/**
+ * 字段值 → 审单行（表格识别、按行识别、粘贴导入共用）。
+ *
+ * 只有能定位到「姓名或号码或券商」的行才会输出：全空的行是 OCR 把多行并成一行后的残渣，
+ * 带上也不会命中任何人，留在预览里只会让操作者误以为在审一批真实数据。
+ */
+export function buildChannelRow(
+  fields: Map<ChannelField, string>,
+  input: ChannelRowInput
+): ParsedChannelRow | null {
+  const brokerName = fields.get('brokerName') ?? ''
+  const customerName = fields.get('customerName') ?? ''
+  const phone = fields.get('phone') ?? ''
+  if (!customerName && !phone && !brokerName) return null
+  const feedback = fields.get('feedback') ?? ''
+  const date = fields.get('date') ?? ''
+  const projectName = fields.get('projectName') ?? ''
+  const branchCode = fields.get('branchOffice') ?? ''
+  const warnings: string[] = []
+  if (!customerName) warnings.push('OCR 未还原出客户姓名（该行与相邻行合并），无法匹配')
+  if (!phone) warnings.push('OCR 未还原出手机号')
+  return {
+    qualified: isQualifiedFeedback(feedback),
+    row: {
+      rowKey: input.rowKey,
+      imageIndex: input.imageIndex,
+      rowIndex: input.rowIndex,
+      seqNo: '',
+      brokerName,
+      brokerKey: brokerName ? brokerKeyOf(brokerName) : '',
+      branchName: '',
+      brokerCode: '',
+      branchCode,
+      customerName,
+      bankCardNo: '',
+      marginAccount: '',
+      openDate: normalizeChannelDate(date),
+      salespersonCode: '',
+      amount: null,
+      phone,
+      feedback,
+      projectName,
+      source: input.source ?? 'image',
+      lowConfidenceFields: [
+        ...(brokerName ? [] : [FIELD_LABELS.brokerName]),
+        ...(customerName ? [] : [FIELD_LABELS.customerName]),
+      ],
+      warnings,
+      rawText: [date, projectName, brokerName, customerName, phone, branchCode, feedback].filter(Boolean).join(' '),
+    },
+  }
+}
+
 export interface ParsedChannelList {
   rows: ParsedChannelRow[]
   /** 未能还原出姓名/号码而被丢弃的行数（分辨率过低导致多行合并） */
   skipped: number
 }
 
-/**
- * 渠道清单网格 → 审单行。行标识沿用 `图序-行序`，反馈值原样带到行上（`feedback`），
- * 由匹配层拒绝非「合格」行，避免把「无数据」也审成通过。
- *
- * 只有能定位到「姓名或号码」的行才会输出：两者都没有的行是 OCR 把多行并成一行后的残渣，
- * 带上也不会命中任何人，留在预览里只会让操作者误以为在审一批真实数据。
- */
+/** 渠道清单网格 → 审单行。行标识沿用 `图序-行序`。 */
 export function parseChannelListGrid(grid: TableGrid, imageIndex: number): ParsedChannelList {
   const header = detectChannelListHeader(grid)
   if (!header) return { rows: [], skipped: 0 }
@@ -183,58 +246,59 @@ export function parseChannelListGrid(grid: TableGrid, imageIndex: number): Parse
   for (let row = header.row + 1; row < grid.rowCount; row += 1) {
     const cells = rowCells(grid, row)
     if (cells.length === 0) continue
-    const fields = readRowFields(cells, header)
-    const brokerName = fields.get('brokerName') ?? ''
-    const customerName = fields.get('customerName') ?? ''
-    const phone = fields.get('phone') ?? ''
-    if (!customerName && !phone && !brokerName) {
+    const parsed = buildChannelRow(readRowFields(cells, header), {
+      imageIndex,
+      rowIndex: dataRowIndex,
+      rowKey: `${imageIndex}-${dataRowIndex}`,
+      source: 'image',
+    })
+    if (!parsed) {
       skipped += 1
       continue
     }
-    const feedback = fields.get('feedback') ?? ''
-    const date = fields.get('date') ?? ''
-    const projectName = fields.get('projectName') ?? ''
-    const branchCode = fields.get('branchOffice') ?? ''
-    const warnings: string[] = []
-    if (!customerName) warnings.push('OCR 未还原出客户姓名（该行与相邻行合并），无法匹配')
-    if (!phone) warnings.push('OCR 未还原出手机号')
-    result.push({
-      qualified: isQualifiedFeedback(feedback),
-      row: {
-        rowKey: `${imageIndex}-${dataRowIndex}`,
-        imageIndex,
-        rowIndex: dataRowIndex,
-        seqNo: '',
-        brokerName,
-        brokerKey: brokerName ? brokerKeyOf(brokerName) : '',
-        branchName: '',
-        brokerCode: '',
-        branchCode,
-        customerName,
-        bankCardNo: '',
-        marginAccount: '',
-        openDate: normalizeChannelDate(date),
-        salespersonCode: '',
-        amount: null,
-        phone,
-        feedback,
-        projectName,
-        lowConfidenceFields: [
-          ...(brokerName ? [] : [FIELD_LABELS.brokerName]),
-          ...(customerName ? [] : [FIELD_LABELS.customerName]),
-        ],
-        warnings,
-        rawText: [date, projectName, brokerName, customerName, phone, branchCode, feedback].filter(Boolean).join(' '),
-      },
-    })
+    result.push(parsed)
     dataRowIndex += 1
   }
   return { rows: result, skipped }
 }
 
-/** `11.29` / `12.1` → `20261129` / `20261201`（清单只给月.日，年份按当前年补） */
+/**
+ * 单行文本 → 审单行（按行切分 OCR 的产物）。
+ *
+ * 逐行识别只会给出一串按列顺序排列的词（`12.1 中行三方一拖三数据单 国投 吴春晓 137****0485 322496 …`），
+ * 没有列坐标可用，因此按「值的形状」逐个认领字段：同一字段只取第一个命中，
+ * 认不出的词直接丢弃（渠道/单位/结算状态等本来就不参与匹配）。
+ */
+export function parseChannelRowText(text: string, input: ChannelRowInput): ParsedChannelRow | null {
+  const tokens = String(text ?? '')
+    .split(/[\s|,，\t]+/)
+    .map((token) => token.trim())
+    .filter(Boolean)
+  const fields = new Map<ChannelField, string>()
+  for (const token of tokens) {
+    const field = classifyChannelCell(token)
+    if (!field || fields.has(field)) continue
+    fields.set(field, token)
+  }
+  return buildChannelRow(fields, input)
+}
+
+/**
+ * 日期归一化：`11.29` / `12.1` / `2026-11-29` / `2026/12/1` → `YYYYMMDD`。
+ * 只给「月.日」时年份按当前年补。
+ */
 export function normalizeChannelDate(input: string, now = new Date()): string {
-  const matched = String(input ?? '').match(/(\d{1,2})\s*[.\-/月]\s*(\d{1,2})/)
+  const value = String(input ?? '').trim()
+  const full = value.match(/^(\d{4})\s*[.\-/年]\s*(\d{1,2})\s*[.\-/月]\s*(\d{1,2})/)
+  if (full) {
+    const month = Number(full[2])
+    const day = Number(full[3])
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${full[1]}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}`
+    }
+    return ''
+  }
+  const matched = value.match(/(\d{1,2})\s*[.\-/月]\s*(\d{1,2})/)
   if (!matched) return ''
   const month = Number(matched[1])
   const day = Number(matched[2])

@@ -48,6 +48,12 @@ export interface AiAuditRow {
   openDate: string
   salespersonCode: string
   amount: number | null
+  /** 渠道清单字段（截图或导入才会有） */
+  phone?: string
+  feedback?: string
+  projectName?: string
+  /** 数据来源：截图识别 / 粘贴 / CSV 导入 */
+  source?: 'image' | 'paste' | 'csv'
   lowConfidenceFields: string[]
   /** 由相邻列还原的字段（如客户名称被 OCR 并进营业部名称列），前端标注来源 */
   recoveredFields?: string[]
@@ -133,6 +139,9 @@ export function useCommissionAiAudit() {
   const files = ref<File[]>([])
   const analyzing = ref(false)
   const committing = ref(false)
+  /** 粘贴/导入的文本与文件名（不经过 OCR 的录入通道） */
+  const importText = ref('')
+  const importFileName = ref('')
   /** 手工指定的表头来源（0 起）；null 表示自动取第一张带表头的图 */
   const headerImageIndex = ref<number | null>(null)
   const preview = ref<AiAuditAnalyzeResult | null>(null)
@@ -237,6 +246,39 @@ export function useCommissionAiAudit() {
     }
   }
 
+  /** 粘贴 / CSV 导入：不经过 OCR，服务端按列名或值形状解析后走同一套匹配与预览 */
+  const runImport = async (): Promise<void> => {
+    const text = importText.value.trim()
+    if (!text) {
+      ElMessage.warning('请先粘贴表格内容或选择 CSV 文件')
+      return
+    }
+    analyzing.value = true
+    results.value = null
+    try {
+      const res = await post<AiAuditAnalyzeResult>(
+        '/commission-audit/import',
+        { text, ...(importFileName.value ? { fileName: importFileName.value } : {}) },
+        { timeout: 60_000 }
+      )
+      preview.value = res.data
+      selected.value = {}
+      chosenOrder.value = {}
+      for (const row of res.data.rows) {
+        selected.value[row.rowKey] = row.status === 'matched'
+      }
+      if (res.data.rows.length === 0) {
+        ElMessage.warning('没有解析出数据行，请确认已包含表头（证券名称/姓名/号码）')
+      } else {
+        ElMessage.success(`导入完成：共 ${res.data.rows.length} 行，唯一命中 ${res.data.summary.matched} 行`)
+      }
+    } catch (error) {
+      ElMessage.error(getErrorMessage(error, '导入失败，请检查表格格式'))
+    } finally {
+      analyzing.value = false
+    }
+  }
+
   const toggleRow = (row: AiAuditRow, value: boolean): void => {
     if (!canSelect(row)) {
       selected.value[row.rowKey] = false
@@ -289,12 +331,16 @@ export function useCommissionAiAudit() {
     results.value = null
     selected.value = {}
     chosenOrder.value = {}
+    importText.value = ''
+    importFileName.value = ''
   }
 
   return {
     files,
     analyzing,
     committing,
+    importText,
+    importFileName,
     headerImageIndex,
     preview,
     results,
@@ -310,6 +356,7 @@ export function useCommissionAiAudit() {
     removeFile,
     clearFiles,
     analyze,
+    runImport,
     toggleRow,
     pickOrder,
     commit,

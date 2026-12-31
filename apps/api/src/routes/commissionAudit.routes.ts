@@ -10,7 +10,7 @@ import { Router } from 'express'
 import multer from 'multer'
 import { requireManager } from '../middleware/auth.js'
 import { ocrLimiter } from '../middleware/rateLimit.js'
-import { analyzeCommissionAudit, commitCommissionAudit } from '../controllers/commissionAudit.controller.js'
+import { analyzeCommissionAudit, commitCommissionAudit, importCommissionAudit } from '../controllers/commissionAudit.controller.js'
 import { MAX_AUDIT_IMAGES } from '../services/CommissionAuditService.js'
 
 const router: Router = Router()
@@ -30,6 +30,8 @@ router.post(
   upload.array('images', MAX_AUDIT_IMAGES),
   analyzeCommissionAudit
 )
+
+router.post('/commission-audit/import', ocrLimiter, requireManager, importCommissionAudit)
 
 router.post('/commission-audit/commit', ocrLimiter, requireManager, commitCommissionAudit)
 

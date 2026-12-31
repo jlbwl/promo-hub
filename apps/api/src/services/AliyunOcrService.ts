@@ -281,6 +281,26 @@ export async function recognizeSheetWords(image: Buffer): Promise<SheetWordOcrRe
   return { words: [], width, height, mode: 'none' }
 }
 
+// ===== 佣金审单：单行条带识别（低分辨率截图的行切分兜底）=====
+
+/**
+ * 识别一条「单行条带」的文字（不要求表格结构）。
+ *
+ * 低分辨率表格截图整图识别时，表格竖线/横线常被判错，导致多行被并成一行；
+ * 按行切分后每行单独识别就能读回来。这里固定用 General 模式（实测比 Advanced 表格模式
+ * 更能还原这种 1:40 的窄条带），图片宽度由调用方控制（阿里云上限 8192px）。
+ */
+export async function recognizeRowText(image: Buffer): Promise<string> {
+  const request = new ocrSdk.RecognizeAllTextRequest({ type: 'General' })
+  request.body = Readable.from([image])
+  const response = await getAliyunOcrClient().recognizeAllText(request)
+  return String(response.body?.data?.content ?? '')
+    .split(/\r?\n/)
+    .map((line: string) => line.trim())
+    .filter(Boolean)
+    .join(' ')
+}
+
 // ===== 佣金审单：整表网格识别（行列结构 + 词块置信度）=====
 
 /** 表格单元格（行列 0 起，span ≥ 1） */

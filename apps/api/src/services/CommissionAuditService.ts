@@ -19,14 +19,18 @@ import { AppError, formatDate, getErrorMessage, throwBadRequest } from '@promo/s
 import { readOrder, readOrdersForCommissionAudit } from '../data/index.js'
 import { orderService } from './OrderService.js'
 import { getCacheService } from './cache/index.js'
-import { isAliyunOcrConfigured, recognizeTableGrids } from './AliyunOcrService.js'
+import { isAliyunOcrConfigured, recognizeRowText, recognizeTableGrids } from './AliyunOcrService.js'
 import { withRedisLock } from '../utils/redisLock.js'
 import { hashImage, saveCommissionAuditImage } from '../utils/commissionAuditStorage.js'
 import {
   DEFAULT_OPEN_DATE_WINDOW_DAYS,
+  channelFieldOf,
   matchCommissionRows,
   parseChannelListGrid,
+  parseChannelRowText,
   parseCommissionGrids,
+  parseTabularText,
+  isQualifiedFeedback,
   summarizeAuditRows,
 } from '../utils/commissionAudit/index.js'
 import type {
@@ -65,6 +69,15 @@ export interface AnalyzeInput {
    * 不传时默认取本批次第一张带表头的截图；续页（无表头）自动共用这套列映射。
    */
   headerImageIndex?: number
+}
+
+/** 粘贴 / CSV 导入的入参 */
+export interface AnalyzeTextInput {
+  managerId: string
+  /** 表格原文：TSV（Excel 复制）、CSV 或 Markdown 表格 */
+  text: string
+  /** 导入的文件名（仅用于判断来源是 CSV 还是粘贴，以及结果里展示） */
+  fileName?: string
 }
 
 export interface CommitInput {
@@ -130,6 +143,92 @@ function readDateWindowDays(): number {
   return Math.min(Math.floor(raw), 30)
 }
 
+/** 单次导入的文本上限（字符）：2000 行清单远小于此，超出直接拒绝 */
+const MAX_IMPORT_TEXT = 400_000
+/** 按行切分识别：条带放大后的宽度上限（阿里云 8192px，留余量后实测 4200 以内稳定） */
+const ROW_STRIP_MAX_WIDTH = 4200
+/** 按行切分识别：单张图最多处理的条带数（防御性上限） */
+const MAX_ROW_BANDS = 80
+
+/**
+ * 按「墨迹行」切分出每一行文字的纵向范围。
+ *
+ * 低分辨率表格截图整图识别时，表格线常被判错，多行被并成一行；
+ * 只要把每一行单独裁出来识别，就能逐行读回来（实测 1388×128 的清单可完整还原 6 行）。
+ */
+async function findRowBands(buffer: Buffer): Promise<Array<{ top: number; height: number }>> {
+  const { data, info } = await sharp(buffer).greyscale().raw().toBuffer({ resolveWithObject: true })
+  const width = info.width
+  const height = info.height
+  if (!width || !height) return []
+  const inkThreshold = Math.max(2, Math.round(width * 0.005))
+  const bands: Array<{ top: number; height: number }> = []
+  let start = -1
+  const inkOf = (y: number): number => {
+    const offset = y * width
+    let ink = 0
+    for (let x = 0; x < width; x += 1) {
+      if (data[offset + x] < 160) ink += 1
+    }
+    return ink
+  }
+  for (let y = 0; y < height; y += 1) {
+    const on = inkOf(y) > inkThreshold
+    if (on && start < 0) start = y
+    if (!on && start >= 0) {
+      if (y - start >= 4) bands.push({ top: Math.max(0, start - 2), height: Math.min(height, y - start + 4) })
+      start = -1
+    }
+  }
+  if (start >= 0 && height - start >= 4) bands.push({ top: Math.max(0, start - 2), height: Math.min(height, height - start) })
+  return bands.slice(0, MAX_ROW_BANDS)
+}
+
+/**
+ * 兜底：把截图按行切开、逐行放大后识别，再用「值的形状」组装成审单行。
+ * 只用于表格结构不可靠的渠道清单；识别不出的行直接丢弃，绝不补内容。
+ *
+ * 导出用于排查脚本与后续集成测试（依赖真实 OCR，不进常规单测）。
+ */
+export async function recoverRowsByBands(buffer: Buffer, imageIndex: number): Promise<CommissionAuditRow[]> {
+  const meta = await sharp(buffer).metadata()
+  const width = meta.width ?? 0
+  if (!width) return []
+  const bands = await findRowBands(buffer)
+  const rows: CommissionAuditRow[] = []
+  for (let index = 0; index < bands.length; index += 1) {
+    const band = bands[index]
+    try {
+      const strip = await sharp(buffer).extract({ left: 0, top: band.top, width, height: band.height }).toBuffer()
+      const stripMeta = await sharp(strip).metadata()
+      const stripHeight = stripMeta.height ?? 0
+      if (!stripHeight) continue
+      const scale = Math.min(
+        Math.max(2, Math.ceil(110 / stripHeight)),
+        Math.max(1, Math.floor(ROW_STRIP_MAX_WIDTH / width))
+      )
+      const enlarged = await sharp(strip)
+        .resize({ width: width * scale, kernel: 'lanczos3' })
+        .sharpen()
+        .png()
+        .toBuffer()
+      const text = await recognizeRowText(enlarged)
+      // 表头行（日期/项目名称/证券名称…）不参与匹配
+      if (channelFieldOf(text)) continue
+      const parsed = parseChannelRowText(text, {
+        imageIndex,
+        rowIndex: rows.length,
+        rowKey: `${imageIndex}-b${index}`,
+        source: 'image',
+      })
+      if (parsed) rows.push(parsed.row)
+    } catch (error) {
+      logger.logError(error as Error, 'POST', '/commission-audit/analyze', `按行识别第 ${index + 1} 行失败`)
+    }
+  }
+  return rows
+}
+
 class CommissionAuditService {
   /** 识别 + 匹配，产出预览；不写任何业务数据 */
   async analyze(input: AnalyzeInput): Promise<CommissionAuditAnalyzeResult> {
@@ -166,6 +265,8 @@ class CommissionAuditService {
     const batchToken = randomUUID()
     const auditImages: CommissionAuditImage[] = []
     const rows: CommissionAuditRow[] = []
+    /** 原图（按图序）：表格结构不可靠时按行切分重识别用 */
+    const sourceBuffers: Buffer[] = []
     const gridItems: Array<{
       imageIndex: number
       fileName: string
@@ -181,6 +282,7 @@ class CommissionAuditService {
       let height = 0
       let tableFound = false
       let rowCount = 0
+      sourceBuffers[index] = image.buffer
       try {
         const prepared = await upscaleIfTooSmall(image.buffer)
         if (prepared.upscaled) {
@@ -217,27 +319,46 @@ class CommissionAuditService {
     }
     // 券商报表表头识别不到时，按渠道「合格数据清单」（证券名称/姓名/号码/数据反馈）再解析一次
     if (rows.length === 0 && gridItems.length > 0) {
-      let channelRows = 0
+      const byImage = new Map<number, CommissionAuditRow[]>()
       let skippedRows = 0
       for (const item of gridItems) {
         const parsed = parseChannelListGrid(item.grid, item.imageIndex)
-        for (const entry of parsed.rows) {
-          if (!entry.qualified) {
+        skippedRows += parsed.skipped
+        byImage.set(item.imageIndex, [
+          ...(byImage.get(item.imageIndex) ?? []),
+          ...parsed.rows.map((entry) => entry.row),
+        ])
+      }
+      // 表格结构不可靠（有行被并合丢弃 / 有行没读出姓名）时，按行切分逐行重识别
+      const incomplete =
+        skippedRows > 0 || [...byImage.values()].some((list) => list.some((row) => !row.customerName))
+      if (incomplete) {
+        for (const [imageIndex, list] of byImage) {
+          const buffer = sourceBuffers[imageIndex]
+          if (!buffer) continue
+          const recovered = await recoverRowsByBands(buffer, imageIndex)
+          // 只有确实读回更多「带姓名」的行才替换，避免用更差的结果覆盖原有解析
+          const namedBefore = list.filter((row) => row.customerName).length
+          const namedAfter = recovered.filter((row) => row.customerName).length
+          if (namedAfter > namedBefore) {
+            byImage.set(imageIndex, recovered)
             warnings.push(
-              `第 ${item.imageIndex + 1} 张第 ${entry.row.rowIndex + 1} 行数据反馈为「${entry.row.feedback ?? ''}」，已标记为不进入审核`
+              `第 ${imageIndex + 1} 张表格结构不可靠（${skippedRows > 0 ? `有 ${skippedRows} 行被合并` : '有行缺姓名'}），已按行切分逐行识别，还原 ${recovered.length} 行`
             )
           }
-          rows.push(entry.row)
-          channelRows += 1
         }
-        skippedRows += parsed.skipped
       }
-      if (skippedRows > 0) {
-        warnings.push(
-          `有 ${skippedRows} 行没有还原出姓名/号码（分辨率过低导致多行合并），已跳过；请上传未压缩的原始截图后重试`
-        )
+      for (const list of byImage.values()) {
+        for (const row of list) {
+          if (!isQualifiedFeedback(row.feedback ?? '')) {
+            warnings.push(
+              `第 ${row.imageIndex + 1} 张第 ${row.rowIndex + 1} 行数据反馈为「${row.feedback ?? ''}」，已标记为不进入审核`
+            )
+          }
+          rows.push(row)
+        }
       }
-      if (channelRows > 0) {
+      if ([...byImage.values()].some((list) => list.length > 0)) {
         warnings.push('识别为渠道「合格数据清单」：按证券名称（简称）+ 姓名 + 号码匹配，卡号/营业部列不参与卡号校验')
         if (headerImageIndex === null) headerImageIndex = 0
       }
@@ -281,6 +402,63 @@ class CommissionAuditService {
       managerId: input.managerId,
       batchToken,
       images: auditImages.length,
+      rows: preview.length,
+      summary: result.summary,
+    })
+    return result
+  }
+
+  /**
+   * 粘贴 / CSV 导入：不经过 OCR，直接把表格文本解析成审单行，
+   * 后面完全复用同一套匹配、预览缓存与确认流程（匹配池同样只读本人名下订单）。
+   */
+  async analyzeText(input: AnalyzeTextInput): Promise<CommissionAuditAnalyzeResult> {
+    const text = String(input.text ?? '')
+    if (!text.trim()) throwBadRequest('请粘贴表格内容（Excel 复制的多行文本）或上传 CSV 文件')
+    if (text.length > MAX_IMPORT_TEXT) throwBadRequest('导入内容过大，请分批导入（单次最多 2000 行）')
+
+    const source: 'paste' | 'csv' = /\.csv$/i.test(String(input.fileName ?? '')) ? 'csv' : 'paste'
+    const parsed = parseTabularText(text, source)
+    if (parsed.rows.length === 0) {
+      throwBadRequest(parsed.warnings[0] ?? '没有从导入内容中解析出数据行')
+    }
+
+    const warnings = [...parsed.warnings]
+    const sourceLabel = source === 'csv' ? `CSV「${input.fileName ?? ''}」` : '粘贴的表格文本'
+    warnings.push(
+      parsed.usedHeader
+        ? `已导入${sourceLabel}：按列名解析，共 ${parsed.rows.length} 行`
+        : `已导入${sourceLabel}：没有表头，已按值形状推断列，共 ${parsed.rows.length} 行`
+    )
+    if (parsed.format === 'markdown') warnings.push('识别为 Markdown 表格：已忽略分隔行与空单元格')
+    for (const entry of parsed.rows) {
+      if (!isQualifiedFeedback(entry.row.feedback ?? '')) {
+        warnings.push(`第 ${entry.row.rowIndex + 1} 行数据反馈为「${entry.row.feedback ?? ''}」，已标记为不进入审核`)
+      }
+    }
+
+    const batchToken = randomUUID()
+    const orders = toMatchableOrders(await readOrdersForCommissionAudit(input.managerId))
+    const preview = matchCommissionRows(
+      parsed.rows.map((entry) => entry.row),
+      orders,
+      { dateWindowDays: readDateWindowDays() }
+    )
+    const result: CommissionAuditAnalyzeResult = {
+      batchToken,
+      expiresAt: Date.now() + PREVIEW_TTL_SECONDS * 1000,
+      summary: summarizeAuditRows(preview),
+      rows: preview,
+      images: [],
+      headerImageIndex: null,
+      warnings,
+    }
+    const cached: CachedPreview = { managerId: input.managerId, createdAt: Date.now(), rows: preview }
+    await getCacheService().set(previewCacheKey(input.managerId, batchToken), cached, PREVIEW_TTL_SECONDS)
+    logger.info('[佣金AI审单] 导入预览生成完成', {
+      managerId: input.managerId,
+      batchToken,
+      source,
       rows: preview.length,
       summary: result.summary,
     })

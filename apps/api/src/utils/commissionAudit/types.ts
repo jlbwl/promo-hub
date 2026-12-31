@@ -44,6 +44,8 @@ export interface CommissionAuditRow {
   feedback?: string
   /** 渠道清单的「项目名称」列（如「中行三方一拖三数据单」）：库内无券商维度时用于按产品匹配 */
   projectName?: string
+  /** 数据来源：截图识别 / 粘贴 / CSV 导入，仅用于预览标注，不参与匹配 */
+  source?: 'image' | 'paste' | 'csv'
   /** 截图含金额列时才有值；本券商报表无金额列，此时为 null */
   amount: number | null
   /** 识别置信度偏低/格式不合法的字段中文名（空数组表示全部通过格式校验） */
