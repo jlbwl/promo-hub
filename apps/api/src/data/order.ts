@@ -202,6 +202,8 @@ export interface CommissionAuditOrderRow {
   userName: string
   /** 客户手机号（明文）：渠道清单只给手机号可见段时作为匹配键 */
   userPhone: string
+  /** 订单备注：常带券商与卡号（`中泰[卡277576]`），库内选项只有产品名时靠它区分券商 */
+  remark: string
   fundAccount: string
   productPrice: number
   status: string
@@ -223,7 +225,7 @@ export async function readOrdersForCommissionAudit(
   limit = 2000
 ): Promise<CommissionAuditOrderRow[]> {
   const rows = (await query(
-    `SELECT id, productName, optionLabel, userName, userPhone, fundAccount, productPrice, productPriceCents, status, createdAt, deleted
+    `SELECT id, productName, optionLabel, userName, userPhone, remark, fundAccount, productPrice, productPriceCents, status, createdAt, deleted
      FROM orders
      WHERE managerId = ? AND status <> 'merged'
      ORDER BY createdAt DESC
@@ -235,6 +237,7 @@ export async function readOrdersForCommissionAudit(
     optionLabel?: string | null
     userName?: string | null
     userPhone?: string | null
+    remark?: string | null
     fundAccount?: string | null
     productPrice?: number | string | null
     productPriceCents?: number | string | null
@@ -249,6 +252,7 @@ export async function readOrdersForCommissionAudit(
     optionLabel: row.optionLabel || '',
     userName: row.userName || '',
     userPhone: row.userPhone || '',
+    remark: row.remark || '',
     fundAccount: row.fundAccount || '',
     productPrice: readYuan(row.productPriceCents, row.productPrice),
     status: row.status || '',

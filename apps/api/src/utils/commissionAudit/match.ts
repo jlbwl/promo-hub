@@ -20,7 +20,7 @@ import type {
   CommissionAuditRow,
   CommissionAuditSummary,
 } from './types.js'
-import { brokerNamesCompatible } from './broker.js'
+import { brokerNamesCompatible, parseOrderRemark } from './broker.js'
 import { isQualifiedFeedback } from './channelList.js'
 import { compareMaskedNumber, comparePhone, isMaskedText, nameMaskCompatible, normalizeMaskedNumber, splitMasked } from './mask.js'
 import { isUsableCustomerName } from './table.js'
@@ -33,12 +33,45 @@ export interface MatchableOrder {
   userName: string
   /** 客户手机号（明文）：渠道清单只给可见段时按可见段比对 */
   userPhone?: string
+  /**
+   * 订单备注：里面常带券商（`中泰[卡277576]`、`3Z51国投[卡295594]`）。
+   * 库内选项（optionLabel）只有产品名时，备注券商是唯一能区分同客户多条记录的字段。
+   */
+  remark?: string
   fundAccount: string
   amount: number
   status: string
   createdAt: string
   /** 已删除：不参与命中，只用于把「未命中」解释成「记录已被删除」 */
   deleted?: boolean
+}
+
+/** 备注里解析出的券商简称（没有券商信息时为空串） */
+function orderRemarkBroker(order: MatchableOrder): string {
+  return parseOrderRemark(order.remark ?? '').brokerName
+}
+
+/** 备注里解析出的卡号/营业部代码（没有时为空串） */
+function orderRemarkCard(order: MatchableOrder): string {
+  return parseOrderRemark(order.remark ?? '').cardNo
+}
+
+/**
+ * 库内券商是否与截图券商一致：先看选项本身（券商报表场景选项就是券商名），
+ * 再看备注里的券商（渠道清单场景选项是产品名，券商只写在备注里）。
+ */
+function orderBrokerMatches(rowBroker: string, order: MatchableOrder): boolean {
+  if (!rowBroker) return false
+  if (brokerNamesCompatible(rowBroker, order.optionLabel)) return true
+  const remarkBroker = orderRemarkBroker(order)
+  return remarkBroker !== '' && brokerNamesCompatible(rowBroker, remarkBroker)
+}
+
+/** 是否靠「备注券商」命中的（用于在结果里写明依据） */
+function matchedViaRemark(rowBroker: string, order: MatchableOrder): boolean {
+  if (!rowBroker || brokerNamesCompatible(rowBroker, order.optionLabel)) return false
+  const remarkBroker = orderRemarkBroker(order)
+  return remarkBroker !== '' && brokerNamesCompatible(rowBroker, remarkBroker)
 }
 
 /**
@@ -131,6 +164,19 @@ function bankKeyOf(text: string): string {
   return ''
 }
 
+/**
+ * 截图「卡号/营业部」与备注「[卡…]」是否一致。
+ *
+ * 只在两侧都是纯数字且**位数相同**时判定：渠道清单这一列可能是 6 位营业部代码，
+ * 也可能被写成完整银行卡号，位数不同就无法确定是不是同一个概念，此时返回 unknown 不参与判定。
+ */
+function compareRemarkCard(rowCard: string, remarkCard: string): 'match' | 'mismatch' | 'unknown' {
+  const left = normalizeMaskedNumber(rowCard)
+  const right = normalizeMaskedNumber(remarkCard)
+  if (!left || !right || left.length !== right.length) return 'unknown'
+  return left === right ? 'match' : 'mismatch'
+}
+
 /** 单行匹配（不含跨行重复判定） */
 export function matchRow(
   row: CommissionAuditRow,
@@ -168,7 +214,7 @@ export function matchRow(
 
   // 1) 券商 + 客户名称圈定候选（已删除记录单独留作解释，绝不参与命中）
   const sameCustomerAll = orders.filter((order) => {
-    if (!brokerNamesCompatible(row.brokerName, order.optionLabel)) return false
+    if (!orderBrokerMatches(row.brokerName, order)) return false
     return nameMaskCompatible(row.customerName, order.userName)
   })
   const sameCustomer = sameCustomerAll.filter((order) => !order.deleted)
@@ -183,6 +229,7 @@ export function matchRow(
     const projectBank = bankKeyOf(row.projectName ?? '')
     const phoneHits: MatchableOrder[] = []
     let bankMismatched = 0
+    let brokerMismatched = 0
     if (row.phone) {
       for (const order of orders) {
         if (order.deleted) continue
@@ -193,11 +240,17 @@ export function matchRow(
           bankMismatched += 1
           continue
         }
+        // 备注里写了券商但与截图券商不是一家：不能当候选（否则会把 A 券商的单审成 B 券商）
+        if (orderRemarkBroker(order) && !orderBrokerMatches(row.brokerName, order)) {
+          brokerMismatched += 1
+          continue
+        }
         phoneHits.push(order)
       }
     }
     const bankNote = projectBank ? `（已限定项目为「${projectBank}」类产品）` : ''
     const bankSkipNote = bankMismatched > 0 ? `；另有 ${bankMismatched} 条同手机号记录属于其他银行产品，已排除` : ''
+    const brokerSkipNote = brokerMismatched > 0 ? `；另有 ${brokerMismatched} 条同手机号记录的备注券商与截图不一致，已排除` : ''
     if (phoneHits.length === 1) {
       const order = phoneHits[0]
       return {
@@ -214,14 +267,14 @@ export function matchRow(
         status: 'ambiguous',
         orderId: null,
         matchedFields: ['客户名称', '手机号'],
-        reason: `库内该产品不区分券商，按客户名称 + 手机号命中 ${phoneHits.length} 条待审核记录${bankNote}；截图里的券商（${row.brokerKey || row.brokerName}）在库内没有对应字段，需人工指定是哪一条${bankSkipNote}`,
+        reason: `库内该产品不区分券商，按客户名称 + 手机号命中 ${phoneHits.length} 条待审核记录${bankNote}；截图里的券商（${row.brokerKey || row.brokerName}）在这些记录的备注里也没有对应券商，需人工指定是哪一条${bankSkipNote}${brokerSkipNote}`,
         candidates: phoneHits.slice(0, MAX_CANDIDATES).map(toCandidate),
         fallback: false,
       }
     }
     const deletedHits = sameCustomerAll
     const sameBroker = orders.filter(
-      (order) => !order.deleted && brokerNamesCompatible(row.brokerName, order.optionLabel)
+      (order) => !order.deleted && orderBrokerMatches(row.brokerName, order)
     )
     let reason: string
     if (deletedHits.length > 0) {
@@ -232,8 +285,10 @@ export function matchRow(
         .join('、')}），本渠道没有其他可审核记录；请核实是否被合并或误删`
     } else if (bankMismatched > 0) {
       reason = `库内只有 ${bankMismatched} 条同名同手机号的「其他银行产品」记录，与截图项目「${row.projectName ?? ''}」不一致；请核实是否下错产品`
+    } else if (brokerMismatched > 0) {
+      reason = `库内 ${brokerMismatched} 条同名同手机号记录的备注券商与截图券商「${row.brokerKey || row.brokerName}」不一致，已排除；请核实是否审错券商`
     } else if (sameBroker.length === 0 && row.phone) {
-      reason = `本渠道佣金记录中没有与「${row.brokerKey || row.brokerName}」对应的券商，也没有手机号「${row.phone}」匹配的记录`
+      reason = `本渠道佣金记录中没有与「${row.brokerKey || row.brokerName}」对应的券商（选项与备注都未匹配），也没有手机号「${row.phone}」匹配的记录`
     } else if (sameBroker.length > 0) {
       reason = `「${row.brokerKey || row.brokerName}」下有 ${sameBroker.length} 条记录，但没有客户名称匹配「${row.customerName}」的记录`
     } else {
@@ -315,7 +370,7 @@ export function matchRow(
     }
   }
 
-  // 4) 候选唯一：账号能比对就比对，冲突即判冲突
+  // 4) 候选唯一：账号/手机号/备注卡号能比对就比对，冲突即判冲突
   if (sameCustomer.length === 1) {
     const order = sameCustomer[0]
     const accountCompare = compareMaskedNumber(row.marginAccount, order.fundAccount)
@@ -329,9 +384,37 @@ export function matchRow(
         fallback: false,
       }
     }
+    // 渠道清单带手机号/卡号时同样要校验：手机号对不上说明这条记录不是这个人的
+    const phoneCompare = row.phone ? comparePhone(row.phone, order.userPhone ?? '') : 'unknown'
+    if (phoneCompare === 'mismatch') {
+      return {
+        status: 'conflict',
+        orderId: null,
+        matchedFields: ['券商名称', '客户名称'],
+        reason: `手机号与佣金记录不一致（截图「${row.phone}」/ 记录「${order.userPhone ?? ''}」），请人工核对`,
+        candidates: [toCandidate(order)],
+        fallback: false,
+      }
+    }
+    const cardCompare = compareRemarkCard(row.branchCode, orderRemarkCard(order))
+    if (cardCompare === 'mismatch') {
+      return {
+        status: 'conflict',
+        orderId: null,
+        matchedFields: ['券商名称', '客户名称'],
+        reason: `卡号/营业部与备注不一致（截图「${row.branchCode}」/ 备注「${orderRemarkCard(order)}」），请人工核对`,
+        candidates: [toCandidate(order)],
+        fallback: false,
+      }
+    }
+    const viaRemark = matchedViaRemark(row.brokerName, order)
     const matchedFields = ['券商名称', '客户名称']
+    if (viaRemark) matchedFields.push('备注券商')
     if (accountCompare === 'match') matchedFields.push('保证金账号')
+    if (phoneCompare === 'match') matchedFields.push('手机号')
+    if (cardCompare === 'match') matchedFields.push('卡号')
     const notes: string[] = []
+    if (viaRemark) notes.push(`券商取自订单备注「${orderRemarkBroker(order)}」`)
     if (accountCompare === 'unknown') notes.push('库内无可用资金账号，账号未参与校验')
     if (row.bankCardNo && !order.fundAccount) notes.push('库内无银行卡号，卡号未参与校验')
     if (lowKeyText) notes.push(lowKeyText)

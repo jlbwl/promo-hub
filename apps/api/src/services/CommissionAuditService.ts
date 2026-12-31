@@ -98,6 +98,7 @@ function toMatchableOrders(rows: Awaited<ReturnType<typeof readOrdersForCommissi
     status: row.status,
     createdAt: row.createdAt,
     userPhone: row.userPhone,
+    remark: row.remark,
     deleted: row.deleted,
   }))
 }

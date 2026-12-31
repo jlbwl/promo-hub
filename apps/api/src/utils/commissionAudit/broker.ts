@@ -82,12 +82,20 @@ const BROKER_SHORT_ALIASES: Record<string, string> = {
   中银: '中银证券',
   申万: '申万宏源',
   申万宏源: '申万宏源',
+  平安: '平安证券',
+  方正: '方正证券',
+  华创: '华创证券',
+  华鑫: '华鑫证券',
+  江海: '江海证券',
 }
 
-/** 去掉渠道清单里的网点数字前缀（`3251国投` → `国投`） */
+/**
+ * 去掉写法里的网点/渠道编号前缀：`3251国投` → `国投`、`3Z51国投` → `国投`、`G204平安` → `平安`。
+ * 编号是字母数字混排的短串，券商名是中文，因此「开头连续的字母数字」一定是编号，不会误伤券商名。
+ */
 export function stripBranchPrefix(input: string): string {
   const name = String(input ?? '').replace(/[\s\u3000]/g, '')
-  return /^\d{2,6}/.test(name) ? name.replace(/^\d{2,6}/, '') : name
+  return name.replace(/^[0-9A-Za-z]{2,6}/, '')
 }
 
 /** 渠道清单券商简称 → 规范短名（`中泰` → `中泰证券`，`3251上海` → `上海证券`） */
@@ -114,4 +122,33 @@ export function isBrokerLike(raw: string): boolean {
   if (/证券|期货/.test(name)) return true
   const stripped = stripBranchPrefix(normalizeBrokerName(name))
   return Boolean(BROKER_SHORT_ALIASES[stripped])
+}
+
+/** 备注里的卡号写法：`[卡295594]`、`(卡 295594)`、`卡:295594` */
+const REMARK_CARD_PATTERN = /[[【(（]?\s*卡\s*[:：]?\s*([0-9*＊xX]{4,})/
+
+export interface RemarkInfo {
+  /** 备注里解析出的券商简称（未收录的写法保持原样，解析不到为空串） */
+  brokerName: string
+  /** 备注里的卡号/营业部代码（解析不到为空串） */
+  cardNo: string
+}
+
+/**
+ * 从订单备注解析券商与卡号。
+ *
+ * 真实备注形如 `中泰[卡277576]`、`3Z51国投[卡295594]`、`G204平安`：
+ * - 券商段 = 「卡」之前的部分，去掉 `3Z51`/`G204`/`3251` 这类编号前缀后剩下的中文；
+ * - 卡号 = 「卡」后面的数字（渠道清单的「卡号/营业部」列与它是同一个值）。
+ *
+ * 券商段必须像券商（已收录简称或含「证券/期货」）才认，否则视为「备注里没有券商信息」，
+ * 保持原有匹配行为 —— 不能把「加急」「已核对」这类备注当成券商去排除候选。
+ */
+export function parseOrderRemark(remark: string): RemarkInfo {
+  const text = String(remark ?? '')
+  const cardMatch = text.match(REMARK_CARD_PATTERN)
+  const cardNo = cardMatch?.[1] ?? ''
+  const brokerSegment = (cardMatch ? text.slice(0, cardMatch.index) : text).replace(/[[\]【】()（）\s\u3000]/g, '')
+  const candidate = stripBranchPrefix(brokerSegment)
+  return { brokerName: isBrokerLike(candidate) ? candidate : '', cardNo }
 }

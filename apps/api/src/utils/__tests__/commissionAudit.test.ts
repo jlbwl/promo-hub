@@ -18,6 +18,7 @@ import {
   parseChannelListGrid,
   parseCommissionGrid,
   parseCommissionGrids,
+  parseOrderRemark,
   summarizeAuditRows,
   type CommissionAuditRow,
   type MatchableOrder,
@@ -953,5 +954,101 @@ describe('渠道清单匹配：库内没有券商维度时按姓名 + 手机号'
     expect(result[0].status).toBe('ambiguous')
     expect(result[1].status).toBe('ambiguous')
     expect(result[1].reason).not.toContain('截图内出现')
+  })
+})
+
+describe('订单备注里的券商', () => {
+  it('备注「券商[卡xxx]」解析出券商与卡号', () => {
+    expect(parseOrderRemark('中泰[卡277576]')).toEqual({ brokerName: '中泰', cardNo: '277576' })
+    expect(parseOrderRemark('长江[卡322496]')).toEqual({ brokerName: '长江', cardNo: '322496' })
+  })
+
+  it('备注带网点编号前缀时也能解析出券商', () => {
+    expect(parseOrderRemark('3Z51国投[卡295594]')).toEqual({ brokerName: '国投', cardNo: '295594' })
+    expect(parseOrderRemark('G204平安')).toEqual({ brokerName: '平安', cardNo: '' })
+  })
+
+  it('备注里没有券商时不当成券商（避免把「加急」这类备注当券商排除候选）', () => {
+    expect(parseOrderRemark('加急处理').brokerName).toBe('')
+    expect(parseOrderRemark('').brokerName).toBe('')
+  })
+
+  const rowOfChannel = (overrides: Partial<CommissionAuditRow> = {}): CommissionAuditRow =>
+    rowOf({
+      brokerName: '中泰',
+      brokerKey: '中泰证券',
+      customerName: '柯紫钰',
+      bankCardNo: '',
+      marginAccount: '',
+      branchCode: '277576',
+      phone: '135-7621',
+      feedback: '合格',
+      projectName: '中行三方一拖三数据单',
+      ...overrides,
+    })
+
+  const twoOrders = (): MatchableOrder[] => [
+    orderOf({
+      id: 'o_zhongtai',
+      optionLabel: '中行三方一拖三数据单-单1',
+      userName: '柯紫钰',
+      userPhone: '13507027621',
+      remark: '中泰[卡277576]',
+    }),
+    orderOf({
+      id: 'o_zhongjin',
+      optionLabel: '中行三方一拖三数据单-单2',
+      userName: '柯紫钰',
+      userPhone: '13507027621',
+      remark: '中金[卡277576]',
+    }),
+  ]
+
+  it('备注券商区分同客户两条记录，各自收敛到唯一订单', () => {
+    const result = matchCommissionRows(
+      [rowOfChannel({ rowKey: '0-0' }), rowOfChannel({ rowKey: '0-1', brokerName: '中金', brokerKey: '中金公司' })],
+      twoOrders()
+    )
+    expect(result[0].status).toBe('matched')
+    expect(result[0].orderId).toBe('o_zhongtai')
+    expect(result[0].matchedFields).toContain('备注券商')
+    expect(result[0].reason).toContain('券商取自订单备注「中泰」')
+    expect(result[1].status).toBe('matched')
+    expect(result[1].orderId).toBe('o_zhongjin')
+  })
+
+  it('备注券商与截图券商矛盾时不作为候选，并说明原因', () => {
+    const orders = [
+      orderOf({ id: 'o_jin', optionLabel: '中行三方一拖三数据单', userName: '柯紫钰', userPhone: '13507027621', remark: '中金[卡277576]' }),
+    ]
+    const result = matchCommissionRows([rowOfChannel()], orders)
+    expect(result[0].status).toBe('not_found')
+    expect(result[0].orderId).toBeNull()
+    expect(result[0].reason).toContain('备注券商与截图券商')
+  })
+
+  it('备注里没有券商时保持「多条命中」，不靠猜', () => {
+    const orders = twoOrders().map((order) => ({ ...order, remark: '' }))
+    const result = matchCommissionRows([rowOfChannel()], orders)
+    expect(result[0].status).toBe('ambiguous')
+    expect(result[0].candidates).toHaveLength(2)
+  })
+
+  it('备注卡号与截图卡号不一致时判冲突，不自动审核', () => {
+    const orders = [
+      orderOf({ id: 'o_card', optionLabel: '中行三方一拖三数据单', userName: '柯紫钰', userPhone: '13507027621', remark: '中泰[卡999999]' }),
+    ]
+    const result = matchCommissionRows([rowOfChannel()], orders)
+    expect(result[0].status).toBe('conflict')
+    expect(result[0].reason).toContain('卡号/营业部与备注不一致')
+  })
+
+  it('手机号与记录不一致时判冲突（不因券商/姓名相同就放行）', () => {
+    const orders = [
+      orderOf({ id: 'o_phone', optionLabel: '中行三方一拖三数据单', userName: '柯紫钰', userPhone: '13500000000', remark: '中泰[卡277576]' }),
+    ]
+    const result = matchCommissionRows([rowOfChannel()], orders)
+    expect(result[0].status).toBe('conflict')
+    expect(result[0].reason).toContain('手机号与佣金记录不一致')
   })
 })
