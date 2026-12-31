@@ -346,7 +346,7 @@
       class="result-block"
     >
       <div class="result-title">
-        本次审核结果：成功 {{ results.summary.success }} 条，失败 {{ results.summary.failed }} 条
+        本次执行结果：成功 {{ results.summary.success }} 条，失败 {{ results.summary.failed }} 条
       </div>
       <ul class="result-list">
         <li
@@ -354,7 +354,7 @@
           :key="`${item.rowKey}-${item.orderId}`"
           :class="item.ok ? 'is-ok' : 'is-fail'"
         >
-          {{ item.ok ? '通过' : '未通过' }} · {{ item.orderId }} · {{ item.message }}
+          {{ item.ok ? (item.action === 'reject' ? '驳回' : '通过') : '未执行' }} · {{ item.orderId }} · {{ item.message }}
         </li>
       </ul>
     </div>
@@ -370,7 +370,7 @@
         :disabled="selectedPayload.length === 0 || analyzing"
         @click="handleCommit"
       >
-        确认通过已勾选的 {{ selectedPayload.length }} 条
+        确认执行已勾选的 {{ selectedPayload.length }} 条（通过 {{ selectedApproveCount }} / 驳回 {{ selectedRejectCount }}）
       </el-button>
     </template>
   </el-dialog>
@@ -411,6 +411,7 @@ const {
   results,
   selected,
   rows,
+  selectedRows,
   selectedPayload,
   effectiveOrderId,
   canSelect,
@@ -432,6 +433,7 @@ const summaryTags = computed(() => {
   if (!summary) return []
   return [
     { status: 'matched', label: '唯一命中', count: summary.matched, type: 'success' as const },
+    { status: 'reject', label: '待驳回', count: summary.reject, type: 'warning' as const },
     { status: 'suggested', label: '待确认', count: summary.suggested, type: 'warning' as const },
     { status: 'ambiguous', label: '多条命中', count: summary.ambiguous, type: 'warning' as const },
     { status: 'conflict', label: '字段冲突', count: summary.conflict, type: 'danger' as const },
@@ -451,12 +453,20 @@ const resolvedCandidate = (row: AiAuditRow): AiAuditCandidate | null => {
   return row.candidates.find((candidate) => candidate.orderId === orderId) ?? null
 }
 
-/** 行底色：冲突/重复标红，待人工标黄 */
+/** 行底色：冲突/重复标红，待人工/待驳回标黄 */
 const rowClassName = ({ row }: { row: AiAuditRow }): string => {
   if (row.status === 'conflict' || row.status === 'duplicate') return 'row-danger'
-  if (row.status === 'ambiguous' || row.status === 'suggested') return 'row-warning'
+  if (row.status === 'ambiguous' || row.status === 'suggested' || row.status === 'reject') return 'row-warning'
   return ''
 }
+
+/** 已勾选行里「通过 / 驳回」的条数（确认弹窗与按钮文案用） */
+const selectedApproveCount = computed(
+  () => selectedRows.value.filter((row) => row.status !== 'reject').length
+)
+const selectedRejectCount = computed(
+  () => selectedRows.value.filter((row) => row.status === 'reject').length
+)
 
 const handleFileChange = (uploadFile: { raw?: File }): void => {
   if (uploadFile.raw) addFiles([uploadFile.raw])
@@ -506,11 +516,17 @@ const clearImportFile = (): void => {
 const handleCommit = async (): Promise<void> => {
   const count = selectedPayload.value.length
   if (count === 0) return
+  const approve = selectedApproveCount.value
+  const reject = selectedRejectCount.value
+  const parts = [
+    approve > 0 ? `审核通过 ${approve} 条` : '',
+    reject > 0 ? `驳回 ${reject} 条（原因：无数据，会回补库存）` : '',
+  ].filter(Boolean)
   try {
     await ElMessageBox.confirm(
-      `确认将已勾选的 ${count} 条记录审核通过？通过后可在结算管理中生成结算批次。`,
-      '确认审核',
-      { confirmButtonText: '确认通过', cancelButtonText: '再看看', type: 'warning' }
+      `确认执行：${parts.join('、')}？执行后可在结算管理中查看结果。`,
+      '确认执行',
+      { confirmButtonText: '确认执行', cancelButtonText: '再看看', type: 'warning' }
     )
   } catch {
     return

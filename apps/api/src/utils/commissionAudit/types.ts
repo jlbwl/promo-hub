@@ -75,6 +75,7 @@ export interface CommissionAuditRow {
  * - not_found        本渠道待审核记录里没有候选
  * - already_reviewed 命中的记录已审核/已发放/已驳回（常见于重复上传同一张截图）
  * - duplicate        同一佣金记录被本批多条截图数据命中，全部转人工
+ * - reject           唯一命中且「数据反馈」为无数据：预置为驳回，确认后执行驳回
  */
 export type CommissionAuditMatchStatus =
   | 'matched'
@@ -84,6 +85,7 @@ export type CommissionAuditMatchStatus =
   | 'not_found'
   | 'already_reviewed'
   | 'duplicate'
+  | 'reject'
 
 /** 候选佣金记录摘要（用于人工挑选与结果核对） */
 export interface CommissionAuditCandidate {
@@ -111,6 +113,8 @@ export interface CommissionAuditMatch {
   candidates: CommissionAuditCandidate[]
   /** 是否使用了兜底规则（兜底命中的行默认不勾选） */
   fallback: boolean
+  /** status='reject' 时的驳回原因（来自截图「数据反馈」，如「无数据」） */
+  rejectReason?: string
 }
 
 /** 预览行 = 识别明细 + 匹配结果 */
@@ -125,6 +129,8 @@ export interface CommissionAuditSummary {
   notFound: number
   alreadyReviewed: number
   duplicate: number
+  /** 待驳回（数据反馈=无数据且唯一命中） */
+  reject: number
 }
 
 /** 单张截图的识别概况 */
@@ -168,6 +174,8 @@ export interface CommissionAuditCommitRowResult {
   message: string
   /** 成功时的订单摘要（客户 · 产品 · 金额），供操作日志使用 */
   orderSummary?: string
+  /** 本行的执行动作：通过 / 驳回 */
+  action?: 'approve' | 'reject'
 }
 
 export interface CommissionAuditCommitResult {

@@ -22,6 +22,7 @@ export type AiAuditMatchStatus =
   | 'not_found'
   | 'already_reviewed'
   | 'duplicate'
+  | 'reject'
 
 export interface AiAuditCandidate {
   orderId: string
@@ -54,6 +55,8 @@ export interface AiAuditRow {
   projectName?: string
   /** 数据来源：截图识别 / 粘贴 / CSV 导入 */
   source?: 'image' | 'paste' | 'csv'
+  /** status='reject' 时的驳回原因（来自截图「数据反馈」，如「无数据」） */
+  rejectReason?: string
   lowConfidenceFields: string[]
   /** 由相邻列还原的字段（如客户名称被 OCR 并进营业部名称列），前端标注来源 */
   recoveredFields?: string[]
@@ -78,6 +81,8 @@ export interface AiAuditSummary {
   notFound: number
   alreadyReviewed: number
   duplicate: number
+  /** 待驳回（数据反馈=无数据且唯一命中） */
+  reject: number
 }
 
 export interface AiAuditAnalyzeResult {
@@ -97,6 +102,8 @@ export interface AiAuditCommitRowResult {
   ok: boolean
   code: string
   message: string
+  /** 本行执行的动作：通过 / 驳回 */
+  action?: 'approve' | 'reject'
 }
 
 export interface AiAuditCommitResult {
@@ -113,6 +120,7 @@ const STATUS_LABELS: Record<AiAuditMatchStatus, string> = {
   not_found: '未命中',
   already_reviewed: '已审核',
   duplicate: '重复数据',
+  reject: '待驳回',
 }
 
 /** 结果状态标签类型 */
@@ -124,14 +132,18 @@ const STATUS_TYPES: Record<AiAuditMatchStatus, 'success' | 'warning' | 'danger' 
   not_found: 'info',
   already_reviewed: 'info',
   duplicate: 'danger',
+  reject: 'warning',
 }
 
 export const auditStatusLabel = (status: AiAuditMatchStatus): string => STATUS_LABELS[status] ?? status
 export const auditStatusType = (status: AiAuditMatchStatus): 'success' | 'warning' | 'danger' | 'info' =>
   STATUS_TYPES[status] ?? 'info'
 
-/** 允许勾选审核的状态：未命中/已审核/重复数据一律不允许（服务端同样会拒绝） */
-const SELECTABLE: AiAuditMatchStatus[] = ['matched', 'suggested', 'ambiguous', 'conflict']
+/** 允许勾选执行的状态：未命中/已审核/重复数据一律不允许（服务端同样会拒绝） */
+const SELECTABLE: AiAuditMatchStatus[] = ['matched', 'suggested', 'ambiguous', 'conflict', 'reject']
+
+/** 默认勾选的状态：唯一命中（通过）与待驳回（数据反馈无数据） */
+const DEFAULT_SELECTED: AiAuditMatchStatus[] = ['matched', 'reject']
 
 const MAX_IMAGES = 5
 
@@ -232,7 +244,7 @@ export function useCommissionAiAudit() {
       chosenOrder.value = {}
       for (const row of res.data.rows) {
         // 只有「唯一命中且无低置信关键字段」的行默认勾选，其余一律人工确认
-        selected.value[row.rowKey] = row.status === 'matched'
+        selected.value[row.rowKey] = DEFAULT_SELECTED.includes(row.status)
       }
       if (res.data.rows.length === 0) {
         ElMessage.warning('未从截图中解析出明细行，请确认截图清晰且包含表头')
@@ -265,7 +277,7 @@ export function useCommissionAiAudit() {
       selected.value = {}
       chosenOrder.value = {}
       for (const row of res.data.rows) {
-        selected.value[row.rowKey] = row.status === 'matched'
+        selected.value[row.rowKey] = DEFAULT_SELECTED.includes(row.status)
       }
       if (res.data.rows.length === 0) {
         ElMessage.warning('没有解析出数据行，请确认已包含表头（证券名称/姓名/号码）')

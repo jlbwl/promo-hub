@@ -21,6 +21,7 @@ import {
   parseCommissionGrids,
   parseOrderRemark,
   parseTabularText,
+  reviewActionOf,
   summarizeAuditRows,
   type CommissionAuditRow,
   type MatchableOrder,
@@ -937,11 +938,60 @@ describe('渠道清单匹配：库内没有券商维度时按姓名 + 手机号'
     expect(result[0].orderId).toBeNull()
   })
 
-  it('数据反馈不是「合格」时不进入审核', () => {
+  it('「未合格 / 不合格」等其他反馈值仍然不进入审核（口径未变）', () => {
     const orders = [orderOf({ id: 'o_1', optionLabel: '中行三方一拖三数据单-单1', userName: '柯紫钰', userPhone: '13507027621' })]
-    const result = matchCommissionRows([channelRowOf({ feedback: '无数据' })], orders)
+    const result = matchCommissionRows([channelRowOf({ feedback: '未合格' })], orders)
     expect(result[0].status).toBe('not_found')
     expect(result[0].reason).toContain('不是「合格」')
+  })
+
+  it('「无数据」且唯一命中 → 待驳回，原因无数据', () => {
+    const orders = [
+      orderOf({ id: 'o_1', optionLabel: '中行三方一拖三数据单-单1', userName: '柯紫钰', userPhone: '13507027621' }),
+    ]
+    const result = matchCommissionRows([channelRowOf({ feedback: '无数据' })], orders)
+    expect(result[0].status).toBe('reject')
+    expect(result[0].orderId).toBe('o_1')
+    expect(result[0].rejectReason).toBe('无数据')
+    expect(result[0].reason).toContain('驳回')
+    expect(summarizeAuditRows(result).reject).toBe(1)
+  })
+
+  it('「无数据」但没有唯一订单时不预置驳回，仍判未命中/多条命中', () => {
+    const ambiguous = matchCommissionRows(
+      [channelRowOf({ feedback: '无数据' })],
+      [
+        orderOf({ id: 'o_1', optionLabel: '中行三方一拖三数据单-单1', userName: '柯紫钰', userPhone: '13507027621' }),
+        orderOf({ id: 'o_2', optionLabel: '中行三方一拖三数据单-单2', userName: '柯紫钰', userPhone: '13507027621' }),
+      ]
+    )
+    expect(ambiguous[0].status).toBe('ambiguous')
+    expect(ambiguous[0].orderId).toBeNull()
+    expect(ambiguous[0].rejectReason).toBeUndefined()
+    expect(ambiguous[0].reason).toContain('未预置驳回')
+
+    const missing = matchCommissionRows(
+      [channelRowOf({ feedback: '无数据', phone: '13599990000' })],
+      [orderOf({ id: 'o_1', optionLabel: '中行三方一拖三数据单-单1', userName: '柯紫钰', userPhone: '13507027621' })]
+    )
+    expect(missing[0].status).toBe('not_found')
+    expect(missing[0].reason).toContain('未预置驳回')
+  })
+
+  it('「无数据」行已审核过时不改成待驳回', () => {
+    const orders = [
+      orderOf({ id: 'o_1', optionLabel: '中行三方一拖三数据单-单1', userName: '柯紫钰', userPhone: '13507027621', status: 'approved' }),
+    ]
+    const result = matchCommissionRows([channelRowOf({ feedback: '无数据' })], orders)
+    expect(result[0].status).toBe('already_reviewed')
+    expect(result[0].rejectReason).toBeUndefined()
+  })
+
+  it('确认执行的动作：待驳回行执行驳回（原因无数据），其余行执行通过', () => {
+    expect(reviewActionOf({ status: 'reject', rejectReason: '无数据' })).toEqual({ action: 'reject', reason: '无数据' })
+    // 原因为空时兜底为「无数据」，不产生空原因驳回
+    expect(reviewActionOf({ status: 'reject' })).toEqual({ action: 'reject', reason: '无数据' })
+    expect(reviewActionOf({ status: 'matched' })).toEqual({ action: 'approve' })
   })
 
   it('同一客户的两行指向同一条记录时不算「截图内重复」（身份字段为空不能用来判重）', () => {

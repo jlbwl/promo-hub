@@ -25,12 +25,14 @@ import { hashImage, saveCommissionAuditImage } from '../utils/commissionAuditSto
 import {
   DEFAULT_OPEN_DATE_WINDOW_DAYS,
   channelFieldOf,
+  isNoDataFeedback,
   matchCommissionRows,
   parseChannelListGrid,
   parseChannelRowText,
   parseCommissionGrids,
   parseTabularText,
   isQualifiedFeedback,
+  reviewActionOf,
   summarizeAuditRows,
 } from '../utils/commissionAudit/index.js'
 import type {
@@ -350,9 +352,12 @@ class CommissionAuditService {
       }
       for (const list of byImage.values()) {
         for (const row of list) {
-          if (!isQualifiedFeedback(row.feedback ?? '')) {
+          const feedback = row.feedback ?? ''
+          if (!isQualifiedFeedback(feedback)) {
             warnings.push(
-              `第 ${row.imageIndex + 1} 张第 ${row.rowIndex + 1} 行数据反馈为「${row.feedback ?? ''}」，已标记为不进入审核`
+              isNoDataFeedback(feedback)
+                ? `第 ${row.imageIndex + 1} 张第 ${row.rowIndex + 1} 行数据反馈为「无数据」，匹配到订单后将预置为驳回`
+                : `第 ${row.imageIndex + 1} 张第 ${row.rowIndex + 1} 行数据反馈为「${feedback}」，不是「合格」，不进入审核`
             )
           }
           rows.push(row)
@@ -432,9 +437,13 @@ class CommissionAuditService {
     )
     if (parsed.format === 'markdown') warnings.push('识别为 Markdown 表格：已忽略分隔行与空单元格')
     for (const entry of parsed.rows) {
-      if (!isQualifiedFeedback(entry.row.feedback ?? '')) {
-        warnings.push(`第 ${entry.row.rowIndex + 1} 行数据反馈为「${entry.row.feedback ?? ''}」，已标记为不进入审核`)
-      }
+      const feedback = entry.row.feedback ?? ''
+      if (isQualifiedFeedback(feedback)) continue
+      warnings.push(
+        isNoDataFeedback(feedback)
+          ? `第 ${entry.row.rowIndex + 1} 行数据反馈为「无数据」，匹配到订单后将预置为驳回`
+          : `第 ${entry.row.rowIndex + 1} 行数据反馈为「${feedback}」，不是「合格」，不进入审核`
+      )
     }
 
     const batchToken = randomUUID()
@@ -534,10 +543,17 @@ class CommissionAuditService {
               continue
             }
 
+            // 「无数据」的行预置为驳回：走同一条 reviewOrder 驳回链路（回补库存、写审计日志）
+            const { action, reason } = reviewActionOf(row)
+            const isReject = action === 'reject'
             await orderService.reviewOrder(orderId, {
-              action: 'approve',
-              // 唯一性已由匹配结论 + 操作者确认决定，这里跳过「同客户同产品」二次拦截
-              force: true,
+              action,
+              ...(isReject
+                ? { reason: reason ?? '无数据' }
+                : {
+                    // 唯一性已由匹配结论 + 操作者确认决定，这里跳过「同客户同产品」二次拦截
+                    force: true,
+                  }),
               ...(input.operator ? { operator: input.operator } : {}),
             })
             handled.add(orderId)
@@ -546,7 +562,8 @@ class CommissionAuditService {
               orderId,
               ok: true,
               code: 'OK',
-              message: '审核通过',
+              message: isReject ? `已驳回（原因：${row.rejectReason || '无数据'}）` : '审核通过',
+              action: isReject ? 'reject' : 'approve',
               orderSummary: `${order.userName || '未知客户'} · ${order.productName || '未命名产品'} · ¥${Number(order.productPrice || 0).toFixed(2)}`,
             })
           } catch (error) {

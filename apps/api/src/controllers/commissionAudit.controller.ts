@@ -145,6 +145,7 @@ export const commitCommissionAudit = async (req: Request, res: Response): Promis
     // M3：审核属于资金相关动作，逐单留审计轨迹（与单条审核同一口径）
     for (const item of result.results) {
       if (!item.ok) continue
+      const isReject = item.action === 'reject'
       await logAdminOperation(req, {
         operationType: 'update',
         targetType: 'order',
@@ -152,20 +153,20 @@ export const commitCommissionAudit = async (req: Request, res: Response): Promis
         targetName: item.orderSummary || item.orderId,
         reason: 'AI 一键审单',
         detail: buildAuditDetail({
-          summary: `AI 一键审单通过审核 ${item.orderId}`,
+          summary: `AI 一键审单${isReject ? '驳回' : '通过审核'} ${item.orderId}`,
           meta: {
             订单号: item.orderId,
             批次: batchToken,
             截图行: item.rowKey,
-            审核结果: '通过',
-            来源: 'AI 一键审单（截图识别 + 人工确认）',
+            审核结果: isReject ? `驳回（${item.message}）` : '通过',
+            来源: 'AI 一键审单（截图/导入识别 + 人工确认）',
           },
         }),
       })
     }
 
     const failed = result.summary.failed
-    sendSuccess(res, result, failed > 0 ? `已审核 ${result.summary.success} 条，${failed} 条失败` : `已审核 ${result.summary.success} 条`)
+    sendSuccess(res, result, failed > 0 ? `已执行 ${result.summary.success} 条，${failed} 条失败` : `已执行 ${result.summary.success} 条`)
   } catch (error) {
     const err = error as { code?: unknown; data?: unknown }
     if (typeof err.code === 'number' && err.code >= 400 && err.code <= 599) {

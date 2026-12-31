@@ -68,6 +68,7 @@ function previewOf(rows: AiAuditRow[]): AiAuditAnalyzeResult {
       notFound: 0,
       alreadyReviewed: 0,
       duplicate: 0,
+      reject: rows.filter((row) => row.status === 'reject').length,
     },
     rows,
     images: [],
@@ -135,6 +136,22 @@ describe('useCommissionAiAudit 勾选规则', () => {
     )
     expect(result?.summary.success).toBe(1)
     expect(api.preview.value).toBeNull()
+  })
+
+  it('「待驳回」行默认可勾选，并随命中行一起提交', async () => {
+    const api = useCommissionAiAudit()
+    const rejectRow = rowOf({ rowKey: '0-1', status: 'reject', orderId: 'o_reject', rejectReason: '无数据' })
+    vi.mocked(post).mockResolvedValueOnce({ data: previewOf([rowOf({ rowKey: '0-0' }), rejectRow]) } as never)
+
+    api.files.value = [new File(['x'], 'a.png', { type: 'image/png' })]
+    await api.analyze()
+
+    expect(api.canSelect(rejectRow)).toBe(true)
+    expect(api.selected.value['0-1']).toBe(true)
+    expect(api.selectedPayload.value).toEqual([
+      { rowKey: '0-0', orderId: 'o_1' },
+      { rowKey: '0-1', orderId: 'o_reject' },
+    ])
   })
 
   it('同一张图重复选择不会重复入列，超过 5 张时截断', () => {

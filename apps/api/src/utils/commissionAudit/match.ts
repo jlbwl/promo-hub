@@ -177,7 +177,35 @@ function compareRemarkCard(rowCard: string, remarkCard: string): 'match' | 'mism
   return left === right ? 'match' : 'mismatch'
 }
 
-/** 单行匹配（不含跨行重复判定） */
+/** 「无数据」反馈：匹配到唯一订单后预置为驳回，而不是跳过 */
+const NO_DATA_FEEDBACK = /无数据/
+
+/** 该行的数据反馈是否为「无数据」 */
+export function isNoDataFeedback(feedback: string): boolean {
+  return NO_DATA_FEEDBACK.test(String(feedback ?? ''))
+}
+
+/** 行级动作优先级：同一订单被多行命中时优先由「审核通过」的行占用 */
+function actionRank(row: CommissionAuditPreviewRow): number {
+  if (row.status === 'matched' || row.status === 'suggested') return 0
+  if (row.status === 'reject') return 1
+  return 2
+}
+
+/**
+ * 预览行 → 确认执行时的动作：待驳回的行执行驳回（原因来自截图「数据反馈」），其余执行通过。
+ * 抽成纯函数，保证「预览里看到什么」与「确认后执行什么」用同一套判定。
+ */
+export function reviewActionOf(row: Pick<CommissionAuditPreviewRow, 'status' | 'rejectReason'>): {
+  action: 'approve' | 'reject'
+  reason?: string
+} {
+  if (row.status === 'reject') return { action: 'reject', reason: row.rejectReason || '无数据' }
+  return { action: 'approve' }
+}
+
+/**
+ * 单行匹配（不含跨行重复判定） */
 export function matchRow(
   row: CommissionAuditRow,
   orders: MatchableOrder[],
@@ -186,9 +214,12 @@ export function matchRow(
   const nameMasked = isMaskedText(row.customerName)
   const dateWindowDays = options.dateWindowDays ?? DEFAULT_OPEN_DATE_WINDOW_DAYS
 
-  // 0) 渠道清单的「数据反馈」不是合格时，不进入审核（不能把「无数据」审成通过）
+  // 0) 「数据反馈」：
+  //    - 「无数据」不跳过，继续匹配，匹配到唯一订单后预置为「待驳回」（驳回原因=无数据）；
+  //    - 「未合格 / 不合格」等其他非合格值仍然不进入审核（保持原口径，不在此擅改）。
   const feedback = (row.feedback ?? '').trim()
-  if (feedback && !isQualifiedFeedback(feedback)) {
+  const isNoData = NO_DATA_FEEDBACK.test(feedback)
+  if (feedback && !isNoData && !isQualifiedFeedback(feedback)) {
     return {
       status: 'not_found',
       orderId: null,
@@ -228,6 +259,8 @@ export function matchRow(
     // 同一个人既有「中行三方一拖三」又有「工行三方」订单时，只按姓名 + 手机号会命中错误产品。
     const projectBank = bankKeyOf(row.projectName ?? '')
     const phoneHits: MatchableOrder[] = []
+    /** 同姓名同手机号但已不是待审核的记录：用于把「未命中」解释成「已审核过」 */
+    const reviewedHits: MatchableOrder[] = []
     let bankMismatched = 0
     let brokerMismatched = 0
     if (row.phone) {
@@ -245,7 +278,8 @@ export function matchRow(
           brokerMismatched += 1
           continue
         }
-        phoneHits.push(order)
+        if (order.status === 'pending') phoneHits.push(order)
+        else reviewedHits.push(order)
       }
     }
     const bankNote = projectBank ? `（已限定项目为「${projectBank}」类产品）` : ''
@@ -269,6 +303,16 @@ export function matchRow(
         matchedFields: ['客户名称', '手机号'],
         reason: `库内该产品不区分券商，按客户名称 + 手机号命中 ${phoneHits.length} 条待审核记录${bankNote}；截图里的券商（${row.brokerKey || row.brokerName}）在这些记录的备注里也没有对应券商，需人工指定是哪一条${bankSkipNote}${brokerSkipNote}`,
         candidates: phoneHits.slice(0, MAX_CANDIDATES).map(toCandidate),
+        fallback: false,
+      }
+    }
+    if (phoneHits.length === 0 && reviewedHits.length > 0) {
+      return {
+        status: 'already_reviewed',
+        orderId: null,
+        matchedFields: ['客户名称', '手机号'],
+        reason: `按客户名称 + 手机号命中的 ${reviewedHits.length} 条记录当前状态为「${reviewedHits[0].status}」，不是待审核；若为重复上传可忽略${bankSkipNote}${brokerSkipNote}`,
+        candidates: reviewedHits.slice(0, MAX_CANDIDATES).map(toCandidate),
         fallback: false,
       }
     }
@@ -613,6 +657,19 @@ export function matchCommissionRows(
     return matched
   })
 
+  // 「无数据」→ 待驳回：只有匹配到唯一订单时才预置驳回；匹配不到就保持原状态，绝不凭空驳回
+  for (const row of preview) {
+    if (!isNoDataFeedback(row.feedback ?? '')) continue
+    if (row.status === 'matched' || row.status === 'suggested') {
+      row.status = 'reject'
+      row.rejectReason = '无数据'
+      row.fallback = false
+      row.reason = `数据反馈为「无数据」，确认后将驳回该佣金记录（订单 ${row.orderId}）；驳回原因：无数据`
+    } else if (row.status !== 'already_reviewed' && row.status !== 'duplicate') {
+      row.reason = `${row.reason}；该行数据反馈为「无数据」，但没有匹配到唯一订单，未预置驳回`
+    }
+  }
+
   // 续页列结构不匹配：字段可能整体错位，命中结果一律降级为「待确认」，禁止自动勾选
   for (const row of preview) {
     if (!row.structureIssue) continue
@@ -647,7 +704,7 @@ export function matchCommissionRows(
     }
     const verified = list.filter((row) => row.matchedFields.includes('保证金账号'))
     const sorted = [...list].sort(
-      (a, b) => gapOf(a) - gapOf(b) || a.imageIndex - b.imageIndex || a.rowIndex - b.rowIndex
+      (a, b) => actionRank(a) - actionRank(b) || gapOf(a) - gapOf(b) || a.imageIndex - b.imageIndex || a.rowIndex - b.rowIndex
     )
     const primary = verified.length === 1 ? verified[0] : sorted[0]
     const others = sorted.filter((row) => row !== primary).map((row) => row.rowKey)
@@ -697,6 +754,7 @@ export function summarizeAuditRows(rows: CommissionAuditPreviewRow[]): Commissio
     notFound: 0,
     alreadyReviewed: 0,
     duplicate: 0,
+    reject: 0,
   }
   for (const row of rows) {
     if (row.status === 'matched') summary.matched += 1
@@ -706,6 +764,7 @@ export function summarizeAuditRows(rows: CommissionAuditPreviewRow[]): Commissio
     else if (row.status === 'not_found') summary.notFound += 1
     else if (row.status === 'already_reviewed') summary.alreadyReviewed += 1
     else if (row.status === 'duplicate') summary.duplicate += 1
+    else if (row.status === 'reject') summary.reject += 1
   }
   return summary
 }
