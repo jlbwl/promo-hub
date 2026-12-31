@@ -46,6 +46,7 @@ const serviceMock = vi.hoisted(() => ({
   getSelf: vi.fn(),
   issueWorkbenchTicket: vi.fn(),
   setStatusByManagerId: vi.fn(),
+  listPublishers: vi.fn(),
 }))
 
 const auditMock = vi.hoisted(() => ({ logAdminOperation: vi.fn(async () => undefined) }))
@@ -153,6 +154,7 @@ beforeEach(() => {
     applicationId: 'ma_1',
     phone: '13800138000',
   })
+  serviceMock.listPublishers.mockResolvedValue({ list: [], total: 0 })
 })
 
 describe('POST /admin/publishers 鉴权', () => {
@@ -186,10 +188,21 @@ describe('POST /admin/publishers 鉴权', () => {
   it('缺少 userId：400', async () => {
     const result = await request('POST', '/admin/publishers', {
       token: accessToken('a1', 'admin', '管理员A'),
-      body: {},
+      body: { remark: '已核验营业执照与法人身份' },
     })
 
     expect(result.status).toBe(400)
+    expect(serviceMock.openForUser).not.toHaveBeenCalled()
+  })
+
+  it('缺少核验备注：400，不触达服务层', async () => {
+    const result = await request('POST', '/admin/publishers', {
+      token: accessToken('a1', 'admin', '管理员A'),
+      body: { userId: 'u1', remark: '   ' },
+    })
+
+    expect(result.status).toBe(400)
+    expect(result.body.message).toBe('请填写核验备注')
     expect(serviceMock.openForUser).not.toHaveBeenCalled()
   })
 })
@@ -198,13 +211,14 @@ describe('POST /admin/publishers 开通与留痕', () => {
   it('管理员开通成功：调用服务层并写审核留痕（targetType=managerApplication）', async () => {
     const result = await request('POST', '/admin/publishers', {
       token: accessToken('a1', 'admin', '管理员A'),
-      body: { userId: 'u1' },
+      body: { userId: 'u1', remark: '已核验营业执照与法人身份' },
     })
 
     expect(result.status).toBe(200)
     // access token 链路不带 nickname，审核人沿用「入驻审核」同一口径：昵称缺失时落手机号
     expect(serviceMock.openForUser).toHaveBeenCalledWith({
       userId: 'u1',
+      remark: '已核验营业执照与法人身份',
       handledBy: '13800000000',
     })
     expect(auditMock.logAdminOperation).toHaveBeenCalledWith(
@@ -214,6 +228,7 @@ describe('POST /admin/publishers 开通与留痕', () => {
         targetType: 'managerApplication',
         targetId: 'ma_1',
         reason: '后台对已有用户一键开通放单资格',
+        detail: expect.stringContaining('已核验营业执照与法人身份'),
       })
     )
   })
@@ -225,11 +240,59 @@ describe('POST /admin/publishers 开通与留痕', () => {
 
     const result = await request('POST', '/admin/publishers', {
       token: accessToken('a1', 'admin', '管理员A'),
-      body: { userId: 'u1' },
+      body: { userId: 'u1', remark: '已核验营业执照与法人身份' },
     })
 
     expect(result.status).toBe(409)
     expect(result.body.message).toBe('该用户已开通放单资格，无需重复开通')
     expect(auditMock.logAdminOperation).not.toHaveBeenCalled()
+  })
+})
+
+describe('GET /admin/publishers 放单者列表', () => {
+  it('无 token：401，不触达服务层', async () => {
+    const result = await request('GET', '/admin/publishers')
+
+    expect(result.status).toBe(401)
+    expect(serviceMock.listPublishers).not.toHaveBeenCalled()
+  })
+
+  it('经理 token：403，不触达服务层', async () => {
+    const result = await request('GET', '/admin/publishers', {
+      token: accessToken('m1', 'manager'),
+    })
+
+    expect(result.status).toBe(403)
+    expect(serviceMock.listPublishers).not.toHaveBeenCalled()
+  })
+
+  it('管理员：按分页参数返回列表（默认 1 / 20）', async () => {
+    serviceMock.listPublishers.mockResolvedValue({
+      list: [
+        {
+          managerId: 'm_pub',
+          userId: 'u1',
+          phoneMasked: '138****8000',
+          userName: '团队A',
+          source: 'manual',
+          openedAt: '2026-12-31 10:00:00',
+          enabledAt: '2026-12-31 10:00:00',
+          status: 'active',
+          products: [],
+        },
+      ],
+      total: 1,
+    })
+
+    const result = await request('GET', '/admin/publishers', {
+      token: accessToken('a1', 'admin', '管理员A'),
+    })
+
+    expect(result.status).toBe(200)
+    expect(serviceMock.listPublishers).toHaveBeenCalledWith({ page: 1, pageSize: 20 })
+    const data = result.body.data as { list: unknown[]; total: number; page: number; pageSize: number }
+    expect(data.total).toBe(1)
+    expect(data.page).toBe(1)
+    expect(data.pageSize).toBe(20)
   })
 })

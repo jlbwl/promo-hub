@@ -1,11 +1,14 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { PoolConnection } from 'mysql2/promise'
-import { throwBadRequest, throwConflict, throwNotFound } from '@promo/shared'
+import { maskPhone, throwBadRequest, throwConflict, throwNotFound } from '@promo/shared'
 import {
   countManagerProducts,
+  countPublisherProfilesForAdmin,
   insertManager,
   insertManagerApplicationTx,
   insertPublisherProfile,
+  listPublisherProductsByManagerIds,
+  listPublisherProfilesForAdmin,
   queryOne,
   readManager,
   readManagerByPhone,
@@ -46,6 +49,21 @@ export interface PublisherSelfStatus {
   product: { id: string; title: string; status: string } | null
   enabledAt: string | null
   disabledAt: string | null
+}
+
+/** 管理端「放单者管理」列表项：手机号已脱敏，带走名下产品及状态 */
+export interface PublisherAdminListItem {
+  managerId: string
+  userId: string
+  phoneMasked: string
+  /** 用户端团队名，便于人工核对是哪一个用户 */
+  userName: string
+  /** apply=入驻申请 / manual=后台开通 */
+  source: string
+  openedAt: string
+  enabledAt: string | null
+  status: 'active' | 'disabled'
+  products: Array<{ id: string; title: string; status: string }>
 }
 
 /**
@@ -133,17 +151,65 @@ export const publisherAccountService = {
   },
 
   /**
+   * 管理端放单者列表：档案为主表，手机号脱敏，按开通时间倒序分页。
+   *
+   * 状态口径与 getSelf 一致：档案 active 且 managers active 才算「已开通」，
+   * 任一侧停用（含用户停用联动）都按「已停用」展示，避免运营误判入口可用性。
+   */
+  async listPublishers(params: { page?: number; pageSize?: number } = {}): Promise<{
+    list: PublisherAdminListItem[]
+    total: number
+  }> {
+    const page = Math.max(1, Math.floor(Number(params.page) || 1))
+    const pageSize = Math.min(100, Math.max(1, Math.floor(Number(params.pageSize) || 20)))
+
+    const [rows, total] = await Promise.all([
+      listPublisherProfilesForAdmin({ limit: pageSize, offset: (page - 1) * pageSize }),
+      countPublisherProfilesForAdmin(),
+    ])
+    const products = await listPublisherProductsByManagerIds(rows.map((row) => row.managerId))
+
+    const productsByManager = new Map<string, PublisherAdminListItem['products']>()
+    for (const product of products) {
+      const bucket = productsByManager.get(product.managerId) || []
+      bucket.push({ id: product.id, title: product.title, status: product.status })
+      productsByManager.set(product.managerId, bucket)
+    }
+
+    return {
+      total,
+      list: rows.map((row) => ({
+        managerId: row.managerId,
+        userId: row.userId,
+        phoneMasked: maskPhone(row.phone || ''),
+        userName: row.userTeamName || row.managerName || '',
+        source: row.source === 'apply' ? 'apply' : 'manual',
+        openedAt: row.openedAt || '',
+        enabledAt: row.enabledAt,
+        status:
+          row.profileStatus === 'active' && row.managerStatus === 'active' ? 'active' : 'disabled',
+        products: productsByManager.get(row.managerId) || [],
+      })),
+    }
+  },
+
+  /**
    * 管理员对已有用户一键开通放单资格。
    *
    * 与入驻审核同一套留痕：同一事务内新建一条 `manager_applications`（accountType=publisher）
    * 并走 reviewManagerApplication 置为 approved（写 handledBy / handledAt / managerId）；
-   * 后台开通走线下核验，证照字段留空，不伪造材料。
+   * 后台开通走线下核验，不伪造证照材料，但必须落一条「核验备注」（必填，最长 200 字）。
    * 只在用户账号存在且启用时可用；重复开通直接 409。
    */
   async openForUser(input: {
     userId: string
+    remark: string
     handledBy: string
   }): Promise<{ userId: string; managerId: string; applicationId: string; phone: string }> {
+    const remark = String(input.remark ?? '').trim()
+    if (!remark) throwBadRequest('请填写核验备注')
+    if (remark.length > 200) throwBadRequest('核验备注不能超过 200 个字符')
+
     const user = await readUser(input.userId)
     if (!user) throwNotFound('用户账号不存在，无法开通放单资格')
     if (user.status !== 'active') throwBadRequest('该用户账号已被停用，请先恢复用户状态后再开通')
@@ -194,7 +260,12 @@ export const publisherAccountService = {
         })
         const updated = await reviewManagerApplication(
           appId,
-          { status: 'approved', handledBy: input.handledBy, managerId },
+          {
+            status: 'approved',
+            reviewRemark: remark,
+            handledBy: input.handledBy,
+            managerId,
+          },
           conn
         )
         if (!updated) throwConflict('审核记录写入失败，请重试')

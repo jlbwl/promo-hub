@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  PUBLISHER_HIDDEN_PRODUCT_ACTIONS,
   PUBLISHER_LANDING_PATH,
   canPublisherVisit,
+  isPublisherProductActionHidden,
   isPublisherSession,
   readManagerAccountType,
 } from '../publisherSession'
@@ -64,5 +66,21 @@ describe('模块无副作用', () => {
   it('调用识别函数不写 localStorage', () => {
     isPublisherSession()
     expect(localStorage.getItem('manager_info')).toBeNull()
+  })
+})
+
+describe('按钮级收口清单', () => {
+  it('收口清单固定为「一键下架 + 海报批量添加」，新增按钮必须先改清单', () => {
+    expect([...PUBLISHER_HIDDEN_PRODUCT_ACTIONS]).toEqual(['batch-offline-all', 'poster-batch-add'])
+  })
+
+  it('放单者：两个批量入口都不渲染；普通经理：全部保留', () => {
+    localStorage.setItem('manager_info', JSON.stringify({ id: 'm1', accountType: 'publisher' }))
+    expect(isPublisherProductActionHidden('batch-offline-all')).toBe(true)
+    expect(isPublisherProductActionHidden('poster-batch-add')).toBe(true)
+
+    localStorage.setItem('manager_info', JSON.stringify({ id: 'm1' }))
+    expect(isPublisherProductActionHidden('batch-offline-all')).toBe(false)
+    expect(isPublisherProductActionHidden('poster-batch-add')).toBe(false)
   })
 })

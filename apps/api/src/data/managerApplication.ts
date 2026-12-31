@@ -31,6 +31,8 @@ export interface ManagerApplicationRow {
   teamName: string
   status: ManagerApplicationStatus
   rejectReason: string
+  /** 后台开通时填写的核验备注；入驻申请与历史记录为 null */
+  reviewRemark: string | null
   handledBy: string
   handledAt: string | null
   managerId: string
@@ -63,6 +65,8 @@ export interface ManagerApplicationListParams {
 export interface ManagerApplicationReviewInput {
   status: Extract<ManagerApplicationStatus, 'approved' | 'rejected'>
   rejectReason?: string
+  /** 后台开通必须落核验备注；入驻审核不传则保持 NULL */
+  reviewRemark?: string | null
   handledBy: string
   managerId?: string
 }
@@ -70,7 +74,7 @@ export interface ManagerApplicationReviewInput {
 const COLUMNS =
   'id, phone, accountType, licenseStorageKey, licenseFileName, licenseMime, licenseSize, ' +
   'idCardStorageKey, idCardFileName, idCardMime, idCardSize, ' +
-  'teamName, status, rejectReason, handledBy, handledAt, managerId, createdAt, updatedAt'
+  'teamName, status, rejectReason, reviewRemark, handledBy, handledAt, managerId, createdAt, updatedAt'
 
 export async function findManagerApplicationById(
   id: string
@@ -185,12 +189,13 @@ export async function reviewManagerApplication(
   conn?: PoolConnection
 ): Promise<boolean> {
   const sql = `UPDATE manager_applications
-      SET status = ?, rejectReason = ?, handledBy = ?, handledAt = NOW(),
+      SET status = ?, rejectReason = ?, reviewRemark = ?, handledBy = ?, handledAt = NOW(),
           managerId = ?, updatedAt = NOW()
     WHERE id = ? AND status = 'pending'`
   const params = [
     input.status,
     input.rejectReason || '',
+    input.reviewRemark ? String(input.reviewRemark).trim() : null,
     input.handledBy,
     input.managerId || '',
     id,

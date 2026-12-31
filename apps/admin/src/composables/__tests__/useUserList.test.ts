@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useUserList, type UserItem } from '../useUserList'
 
-const { get, post, put, del, msgSuccess, msgError, msgWarning, boxConfirm } = vi.hoisted(() => ({
+const { get, post, put, del, msgSuccess, msgError, msgWarning, boxConfirm, boxPrompt } = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   put: vi.fn(),
@@ -13,6 +13,7 @@ const { get, post, put, del, msgSuccess, msgError, msgWarning, boxConfirm } = vi
   msgError: vi.fn(),
   msgWarning: vi.fn(),
   boxConfirm: vi.fn(),
+  boxPrompt: vi.fn(),
 }))
 
 vi.mock('@promo/shared/utils/request', () => ({ get, post, put, del }))
@@ -21,7 +22,7 @@ vi.mock('@promo/shared/utils/logger', () => ({
 }))
 vi.mock('element-plus', () => ({
   ElMessage: { success: msgSuccess, error: msgError, warning: msgWarning },
-  ElMessageBox: { confirm: boxConfirm },
+  ElMessageBox: { confirm: boxConfirm, prompt: boxPrompt },
 }))
 
 const makeUser = (overrides: Partial<UserItem> = {}): UserItem => ({
@@ -251,23 +252,44 @@ describe('团队名编辑', () => {
 })
 
 describe('一键开通放单资格', () => {
-  it('确认后按用户 ID 开通，并提示去用户端进入', async () => {
-    boxConfirm.mockResolvedValue('confirm')
+  it('填写核验备注后按用户 ID 开通，并提示去用户端进入', async () => {
+    boxPrompt.mockResolvedValue({ value: '  已核验营业执照与法人身份  ' })
     post.mockResolvedValue({ code: 0, message: 'ok', data: null })
     const { handleOpenPublisher } = useUserList()
 
     await handleOpenPublisher(makeUser({ id: 'u1' }))
 
-    expect(post).toHaveBeenCalledWith('/admin/publishers', { userId: 'u1' })
-    const [message, title] = boxConfirm.mock.calls[0] as [string, string]
+    expect(post).toHaveBeenCalledWith('/admin/publishers', {
+      userId: 'u1',
+      remark: '已核验营业执照与法人身份',
+    })
+    const [message, title] = boxPrompt.mock.calls[0] as [string, string]
     expect(title).toBe('开通放单资格')
     expect(message).toContain('名额 1 个')
     expect(message).toContain('订单不支持预付款')
+    expect(message).toContain('核验备注')
     expect(msgSuccess).toHaveBeenCalledWith('已开通放单资格，可通知用户在「我的 - 我要放单」进入')
   })
 
+  it('核验备注为必填：空白输入被弹窗校验拦下', async () => {
+    const { handleOpenPublisher } = useUserList()
+
+    // 弹窗参数里的 inputValidator 是唯一的前端必填口径，直接按真实交互调用
+    boxPrompt.mockImplementation(async (_message, _title, options: { inputValidator: (v: string) => unknown }) => {
+      expect(options.inputValidator('   ')).toBe('请填写核验备注')
+      expect(options.inputValidator('已核验')).toBe(true)
+      expect(options.inputValidator('x'.repeat(201))).toBe('核验备注不能超过 200 个字符')
+      throw 'cancel'
+    })
+
+    await handleOpenPublisher(makeUser({ id: 'u1' }))
+
+    expect(post).not.toHaveBeenCalled()
+    expect(msgError).not.toHaveBeenCalled()
+  })
+
   it('取消确认：不发请求', async () => {
-    boxConfirm.mockRejectedValue('cancel')
+    boxPrompt.mockRejectedValue('cancel')
     const { handleOpenPublisher } = useUserList()
 
     await handleOpenPublisher(makeUser({ id: 'u1' }))
@@ -277,7 +299,7 @@ describe('一键开通放单资格', () => {
   })
 
   it('重复开通被服务端拦截（409）：原样展示后端文案', async () => {
-    boxConfirm.mockResolvedValue('confirm')
+    boxPrompt.mockResolvedValue({ value: '已核验' })
     post.mockRejectedValue(new Error('该用户已开通放单资格，无需重复开通'))
     const { handleOpenPublisher } = useUserList()
 

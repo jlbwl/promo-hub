@@ -3,6 +3,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { post, clearAuthStorage } from '@promo/shared/utils/request'
 import { resetManagerProfile } from './useManagerProfile'
 import { stopManagerUnreadPolling } from './useManagerUnread'
+import { resolveUserAppBaseUrl } from './userAppUrl'
 
 /**
  * 渠道经理退出登录：二次确认 → 停止轮询 → 吊销 refresh token → 清除本端登录态。
@@ -43,5 +44,40 @@ export function useManagerLogout() {
     return true
   }
 
-  return { confirmAndLogout }
+  /**
+   * 放单者「返回用户端」：退出放单工作台，只清经理端会话。
+   *
+   * 用户端与经理端各自独立存放登录态（user_token / manager_token），
+   * clearAuthStorage 按当前应用作用域清理，不会误清用户端登录态；
+   * 这里吊销的是经理端自己的 refresh token，同样不影响用户端会话。
+   */
+  const leaveToUserApp = async (): Promise<boolean> => {
+    try {
+      await ElMessageBox.confirm(
+        '返回用户端将退出放单工作台，只清除经理端登录状态，用户端登录态不受影响；若用户端登录已过期，返回后需重新登录。确定返回吗？',
+        '返回用户端',
+        { confirmButtonText: '返回用户端', cancelButtonText: '取消', type: 'warning' }
+      )
+    } catch {
+      // 用户取消操作
+      return false
+    }
+
+    resetManagerProfile()
+    stopManagerUnreadPolling()
+
+    // 只吊销经理端 refresh token（与用户端 refresh token 相互独立）
+    const refreshToken = localStorage.getItem('manager_refresh_token')
+    try {
+      await post('/auth/logout', refreshToken ? { refreshToken } : {})
+    } catch {
+      // 网络异常不阻塞返回
+    }
+    clearAuthStorage()
+    // 跨应用跳转必须整页导航，不能走经理端 router
+    window.location.href = resolveUserAppBaseUrl()
+    return true
+  }
+
+  return { confirmAndLogout, leaveToUserApp }
 }

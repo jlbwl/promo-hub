@@ -132,6 +132,73 @@ export async function updatePublisherProfileStatus(
 }
 
 /**
+ * 管理端「放单者管理」列表口径。
+ *
+ * 一张表看全「谁开的、什么来源、什么时候开的、现在能不能用、名下有哪些产品」：
+ * 档案表为主表，LEFT JOIN managers（手机号 / 账号状态）与 users（团队名）；
+ * 手机号出参在服务层统一脱敏，这里保留原值用于审计与人工核对。
+ */
+export interface PublisherAdminListRow {
+  userId: string
+  managerId: string
+  phone: string
+  managerName: string
+  managerStatus: string
+  profileStatus: string
+  source: string
+  enabledAt: string | null
+  disabledAt: string | null
+  openedAt: string
+  userTeamName: string
+}
+
+export async function listPublisherProfilesForAdmin(params: {
+  limit: number
+  offset: number
+}): Promise<PublisherAdminListRow[]> {
+  return (await query(
+    `SELECT p.userId, p.managerId, p.status AS profileStatus, p.source,
+            p.enabledAt, p.disabledAt, p.createdAt AS openedAt,
+            m.phone AS phone, m.name AS managerName, m.status AS managerStatus,
+            u.teamName AS userTeamName
+       FROM publisher_profiles p
+       LEFT JOIN managers m ON m.id = p.managerId
+       LEFT JOIN users u ON u.id = p.userId
+      ORDER BY p.createdAt DESC, p.managerId DESC
+      LIMIT ? OFFSET ?`,
+    [params.limit, params.offset]
+  )) as PublisherAdminListRow[]
+}
+
+export async function countPublisherProfilesForAdmin(): Promise<number> {
+  const row = await queryOne<{ total?: number | string | null }>(
+    'SELECT COUNT(*) AS total FROM publisher_profiles'
+  )
+  return Number(row?.total ?? 0)
+}
+
+export interface PublisherProductBriefRow {
+  id: string
+  managerId: string
+  title: string
+  status: string
+}
+
+/** 批量读取放单者名下产品（名额固定 1，但按列表口径返回全部行，避免与库层约束耦合） */
+export async function listPublisherProductsByManagerIds(
+  managerIds: string[]
+): Promise<PublisherProductBriefRow[]> {
+  if (managerIds.length === 0) return []
+  const placeholders = managerIds.map(() => '?').join(', ')
+  return (await query(
+    `SELECT id, managerId, title, status FROM products
+      WHERE managerId IN (${placeholders})
+      ORDER BY createdAt DESC, id DESC`,
+    managerIds
+  )) as PublisherProductBriefRow[]
+}
+
+/**
  * 未结清应缴（平台应收）统计。
  *
  * 口径：周期单据未确认即视为未结清，`dueAmountCents > 0` 才算欠款；

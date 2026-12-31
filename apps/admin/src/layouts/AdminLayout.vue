@@ -72,6 +72,9 @@
             <el-menu-item index="/managers">
               渠道管理
             </el-menu-item>
+            <el-menu-item index="/publishers">
+              放单者管理
+            </el-menu-item>
             <el-menu-item index="/manager-applications">
               <span>渠道经理入驻审核</span>
               <span

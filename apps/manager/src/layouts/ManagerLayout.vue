@@ -98,13 +98,24 @@
       </el-menu>
       <div class="drawer-footer">
         <span class="drawer-manager">{{ managerName }}</span>
-        <el-button
-          type="danger"
-          plain
-          @click="handleLogout"
-        >
-          退出登录
-        </el-button>
+        <div class="drawer-footer-actions">
+          <el-button
+            v-if="isPublisher"
+            type="primary"
+            plain
+            class="back-to-user-btn"
+            @click="handleBackToUser"
+          >
+            返回用户端
+          </el-button>
+          <el-button
+            type="danger"
+            plain
+            @click="handleLogout"
+          >
+            退出登录
+          </el-button>
+        </div>
       </div>
     </el-drawer>
   </div>
@@ -183,6 +194,15 @@
           </router-link>
           <span class="manager-name">{{ managerName }}</span>
           <el-button
+            v-if="isPublisher"
+            type="primary"
+            text
+            class="back-to-user-btn"
+            @click="handleBackToUser"
+          >
+            返回用户端
+          </el-button>
+          <el-button
             type="danger"
             text
             @click="handleLogout"
@@ -234,7 +254,7 @@ import {
 
 const route = useRoute()
 const { isMobile } = useIsMobile()
-const { confirmAndLogout } = useManagerLogout()
+const { confirmAndLogout, leaveToUserApp } = useManagerLogout()
 
 // 从环境变量读取 ICP 备案号，未配置时使用三端统一兜底值
 const icpNumber = import.meta.env.VITE_ICP_NUMBER || DEFAULT_ICP_NUMBER
@@ -438,6 +458,14 @@ const handleLogout = async () => {
     syncStopped = true
     stopProfileSync()
   })
+}
+
+// 放单者会话固定为「经理端子类型」，布局挂载后不会在同一页面切换身份
+const isPublisher = isPublisherSession()
+
+// 返回用户端：只退经理端会话，用户端登录态不动（语义见 useManagerLogout）
+const handleBackToUser = async () => {
+  await leaveToUserApp()
 }
 </script>
 
@@ -711,6 +739,14 @@ const handleLogout = async () => {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* 放单者会同时出现「返回用户端 / 退出登录」两个按钮，统一分组避免挤压 */
+  .drawer-footer-actions {
+    display: flex;
+    flex: none;
+    gap: 8px;
+    align-items: center;
   }
 }
 </style>

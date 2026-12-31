@@ -5,7 +5,7 @@
  * 轮询已改走统一请求层（get + silentAuth），这里直接 mock 请求层，不再 stub 全局 fetch。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { defineComponent, reactive } from 'vue'
+import { defineComponent, h, reactive } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { get } from '@promo/shared/utils/request'
 import { managerProfile, resetManagerProfile } from '../../composables/useManagerProfile'
@@ -53,6 +53,15 @@ const MenuItemStub = defineComponent({
   template: '<div class="menu-item-stub">{{ index }}</div>',
 })
 
+// 按钮需要渲染插槽文本，用于断言「返回用户端」入口是否出现
+// eslint-disable-next-line vue/one-component-per-file -- 测试用局部 stub
+const ButtonStub = defineComponent({
+  name: 'ElButton',
+  setup(_, { slots }) {
+    return () => h('button', slots.default?.())
+  },
+})
+
 const mountLayout = () => shallowMount(ManagerLayout, {
   global: {
     stubs: {
@@ -65,7 +74,7 @@ const mountLayout = () => shallowMount(ManagerLayout, {
       'el-menu-item': MenuItemStub,
       'el-icon': true,
       'el-drawer': true,
-      'el-button': true,
+      'el-button': ButtonStub,
       'el-badge': true,
       'router-link': true,
       'router-view': true,
@@ -143,6 +152,39 @@ describe('菜单收口：放单者只保留产品/佣金/结算', () => {
     expect(wrapper.text()).not.toContain('AI 工作台')
     expect(wrapper.text()).not.toContain('仪表盘')
     wrapper.unmount()
+  })
+
+  it('放单者顶栏渲染「返回用户端」，普通经理不渲染', async () => {
+    localStorage.setItem('manager_info', JSON.stringify({
+      id: 'm_1',
+      name: '放单者',
+      phone: '13800138000',
+      teamName: '',
+      accountType: 'publisher',
+    }))
+    vi.mocked(get).mockResolvedValue(okResponse({ ...profile(''), accountType: 'publisher' }))
+
+    const publisherWrapper = mountLayout()
+    await flushPromises()
+
+    expect(publisherWrapper.text()).toContain('返回用户端')
+    expect(publisherWrapper.text()).toContain('退出登录')
+    publisherWrapper.unmount()
+
+    localStorage.setItem('manager_info', JSON.stringify({
+      id: 'm_1',
+      name: '张经理',
+      phone: '13800138000',
+      teamName: '华东一区',
+    }))
+    vi.mocked(get).mockResolvedValue(okResponse(profile('华东一区')))
+
+    const managerWrapper = mountLayout()
+    await flushPromises()
+
+    expect(managerWrapper.text()).not.toContain('返回用户端')
+    expect(managerWrapper.text()).toContain('退出登录')
+    managerWrapper.unmount()
   })
 })
 

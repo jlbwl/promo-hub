@@ -103,16 +103,31 @@ export function useUserList() {
 
   /**
    * 一键开通放单资格：仅对已存在且启用的用户账号可用（服务端二次校验）。
-   * 开通会写入一条放单者审核记录并落操作日志，重复开通由服务端 409 拦截。
+   * 后台开通不走入驻表单，必须填写「核验备注」随审核记录留痕；
+   * 重复开通由服务端 409 拦截。
    */
   const handleOpenPublisher = async (row: UserItem) => {
     try {
-      await ElMessageBox.confirm(
-        `将为用户「${row.teamName || row.phone}」开通放单资格：名额 1 个、产品需平台审核、订单不支持预付款。确定开通吗？`,
+      const { value } = (await ElMessageBox.prompt(
+        `将为用户「${row.teamName || row.phone}」开通放单资格：名额 1 个、产品需平台审核、订单不支持预付款。请填写本次线下核验备注，备注会随审核记录留痕。`,
         '开通放单资格',
-        { confirmButtonText: '确定开通', cancelButtonText: '取消', type: 'warning' }
-      )
-      await post('/admin/publishers', { userId: row.id })
+        {
+          confirmButtonText: '确定开通',
+          cancelButtonText: '取消',
+          inputType: 'textarea',
+          inputPlaceholder: '请填写核验备注（如：已核验营业执照与法人身份，电话确认）',
+          inputValidator: (input: string) => {
+            const remark = String(input || '').trim()
+            if (!remark) return '请填写核验备注'
+            return remark.length > 200 ? '核验备注不能超过 200 个字符' : true
+          },
+          inputErrorMessage: '请填写核验备注',
+        }
+      )) as { value?: string }
+      const remark = String(value || '').trim()
+      if (!remark) return
+
+      await post('/admin/publishers', { userId: row.id, remark })
       ElMessage.success('已开通放单资格，可通知用户在「我的 - 我要放单」进入')
     } catch (error) {
       if (error !== 'cancel') {

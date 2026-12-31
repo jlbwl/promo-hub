@@ -170,6 +170,12 @@
               {{ row.rejectReason }}
             </div>
             <div
+              v-else-if="row.reviewRemark"
+              class="remark"
+            >
+              核验备注：{{ row.reviewRemark }}
+            </div>
+            <div
               v-else-if="row.managerId"
               class="muted"
             >
@@ -243,6 +249,7 @@
           <span>手机号：{{ row.phoneMasked || '—' }}</span>
           <span v-if="row.handledBy">审核人：{{ row.handledBy }} {{ formatTime(row.handledAt) }}</span>
           <span v-if="row.rejectReason">驳回原因：{{ row.rejectReason }}</span>
+          <span v-else-if="row.reviewRemark">核验备注：{{ row.reviewRemark }}</span>
         </div>
         <div class="card-actions">
           <el-button

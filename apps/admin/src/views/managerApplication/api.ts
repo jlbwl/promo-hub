@@ -16,6 +16,8 @@ export interface AdminManagerApplication {
   teamName: string
   status: ManagerApplicationStatus
   rejectReason: string
+  /** 后台开通时填写的核验备注；入驻申请为空串 */
+  reviewRemark: string
   handledBy: string
   handledAt: string | null
   managerId: string

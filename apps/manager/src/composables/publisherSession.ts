@@ -35,3 +35,22 @@ export const isPublisherSession = (): boolean => readManagerAccountType() === 'p
 export function canPublisherVisit(path: string): boolean {
   return PUBLISHER_ALLOWED_PREFIXES.some(base => path === base || path.startsWith(`${base}/`))
 }
+
+/**
+ * 放单者不可用的产品管理按钮（按钮级收口清单）。
+ *
+ * - batch-offline-all：一键下架（批量危险操作）
+ * - poster-batch-add：海报批量添加（AI 批量识别二维码与券商名称）
+ *
+ * 只做视觉收口：不渲染入口，服务端权限与 403 校验一律不放宽。
+ */
+export type PublisherHiddenProductAction = 'batch-offline-all' | 'poster-batch-add'
+
+export const PUBLISHER_HIDDEN_PRODUCT_ACTIONS: readonly PublisherHiddenProductAction[] = [
+  'batch-offline-all',
+  'poster-batch-add',
+]
+
+export function isPublisherProductActionHidden(action: PublisherHiddenProductAction): boolean {
+  return isPublisherSession() && PUBLISHER_HIDDEN_PRODUCT_ACTIONS.includes(action)
+}

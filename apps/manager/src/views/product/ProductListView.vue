@@ -67,6 +67,7 @@
       </el-button>
       <div style="flex: 1;" />
       <el-button
+        v-if="!hideOfflineAll"
         type="warning"
         plain
         :loading="offlineAllLoading"
@@ -148,6 +149,7 @@
         新建产品
       </el-button>
       <el-button
+        v-if="!hideOfflineAll"
         type="warning"
         plain
         class="mobile-offline-btn"
@@ -513,10 +515,17 @@ import { usePullToRefresh } from '@promo/shared/composables/usePullToRefresh'
 import SkeletonList from '@promo/shared/components/SkeletonList.vue'
 import PullRefreshHint from '@promo/shared/components/PullRefreshHint.vue'
 import SwipeActionCell from '@promo/shared/components/SwipeActionCell.vue'
+import { isPublisherProductActionHidden } from '../../composables/publisherSession'
 
 const router = useRouter()
 const route = useRoute()
 const { isMobile } = useIsMobile()
+
+/**
+ * 放单者按钮级收口（纯视觉，不放宽服务端 403）：
+ * 批量下架对放单者不可用，直接不渲染，避免点了才报错。
+ */
+const hideOfflineAll = isPublisherProductActionHidden('batch-offline-all')
 
 const pageRef = ref<HTMLElement | null>(null)
 

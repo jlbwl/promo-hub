@@ -1,6 +1,6 @@
 import { Request, Response } from 'express'
 import { AppError, ErrorCode, HttpStatus, throwBadRequest } from '@promo/shared'
-import { asyncHandler, sendSuccess } from '../utils/response.js'
+import { asyncHandler, sendPagination, sendSuccess } from '../utils/response.js'
 import { publisherAccountService } from '../services/PublisherAccountService.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
@@ -41,11 +41,17 @@ export const createMyWorkbenchTicket = asyncHandler(
 /** POST /admin/publishers —— 管理员对已有用户一键开通放单资格 */
 export const openPublisherForUser = asyncHandler(
   async (req: Request, res: Response): Promise<void> => {
-    const userId = String((req.body as { userId?: unknown } | undefined)?.userId ?? '').trim()
+    const body = req.body as { userId?: unknown; remark?: unknown } | undefined
+    const userId = String(body?.userId ?? '').trim()
     if (!userId) throwBadRequest('请选择要开通放单资格的用户')
+
+    // 后台开通不走入驻表单，核验过程必须留痕：备注必填（服务层再校验一次长度与空值）
+    const remark = typeof body?.remark === 'string' ? body.remark.trim() : ''
+    if (!remark) throwBadRequest('请填写核验备注')
 
     const result = await publisherAccountService.openForUser({
       userId,
+      remark,
       handledBy: req.user?.nickname || req.user?.phone || '未知管理员',
     })
 
@@ -63,6 +69,7 @@ export const openPublisherForUser = asyncHandler(
           放单主体ID: result.managerId,
           审核记录ID: result.applicationId,
           放单名额: 1,
+          核验备注: remark,
         },
       }),
     })
@@ -70,6 +77,17 @@ export const openPublisherForUser = asyncHandler(
     sendSuccess(res, result, '已开通放单资格')
   }
 )
+
+/** GET /admin/publishers —— 放单者管理列表（手机号脱敏、来源、开通时间、状态、名下产品） */
+export const listPublishers = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const page = Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1)
+  const pageSize = Math.min(
+    100,
+    Math.max(1, Number.parseInt(String(req.query.pageSize ?? '20'), 10) || 20)
+  )
+  const { list, total } = await publisherAccountService.listPublishers({ page, pageSize })
+  sendPagination(res, list, total, page, pageSize)
+})
 
 /** PUT /admin/publishers/:managerId/status */
 export const updatePublisherStatus = asyncHandler(

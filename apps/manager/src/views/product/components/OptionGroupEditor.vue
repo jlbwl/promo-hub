@@ -5,6 +5,7 @@
       <span style="font-size: 13px; color: #606266;">用户使用时需选择的选项（如套餐、规格等）</span>
       <div>
         <el-button
+          v-if="!hidePosterBatchAdd"
           type="primary"
           size="small"
           @click="openBatchAdd"
@@ -159,6 +160,13 @@ import { ElMessageBox, type UploadFile } from 'element-plus'
 import { Plus, PictureFilled } from '@element-plus/icons-vue'
 import PosterBatchAddDialog from './PosterBatchAddDialog.vue'
 import type { BatchOptionRow, ProductOptionItem } from '../composables/useProductEdit'
+import { isPublisherProductActionHidden } from '../../../composables/publisherSession'
+
+/**
+ * 放单者按钮级收口：海报批量识别（AI 批量添加）不在放单者可用范围内，
+ * 直接不渲染入口；服务端能力与权限不放宽。
+ */
+const hidePosterBatchAdd = isPublisherProductActionHidden('poster-batch-add')
 
 const props = defineProps<{
   options: ProductOptionItem[]
