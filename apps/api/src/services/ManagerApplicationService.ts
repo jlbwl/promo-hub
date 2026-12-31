@@ -16,12 +16,16 @@ import {
   insertManagerApplication,
   listManagerApplications,
   readManagerByPhone,
+  readPublisherProfileByUserId,
+  readUserByPhone,
   reviewManagerApplication,
   type ManagerApplicationRow,
   type ManagerApplicationStatus,
 } from '../data/index.js'
+import { withTransaction } from '../db.js'
 import { validatePlainText } from '../utils/textInput.js'
 import { ensureValidTeamName, withTeamNameReservation } from './TeamNameService.js'
+import { activatePublisherProfileTx } from './PublisherAccountService.js'
 import logger from '../utils/logger.js'
 
 /**
@@ -58,6 +62,8 @@ export interface UploadedApplicationDoc {
 export interface ManagerApplicationSubmitInput {
   phone?: string
   teamName?: string
+  /** 申请类型：缺省按渠道经理入驻处理 */
+  accountType?: string
   license?: UploadedApplicationDoc
   idCard?: UploadedApplicationDoc
 }
@@ -66,6 +72,8 @@ export interface ManagerApplicationSubmitInput {
 export interface ManagerApplicationView {
   id: string
   phoneMasked: string
+  /** 申请类型：management 端据此区分「渠道入驻」与「放单者开通」 */
+  accountType: 'manager' | 'publisher'
   teamName: string
   status: ManagerApplicationStatus
   rejectReason: string
@@ -117,6 +125,7 @@ function toView(row: ManagerApplicationRow): ManagerApplicationView {
   return {
     id: row.id,
     phoneMasked: maskPhone(row.phone),
+    accountType: row.accountType === 'publisher' ? 'publisher' : 'manager',
     teamName: row.teamName,
     status: row.status,
     rejectReason: row.rejectReason,
@@ -159,6 +168,8 @@ export const managerApplicationService = {
     const phone = normalizePhone(input.phone)
     if (!PHONE_PATTERN.test(phone)) throwBadRequest('请输入正确的法人实名手机号')
 
+    const accountType: 'manager' | 'publisher' = input.accountType === 'publisher' ? 'publisher' : 'manager'
+
     assertDoc(input.license, '营业执照')
     assertDoc(input.idCard, '法人身份证头像页')
 
@@ -168,6 +179,14 @@ export const managerApplicationService = {
       allowEmpty: true,
     })
     if (teamNameError) throwBadRequest(teamNameError)
+
+    // 放单者必须能对应到一个用户端账号（publisher_profiles.userId 主键），否则审核通过时无主体可绑
+    if (accountType === 'publisher') {
+      const applicant = await readUserByPhone(phone)
+      if (!applicant) {
+        throwBadRequest('该手机号尚未注册用户端账号，请先用该手机号注册后再申请放单')
+      }
+    }
 
     // 已是渠道经理的手机号无需再走入驻审核，也避免审核通过时与唯一索引冲突
     const existingManager = await readManagerByPhone(phone)
@@ -179,6 +198,7 @@ export const managerApplicationService = {
     try {
       const created = await insertManagerApplication({
         phone,
+        accountType,
         licenseStorageKey: input.license.storageKey,
         licenseFileName: input.license.fileName,
         licenseMime: input.license.mime,
@@ -187,7 +207,8 @@ export const managerApplicationService = {
         idCardFileName: input.idCard.fileName,
         idCardMime: input.idCard.mime,
         idCardSize: input.idCard.size,
-        teamName: (input.teamName ?? '').trim(),
+        // 放单者团队名置空（Q7 已决策）
+        teamName: accountType === 'publisher' ? '' : (input.teamName ?? '').trim(),
       })
       logger.info('[manager-application] 入驻申请已提交', {
         applicationId: created.id,
@@ -346,6 +367,11 @@ export const managerApplicationService = {
 
     if (action !== 'approve') throwBadRequest('审核动作不正确')
 
+    // 放单者开通：同一套材料与审核记录，通过后额外建 publisher_profiles（Q7/Q11）
+    if (application.accountType === 'publisher') {
+      return approvePublisherApplication(application, { handledBy })
+    }
+
     // 手机号唯一性：沿用 managers.phone 唯一索引口径，先给出可读提示
     const existingManager = await readManagerByPhone(application.phone)
     if (existingManager) throwConflict('该手机号已是渠道经理账号，请核实后处理')
@@ -397,6 +423,84 @@ export const managerApplicationService = {
     })
     return { application: toView(latest), managerId, teamName }
   },
+}
+
+/**
+ * 放单者开通（审核通过）。
+ *
+ * 与渠道经理入驻的差异只有三点：
+ * 1. `managers.accountType = 'publisher'`（鉴权仍 role=manager，复用经理端页面）；
+ * 2. `teamName` 置空（Q7 已决策，批次名回退 manager.name），不占用团队名注册表；
+ * 3. 同一事务内写 `publisher_profiles`（userId 主键 + managerId 唯一）。
+ */
+async function approvePublisherApplication(
+  application: ManagerApplicationRow,
+  options: { handledBy: string }
+): Promise<ManagerApplicationReviewResult> {
+  const id = application.id
+  const { handledBy } = options
+
+  const applicant = await readUserByPhone(application.phone)
+  if (!applicant) {
+    throwBadRequest('该手机号尚未注册用户端账号，无法开通放单资格')
+  }
+  if (applicant.status !== 'active') {
+    throwBadRequest('该手机号对应的用户账号已被停用，请先恢复用户状态后再审核')
+  }
+  const existingProfile = await readPublisherProfileByUserId(applicant.id)
+  if (existingProfile) {
+    throwConflict('该用户已开通放单资格，无需重复开通')
+  }
+  const existingManager = await readManagerByPhone(application.phone)
+  if (existingManager) throwConflict('该手机号已有经理账号，请核实后处理')
+
+  const managerId = `m_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 6)}`
+  // 不含手机号等个人信息；管理端与批次名都能识别这是放单者主体
+  const managerName = `放单者${application.id.slice(-6)}`
+
+  try {
+    await withTransaction(async (conn) => {
+      await insertManager(
+        {
+          id: managerId,
+          username: managerName,
+          name: managerName,
+          teamName: '',
+          phone: application.phone,
+          password: '',
+          role: 'manager',
+          accountType: 'publisher',
+          status: 'active',
+        },
+        conn
+      )
+      await activatePublisherProfileTx(conn, {
+        userId: applicant.id,
+        managerId,
+        source: 'apply',
+      })
+      const updated = await reviewManagerApplication(
+        id,
+        { status: 'approved', handledBy, managerId },
+        conn
+      )
+      if (!updated) throwConflict('该申请已处理，请刷新后查看')
+    })
+  } catch (error) {
+    if (isDuplicateKeyError(error)) {
+      throwConflict('该手机号或该用户已存在放单身份，请核实后处理')
+    }
+    throw error
+  }
+
+  const latest = await findManagerApplicationById(id)
+  if (!latest) throwNotFound('入驻申请不存在')
+  logger.info('[manager-application] 放单者开通审核通过', {
+    applicationId: id,
+    managerId,
+    phone: maskPhone(application.phone),
+  })
+  return { application: toView(latest), managerId, teamName: '' }
 }
 
 export type ManagerApplicationService = typeof managerApplicationService

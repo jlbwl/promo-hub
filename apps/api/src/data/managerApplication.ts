@@ -18,6 +18,8 @@ export type ManagerApplicationStatus = 'pending' | 'approved' | 'rejected'
 export interface ManagerApplicationRow {
   id: string
   phone: string
+  /** 申请类型：manager=渠道经理入驻 / publisher=放单者开通 */
+  accountType: 'manager' | 'publisher'
   licenseStorageKey: string
   licenseFileName: string
   licenseMime: string
@@ -38,6 +40,8 @@ export interface ManagerApplicationRow {
 
 export interface ManagerApplicationInput {
   phone: string
+  /** 申请类型：缺省按渠道经理入驻处理，行为与历史一致 */
+  accountType?: 'manager' | 'publisher'
   licenseStorageKey: string
   licenseFileName: string
   licenseMime: string
@@ -64,7 +68,7 @@ export interface ManagerApplicationReviewInput {
 }
 
 const COLUMNS =
-  'id, phone, licenseStorageKey, licenseFileName, licenseMime, licenseSize, ' +
+  'id, phone, accountType, licenseStorageKey, licenseFileName, licenseMime, licenseSize, ' +
   'idCardStorageKey, idCardFileName, idCardMime, idCardSize, ' +
   'teamName, status, rejectReason, handledBy, handledAt, managerId, createdAt, updatedAt'
 
@@ -112,13 +116,14 @@ export async function insertManagerApplication(
   const id = `ma_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 8)}`
   await query(
     `INSERT INTO manager_applications
-       (id, phone, licenseStorageKey, licenseFileName, licenseMime, licenseSize,
+       (id, phone, accountType, licenseStorageKey, licenseFileName, licenseMime, licenseSize,
         idCardStorageKey, idCardFileName, idCardMime, idCardSize,
         teamName, status, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NOW(), NOW())`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NOW(), NOW())`,
     [
       id,
       input.phone,
+      input.accountType === 'publisher' ? 'publisher' : 'manager',
       input.licenseStorageKey,
       input.licenseFileName,
       input.licenseMime,

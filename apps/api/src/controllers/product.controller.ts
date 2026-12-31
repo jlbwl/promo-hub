@@ -6,11 +6,13 @@ import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { sanitizeRichText } from '../utils/sanitize.js'
 import { normalizeProductFields, validateProductFields } from '../utils/productFields.js'
 import { productService } from '../services/index.js'
-import { assertPublisherProductQuota } from '../services/PublisherQuota.js'
+import { assertPublisherProductQuota, warnPublisherProductChurn } from '../services/PublisherQuota.js'
 import { productTeamScopeService, shouldApplyTeamScope } from '../services/ProductTeamScopeService.js'
 import { teamNameKeyOf } from '../services/TeamNameService.js'
 import { readDispatchTagByProductId } from '../data/dispatchSnapshot.js'
+import { readProduct } from '../data/index.js'
 import logger from '../utils/logger.js'
+import { logAdminOperation } from '../utils/auditLog.js'
 import { ResourcePermissionChecker } from '../middleware/resourcePermission.js'
 import { env } from '../config/env.js'
 
@@ -249,6 +251,17 @@ export const createProduct = async (req: Request, res: Response): Promise<void> 
 
     const savedProduct = await productService.createProduct(productData as never, user?.role)
     logger.info('[ProductController] 产品创建成功', { productId: savedProduct.id })
+    // 放单者建品留痕 + 换品计数告警（§7.2 R4：只记数与告警，不改业务结果）
+    if (savedProduct.ownerType === 'publisher') {
+      await logAdminOperation(req, {
+        operationType: 'create',
+        targetType: 'product',
+        targetId: savedProduct.id,
+        targetName: savedProduct.title || savedProduct.id,
+        reason: '放单者新建产品（需平台审核后上架）',
+      })
+      await warnPublisherProductChurn(savedProduct.managerId || '')
+    }
     // 同链接冲突提示（已自动下架低价二手单）随成功文案一起返回
     const notice = (savedProduct as Product & { linkConflictNotice?: string }).linkConflictNotice
     sendSuccess(res, savedProduct, notice ? `创建成功；${notice}` : '创建成功')
@@ -369,8 +382,24 @@ export const deleteProductById = async (req: Request, res: Response): Promise<vo
       managerId
     })
 
+    // 放单者删品前取标题用于审计留痕（删后无行可查）
+    const publisherProduct =
+      user?.accountType === 'publisher' ? await readProduct(id).catch(() => null) : null
+
     await productService.deleteProduct(id, managerId)
     logger.info('[ProductController] 产品删除成功', { productId: id })
+
+    if (user?.accountType === 'publisher') {
+      await logAdminOperation(req, {
+        operationType: 'delete',
+        targetType: 'product',
+        targetId: id,
+        targetName: publisherProduct?.title || id,
+        reason: '放单者删除产品（换品留痕）',
+      })
+      await warnPublisherProductChurn(managerId || user.id)
+    }
+
     sendSuccess(res, null, '删除成功')
   } catch (error) {
     logger.error('[ProductController] 删除产品失败', {

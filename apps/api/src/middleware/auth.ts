@@ -15,10 +15,15 @@ import { env } from '../config/env.js'
 // 开发/测试环境使用固定占位密钥并输出告警。
 const JWT_SECRET = env.jwtSecret
 
+/** 经理账号子类型：放单者复用 role=manager，仅用该字段区分（方案 §3.2） */
+export type AuthAccountType = 'manager' | 'publisher'
+
 export interface AuthUser {
   id: string
   phone: string
   role: 'admin' | 'manager' | 'user'
+  /** 仅 role=manager 时有意义；缺失一律按普通渠道经理处理 */
+  accountType?: AuthAccountType
   nickname?: string
   teamName?: string
   token?: string
@@ -37,6 +42,8 @@ interface JwtPayload {
   id: string
   phone: string
   role: AuthUser['role']
+  /** 经理账号子类型：随令牌签发，白名单中间件据此拦截放单者 */
+  accountType?: AuthAccountType
   type?: string
   // 令牌版本：改密后与缓存中的当前版本不一致即拒绝刷新
   authVersion?: string
@@ -240,6 +247,8 @@ async function loadCurrentIdentity(role: AuthUser['role'], id: string): Promise<
         phone: manager.phone || '',
         // 仅在数据库明确降级为 user 时下调，其余取值一律按 manager 处理，避免通过数据字段提权
         role: manager.role === 'user' ? 'user' : 'manager',
+        // 账号子类型以库为准：刷新时重新读取，放单者不会被旧令牌抬成渠道经理
+        accountType: manager.accountType === 'publisher' ? 'publisher' : 'manager',
         nickname: manager.name,
         teamName: manager.teamName || '',
       }
@@ -312,6 +321,7 @@ export function generateAuthToken(user: AuthUser): string {
       id: user.id,
       phone: user.phone,
       role: user.role,
+      ...(user.accountType ? { accountType: user.accountType } : {}),
       type: 'access',
     },
     JWT_SECRET,
@@ -328,7 +338,14 @@ export async function generateRefreshToken(user: AuthUser): Promise<string> {
   // 令牌版本随账号当前版本签发；改密后版本递增，旧令牌刷新时即被拒绝。
   const authVersion = await readAuthVersion(cacheService, user.id)
   const refreshToken = jwt.sign(
-    { id: user.id, phone: user.phone, role: user.role, type: 'refresh', authVersion },
+    {
+      id: user.id,
+      phone: user.phone,
+      role: user.role,
+      ...(user.accountType ? { accountType: user.accountType } : {}),
+      type: 'refresh',
+      authVersion,
+    },
     JWT_SECRET,
     isAdmin ? {} : { expiresIn: REFRESH_TOKEN_TTL }
   )
@@ -364,6 +381,9 @@ function verifyAuthToken(token: string): AuthUser | null {
       id: decoded.id,
       phone: decoded.phone,
       role: decoded.role,
+      ...(decoded.role === 'manager'
+        ? { accountType: decoded.accountType === 'publisher' ? 'publisher' : 'manager' }
+        : {}),
       token
     }
   } catch {
@@ -421,6 +441,9 @@ export const authMiddleware = (allowedRoles?: Array<'admin' | 'manager' | 'user'
               id: decoded.id,
               phone: decoded.phone,
               role: decoded.role,
+              ...(decoded.role === 'manager'
+                ? { accountType: decoded.accountType === 'publisher' ? 'publisher' : 'manager' }
+                : {}),
               token: newTokens.token
             }
             
@@ -667,6 +690,9 @@ export const attachUser: RequestHandler = async (req, res, next) => {
             id: decoded.id,
             phone: decoded.phone,
             role: decoded.role,
+            ...(decoded.role === 'manager'
+              ? { accountType: decoded.accountType === 'publisher' ? 'publisher' : 'manager' }
+              : {}),
             token: newTokens.token,
           }
           res.setHeader('X-New-Token', newTokens.token)
@@ -694,5 +720,31 @@ export const requireAuth = authMiddleware()
 export const requireAdmin = authMiddleware(['admin'])
 
 export const requireManager = authMiddleware(['admin', 'manager'])
+
+/**
+ * 渠道经理专用（拒绝放单者）。
+ *
+ * 放单者复用 role=manager 以复用经理端页面，因此凡是「放单者不应具备」的能力
+ * （AI 工作台、批量下架、AI 一键审单、订单自审、线索/ROI、收藏、导出等）都必须
+ * 显式挂这里，而不是沿用 requireManager —— 漏挂一条就是越权面（方案 §3.2/附录 A）。
+ */
+export const requireFullManager: RequestHandler = (req, res, next) => {
+  // 透传底层中间件的 Promise，便于调用方（含单测）await 完整鉴权链路
+  return requireManager(req, res, (error?: unknown) => {
+    if (error) {
+      next(error)
+      return
+    }
+    if (req.user?.role === 'manager' && req.user.accountType === 'publisher') {
+      res.status(403).json({
+        code: 403,
+        message: '放单者账号不支持该操作',
+        data: null,
+      })
+      return
+    }
+    next()
+  })
+}
 
 export const requireUser = authMiddleware(['admin', 'user'])

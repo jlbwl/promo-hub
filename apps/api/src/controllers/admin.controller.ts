@@ -331,12 +331,18 @@ export const adminUpdateProductPrepayRatio = async (req: Request, res: Response)
       return sendError(res, parsed.message, 400)
     }
 
-    const product = await queryOne<{ id: string; title: string; prepayRatio: number | string | null }>(
-      'SELECT id, title, prepayRatio FROM products WHERE id = ?',
-      [id]
-    )
+    const product = await queryOne<{
+      id: string
+      title: string
+      prepayRatio: number | string | null
+      ownerType?: string | null
+    }>('SELECT id, title, prepayRatio, ownerType FROM products WHERE id = ?', [id])
     if (!product) {
       return sendError(res, '产品不存在', 404)
+    }
+    // 预付强制点 3（后台唯一改预付入口）：放单者产品不支持预付，避免运营一键绕过建品/改品约束
+    if (product.ownerType === 'publisher') {
+      return sendError(res, '放单者产品不支持预付', 400)
     }
 
     const before = product.prepayRatio === null || product.prepayRatio === undefined

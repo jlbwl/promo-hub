@@ -148,6 +148,8 @@ export interface User {
 
 export interface Manager extends User {
   role: UserRole
+  /** 账号子类型：manager=渠道经理 / publisher=放单者（见「我要放单」方案 §3.2） */
+  accountType?: 'manager' | 'publisher'
   username?: string
   totalCommission?: number
   managedUserCount?: number

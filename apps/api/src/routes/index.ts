@@ -22,6 +22,7 @@ import marketingLinkRoutes from './marketingLink.routes.js'
 import notificationRoutes from './notification.routes.js'
 import managerNotificationRoutes from './managerNotification.routes.js'
 import managerApplicationRoutes from './managerApplication.routes.js'
+import publisherRoutes from './publisher.routes.js'
 import aiWorkbenchRoutes from './aiWorkbench.routes.js'
 import commissionAuditRoutes from './commissionAudit.routes.js'
 
@@ -61,6 +62,8 @@ router.use(notificationRoutes)
 router.use(managerNotificationRoutes)
 // 渠道经理入驻申请：公开表单提交 + 管理端审核（通过后创建启用态渠道账号）
 router.use(managerApplicationRoutes)
+// 放单者（经理账号子类型）：用户端自助身份/工作台票据 + 运营启停
+router.use(publisherRoutes)
 // 渠道经理 AI 工作台：价格表 + 资料文件识别预览与变更提交
 router.use(aiWorkbenchRoutes)
 // 渠道经理佣金 AI 一键审单：截图识别 + 逐条匹配预览，人工确认后批量通过审核

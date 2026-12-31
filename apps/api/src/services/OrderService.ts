@@ -20,6 +20,7 @@ import {
   getOrdersPaginated,
   readOrderUserOptions,
   readProduct,
+  readManager,
   readCommissionByOrderId,
   applyOrderReview,
   findDuplicateOrder,
@@ -674,6 +675,14 @@ export class OrderServiceImpl implements OrderService {
       throwBadRequest('请填写正确的手机号')
     }
 
+    // Q8 已决策：禁止放单者用本人手机号做单自己发布的产品（自审自单闭环的第一道口）
+    if (product.ownerType === 'publisher') {
+      const owner = await readManager(product.managerId as string)
+      if (owner?.phone && owner.phone === cleanPhone) {
+        throwForbidden('不能使用放单者本人手机号做单自己发布的产品')
+      }
+    }
+
     // P0-2: 强制使用服务端传入的 userId（来自 req.user.id 或分享归因）
     // 忽略客户端传入的 userId，防止业绩污染
     // 防御兜底：controller 已 401 拦截无归属请求，此处二次防线，严禁生成无归属订单
@@ -800,7 +809,8 @@ export class OrderServiceImpl implements OrderService {
           productName: product.title,
           priceCents: Math.round((Number(product.price) || 0) * 100),
           channelPriceCents,
-          prepayRatio: product.prepayRatio ?? null,
+          // 预付强制点 4（下单快照）：放单者产品无论产品行被谁改成什么值，快照一律 0 预付
+          prepayRatio: product.ownerType === 'publisher' ? 0 : (product.prepayRatio ?? null),
         })
         await withTransaction(async (conn) => {
           // 选项额度与库存扣减、订单落库必须同一事务：额度校验失败时不会扣库存也不会建单

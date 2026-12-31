@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { requireAdmin, requireManager } from '../middleware/auth.js'
+import { requireAdmin, requireFullManager } from '../middleware/auth.js'
 import {
   addLeadFollowHandler,
   listLeadFollowLogsHandler,
@@ -23,11 +23,11 @@ import { asyncHandler } from '../utils/response.js'
  */
 const router: Router = Router()
 
-router.get('/admin/leads', requireManager, asyncHandler(listLeadSourceHandler))
+router.get('/admin/leads', requireFullManager, asyncHandler(listLeadSourceHandler))
 // 跟进闭环（manager / admin）：读写 growth 的 follow_status 与 lead_follow_logs
-router.get('/admin/leads/:leadId/follow-logs', requireManager, asyncHandler(listLeadFollowLogsHandler))
-router.post('/admin/leads/:leadId/follow', requireManager, asyncHandler(addLeadFollowHandler))
-router.put('/admin/leads/:leadId/status', requireManager, asyncHandler(updateLeadFollowStatusHandler))
+router.get('/admin/leads/:leadId/follow-logs', requireFullManager, asyncHandler(listLeadFollowLogsHandler))
+router.post('/admin/leads/:leadId/follow', requireFullManager, asyncHandler(addLeadFollowHandler))
+router.put('/admin/leads/:leadId/status', requireFullManager, asyncHandler(updateLeadFollowStatusHandler))
 router.post('/admin/leads/:leadId/reveal-phone', requireAdmin, asyncHandler(revealLeadPhoneHandler))
 // 撤回/删除会清空 PII 且不可恢复：仅 admin（与共识撤回口径一致）
 router.post('/admin/leads/:leadId/revoke', requireAdmin, asyncHandler(revokeLeadHandler))

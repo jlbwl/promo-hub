@@ -9,7 +9,7 @@
  */
 import { Router } from 'express'
 import multer from 'multer'
-import { requireManager } from '../middleware/auth.js'
+import { requireFullManager } from '../middleware/auth.js'
 import { aiWorkbenchLimiter } from '../middleware/rateLimit.js'
 import { analyzeAiWorkbench, commitAiWorkbench } from '../controllers/aiWorkbench.controller.js'
 
@@ -35,7 +35,7 @@ const upload = multer({
 router.post(
   '/ai-workbench/analyze',
   aiWorkbenchLimiter,
-  requireManager,
+  requireFullManager,
   upload.fields([
     { name: 'priceSheet', maxCount: 1 },
     { name: 'docs', maxCount: 20 }
@@ -43,6 +43,6 @@ router.post(
   analyzeAiWorkbench
 )
 
-router.post('/ai-workbench/commit', aiWorkbenchLimiter, requireManager, commitAiWorkbench)
+router.post('/ai-workbench/commit', aiWorkbenchLimiter, requireFullManager, commitAiWorkbench)
 
 export default router

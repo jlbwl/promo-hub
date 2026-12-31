@@ -32,6 +32,8 @@ interface FakeState {
   otherTeamItems: Row[]
   /** legacy_team_payout 历史批次 ID：这些批次内的订单不由团队尾款回写 settled */
   legacyBatchIds: string[]
+  /** 源批次（尾款双重前置 A+B 判定用）：默认已复核 + 已交款确认 */
+  batches: Row[]
   commissionRows: Row[]
   conn: { query: ReturnType<typeof vi.fn> }
 }
@@ -153,6 +155,15 @@ function makeState(overrides: Partial<FakeState> = {}): FakeState {
     vouchers: ['v1'],
     otherTeamItems: [],
     legacyBatchIds: [],
+    batches: [
+      {
+        id: 'b1',
+        batchNo: 'B20261123001',
+        status: 'completed',
+        fundingConfirmedAt: '2026-11-23 09:30:00',
+        fundingConfirmedBy: 'admin1',
+      },
+    ],
     commissionRows: [{ orderId: 'o1', status: 'pending', paidAt: null }],
     conn: { query: vi.fn() },
     ...overrides,
@@ -163,6 +174,10 @@ function makeState(overrides: Partial<FakeState> = {}): FakeState {
 
     if (text.startsWith('SELECT * FROM team_tail_settlements WHERE id = ?')) {
       return [state.header?.id === params[0] ? [state.header] : []]
+    }
+    if (text.startsWith('SELECT id, batchNo, status, fundingConfirmedAt, fundingConfirmedBy FROM settlement_batches')) {
+      const batch = state.batches.find((row) => row.id === String(params[0]))
+      return [batch ? [batch] : []]
     }
     if (text.startsWith('UPDATE team_tail_settlements')) {
       if (text.includes("SET status = 'draft'")) {
@@ -1102,5 +1117,115 @@ describe('团队尾款打款', () => {
     expect(result.unsettledOrderCount).toBe(1)
     expect(state.orders[0].status).toBe('pending_payment')
     expect(state.commissionRows[0].status).toBe('pending')
+  })
+})
+
+describe('团队尾款双重前置（§12.7）', () => {
+  const batch = (overrides: Row = {}): Row => ({
+    id: 'b1',
+    batchNo: 'B20261123001',
+    status: 'completed',
+    fundingConfirmedAt: '2026-11-23 09:30:00',
+    fundingConfirmedBy: 'admin1',
+    ...overrides,
+  })
+
+  it('批次未复核通过：确认被 409 语义拦截（BATCH_NOT_REVIEWED），快照保持 draft', async () => {
+    const state = makeState({
+      header: baseHeader({ status: 'draft', netAmountCents: 1300 }),
+      items: [baseItem({ snapshotTailCents: 1300, qualifiedTailCents: 1300, netCents: 1300 })],
+      batches: [batch({ status: 'funded_pending_review', fundingConfirmedAt: null, fundingConfirmedBy: null })],
+    })
+    install(state)
+
+    const result = await confirmTeamTailSettlement({
+      id: 'tts1',
+      remark: '',
+      carryoverMemo: '',
+      operator: ADMIN,
+    })
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.reason).toBe('BATCH_NOT_REVIEWED')
+    expect(result.missingConditions).toEqual(['REVIEW', 'FUNDING'])
+    expect(state.header.status).toBe('draft')
+  })
+
+  it('已复核但未交款确认：确认被拦截（BATCH_FUNDING_NOT_CONFIRMED）', async () => {
+    const state = makeState({
+      header: baseHeader({ status: 'draft', netAmountCents: 1300 }),
+      items: [baseItem({ snapshotTailCents: 1300, qualifiedTailCents: 1300, netCents: 1300 })],
+      batches: [batch({ fundingConfirmedAt: null, fundingConfirmedBy: '' })],
+    })
+    install(state)
+
+    const result = await confirmTeamTailSettlement({
+      id: 'tts1',
+      remark: '',
+      carryoverMemo: '',
+      operator: ADMIN,
+    })
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.reason).toBe('BATCH_FUNDING_NOT_CONFIRMED')
+    expect(result.missingConditions).toEqual(['FUNDING'])
+  })
+
+  it('确认后批次被撤销再打款：打款事务内二次校验仍拦截，订单与结算单零变化', async () => {
+    const state = makeState({
+      header: baseHeader({ status: 'confirmed', netAmountCents: 1300 }),
+      items: [baseItem({ snapshotTailCents: 1300, qualifiedTailCents: 1300, netCents: 1300 })],
+      orders: [baseOrder({ status: 'pending_payment' })],
+    })
+    install(state)
+
+    // 竞态：确认之后、打款之前批次撤销（复核与交款确认同时失效）
+    state.batches[0] = batch({
+      status: 'pending_funding',
+      fundingConfirmedAt: null,
+      fundingConfirmedBy: null,
+    })
+
+    const result = await payTeamTailSettlement({
+      id: 'tts1',
+      amountCents: 1300,
+      voucherId: 'v1',
+      voucherNo: 'SN20261123001',
+      remark: '',
+      operator: ADMIN,
+    })
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.reason).toBe('BATCH_NOT_REVIEWED')
+    expect(state.header.status).toBe('confirmed')
+    expect(state.orders[0].status).toBe('pending_payment')
+    expect(state.commissionRows[0].status).toBe('pending')
+  })
+
+  it('源批次缺失：打款被拦截（BATCH_MISSING）', async () => {
+    const state = makeState({
+      header: baseHeader({ status: 'confirmed', netAmountCents: 1300 }),
+      items: [baseItem({ snapshotTailCents: 1300, qualifiedTailCents: 1300, netCents: 1300 })],
+      orders: [baseOrder({ status: 'pending_payment' })],
+      batches: [],
+    })
+    install(state)
+
+    const result = await payTeamTailSettlement({
+      id: 'tts1',
+      amountCents: 1300,
+      voucherId: 'v1',
+      voucherNo: 'SN20261123001',
+      remark: '',
+      operator: ADMIN,
+    })
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.reason).toBe('BATCH_MISSING')
+    expect(state.header.status).toBe('confirmed')
   })
 })

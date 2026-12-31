@@ -247,6 +247,53 @@ describe('markSettlementPaidTx 标记已打款', () => {
 
     expect(result).toEqual({ ok: false, reason: 'SETTLEMENT_CANCELED' })
   })
+
+  it('尾款双重前置：源批次未复核通过时拦截（BATCH_NOT_REVIEWED），不写打款流水', async () => {
+    const conn = setupConn([
+      [[{ orderId: 'o1' }]],
+      [[{ id: 'o1', completedAt: '2026-11-21 12:00:00' }]],
+      [[tailRow]],
+      [[]],
+      [[{ payoutBatchId: 'b1' }]],
+      [[{ id: 'b1', batchNo: 'B20261121001', status: 'pending_funding', fundingConfirmedAt: null, fundingConfirmedBy: '' }]],
+    ])
+
+    const result = await markSettlementPaidTx({
+      settlementId: 'cs_tail',
+      voucherId: '',
+      remark: '',
+      ...operator,
+    })
+
+    expect(result).toMatchObject({
+      ok: false,
+      reason: 'BATCH_NOT_REVIEWED',
+      batchId: 'b1',
+      batchNo: 'B20261121001',
+      missingConditions: ['REVIEW', 'FUNDING'],
+    })
+    expect(sqls(conn).some((sql) => sql.includes('INSERT INTO commission_settlement_operations'))).toBe(false)
+  })
+
+  it('尾款双重前置：订单未加入任何批次时拦截（BATCH_MISSING）', async () => {
+    const conn = setupConn([
+      [[{ orderId: 'o1' }]],
+      [[{ id: 'o1', completedAt: '2026-11-21 12:00:00' }]],
+      [[tailRow]],
+      [[]],
+      [[{ payoutBatchId: null }]],
+    ])
+
+    const result = await markSettlementPaidTx({
+      settlementId: 'cs_tail',
+      voucherId: '',
+      remark: '',
+      ...operator,
+    })
+
+    expect(result).toMatchObject({ ok: false, reason: 'BATCH_MISSING' })
+    expect(sqls(conn).some((sql) => sql.includes('INSERT INTO commission_settlement_operations'))).toBe(false)
+  })
 })
 
 describe('cancelPrepaySettlementTx / restorePrepaySettlementTx', () => {

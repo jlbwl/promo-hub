@@ -4,6 +4,7 @@ import { query, queryOne, withTransaction } from '../db.js'
 import logger from '../utils/logger.js'
 import { beijingWallClockToIso } from './utils.js'
 import { TxAbort, type TxConn } from './settlement.js'
+import { assertOrderPayoutBatchReadyTx } from './settlementPayoutGate.js'
 import type { CommissionSnapshotDraft } from '../utils/commissionSnapshot.js'
 import { toYuan } from '../utils/moneyDualWrite.js'
 
@@ -1433,6 +1434,13 @@ export type MarkSettlementPaidResult =
         | 'SETTLEMENT_OFFSET'
         | 'VOUCHER_NOT_FOUND'
         | 'ORDER_IN_TEAM_SETTLEMENT'
+        | 'BATCH_MISSING'
+        | 'BATCH_NOT_REVIEWED'
+        | 'BATCH_FUNDING_NOT_CONFIRMED'
+      /** 尾款双重前置拦截时的定位信息（§12.7） */
+      batchId?: string
+      batchNo?: string
+      missingConditions?: Array<'REVIEW' | 'FUNDING'>
     }
 
 export interface SettlementStageActionInput extends SettlementOperatorFields {
@@ -1963,6 +1971,19 @@ export async function markSettlementPaidTx(
       locked.settlement.settleStage === 'tail' &&
       deriveStageState(locked.actions) === 'pending'
     ) {
+      // 尾款双重前置（§12.7）：源批次复核通过 + 交款确认，事务内二次校验。
+      // 放在「仍可打款」分支内，避免已打款历史流水被新规则改写返回码。
+      const gate = await assertOrderPayoutBatchReadyTx(conn, locked.settlement.orderId)
+      if (!gate.ok) {
+        return {
+          ok: false,
+          reason: gate.reason,
+          batchId: gate.batchId,
+          batchNo: gate.batchNo,
+          missingConditions: gate.missingConditions,
+        }
+      }
+
       const [teamRows] = await conn.query(
         `SELECT h.status, h.settlementNo
            FROM team_tail_settlement_items i

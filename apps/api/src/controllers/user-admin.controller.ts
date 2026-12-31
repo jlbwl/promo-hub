@@ -22,6 +22,7 @@ import {
 import { renameTeamName } from '../services/TeamNameService.js'
 import { userService } from '../services/UserService.js'
 import { managerService } from '../services/ManagerService.js'
+import { publisherAccountService } from '../services/PublisherAccountService.js'
 
 /** 状态展示文案 */
 const statusLabel = (status?: string): string => (status === 'active' ? '启用' : status ? '禁用' : '-')
@@ -210,6 +211,8 @@ async function deleteUserById(userId: string): Promise<void> {
   // H6：不再物理删除资金记录。停用账号并清理登录态，
   // orders / commissions 保留用于对账、审计与纠纷举证
   await userService.disableUserAndPurge(userId)
+  // Q11：用户删除/停用联动停用放单资格并下架其产品（失败不阻断用户主流程）
+  await publisherAccountService.syncUserStatus(userId, 'disabled').catch(() => false)
 }
 
 /**
@@ -247,7 +250,11 @@ export const updateUserStatus = asyncHandler(
     if (user) {
       // 定点更新，避免全量读改写
       await updateUser(userId, { status })
-      logger.info('User status updated', { userId, status })
+      // Q11：用户停用联动停用放单资格并下架其产品（恢复启用不自动恢复放单资格）
+      const publisherDisabled = await publisherAccountService
+        .syncUserStatus(userId, status)
+        .catch(() => false)
+      logger.info('User status updated', { userId, status, publisherDisabled })
       const oldStatusLabel = statusLabel(user.status)
       const newStatusLabel = status === 'active' ? '启用' : '禁用'
       await logAdminOperation(req, {
@@ -256,7 +263,7 @@ export const updateUserStatus = asyncHandler(
         targetId: userId,
         targetName: user.nickname || user.phone || userId,
         detail: buildAuditDetail({
-          summary: `状态更新：${oldStatusLabel} → ${newStatusLabel}`,
+          summary: `状态更新：${oldStatusLabel} → ${newStatusLabel}${publisherDisabled ? '（联动停用放单资格并下架其产品）' : ''}`,
           changes: [
             { field: 'status', label: '状态', from: oldStatusLabel, to: newStatusLabel },
           ],

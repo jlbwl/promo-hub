@@ -12,6 +12,7 @@ vi.mock('../../data/index.js', () => ({
   readDeletedOrders: vi.fn(),
   purgeOrder: vi.fn(),
   readProduct: vi.fn(),
+  readManager: vi.fn().mockResolvedValue(null),
   readCommissionByOrderId: vi.fn(),
   updateCommission: vi.fn(),
   applyOrderReview: vi.fn(),
@@ -31,7 +32,7 @@ vi.mock('../../db.js', () => {
   }
 })
 
-import { readProduct, insertOrder, insertCommissionSnapshotTx } from '../../data/index.js'
+import { readProduct, readManager, insertOrder, insertCommissionSnapshotTx } from '../../data/index.js'
 import { query } from '../../db.js'
 
 const baseOrder = {
@@ -121,5 +122,50 @@ describe('OrderService 渠道价 / 放单价 双价落库', () => {
       expect.anything(),
       expect.objectContaining({ channelPriceCents: 5000 })
     )
+  })
+
+  it('放单者产品：即使产品行 prepayRatio 被改成 30，下单快照仍为 0 预付、尾款全额', async () => {
+    vi.mocked(readProduct).mockResolvedValue({
+      id: 'p1',
+      status: 'published',
+      managerId: 'm1',
+      title: '放单产品',
+      price: 100,
+      channelPrice: 120,
+      stock: -1,
+      prepayRatio: 30,
+      ownerType: 'publisher',
+    } as never)
+
+    await orderService.createOrder(baseOrder)
+
+    const snapshot = vi.mocked(insertCommissionSnapshotTx).mock.calls[0][1] as {
+      prepayAmountCents: number
+      tailAmountCents: number
+    }
+    expect(snapshot.prepayAmountCents).toBe(0)
+    expect(snapshot.tailAmountCents).toBe(10000)
+  })
+
+  it('放单者用本人手机号做单自己的产品：直接拒绝（Q8）', async () => {
+    vi.mocked(readProduct).mockResolvedValue({
+      id: 'p1',
+      status: 'published',
+      managerId: 'm1',
+      title: '放单产品',
+      price: 100,
+      stock: -1,
+      ownerType: 'publisher',
+    } as never)
+    vi.mocked(readManager).mockResolvedValue({
+      id: 'm1',
+      phone: '13400005565',
+      accountType: 'publisher',
+    } as never)
+
+    await expect(orderService.createOrder(baseOrder)).rejects.toThrow(
+      '不能使用放单者本人手机号做单自己发布的产品'
+    )
+    expect(insertOrder).not.toHaveBeenCalled()
   })
 })

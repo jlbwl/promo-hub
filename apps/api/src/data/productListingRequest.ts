@@ -13,7 +13,8 @@ import { likeContains } from '../utils/like.js'
 export type ProductListingRequestStatus = 'pending' | 'approved' | 'rejected'
 
 /** 工单来源：经理提交（含历史数据）/ AI 工作台生成草稿自动提交 */
-export type ProductListingRequestSource = 'manager' | 'ai_workbench'
+/** 工单来源：manager=经理主动申请 / ai_workbench=AI 批量草稿 / publisher=放单者强制审核 */
+export type ProductListingRequestSource = 'manager' | 'ai_workbench' | 'publisher'
 
 export interface ProductListingRequestRow {
   id: string
@@ -75,7 +76,11 @@ export async function upsertPendingListingRequest(
   input: ProductListingRequestInput
 ): Promise<ProductListingRequestRow> {
   const source: ProductListingRequestSource =
-    input.source === 'ai_workbench' ? 'ai_workbench' : 'manager'
+    input.source === 'ai_workbench'
+      ? 'ai_workbench'
+      : input.source === 'publisher'
+        ? 'publisher'
+        : 'manager'
   const existing = await findPendingListingRequestByProductId(input.productId)
   if (existing) {
     await query(

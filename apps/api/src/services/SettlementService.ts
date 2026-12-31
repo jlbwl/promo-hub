@@ -64,6 +64,7 @@ import {
   type CustomerRecord,
 } from '../data/index.js'
 import { formatMySQLDateTime, toBeijingText } from '../data/utils.js'
+import { BATCH_PAYOUT_GATE_MESSAGES } from '../data/settlementPayoutGate.js'
 import { toVoucherApiUrl } from '../utils/settlementVoucherStorage.js'
 import { resolveChannelPriceCents } from '../utils/channelPrice.js'
 import { maskPhone } from '../utils/phone.js'
@@ -1356,6 +1357,15 @@ export class SettlementService {
             '订单已在其他已确认/已打款的团队结算单中',
             { conflicts: result.conflicts || [] }
           )
+        case 'BATCH_MISSING':
+        case 'BATCH_NOT_REVIEWED':
+        case 'BATCH_FUNDING_NOT_CONFIRMED':
+          // 尾款双重前置（§12.7）：确认阶段只做预检提示，打款时还会再校验一次
+          return conflict(result.reason, BATCH_PAYOUT_GATE_MESSAGES[result.reason], {
+            batchId: result.batchId || '',
+            batchNo: result.batchNo || '',
+            missingConditions: result.missingConditions || [],
+          })
         default:
           return conflict(
             'TEAM_SETTLEMENT_CONFIRM_FAILED',
@@ -1395,6 +1405,15 @@ export class SettlementService {
           return throwNotFound('团队尾款结算单不存在')
         case 'NOT_CONFIRMED':
           return conflict('TEAM_SETTLEMENT_NOT_CONFIRMED', '请先确认快照后再打款')
+        case 'BATCH_MISSING':
+        case 'BATCH_NOT_REVIEWED':
+        case 'BATCH_FUNDING_NOT_CONFIRMED':
+          // 尾款双重前置（§12.7）：打款事务内二次校验后的拦截
+          return conflict(result.reason, BATCH_PAYOUT_GATE_MESSAGES[result.reason], {
+            batchId: result.batchId || '',
+            batchNo: result.batchNo || '',
+            missingConditions: result.missingConditions || [],
+          })
         case 'NO_PAYMENT_REQUIRED':
           return conflict(
             'TEAM_SETTLEMENT_NO_PAYMENT',

@@ -5,6 +5,7 @@ import { beijingWallClockToIso, formatMySQLDateTime } from './utils.js'
 import { beijingCompactStamp } from '../utils/timezone.js'
 import { applyMarkPaidTx, deriveStageState, insertOperationTx } from './commissionSettlement.js'
 import type { SettlementBatchRow, TxConn } from './settlement.js'
+import { assertBatchPayoutReadyTx } from './settlementPayoutGate.js'
 import { toYuan } from '../utils/moneyDualWrite.js'
 import {
   readTeamTailPreview,
@@ -243,8 +244,20 @@ export type ConfirmTeamTailSettlementResult =
     }
   | {
       ok: false
-      reason: 'NOT_FOUND' | 'ALREADY_PAID' | 'NOT_DRAFT' | 'ORDER_CONFLICT' | 'DEDUCTION_CONFLICT'
+      reason:
+        | 'NOT_FOUND'
+        | 'ALREADY_PAID'
+        | 'NOT_DRAFT'
+        | 'ORDER_CONFLICT'
+        | 'DEDUCTION_CONFLICT'
+        | 'BATCH_MISSING'
+        | 'BATCH_NOT_REVIEWED'
+        | 'BATCH_FUNDING_NOT_CONFIRMED'
       conflicts?: TeamTailSettlementOrderConflict[]
+      /** 尾款双重前置拦截时的定位信息（§12.7） */
+      batchId?: string
+      batchNo?: string
+      missingConditions?: Array<'REVIEW' | 'FUNDING'>
     }
 
 export type PayTeamTailSettlementResult =
@@ -270,12 +283,19 @@ export type PayTeamTailSettlementResult =
         | 'SNAPSHOT_ITEM_INVALID'
         | 'TAIL_ALREADY_PAID'
         | 'TAIL_STATE_INVALID'
+        | 'BATCH_MISSING'
+        | 'BATCH_NOT_REVIEWED'
+        | 'BATCH_FUNDING_NOT_CONFIRMED'
         | 'VOUCHER_NOT_FOUND'
         | 'ORDER_NOT_PAYABLE'
         | 'DEDUCTION_CONFLICT'
       expectedNetAmountCents?: number
       conflicts?: TeamTailSettlementOrderConflict[]
       orderId?: string
+      /** 尾款双重前置拦截时的定位信息（§12.7） */
+      batchId?: string
+      batchNo?: string
+      missingConditions?: Array<'REVIEW' | 'FUNDING'>
     }
 
 /** 确认后退回 draft：记录操作人与原因，允许重新生成/重算 */
@@ -2084,6 +2104,18 @@ export async function confirmTeamTailSettlement(params: {
         return { ok: false as const, reason: 'NOT_DRAFT' as const }
       }
 
+      // 尾款双重前置（§12.7）：确认阶段先做 fail-fast 预检，不替代打款时的二次校验
+      const gate = await assertBatchPayoutReadyTx(conn, header.sourceBatchId)
+      if (!gate.ok) {
+        return {
+          ok: false as const,
+          reason: gate.reason,
+          batchId: gate.batchId,
+          batchNo: gate.batchNo,
+          missingConditions: gate.missingConditions,
+        }
+      }
+
       const items = await readItemsTx(conn, header.id, true)
       const conflicts = await findOrderConflictsTx(
         conn,
@@ -2177,6 +2209,17 @@ export async function payTeamTailSettlement(params: {
       }
       if (header.status !== TEAM_TAIL_SETTLEMENT_STATUS.CONFIRMED) {
         return { ok: false as const, reason: 'NOT_CONFIRMED' as const }
+      }
+      // 尾款双重前置（§12.7）：确认后可能撤批/冲正，打款事务内必须再校验一次
+      const gate = await assertBatchPayoutReadyTx(conn, header.sourceBatchId)
+      if (!gate.ok) {
+        return {
+          ok: false as const,
+          reason: gate.reason,
+          batchId: gate.batchId,
+          batchNo: gate.batchNo,
+          missingConditions: gate.missingConditions,
+        }
       }
       if (header.settlementDirection === 'carryover' || header.netAmountCents < 0) {
         return { ok: false as const, reason: 'CARRYOVER_NOT_PAYABLE' as const }

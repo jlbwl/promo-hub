@@ -29,8 +29,12 @@ export async function readManagerByPhone(phone: string): Promise<Manager | null>
 }
 
 // 列值构造辅助：columns 与 values 严格一一对应（排除 createdAt/updatedAt 这类 NOW() 列），
-// role 列在尾部追加，保证列序 == 值序，杜绝 splice/push 错位写串列的事故
-function buildManagerColumns(m: ManagerInput, hasRole: boolean): { columns: string[]; values: unknown[] } {
+// role / accountType 列在尾部追加，保证列序 == 值序，杜绝 splice/push 错位写串列的事故
+function buildManagerColumns(
+  m: ManagerInput,
+  hasRole: boolean,
+  hasAccountType: boolean
+): { columns: string[]; values: unknown[] } {
   const columns = ['username', 'password', 'name', 'phone', 'status', 'teamName']
   const values: unknown[] = [
     m.username || '',
@@ -44,14 +48,20 @@ function buildManagerColumns(m: ManagerInput, hasRole: boolean): { columns: stri
     columns.push('role')
     values.push(m.role || 'manager')
   }
+  // accountType 列由迁移 20261231120000 新增；缺列环境保持默认 manager，写入不受影响
+  if (hasAccountType) {
+    columns.push('accountType')
+    values.push(m.accountType === 'publisher' ? 'publisher' : 'manager')
+  }
   return { columns, values }
 }
 
 export async function writeManagers(managers: ManagerInput[]): Promise<void> {
   const hasRole = await columnExists('managers', 'role')
+  const hasAccountType = await columnExists('managers', 'accountType')
 
   for (const m of managers) {
-    const { columns, values } = buildManagerColumns(m, hasRole)
+    const { columns, values } = buildManagerColumns(m, hasRole, hasAccountType)
 
     const existing = await queryOne('SELECT id FROM managers WHERE id = ?', [m.id])
     if (existing) {
@@ -71,8 +81,9 @@ export async function writeManagers(managers: ManagerInput[]): Promise<void> {
 /** conn 可选：传入时在调用方事务内写入（团队名称注册表与渠道创建需原子） */
 export async function insertManager(m: ManagerInput, conn?: PoolConnection): Promise<void> {
   const hasRole = await columnExists('managers', 'role')
+  const hasAccountType = await columnExists('managers', 'accountType')
 
-  const { columns, values } = buildManagerColumns(m, hasRole)
+  const { columns, values } = buildManagerColumns(m, hasRole, hasAccountType)
   const cols = [...columns, 'id', 'createdAt']
   const vals = [...values, m.id]
   const placeholders = vals.map(() => '?')

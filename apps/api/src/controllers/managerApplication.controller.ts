@@ -62,12 +62,14 @@ async function removeFilesQuietly(files: Array<UploadedDocFile | undefined>): Pr
 export async function submitManagerApplication(req: Request, res: Response): Promise<void> {
   const licenseFile = firstFile(req, 'license')
   const idCardFile = firstFile(req, 'idCard')
-  const body = req.body as { phone?: unknown; teamName?: unknown }
+  const body = req.body as { phone?: unknown; teamName?: unknown; accountType?: unknown }
 
   try {
     const result = await managerApplicationService.submit({
       phone: typeof body.phone === 'string' ? body.phone : '',
       teamName: typeof body.teamName === 'string' ? body.teamName : '',
+      // 放单者开通复用同一入驻表单，仅用类型字段区分（缺省=渠道经理入驻）
+      accountType: typeof body.accountType === 'string' ? body.accountType : '',
       license: licenseFile ? toDoc(licenseFile) : undefined,
       idCard: idCardFile ? toDoc(idCardFile) : undefined,
     })

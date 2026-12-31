@@ -210,6 +210,25 @@ describe('列表接口返回删除可用性', () => {
     expect(list[0].password).toBeUndefined()
   })
 
+  it('getManagers：默认排除放单者，accountType=all 时一并返回（Q9）', async () => {
+    vi.mocked(readManagers).mockResolvedValue([
+      { id: 'm1', teamName: '华东一区', name: '经理A', accountType: 'manager' },
+      { id: 'm2', teamName: '', name: '放单者B', accountType: 'publisher' },
+    ] as never)
+
+    const res = makeRes()
+    await getManagers({ query: {} } as unknown as Request, res)
+
+    const list = bodyOf(res).data as Array<{ id: string }>
+    expect(list.map((item) => item.id)).toEqual(['m1'])
+
+    const allRes = makeRes()
+    await getManagers({ query: { accountType: 'all' } } as unknown as Request, allRes)
+
+    const allList = bodyOf(allRes).data as Array<{ id: string }>
+    expect(allList.map((item) => item.id)).toEqual(['m1', 'm2'])
+  })
+
   it('getUsers：标记仍有业务数据的团队并附原因', async () => {
     vi.mocked(readUsersPaged).mockResolvedValueOnce({
       list: [

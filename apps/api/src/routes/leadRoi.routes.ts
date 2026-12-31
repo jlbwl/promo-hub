@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { requireManager } from '../middleware/auth.js'
+import { requireFullManager } from '../middleware/auth.js'
 import { getLeadRoiSummary, listLeadRoiLeads } from '../controllers/leadRoi.controller.js'
 import { asyncHandler } from '../utils/response.js'
 
@@ -11,7 +11,7 @@ import { asyncHandler } from '../utils/response.js'
  */
 const router: Router = Router()
 
-router.get('/admin/lead-roi/summary', requireManager, asyncHandler(getLeadRoiSummary))
-router.get('/admin/lead-roi/leads', requireManager, asyncHandler(listLeadRoiLeads))
+router.get('/admin/lead-roi/summary', requireFullManager, asyncHandler(getLeadRoiSummary))
+router.get('/admin/lead-roi/leads', requireFullManager, asyncHandler(listLeadRoiLeads))
 
 export default router

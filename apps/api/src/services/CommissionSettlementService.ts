@@ -1,4 +1,4 @@
-import { throwBadRequest, throwConflict, throwNotFound } from '@promo/shared'
+import { AppError, ErrorCode, HttpStatus, throwBadRequest, throwConflict, throwNotFound } from '@promo/shared'
 import type {
   CommissionSettlementDetail,
   CommissionSettlementListResult,
@@ -48,6 +48,7 @@ import {
   type SettlementStageActionResult,
 } from '../data/index.js'
 import { formatMySQLDateTime } from '../data/utils.js'
+import { BATCH_PAYOUT_GATE_MESSAGES } from '../data/settlementPayoutGate.js'
 import { maskPhone } from '../utils/phone.js'
 import logger from '../utils/logger.js'
 import { COMPOUND_DEDUPE_WINDOW_SECONDS } from '../utils/orderDedupe.js'
@@ -412,6 +413,21 @@ export class CommissionSettlementService {
           return throwConflict('该笔佣金已人工抵扣，不能再次打款')
         case 'ORDER_IN_TEAM_SETTLEMENT':
           return throwConflict('该订单尾款已进入团队尾款结算单，请到团队结算单打款')
+        case 'BATCH_MISSING':
+        case 'BATCH_NOT_REVIEWED':
+        case 'BATCH_FUNDING_NOT_CONFIRMED':
+          // 尾款双重前置（§12.7）：返回体带批次定位与缺失条件，便于前端提示与运营核查
+          throw new AppError(
+            BATCH_PAYOUT_GATE_MESSAGES[result.reason],
+            ErrorCode.CONFLICT,
+            HttpStatus.CONFLICT,
+            {
+              reason: result.reason,
+              batchId: result.batchId || '',
+              batchNo: result.batchNo || '',
+              missingConditions: result.missingConditions || [],
+            }
+          )
         case 'VOUCHER_NOT_FOUND':
           return throwBadRequest('凭证不存在或不属于该结算单')
         default:

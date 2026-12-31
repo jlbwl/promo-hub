@@ -10,6 +10,7 @@ import {
   readUsers,
   insertManager,
   updateManager,
+  readPublisherProfileByManagerId,
   type UserRow,
 } from '../data/index.js'
 import { generateTokens, revokeAllRefreshTokens } from '../middleware/auth.js'
@@ -55,15 +56,25 @@ export const MANAGER_NOT_APPROVED_MESSAGE = '暂未通过入驻审核，请稍�
  * @param res - HTTP响应对象
  * @returns 经理列表
  */
-export const getManagers = async (_req: Request, res: Response): Promise<void> => {
+export const getManagers = async (req: Request, res: Response): Promise<void> => {
   const managers = await readManagers()
+  // 管理端「经理」口径默认排除放单者（Q9 已决策），需要时用 ?accountType 显式筛选
+  const accountType = String((req.query as { accountType?: unknown })?.accountType ?? '').trim()
+  const visibleManagers =
+    accountType === 'all'
+      ? managers
+      : managers.filter((m: Manager) =>
+          accountType === 'publisher'
+            ? m.accountType === 'publisher'
+            : m.accountType !== 'publisher'
+        )
   // 剔除密码哈希后再返回
-  const safeManagers = managers.map(({ password: _pw, ...m }: Manager) => m)
+  const safeManagers = visibleManagers.map(({ password: _pw, ...m }: Manager) => m)
 
   // 附带删除可用性：由服务端判定是否仍有有效业务数据（前端仅用于置灰与说明）
   let blockers = new Map<string, DeletionBlocker[]>()
   try {
-    blockers = await getManagerDeletionBlockers(managers.map((m: Manager) => m.id))
+    blockers = await getManagerDeletionBlockers(visibleManagers.map((m: Manager) => m.id))
   } catch (error) {
     logger.error('[getManagers] 关联业务数据统计失败', { error: getErrorMessage(error) })
   }
@@ -465,7 +476,14 @@ export const managerLogin = async (req: Request, res: Response): Promise<void> =
     return sendError(res, '手机号或密码错误，或账号已被禁用', 401)
   }
   
-  const user = { id: manager.id, phone: manager.phone, role: 'manager' as const, nickname: manager.name, teamName: manager.teamName }
+  const user = {
+    id: manager.id,
+    phone: manager.phone,
+    role: 'manager' as const,
+    accountType: manager.accountType === 'publisher' ? ('publisher' as const) : ('manager' as const),
+    nickname: manager.name,
+    teamName: manager.teamName,
+  }
   const tokens = await generateTokens(user)
   
   const { password: _, ...safeManager } = manager
@@ -539,7 +557,11 @@ export const exchangeImpersonateTicket = async (req: Request, res: Response): Pr
 
   const cacheService = getCacheService()
   const cacheKey = `${IMPERSONATE_TICKET_PREFIX}${ticket}`
-  const record = await cacheService.get<{ managerId?: string }>(cacheKey)
+  const record = await cacheService.get<{
+    managerId?: string
+    scope?: 'publisher'
+    userId?: string
+  }>(cacheKey)
   // 一次性票据：无论后续校验结果如何都先删除，避免重放
   await cacheService.delete(cacheKey)
 
@@ -552,10 +574,25 @@ export const exchangeImpersonateTicket = async (req: Request, res: Response): Pr
     return sendError(res, '账号已被删除或禁用，无法进入', 401)
   }
 
+  // 放单者票据：换取时二次校验「该 manager 仍是该 user 的启用态放单身份」，
+  // 避免停用后旧票据仍能换出工作台会话（方案 §6.2 关键安全约束 2）。
+  if (record.scope === 'publisher') {
+    const profile = await readPublisherProfileByManagerId(manager.id)
+    if (
+      manager.accountType !== 'publisher' ||
+      !profile ||
+      profile.status !== 'active' ||
+      (record.userId && profile.userId !== record.userId)
+    ) {
+      return sendError(res, '放单资格已停用或不存在，无法进入工作台', 403)
+    }
+  }
+
   const tokens = await generateTokens({
     id: manager.id,
     phone: manager.phone,
     role: 'manager',
+    accountType: manager.accountType === 'publisher' ? 'publisher' : 'manager',
     nickname: manager.name,
     teamName: manager.teamName,
   })
@@ -613,7 +650,14 @@ export const managerSmsLogin = async (req: Request, res: Response): Promise<void
     return sendError(res, '验证码错误或已过期', 400)
   }
 
-  const user = { id: manager.id, phone: manager.phone, role: 'manager' as const, nickname: manager.name, teamName: manager.teamName }
+  const user = {
+    id: manager.id,
+    phone: manager.phone,
+    role: 'manager' as const,
+    accountType: manager.accountType === 'publisher' ? ('publisher' as const) : ('manager' as const),
+    nickname: manager.name,
+    teamName: manager.teamName,
+  }
   const tokens = await generateTokens(user)
   
   const { password: _, ...safeManager } = manager

@@ -29,6 +29,7 @@ import {
   type ProductTeamScopeInput,
 } from './ProductTeamScopeService.js'
 import { readYuan } from '../utils/moneyDualWrite.js'
+import { assertPublisherNoUnsettledDue } from './PublisherQuota.js'
 import { MAX_PAGE_SIZE } from '../utils/pagination.js'
 import logger from '../utils/logger.js'
 
@@ -43,6 +44,7 @@ interface ProductRowForReview {
   id: string
   title: string
   status: string
+  ownerType?: string | null
   publishedAt?: string | Date | null
   /** 审核上架时用于同链接冲突比价 */
   price?: number | string | null
@@ -196,7 +198,7 @@ export class ProductListingRequestService {
     }
 
     const product = await queryOne<ProductRowForReview>(
-      'SELECT id, title, status, publishedAt, price, priceCents, options FROM products WHERE id = ?',
+      'SELECT id, title, status, ownerType, publishedAt, price, priceCents, options FROM products WHERE id = ?',
       [request.productId]
     )
     if (!product) {
@@ -210,6 +212,11 @@ export class ProductListingRequestService {
         product.status !== 'draft'
       ) {
         throwConflict('商品当前状态不支持审核上架，请刷新后重试')
+      }
+
+      // 放单者上架前再校验应缴（§7.3 R2'）：未结清应缴不允许上架
+      if (product.ownerType === 'publisher') {
+        await assertPublisherNoUnsettledDue(request.managerId)
       }
 
       // 同做单链接冲突校验 + 按链接加锁：审核通过即上架，与管理端/经理端/AI 工作台共用同一套逻辑。

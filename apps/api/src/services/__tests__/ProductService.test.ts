@@ -99,7 +99,9 @@ vi.mock('../../data/index.js', () => ({
   // 放单者账号类型 / 名额：默认普通经理（与存量口径一致），单个用例内按需改写
   readManagerAccountType: vi.fn(async () => 'manager'),
   readPublisherQuota: vi.fn(async () => 1),
-  countManagerProducts: vi.fn(async () => 0)
+  countManagerProducts: vi.fn(async () => 0),
+  readManagerUnsettledDue: vi.fn(async () => ({ receiptCount: 0, dueAmountCents: 0 })),
+  countRecentProductOps: vi.fn(async () => 0)
 }))
 
 import {
@@ -114,7 +116,8 @@ import {
   getProductsPaginated,
   readPublishedProductsForLinkCheck,
   readManagerAccountType,
-  countManagerProducts
+  countManagerProducts,
+  readManagerUnsettledDue
 } from '../../data/index.js'
 
 
@@ -541,6 +544,46 @@ describe('ProductService', () => {
         '放单名额刚刚被占用，请刷新后查看'
       )
     })
+
+    it('放单者建品：强制 draft + 预付强制 0 + 提交 source=publisher 审核工单', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(queryOne).mockResolvedValueOnce(null)
+      vi.mocked(readManagerAccountType).mockResolvedValue('publisher')
+      vi.mocked(countManagerProducts).mockResolvedValue(0)
+      vi.mocked(insertProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p_new', title: '放单品' })
+
+      await productService.createProduct(
+        { title: '放单品', price: 100, prepayRatio: 30, managerId: 'm1', status: 'published' },
+        'manager'
+      )
+
+      expect(insertProduct).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ownerType: 'publisher',
+          status: 'draft',
+          prepayRatio: 0,
+        })
+      )
+      expect(listingRequestMock.submitForProduct).toHaveBeenCalledWith(
+        expect.objectContaining({ productId: 'p_new', managerId: 'm1', source: 'publisher' })
+      )
+    })
+
+    it('放单者有未结清应缴 → 禁止新建（应缴前置）', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(readManagerAccountType).mockResolvedValue('publisher')
+      vi.mocked(countManagerProducts).mockResolvedValue(0)
+      vi.mocked(readManagerUnsettledDue).mockResolvedValueOnce({
+        receiptCount: 1,
+        dueAmountCents: 12345,
+      })
+
+      await expect(
+        productService.createProduct({ title: '欠费建品', managerId: 'm1' })
+      ).rejects.toThrow('存在未结清应缴（123.45 元）')
+      expect(insertProduct).not.toHaveBeenCalled()
+    })
   })
 
   describe('updateProduct', () => {
@@ -837,6 +880,67 @@ describe('ProductService', () => {
           )
         ).rejects.toThrow('选项限制做单量必须为非负整数')
       }
+    })
+
+    it('放单者改品：显式传非 0 预付比例 → 400', async () => {
+      vi.mocked(queryOne).mockResolvedValue({
+        id: 'p1',
+        managerId: 'm1',
+        ownerType: 'publisher',
+        status: 'draft',
+        title: '放单品',
+        publishedAt: null,
+      })
+
+      await expect(
+        productService.updateProduct('p1', 'm1', { prepayRatio: 10 }, 'manager')
+      ).rejects.toThrow('放单者产品不支持预付')
+      expect(updateProduct).not.toHaveBeenCalled()
+    })
+
+    it('放单者改品：预付入参一律覆盖为 0（不写非 0 值）', async () => {
+      vi.mocked(queryOne).mockResolvedValue({
+        id: 'p1',
+        managerId: 'm1',
+        ownerType: 'publisher',
+        status: 'draft',
+        title: '放单品',
+        publishedAt: null,
+        price: 100,
+      })
+      vi.mocked(updateProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p1' } as never)
+
+      await productService.updateProduct('p1', 'm1', { prepayRatio: 0, price: 100 }, 'manager')
+
+      expect(updateProduct).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ prepayRatio: 0 })
+      )
+    })
+
+    it('放单者提交上架：状态保持 draft，只生成 source=publisher 审核工单', async () => {
+      vi.mocked(queryOne).mockResolvedValue({
+        id: 'p1',
+        managerId: 'm1',
+        ownerType: 'publisher',
+        status: 'draft',
+        title: '放单品',
+        publishedAt: null,
+        price: 100,
+      })
+      vi.mocked(updateProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p1' } as never)
+
+      await productService.updateProduct('p1', 'm1', { status: 'published' }, 'manager')
+
+      expect(updateProduct).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ status: 'draft' })
+      )
+      expect(listingRequestMock.submitForProduct).toHaveBeenCalledWith(
+        expect.objectContaining({ productId: 'p1', source: 'publisher' })
+      )
     })
   })
 

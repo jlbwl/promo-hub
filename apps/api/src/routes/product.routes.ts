@@ -8,7 +8,7 @@ import {
   offlineAllProducts,
   deleteProductById
 } from '../controllers/product.controller.js'
-import { requireManager, requireAuth } from '../middleware/auth.js'
+import { requireManager, requireAuth, requireFullManager } from '../middleware/auth.js'
 import { resourcePermission } from '../middleware/resourcePermission.js'
 
 const router: Router = Router()
@@ -31,7 +31,8 @@ router.post(
 
 // 一键下架 - 只能下架当前经理名下已发布产品；必须放在 /products/:id 之前，
 // 否则 "offline-all" 会被当成产品 ID。身份只认 token，接口内不再接受 managerId。
-router.put('/products/offline-all', requireManager, offlineAllProducts)
+// 放单者只有 1 个产品，批量下架无语义且易误操作，对放单者 403（方案 §3.2）。
+router.put('/products/offline-all', requireFullManager, offlineAllProducts)
 
 // 更新产品 - 使用资源级权限验证
 router.put(

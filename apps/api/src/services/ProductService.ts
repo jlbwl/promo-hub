@@ -51,6 +51,7 @@ import { env } from '../config/env.js'
 import { pairFromChannelPriceCents, pairFromPriceCents, priceYuanToCents } from '../utils/channelPrice.js'
 import {
   PUBLISHER_QUOTA_RACE_MESSAGE,
+  assertPublisherNoUnsettledDue,
   assertPublisherProductQuota,
   isPublisherSlotConflict,
 } from './PublisherQuota.js'
@@ -239,6 +240,7 @@ interface ProductExistingRow {
   managerId?: string
   status?: string
   title?: string
+  ownerType?: string
   publishedAt?: string | Date | null
   price?: number | string | null
   priceCents?: number | string | null
@@ -389,6 +391,10 @@ export class ProductServiceImpl implements ProductService {
     // 放单者「只能 1 个产品」：服务层先校验拿可读文案，库层 publisherSlot 唯一索引兜底并发。
     // 返回值即本次建品的 ownerType，普通经理沿用 'manager'，与存量产品口径一致。
     const ownerType = await assertPublisherProductQuota(managerId)
+    if (ownerType === 'publisher') {
+      // 应缴前置（§7.3 R2'）：未结清应缴禁止新建
+      await assertPublisherNoUnsettledDue(managerId)
+    }
 
     const duplicate = await queryOne<ProductIdRow>('SELECT id FROM products WHERE title = ?', [title])
     if (duplicate) {
@@ -398,7 +404,11 @@ export class ProductServiceImpl implements ProductService {
     const categoryInfo = await this.getCategoryInfo(productData.category, productData.categoryId)
     
     const now = new Date().toISOString()
-    const normalizedStatus = (productData.status || 'published').toLowerCase().trim()
+    const isPublisherOwner = ownerType === 'publisher'
+    // 放单者产品必须平台审核：一律先落 draft，由审核工单通过后才 published（方案 §7.3 / Q3）
+    const normalizedStatus = isPublisherOwner
+      ? 'draft'
+      : (productData.status || 'published').toLowerCase().trim()
     // 状态合法性 + 角色边界：经理不能把商品置为管理员下架态
     if (!isValidProductStatus(normalizedStatus)) {
       throwBadRequest('商品状态不合法')
@@ -417,6 +427,8 @@ export class ProductServiceImpl implements ProductService {
     const product = {
       id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       ...productData,
+      // 预付强制点 1（建品）：放单者产品忽略入参、强制 0，不掷错以免打断后台代建
+      ...(isPublisherOwner ? { prepayRatio: 0 } : {}),
       ...(pricePair ? { price: pricePair.price, channelPrice: pricePair.channelPrice } : {}),
       options: normalizeProductOptions(productData.options),
       managerId: managerId,
@@ -476,6 +488,17 @@ export class ProductServiceImpl implements ProductService {
       ;(savedProduct as Product & { linkConflictNotice?: string }).linkConflictNotice = notice
     }
 
+    // 放单者产品强制平台审核：落 draft 后立即生成审核工单（source=publisher）
+    if (isPublisherOwner && savedProduct) {
+      await productListingRequestService.submitForProduct({
+        productId: savedProduct.id,
+        productTitle: title,
+        managerId,
+        source: 'publisher',
+      })
+      ;(savedProduct as Product & { listingReviewSubmitted?: boolean }).listingReviewSubmitted = true
+    }
+
     return savedProduct as Product
   }
 
@@ -499,6 +522,7 @@ export class ProductServiceImpl implements ProductService {
     if (updateData.managerId && existing.managerId !== updateData.managerId) {
       throwForbidden('无权操作此产品')
     }
+    const isPublisherOwner = String(existing.ownerType || '') === 'publisher'
 
     // 状态与发布人边界：
     // - 经理只能在 draft/published/offline 之间切换，且不能改变管理员下架态；
@@ -533,6 +557,25 @@ export class ProductServiceImpl implements ProductService {
     }
 
     let updatedFields: ProductUpdateData = { ...updateData }
+    // 预付强制点 2（改品）：放单者产品忽略入参、强制 0；显式传非 0 直接 400 更直观
+    if (isPublisherOwner && Object.prototype.hasOwnProperty.call(updateData, 'prepayRatio')) {
+      const raw = updateData.prepayRatio
+      const parsed = raw === null || raw === undefined ? null : Number(raw)
+      if (parsed !== null && Number.isFinite(parsed) && parsed !== 0) {
+        throwBadRequest('放单者产品不支持预付，请勿设置预付比例')
+      }
+      updatedFields.prepayRatio = 0
+    }
+    // 放单者产品上架必须平台审核：草稿/下架态提交「上架」只生成审核工单，状态保持 draft
+    let publisherListingReview = false
+    if (
+      isPublisherOwner &&
+      String(existing.status || '').toLowerCase().trim() !== 'admin_offline' &&
+      String(updateData.status ?? '').toLowerCase().trim() === 'published'
+    ) {
+      publisherListingReview = true
+      updatedFields.status = 'draft'
+    }
     // 双价口径：本次传了渠道价（或只有 price）就成对重写；只改标题/库存/状态时保持原有渠道价，
     // 历史产品（渠道价为 NULL）继续按放单价结算，不因一次无关编辑被补价
     const pricePair = resolvePriceWrite(updateData, env.channelPrice.diffCents)
@@ -626,10 +669,21 @@ export class ProductServiceImpl implements ProductService {
         productId: id,
         productTitle: (updatedFields.title || existing.title || '').trim(),
         managerId: existing.managerId || managerId,
+        source: isPublisherOwner ? 'publisher' : undefined,
       })
       if (updated) {
         ;(updated as Product & { listingReviewSubmitted?: boolean }).listingReviewSubmitted = true
       }
+    }
+
+    if (publisherListingReview && updated) {
+      await productListingRequestService.submitForProduct({
+        productId: id,
+        productTitle: (updatedFields.title || existing.title || '').trim(),
+        managerId: existing.managerId || managerId,
+        source: 'publisher',
+      })
+      ;(updated as Product & { listingReviewSubmitted?: boolean }).listingReviewSubmitted = true
     }
 
     await this.cache.delete(CacheKeys.PRODUCT_DETAIL(id))
