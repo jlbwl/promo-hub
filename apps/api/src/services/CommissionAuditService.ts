@@ -14,6 +14,7 @@
  * - 低置信字段、兜底命中、多条命中、字段冲突全部显式标注并默认不勾选。
  */
 import { randomUUID } from 'node:crypto'
+import sharp from 'sharp'
 import { AppError, formatDate, getErrorMessage, throwBadRequest } from '@promo/shared'
 import { readOrder, readOrdersForCommissionAudit } from '../data/index.js'
 import { orderService } from './OrderService.js'
@@ -24,6 +25,7 @@ import { hashImage, saveCommissionAuditImage } from '../utils/commissionAuditSto
 import {
   DEFAULT_OPEN_DATE_WINDOW_DAYS,
   matchCommissionRows,
+  parseChannelListGrid,
   parseCommissionGrids,
   summarizeAuditRows,
 } from '../utils/commissionAudit/index.js'
@@ -95,8 +97,26 @@ function toMatchableOrders(rows: Awaited<ReturnType<typeof readOrdersForCommissi
     amount: row.productPrice,
     status: row.status,
     createdAt: row.createdAt,
+    userPhone: row.userPhone,
     deleted: row.deleted,
   }))
+}
+
+/** 行高过小（如 11 行数据只有 128px 高）的截图，OCR 表格模式几乎无法还原行，先放大再识别 */
+const OCR_MIN_HEIGHT = 400
+const OCR_MAX_WIDTH = 4200
+
+async function upscaleIfTooSmall(buffer: Buffer): Promise<{ buffer: Buffer; upscaled: boolean }> {
+  try {
+    const meta = await sharp(buffer).metadata()
+    if (!meta.height || !meta.width || meta.height >= OCR_MIN_HEIGHT) return { buffer, upscaled: false }
+    const scale = Math.min(Math.ceil(OCR_MIN_HEIGHT / meta.height), Math.floor(OCR_MAX_WIDTH / meta.width))
+    if (scale < 2) return { buffer, upscaled: false }
+    const resized = await sharp(buffer).resize({ width: meta.width * scale, kernel: 'lanczos3' }).png().toBuffer()
+    return { buffer: resized, upscaled: true }
+  } catch {
+    return { buffer, upscaled: false }
+  }
 }
 
 /**
@@ -161,7 +181,11 @@ class CommissionAuditService {
       let tableFound = false
       let rowCount = 0
       try {
-        const ocr = await recognizeTableGrids(image.buffer)
+        const prepared = await upscaleIfTooSmall(image.buffer)
+        if (prepared.upscaled) {
+          warnings.push(`「${image.fileName}」分辨率偏低，已放大后再识别；如需更高准确率请上传原图（未压缩截图）`)
+        }
+        const ocr = await recognizeTableGrids(prepared.buffer)
         width = ocr.width
         height = ocr.height
         if (ocr.grids.length === 0) {
@@ -189,6 +213,33 @@ class CommissionAuditService {
       rows.push(...parsed.rows)
       warnings.push(...parsed.warnings)
       headerImageIndex = parsed.headerImageIndex
+    }
+    // 券商报表表头识别不到时，按渠道「合格数据清单」（证券名称/姓名/号码/数据反馈）再解析一次
+    if (rows.length === 0 && gridItems.length > 0) {
+      let channelRows = 0
+      let skippedRows = 0
+      for (const item of gridItems) {
+        const parsed = parseChannelListGrid(item.grid, item.imageIndex)
+        for (const entry of parsed.rows) {
+          if (!entry.qualified) {
+            warnings.push(
+              `第 ${item.imageIndex + 1} 张第 ${entry.row.rowIndex + 1} 行数据反馈为「${entry.row.feedback ?? ''}」，已标记为不进入审核`
+            )
+          }
+          rows.push(entry.row)
+          channelRows += 1
+        }
+        skippedRows += parsed.skipped
+      }
+      if (skippedRows > 0) {
+        warnings.push(
+          `有 ${skippedRows} 行没有还原出姓名/号码（分辨率过低导致多行合并），已跳过；请上传未压缩的原始截图后重试`
+        )
+      }
+      if (channelRows > 0) {
+        warnings.push('识别为渠道「合格数据清单」：按证券名称（简称）+ 姓名 + 号码匹配，卡号/营业部列不参与卡号校验')
+        if (headerImageIndex === null) headerImageIndex = 0
+      }
     }
     // 回填每张图的行数，便于前端展示识别概况
     for (let index = 0; index < auditImages.length; index += 1) {

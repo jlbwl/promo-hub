@@ -35,6 +35,15 @@ export interface CommissionAuditRow {
   openDate: string
   /** 营销人员编号 */
   salespersonCode: string
+  /**
+   * 手机号（渠道「合格数据清单」才有）：常为可见段形式（`137****0485`、`135-7621`），
+   * 与库内明文手机号按可见段比对，是渠道清单场景下最可靠的区分键。
+   */
+  phone?: string
+  /** 渠道清单的「数据反馈」列（合格 / 无数据…）：非「合格」的行不允许进入审核 */
+  feedback?: string
+  /** 渠道清单的「项目名称」列（如「中行三方一拖三数据单」）：库内无券商维度时用于按产品匹配 */
+  projectName?: string
   /** 截图含金额列时才有值；本券商报表无金额列，此时为 null */
   amount: number | null
   /** 识别置信度偏低/格式不合法的字段中文名（空数组表示全部通过格式校验） */

@@ -21,7 +21,8 @@ import type {
   CommissionAuditSummary,
 } from './types.js'
 import { brokerNamesCompatible } from './broker.js'
-import { compareMaskedNumber, isMaskedText, nameMaskCompatible, normalizeMaskedNumber, splitMasked } from './mask.js'
+import { isQualifiedFeedback } from './channelList.js'
+import { compareMaskedNumber, comparePhone, isMaskedText, nameMaskCompatible, normalizeMaskedNumber, splitMasked } from './mask.js'
 import { isUsableCustomerName } from './table.js'
 
 /** 可参与匹配的佣金记录（来自 orders，已按渠道经理过滤） */
@@ -30,6 +31,8 @@ export interface MatchableOrder {
   productName: string
   optionLabel: string
   userName: string
+  /** 客户手机号（明文）：渠道清单只给可见段时按可见段比对 */
+  userPhone?: string
   fundAccount: string
   amount: number
   status: string
@@ -96,6 +99,38 @@ function lowConfidenceKeyFields(row: CommissionAuditRow): string[] {
   return row.lowConfidenceFields.filter((field) => KEY_FIELDS.includes(field))
 }
 
+/**
+ * 产品里的银行维度（`中行三方一拖三数据单` → `中行`，`工行三方数据单码2` → `工行`）。
+ *
+ * 业务事实：同一家渠道可能同时卖「中行三方」「工行三方」等多个产品，产品选项是渠道自己起的名字，
+ * 只有银行是稳定可比的维度。比对时只用来排除「明显是另一家银行」的记录，取不到银行时不做任何限制。
+ */
+const BANK_KEYWORDS: Array<[RegExp, string]> = [
+  [/中国银行|中行/, '中行'],
+  [/工商银行|工行/, '工行'],
+  [/建设银行|建行/, '建行'],
+  [/农业银行|农行/, '农行'],
+  [/邮政储蓄|邮储/, '邮储'],
+  [/交通银行|交行/, '交行'],
+  [/招商银行|招行/, '招行'],
+  [/中信银行|中信/, '中信'],
+  [/民生银行|民生/, '民生'],
+  [/光大银行|光大/, '光大'],
+  [/浦发银行|浦发/, '浦发'],
+  [/兴业银行|兴业/, '兴业'],
+  [/华夏银行|华夏/, '华夏'],
+  [/广发银行|广发/, '广发'],
+  [/平安银行|平安/, '平安'],
+]
+
+function bankKeyOf(text: string): string {
+  const value = String(text ?? '')
+  for (const [pattern, key] of BANK_KEYWORDS) {
+    if (pattern.test(value)) return key
+  }
+  return ''
+}
+
 /** 单行匹配（不含跨行重复判定） */
 export function matchRow(
   row: CommissionAuditRow,
@@ -105,6 +140,32 @@ export function matchRow(
   const nameMasked = isMaskedText(row.customerName)
   const dateWindowDays = options.dateWindowDays ?? DEFAULT_OPEN_DATE_WINDOW_DAYS
 
+  // 0) 渠道清单的「数据反馈」不是合格时，不进入审核（不能把「无数据」审成通过）
+  const feedback = (row.feedback ?? '').trim()
+  if (feedback && !isQualifiedFeedback(feedback)) {
+    return {
+      status: 'not_found',
+      orderId: null,
+      matchedFields: [],
+      reason: `截图里的数据反馈为「${feedback}」，不是「合格」，不进入审核`,
+      candidates: [],
+      fallback: false,
+    }
+  }
+
+  // 0.5) 姓名没还原出来（低分辨率截图把多行并成一行）：连「是谁」都不知道，
+  //      不能按券商/产品蒙一条订单出来，必须让操作者重传清晰原图
+  if (!String(row.customerName ?? '').trim()) {
+    return {
+      status: 'not_found',
+      orderId: null,
+      matchedFields: [],
+      reason: '截图这一行没有还原出客户姓名（分辨率过低导致多行合并），无法匹配；请上传未压缩的原始截图后重试',
+      candidates: [],
+      fallback: false,
+    }
+  }
+
   // 1) 券商 + 客户名称圈定候选（已删除记录单独留作解释，绝不参与命中）
   const sameCustomerAll = orders.filter((order) => {
     if (!brokerNamesCompatible(row.brokerName, order.optionLabel)) return false
@@ -113,6 +174,51 @@ export function matchRow(
   const sameCustomer = sameCustomerAll.filter((order) => !order.deleted)
 
   if (sameCustomer.length === 0) {
+    // 渠道清单场景：库内选项是产品名（如「中行三方一拖三数据单」），没有券商维度。
+    // 此时不能因为「券商对不上」就判未命中，改用「姓名 + 手机号」唯一命中，
+    // 姓名仍然严格按脱敏规则比对，手机号按可见段比对，不做任何放宽。
+    //
+    // 但库内选项里带银行（中行/工行…）时，银行是产品维度，必须一致：
+    // 同一个人既有「中行三方一拖三」又有「工行三方」订单时，只按姓名 + 手机号会命中错误产品。
+    const projectBank = bankKeyOf(row.projectName ?? '')
+    const phoneHits: MatchableOrder[] = []
+    let bankMismatched = 0
+    if (row.phone) {
+      for (const order of orders) {
+        if (order.deleted) continue
+        if (!nameMaskCompatible(row.customerName, order.userName)) continue
+        if (comparePhone(row.phone, order.userPhone ?? '') !== 'match') continue
+        const orderBank = bankKeyOf(`${order.optionLabel} ${order.productName}`)
+        if (projectBank && orderBank && orderBank !== projectBank) {
+          bankMismatched += 1
+          continue
+        }
+        phoneHits.push(order)
+      }
+    }
+    const bankNote = projectBank ? `（已限定项目为「${projectBank}」类产品）` : ''
+    const bankSkipNote = bankMismatched > 0 ? `；另有 ${bankMismatched} 条同手机号记录属于其他银行产品，已排除` : ''
+    if (phoneHits.length === 1) {
+      const order = phoneHits[0]
+      return {
+        status: 'matched',
+        orderId: order.id,
+        matchedFields: ['客户名称', '手机号'],
+        reason: `库内该产品不区分券商（记录选项「${order.optionLabel}」），按客户名称 + 手机号唯一命中${bankNote}`,
+        candidates: [toCandidate(order)],
+        fallback: false,
+      }
+    }
+    if (phoneHits.length > 1) {
+      return {
+        status: 'ambiguous',
+        orderId: null,
+        matchedFields: ['客户名称', '手机号'],
+        reason: `库内该产品不区分券商，按客户名称 + 手机号命中 ${phoneHits.length} 条待审核记录${bankNote}；截图里的券商（${row.brokerKey || row.brokerName}）在库内没有对应字段，需人工指定是哪一条${bankSkipNote}`,
+        candidates: phoneHits.slice(0, MAX_CANDIDATES).map(toCandidate),
+        fallback: false,
+      }
+    }
     const deletedHits = sameCustomerAll
     const sameBroker = orders.filter(
       (order) => !order.deleted && brokerNamesCompatible(row.brokerName, order.optionLabel)
@@ -124,6 +230,10 @@ export function matchRow(
         .slice(0, MAX_CANDIDATES)
         .map((order) => `${order.optionLabel}·${order.userName}`)
         .join('、')}），本渠道没有其他可审核记录；请核实是否被合并或误删`
+    } else if (bankMismatched > 0) {
+      reason = `库内只有 ${bankMismatched} 条同名同手机号的「其他银行产品」记录，与截图项目「${row.projectName ?? ''}」不一致；请核实是否下错产品`
+    } else if (sameBroker.length === 0 && row.phone) {
+      reason = `本渠道佣金记录中没有与「${row.brokerKey || row.brokerName}」对应的券商，也没有手机号「${row.phone}」匹配的记录`
     } else if (sameBroker.length > 0) {
       reason = `「${row.brokerKey || row.brokerName}」下有 ${sameBroker.length} 条记录，但没有客户名称匹配「${row.customerName}」的记录`
     } else {
@@ -389,9 +499,14 @@ function backfillCustomerNames(rows: CommissionAuditRow[]): CommissionAuditRow[]
   })
 }
 
-/** 截图内同一「券商+客户+卡号/账号」指纹：出现多条说明截图重复或同一客户多单 */
+/**
+ * 截图内同一「券商+客户+卡号/账号/手机号」指纹：出现多条说明截图重复或同一客户多单。
+ * 三个身份字段都取不到时返回空串——看不清的身份不能用来判「重复」。
+ */
 function signatureOf(row: CommissionAuditRow): string {
-  return [row.brokerKey, row.customerName, row.bankCardNo || row.marginAccount].join('|')
+  const identity = row.bankCardNo || row.marginAccount || row.phone || ''
+  if (!identity) return ''
+  return [row.brokerKey || row.brokerName, row.customerName, identity].join('|')
 }
 
 /**
@@ -469,6 +584,7 @@ export function matchCommissionRows(
     // duplicate 已由上一轮解释，不再覆盖文案
     if (row.status === 'duplicate') continue
     const key = signatureOf(row)
+    if (!key) continue
     const list = signatureHits.get(key) ?? []
     list.push(row)
     signatureHits.set(key, list)

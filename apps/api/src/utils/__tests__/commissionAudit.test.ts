@@ -9,10 +9,13 @@ import {
   brokerNamesCompatible,
   brokerKeyOf,
   compareMaskedNumber,
+  comparePhone,
+  detectChannelListHeader,
   detectHeaderMapping,
   matchCommissionRows,
   nameMaskCompatible,
   normalizeBrokerName,
+  parseChannelListGrid,
   parseCommissionGrid,
   parseCommissionGrids,
   summarizeAuditRows,
@@ -713,5 +716,242 @@ describe('开户日期与做单时间的时间窗', () => {
     expect(result[0].status).toBe('ambiguous')
     expect(result[0].candidates).toHaveLength(2)
     expect(result[0].reason).toContain('时间窗只用于收窄')
+  })
+})
+
+describe('渠道「合格数据清单」：表头与行解析', () => {
+  /**
+   * 真实截图（渠道_薪火）的表头形态：列之间有下拉箭头、项目名称与姓名之间少一列，
+   * 卡号列的表头是「卡号/营业部（限三需要交）」。
+   */
+  const headerCells = [
+    { row: 0, col: 0, rowSpan: 1, colSpan: 1, text: '日期' },
+    { row: 0, col: 1, rowSpan: 1, colSpan: 1, text: '项目名称' },
+    { row: 0, col: 3, rowSpan: 1, colSpan: 1, text: '证券名称v' },
+    { row: 0, col: 4, rowSpan: 1, colSpan: 1, text: '姓名' },
+    { row: 0, col: 5, rowSpan: 1, colSpan: 1, text: '号码' },
+    { row: 0, col: 9, rowSpan: 1, colSpan: 1, text: '卡号/营业部（限三需要交）' },
+    { row: 0, col: 10, rowSpan: 1, colSpan: 1, text: '渠道' },
+    { row: 0, col: 12, rowSpan: 1, colSpan: 1, text: '数据反馈' },
+  ]
+
+  it('识别表头（证券名称/姓名/号码/数据反馈）并解析出合格行', () => {
+    const grid: TableGrid = {
+      rowCount: 2,
+      colCount: 16,
+      cells: [
+        ...headerCells,
+        // 数据行：OCR 把姓名落在第 5 列、号码落在第 6 列（表头是第 4、5 列）
+        { row: 1, col: 0, rowSpan: 1, colSpan: 1, text: '11.29' },
+        { row: 1, col: 1, rowSpan: 1, colSpan: 2, text: '中行三方一拖三数据单' },
+        { row: 1, col: 3, rowSpan: 1, colSpan: 1, text: '中泰' },
+        { row: 1, col: 5, rowSpan: 1, colSpan: 1, text: '柯紫钰' },
+        { row: 1, col: 6, rowSpan: 1, colSpan: 1, text: '135-7621' },
+        { row: 1, col: 8, rowSpan: 1, colSpan: 1, text: '277576' },
+        { row: 1, col: 12, rowSpan: 1, colSpan: 1, text: '合格' },
+      ],
+    }
+    const header = detectChannelListHeader(grid)
+    expect(header?.row).toBe(0)
+    const { rows, skipped } = parseChannelListGrid(grid, 0)
+    expect(skipped).toBe(0)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].qualified).toBe(true)
+    expect(rows[0].row.brokerName).toBe('中泰')
+    expect(rows[0].row.brokerKey).toBe('中泰证券')
+    expect(rows[0].row.customerName).toBe('柯紫钰')
+    expect(rows[0].row.phone).toBe('135-7621')
+    expect(rows[0].row.branchCode).toBe('277576')
+    expect(rows[0].row.projectName).toBe('中行三方一拖三数据单')
+    expect(rows[0].row.openDate).toBe('20261129')
+    expect(rows[0].row.feedback).toBe('合格')
+  })
+
+  it('数据反馈不是「合格」的行标为不进入审核', () => {
+    const grid: TableGrid = {
+      rowCount: 2,
+      colCount: 16,
+      cells: [
+        ...headerCells,
+        { row: 1, col: 0, rowSpan: 1, colSpan: 1, text: '11.29' },
+        { row: 1, col: 3, rowSpan: 1, colSpan: 1, text: '中金' },
+        { row: 1, col: 4, rowSpan: 1, colSpan: 1, text: '柯紫钰' },
+        { row: 1, col: 5, rowSpan: 1, colSpan: 1, text: '135-7621' },
+        { row: 1, col: 12, rowSpan: 1, colSpan: 1, text: '无数据' },
+      ],
+    }
+    const { rows } = parseChannelListGrid(grid, 0)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].qualified).toBe(false)
+    expect(rows[0].row.feedback).toBe('无数据')
+  })
+
+  it('表头文字被 OCR 判成跨行时不当作姓名/号码', () => {
+    const grid: TableGrid = {
+      rowCount: 2,
+      colCount: 16,
+      cells: [
+        ...headerCells.filter((cell) => cell.col !== 5),
+        // 「号码」表头被识别成跨两行，数据行这一列读到的是表头文字
+        { row: 0, col: 5, rowSpan: 2, colSpan: 1, text: '号码' },
+        { row: 1, col: 3, rowSpan: 1, colSpan: 1, text: '中泰' },
+        { row: 1, col: 12, rowSpan: 1, colSpan: 1, text: '合格' },
+      ],
+    }
+    const { rows } = parseChannelListGrid(grid, 0)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].row.phone).toBe('')
+    expect(rows[0].row.customerName).toBe('')
+    expect(rows[0].row.warnings.join('；')).toContain('未还原出客户姓名')
+  })
+
+  it('「未合格 / 不合格」不能被当成合格放过', () => {
+    const grid: TableGrid = {
+      rowCount: 2,
+      colCount: 16,
+      cells: [
+        ...headerCells,
+        { row: 1, col: 3, rowSpan: 1, colSpan: 1, text: '中金' },
+        { row: 1, col: 4, rowSpan: 1, colSpan: 1, text: '柯紫钰' },
+        { row: 1, col: 5, rowSpan: 1, colSpan: 1, text: '135-7621' },
+        { row: 1, col: 12, rowSpan: 1, colSpan: 1, text: '未合格' },
+      ],
+    }
+    const { rows } = parseChannelListGrid(grid, 0)
+    expect(rows[0].qualified).toBe(false)
+  })
+
+  it('连姓名和号码都没有的行（多行被合并）直接丢弃并计数', () => {
+    const grid: TableGrid = {
+      rowCount: 3,
+      colCount: 16,
+      cells: [
+        ...headerCells,
+        { row: 1, col: 0, rowSpan: 1, colSpan: 1, text: '12.112.112.212.2' },
+        { row: 1, col: 1, rowSpan: 1, colSpan: 1, text: '中行三方一拖三数据单中行三方一拖三数据单' },
+      ],
+    }
+    const { rows, skipped } = parseChannelListGrid(grid, 0)
+    expect(rows).toHaveLength(0)
+    expect(skipped).toBe(1)
+  })
+})
+
+describe('手机号比对（渠道清单的号码列）', () => {
+  it('脱敏手机号按可见段比对', () => {
+    expect(comparePhone('137****0485', '13787400485')).toBe('match')
+    expect(comparePhone('137****0485', '13700000000')).toBe('mismatch')
+  })
+
+  it('`135-7621` 这类省略中间的写法按「前缀 + 后缀」比对', () => {
+    expect(comparePhone('135-7621', '13507027621')).toBe('match')
+    expect(comparePhone('135-7621', '13507029999')).toBe('mismatch')
+  })
+
+  it('任一侧没有可用数字时返回 unknown，不判同也不同', () => {
+    expect(comparePhone('', '13507027621')).toBe('unknown')
+    expect(comparePhone('号码', '13507027621')).toBe('unknown')
+  })
+})
+
+describe('渠道清单的券商简称与网点前缀', () => {
+  it('两字简称能对上库内短名', () => {
+    expect(brokerNamesCompatible('中泰', '中泰证券')).toBe(true)
+    expect(brokerNamesCompatible('中金', '中金公司')).toBe(true)
+  })
+
+  it('带网点数字前缀的简称按券商主体比对', () => {
+    expect(brokerKeyOf('3251国投')).toBe('国投证券')
+    expect(brokerKeyOf('3251上海')).toBe('上海证券')
+    expect(brokerNamesCompatible('3251国投', '国投证券')).toBe(true)
+  })
+
+  it('不同券商不互相命中', () => {
+    expect(brokerNamesCompatible('中泰', '中金公司')).toBe(false)
+    expect(brokerNamesCompatible('国投', '上海证券')).toBe(false)
+  })
+})
+
+describe('渠道清单匹配：库内没有券商维度时按姓名 + 手机号', () => {
+  const channelRowOf = (overrides: Partial<CommissionAuditRow> = {}): CommissionAuditRow =>
+    rowOf({
+      brokerName: '中泰',
+      brokerKey: '中泰证券',
+      customerName: '柯紫钰',
+      bankCardNo: '',
+      marginAccount: '',
+      branchCode: '277576',
+      phone: '135-7621',
+      feedback: '合格',
+      projectName: '中行三方一拖三数据单',
+      ...overrides,
+    })
+
+  it('姓名 + 手机号唯一命中时直接命中，并说明按手机号匹配', () => {
+    const orders = [orderOf({ id: 'o_only', optionLabel: '中行三方一拖三数据单-单1', userName: '柯紫钰', userPhone: '13507027621' })]
+    const result = matchCommissionRows([channelRowOf()], orders)
+    expect(result[0].status).toBe('matched')
+    expect(result[0].orderId).toBe('o_only')
+    expect(result[0].matchedFields).toEqual(['客户名称', '手机号'])
+    expect(result[0].reason).toContain('不区分券商')
+  })
+
+  it('同名同手机号有多条待审核时判多条命中，不猜是哪一条', () => {
+    const orders = [
+      orderOf({ id: 'o_1', optionLabel: '中行三方一拖三数据单-单1', userName: '柯紫钰', userPhone: '13507027621' }),
+      orderOf({ id: 'o_2', optionLabel: '中行三方一拖三数据单-单2', userName: '柯紫钰', userPhone: '13507027621' }),
+    ]
+    const result = matchCommissionRows([channelRowOf()], orders)
+    expect(result[0].status).toBe('ambiguous')
+    expect(result[0].orderId).toBeNull()
+    expect(result[0].candidates).toHaveLength(2)
+    expect(result[0].reason).toContain('需人工指定')
+  })
+
+  it('同一个人另一个银行产品的记录被排除，不会错配到别的产品上', () => {
+    const orders = [
+      orderOf({ id: 'o_zhong', optionLabel: '中行三方一拖三数据单', userName: '柯紫钰', userPhone: '13507027621' }),
+      orderOf({ id: 'o_gong', optionLabel: '工行三方数据单码2', userName: '柯紫钰', userPhone: '13507027621' }),
+    ]
+    const result = matchCommissionRows([channelRowOf()], orders)
+    expect(result[0].status).toBe('matched')
+    expect(result[0].orderId).toBe('o_zhong')
+    expect(result[0].reason).toContain('已限定项目为「中行」类产品')
+  })
+
+  it('只有其他银行产品时明确说「产品不一致」，而不是含糊的未命中', () => {
+    const orders = [orderOf({ id: 'o_gong', optionLabel: '工行三方数据单码2', userName: '柯紫钰', userPhone: '13507027621' })]
+    const result = matchCommissionRows([channelRowOf()], orders)
+    expect(result[0].status).toBe('not_found')
+    expect(result[0].orderId).toBeNull()
+    expect(result[0].reason).toContain('其他银行产品')
+  })
+
+  it('手机号对不上时不命中（不放宽为只按姓名匹配）', () => {
+    const orders = [orderOf({ id: 'o_other', optionLabel: '中行三方一拖三数据单', userName: '柯紫钰', userPhone: '13500000000' })]
+    const result = matchCommissionRows([channelRowOf()], orders)
+    expect(result[0].status).toBe('not_found')
+    expect(result[0].orderId).toBeNull()
+  })
+
+  it('数据反馈不是「合格」时不进入审核', () => {
+    const orders = [orderOf({ id: 'o_1', optionLabel: '中行三方一拖三数据单-单1', userName: '柯紫钰', userPhone: '13507027621' })]
+    const result = matchCommissionRows([channelRowOf({ feedback: '无数据' })], orders)
+    expect(result[0].status).toBe('not_found')
+    expect(result[0].reason).toContain('不是「合格」')
+  })
+
+  it('同一客户的两行指向同一条记录时不算「截图内重复」（身份字段为空不能用来判重）', () => {
+    const orders = [
+      orderOf({ id: 'o_1', optionLabel: '中行三方一拖三数据单-单1', userName: '柯紫钰', userPhone: '13507027621' }),
+      orderOf({ id: 'o_2', optionLabel: '中行三方一拖三数据单-单2', userName: '柯紫钰', userPhone: '13507027621' }),
+    ]
+    const result = matchCommissionRows(
+      [channelRowOf({ rowKey: '0-0' }), channelRowOf({ rowKey: '0-1', brokerName: '中金', brokerKey: '中金公司' })],
+      orders
+    )
+    expect(result[0].status).toBe('ambiguous')
+    expect(result[1].status).toBe('ambiguous')
+    expect(result[1].reason).not.toContain('截图内出现')
   })
 })

@@ -142,3 +142,60 @@ export function nameMaskCompatible(maskedName: string, realName: string): boolea
 export function isMaskedText(input: string): boolean {
   return String(input ?? '').includes('*')
 }
+
+/** 手机号前缀参与比对的最小位数 */
+export const MIN_PHONE_PREFIX = 3
+/** 手机号后缀参与比对的最小位数 */
+export const MIN_PHONE_SUFFIX = 4
+
+/**
+ * 手机号归一化：全角转半角、脱敏符统一。
+ *
+ * 渠道清单里的号码常写成 `135-7621`（中间用分隔符省略，实为「135****7621」），
+ * OCR 也可能把 `****` 读成分隔符。明文手机号是 11 位，位数不足且中间有分隔符时
+ * 按「前缀 * 后缀」处理，否则按普通数字处理（分隔符直接丢弃）。
+ */
+function normalizePhoneInput(input: string): string {
+  const value = String(input ?? '')
+    .replace(/[\uFF10-\uFF19]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0xfee0))
+    .replace(/[＊xX×]/g, '*')
+  const digits = value.replace(/\D/g, '')
+  if (digits.length < 11 && /\d[\s-]+\d/.test(value)) {
+    return value
+      .replace(/[^\d*]+/g, '*')
+      .replace(/\*+/g, '*')
+      .replace(/^\*|\*$/g, '')
+  }
+  return value.replace(/[^\d*]/g, '')
+}
+
+/**
+ * 手机号比对（截图侧常是可见段：`137****0485`、`135-7621`，库内是明文 11 位）。
+ *
+ * 规则与卡号一致，但门槛更贴合手机号：前缀 ≥3 位、后缀 ≥4 位才参与判定；
+ * 截图侧为明文且短于库内时，按「前缀或后缀一致」判定（`135-7621` → `1357621xxxx`）。
+ */
+export function comparePhone(screenshotPhone: string, storedPhone: string): MaskCompareResult {
+  const a = splitMasked(normalizePhoneInput(screenshotPhone))
+  const b = splitMasked(normalizePhoneInput(storedPhone))
+  if (a.visibleDigits === 0 || b.visibleDigits === 0) return 'unknown'
+  if (!a.masked && !b.masked) {
+    if (a.prefix === b.prefix) return 'match'
+    const short = a.prefix.length <= b.prefix.length ? a.prefix : b.prefix
+    const long = a.prefix.length <= b.prefix.length ? b.prefix : a.prefix
+    if (short.length >= MIN_PHONE_SUFFIX && (long.startsWith(short) || long.endsWith(short))) return 'match'
+    return 'mismatch'
+  }
+  let confirmed = false
+  let contradicted = false
+  if (a.prefix && b.prefix && Math.min(a.prefix.length, b.prefix.length) >= MIN_PHONE_PREFIX) {
+    if (prefixCompatible(a.prefix, b.prefix)) confirmed = true
+    else contradicted = true
+  }
+  if (a.suffix && b.suffix && Math.min(a.suffix.length, b.suffix.length) >= MIN_PHONE_SUFFIX) {
+    if (suffixCompatible(a.suffix, b.suffix)) confirmed = true
+    else contradicted = true
+  }
+  if (contradicted) return 'mismatch'
+  return confirmed ? 'match' : 'unknown'
+}

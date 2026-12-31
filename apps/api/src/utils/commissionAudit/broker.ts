@@ -41,8 +41,9 @@ export function stripChinaPrefix(input: string): string {
  *   与「国泰海通证券 / 国泰海通证券湖南长沙…营业部」这类报表写法差异。
  */
 export function brokerNamesCompatible(rawA: string, rawB: string): boolean {
-  const left = normalizeBrokerName(rawA)
-  const right = normalizeBrokerName(rawB)
+  // 先按简称/网点前缀展开，让渠道清单的「中泰」「3251国投」能与「中泰证券」对齐
+  const left = expandBrokerAlias(rawA)
+  const right = expandBrokerAlias(rawB)
   if (!left || !right) return false
   const variants = (value: string): string[] => {
     const stripped = stripChinaPrefix(value)
@@ -58,8 +59,59 @@ export function brokerNamesCompatible(rawA: string, rawB: string): boolean {
   return false
 }
 
+/**
+ * 券商简称 → 规范短名。渠道清单里「证券名称」列常常只写两个字（`中泰`/`中金`/`国投`/`长江`），
+ * 或带网点数字前缀（`3251国投`/`3251上海`）。这里只补齐**同一家券商的简称**，
+ * 不做跨券商模糊匹配；未收录的简称保持原样（等值与包含判定仍会尝试）。
+ */
+const BROKER_SHORT_ALIASES: Record<string, string> = {
+  中泰: '中泰证券',
+  中金: '中金公司',
+  国投: '国投证券',
+  长江: '长江证券',
+  上海: '上海证券',
+  华福: '华福证券',
+  东吴: '东吴证券',
+  西部: '西部证券',
+  国海: '国海证券',
+  国都: '国都证券',
+  诚通: '诚通证券',
+  国信: '国信证券',
+  东方: '东方证券',
+  光大: '光大证券',
+  中银: '中银证券',
+  申万: '申万宏源',
+  申万宏源: '申万宏源',
+}
+
+/** 去掉渠道清单里的网点数字前缀（`3251国投` → `国投`） */
+export function stripBranchPrefix(input: string): string {
+  const name = String(input ?? '').replace(/[\s\u3000]/g, '')
+  return /^\d{2,6}/.test(name) ? name.replace(/^\d{2,6}/, '') : name
+}
+
+/** 渠道清单券商简称 → 规范短名（`中泰` → `中泰证券`，`3251上海` → `上海证券`） */
+export function expandBrokerAlias(input: string): string {
+  const name = stripBranchPrefix(normalizeBrokerName(input))
+  const alias = BROKER_SHORT_ALIASES[name]
+  return alias ?? BROKER_SHORT_ALIASES[stripChinaPrefix(name)] ?? stripChinaPrefix(name)
+}
+
 /** 报表券商名 → 用于展示与库内选项比对的短名 */
 export function brokerKeyOf(raw: string): string {
   const normalized = normalizeBrokerName(raw)
-  return stripChinaPrefix(normalized)
+  return expandBrokerAlias(stripChinaPrefix(normalized))
+}
+
+/**
+ * 这个值看起来是不是券商名（渠道清单的「证券名称」列只写简称，需要靠形状把它和姓名区分开）：
+ * 含「证券/期货」的全称，或已收录的券商简称（含 `3251国投` 这类网点前缀写法）。
+ * 未收录的简称返回 false —— 宁可判成「不是券商」，也不要为了让行解析通过而乱猜。
+ */
+export function isBrokerLike(raw: string): boolean {
+  const name = String(raw ?? '').replace(/[\s\u3000]/g, '')
+  if (!name) return false
+  if (/证券|期货/.test(name)) return true
+  const stripped = stripBranchPrefix(normalizeBrokerName(name))
+  return Boolean(BROKER_SHORT_ALIASES[stripped])
 }
