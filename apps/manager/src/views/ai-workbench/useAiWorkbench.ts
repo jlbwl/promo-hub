@@ -158,6 +158,7 @@ const CODE_LABELS: Record<string, string> = {
   FAIL_NOT_FOUND: '产品不存在',
   FAIL_FORBIDDEN: '无权操作',
   FAIL_ITEM_NOT_FOUND: '预览已失效',
+  FAIL_QUOTA_EXCEEDED: '放单名额已用完',
   FAIL_WRITE: '写入失败'
 }
 

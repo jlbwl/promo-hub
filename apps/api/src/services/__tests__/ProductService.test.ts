@@ -95,7 +95,11 @@ vi.mock('../../data/index.js', () => ({
   // 同链接冲突校验依赖：默认无同链接已上架产品
   readPublishedProductsForLinkCheck: vi.fn(async () => []),
   readManager: vi.fn(async () => null),
-  insertOperationLog: vi.fn(async () => undefined)
+  insertOperationLog: vi.fn(async () => undefined),
+  // 放单者账号类型 / 名额：默认普通经理（与存量口径一致），单个用例内按需改写
+  readManagerAccountType: vi.fn(async () => 'manager'),
+  readPublisherQuota: vi.fn(async () => 1),
+  countManagerProducts: vi.fn(async () => 0)
 }))
 
 import {
@@ -108,8 +112,11 @@ import {
   updateProduct,
   deleteProduct,
   getProductsPaginated,
-  readPublishedProductsForLinkCheck
+  readPublishedProductsForLinkCheck,
+  readManagerAccountType,
+  countManagerProducts
 } from '../../data/index.js'
+
 
 describe('ProductService', () => {
   beforeEach(() => {
@@ -465,6 +472,74 @@ describe('ProductService', () => {
         })
       )
       expect((result as { linkConflictNotice?: string }).linkConflictNotice).toContain('已自动下架低价产品')
+    })
+
+    it('放单者已有 1 个产品 → 第二件被拒，且不触达落库', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(readManagerAccountType).mockResolvedValueOnce('publisher')
+      vi.mocked(countManagerProducts).mockResolvedValueOnce(1)
+
+      await expect(productService.createProduct({ title: '第二件', managerId: 'm1' })).rejects.toThrow(
+        '放单名额已用完（1/1）'
+      )
+
+      expect(insertProduct).not.toHaveBeenCalled()
+    })
+
+    it('放单者删除原产品后名额释放：先被拒，删除后计数归零可再建 1 件', async () => {
+      // 原产品仍占额
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(readManagerAccountType).mockResolvedValueOnce('publisher')
+      vi.mocked(countManagerProducts).mockResolvedValueOnce(1)
+
+      await expect(productService.createProduct({ title: '换品', managerId: 'm1' })).rejects.toThrow('放单名额已用完')
+      expect(insertProduct).not.toHaveBeenCalled()
+
+      // 物理删除后行消失 → 槽位自动释放，无需维护计数
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(queryOne).mockResolvedValueOnce(null)
+      vi.mocked(readManagerAccountType).mockResolvedValueOnce('publisher')
+      vi.mocked(countManagerProducts).mockResolvedValueOnce(0)
+      vi.mocked(insertProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p_new', title: '换品' })
+
+      await productService.createProduct({ title: '换品', managerId: 'm1' })
+
+      expect(insertProduct).toHaveBeenCalledTimes(1)
+      expect(insertProduct).toHaveBeenCalledWith(expect.objectContaining({ ownerType: 'publisher' }))
+    })
+
+    it('普通经理行为不变：不查名额、可连续建多品、ownerType 固定 manager', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(queryOne).mockResolvedValueOnce(null)
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(queryOne).mockResolvedValueOnce(null)
+      vi.mocked(insertProduct).mockResolvedValue(undefined)
+      vi.mocked(readProduct).mockResolvedValue({ id: 'p_new', title: '经理产品' })
+
+      await productService.createProduct({ title: '经理产品一', managerId: 'm1' })
+      await productService.createProduct({ title: '经理产品二', managerId: 'm1' })
+
+      expect(insertProduct).toHaveBeenCalledTimes(2)
+      expect(vi.mocked(countManagerProducts)).not.toHaveBeenCalled()
+      expect(insertProduct).toHaveBeenCalledWith(expect.objectContaining({ ownerType: 'manager' }))
+    })
+
+    it('并发建品撞上放单者槽位唯一索引 → ER_DUP_ENTRY 映射为可读 409', async () => {
+      vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
+      vi.mocked(queryOne).mockResolvedValueOnce(null)
+      vi.mocked(readManagerAccountType).mockResolvedValueOnce('publisher')
+      // 两个并发请求的预检都看到 0，只有库层唯一索引能挡住第二个
+      vi.mocked(countManagerProducts).mockResolvedValueOnce(0)
+      vi.mocked(insertProduct).mockRejectedValueOnce(
+        Object.assign(new Error("Duplicate entry 'm1' for key 'products.uniq_products_publisher_slot'"), {
+          code: 'ER_DUP_ENTRY',
+        })
+      )
+
+      await expect(productService.createProduct({ title: '并发建品', managerId: 'm1' })).rejects.toThrow(
+        '放单名额刚刚被占用，请刷新后查看'
+      )
     })
   })
 

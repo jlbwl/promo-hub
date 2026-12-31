@@ -61,6 +61,11 @@ export interface Product {
   categoryId?: string
   categoryNameSnapshot?: string
   status: ProductStatus
+  /**
+   * 产品所有者类型快照：manager=渠道经理 / publisher=放单者。
+   * 由建品时的 managers.accountType 决定，创建后不再变更；存量产品为 manager。
+   */
+  ownerType?: 'manager' | 'publisher'
   /** 订单资源分配：可见团队范围；未设置（存量产品）等价于 all */
   teamScope?: ProductTeamScopeMode
   managerId?: string

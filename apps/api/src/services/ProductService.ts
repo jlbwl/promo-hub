@@ -49,6 +49,11 @@ import { formatBeijingDateTime } from '../utils/timezone.js'
 import { optionsEqual } from '../utils/aiWorkbench/options.js'
 import { env } from '../config/env.js'
 import { pairFromChannelPriceCents, pairFromPriceCents, priceYuanToCents } from '../utils/channelPrice.js'
+import {
+  PUBLISHER_QUOTA_RACE_MESSAGE,
+  assertPublisherProductQuota,
+  isPublisherSlotConflict,
+} from './PublisherQuota.js'
 
 /** 携带做单量的产品（列表场景） */
 export type ProductWithSales = Product & { sales: number }
@@ -381,6 +386,10 @@ export class ProductServiceImpl implements ProductService {
       throwBadRequest('经理账户状态异常，无法创建产品')
     }
 
+    // 放单者「只能 1 个产品」：服务层先校验拿可读文案，库层 publisherSlot 唯一索引兜底并发。
+    // 返回值即本次建品的 ownerType，普通经理沿用 'manager'，与存量产品口径一致。
+    const ownerType = await assertPublisherProductQuota(managerId)
+
     const duplicate = await queryOne<ProductIdRow>('SELECT id FROM products WHERE title = ?', [title])
     if (duplicate) {
       throwConflict('产品标题已存在，请修改后重新发布')
@@ -411,6 +420,7 @@ export class ProductServiceImpl implements ProductService {
       ...(pricePair ? { price: pricePair.price, channelPrice: pricePair.channelPrice } : {}),
       options: normalizeProductOptions(productData.options),
       managerId: managerId,
+      ownerType,
       stock,
       // 分类三字段必须同时补齐：只按 categoryId 创建时（AI 工作台批量导入）
       // 若 category 留空，用户端靠快照仍能展示分类，但导出等按 value 取数的链路会丢分类
@@ -438,20 +448,28 @@ export class ProductServiceImpl implements ProductService {
     // 同做单链接冲突校验 + 按链接加锁：集中在此实现，经理端「新建即发布」也必须过这一关
     let savedProduct: Product | null
     let notice: string | null = null
-    if (finalStatus === 'published') {
-      const guarded = await productLinkConflictService.guardPublish(
-        {
-          productTitle: title,
-          managerId,
-          price: Number(product.price ?? 0),
-          options: product.options,
-        },
-        persist
-      )
-      savedProduct = guarded.result
-      notice = guarded.notice
-    } else {
-      savedProduct = await persist()
+    try {
+      if (finalStatus === 'published') {
+        const guarded = await productLinkConflictService.guardPublish(
+          {
+            productTitle: title,
+            managerId,
+            price: Number(product.price ?? 0),
+            options: product.options,
+          },
+          persist
+        )
+        savedProduct = guarded.result
+        notice = guarded.notice
+      } else {
+        savedProduct = await persist()
+      }
+    } catch (error) {
+      // 并发建品撞上放单者槽位唯一索引：映射成可读 409，而不是 500「创建失败」
+      if (isPublisherSlotConflict(error)) {
+        throwConflict(PUBLISHER_QUOTA_RACE_MESSAGE)
+      }
+      throw error
     }
 
     if (savedProduct && notice) {

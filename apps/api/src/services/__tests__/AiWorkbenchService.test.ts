@@ -28,6 +28,13 @@ const loggerMock = vi.hoisted(() => ({
   debug: vi.fn()
 }))
 
+// 放单者名额：默认普通经理，用例内按需改写（批量建品整体预检依赖）
+const publisherMock = vi.hoisted(() => ({
+  readManagerAccountType: vi.fn(async () => 'manager'),
+  readPublisherQuota: vi.fn(async () => 1),
+  countManagerProducts: vi.fn(async () => 0)
+}))
+
 const cacheStore = vi.hoisted(() => new Map<string, unknown>())
 const cacheMock = vi.hoisted(() => ({
   get: vi.fn(async (key: string) => cacheStore.get(key) ?? null),
@@ -50,7 +57,7 @@ const cacheMock = vi.hoisted(() => ({
 
 vi.mock('../../db.js', () => ({ query: mocks.query, queryOne: vi.fn() }))
 vi.mock('../cache/index.js', () => ({ getCacheService: () => cacheMock }))
-vi.mock('../../data/index.js', () => ({ readProduct: mocks.readProduct }))
+vi.mock('../../data/index.js', () => ({ readProduct: mocks.readProduct, ...publisherMock }))
 vi.mock('../ProductService.js', () => ({
   productService: {
     createProduct: mocks.createProduct,
@@ -252,6 +259,48 @@ describe('AiWorkbenchService', () => {
         req: fakeRequest()
       })
     ).rejects.toThrow('预览已过期')
+  })
+
+  it('提交：放单者已有 1 个产品 → 批量建品整体拒绝，0 行落库且不消耗预览', async () => {
+    const preview = await service.analyze({
+      managerId: MANAGER_ID,
+      sheetOcr: sheetWords,
+      docs: [{ fileName: '12.24-财通不限三任意卡-数据-12299.docx', buffer: await buildDocx() }]
+    })
+    expect(preview.items[0].action).toBe('create')
+
+    publisherMock.readManagerAccountType.mockResolvedValueOnce('publisher')
+    publisherMock.countManagerProducts.mockResolvedValueOnce(1)
+
+    await expect(
+      service.commit({
+        managerId: MANAGER_ID,
+        batchToken: preview.batchToken,
+        confirmPublishedChanges: false,
+        items: [{ itemKey: preview.items[0].itemKey }],
+        req: fakeRequest()
+      })
+    ).rejects.toThrow('放单名额已用完')
+
+    // 不是「建了 1 个、其余失败」：一行都没写
+    expect(mocks.createProduct).not.toHaveBeenCalled()
+
+    // 预览未被认领（未被 cache.delete），名额空出来后同一批次仍可提交
+    publisherMock.readManagerAccountType.mockResolvedValueOnce('publisher')
+    publisherMock.countManagerProducts.mockResolvedValueOnce(0)
+    mocks.createProduct.mockResolvedValue({ id: 'p_new', title: preview.items[0].title })
+    mocks.submitForProduct.mockResolvedValue({ id: 'plr_1' })
+
+    const result = await service.commit({
+      managerId: MANAGER_ID,
+      batchToken: preview.batchToken,
+      confirmPublishedChanges: false,
+      items: [{ itemKey: preview.items[0].itemKey }],
+      req: fakeRequest()
+    })
+
+    expect(result.summary.success).toBe(1)
+    expect(result.results[0].code).toBe('OK_CREATED')
   })
 
   it('提交：上架产品未确认 → 拒绝写库；确认后按改价执行', async () => {

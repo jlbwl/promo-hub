@@ -17,6 +17,7 @@ import { AppError, getErrorMessage, throwBadRequest } from '@promo/shared'
 import { readProduct } from '../data/index.js'
 import { getCacheService } from './cache/index.js'
 import { productService } from './ProductService.js'
+import { assertPublisherProductQuota, isPublisherQuotaError } from './PublisherQuota.js'
 import { productListingRequestService } from './ProductListingRequestService.js'
 import { readWordContent, DocConvertError } from '../utils/docFile.js'
 import { readDocxMedia, type DocxQrEntry } from '../utils/docx.js'
@@ -240,6 +241,7 @@ export type CommitResultCode =
   | 'FAIL_STATE_CHANGED'
   | 'FAIL_WRITE'
   | 'FAIL_ITEM_NOT_FOUND'
+  | 'FAIL_QUOTA_EXCEEDED'
 
 export interface CommitRowResult {
   itemKey: string
@@ -1238,10 +1240,20 @@ export class AiWorkbenchService {
       async () => {
         const cached = await cache.get<CachedPreview>(key)
         if (!cached || cached.managerId !== input.managerId) return
+
+        // 批量建品配额整体预检：放单者「已有品数 + 本次 create 行数」超限时整体拒绝，
+        // 不执行任何一行，也不消耗预览缓存（用户减少行数后可重新提交）。
+        // 否则会「第 1 行成功占掉名额、其余全 FAIL_WRITE」，且草稿已进入上架审核。
+        const previewByKey = new Map(cached.items.map((item) => [item.itemKey, item]))
+        const plannedCreates = input.items.filter(
+          (row) => row.execute !== false && previewByKey.get(row.itemKey)?.action === 'create'
+        ).length
+        await assertPublisherProductQuota(input.managerId, plannedCreates)
+
         await cache.delete(key)
         claimed = true
 
-        const itemMap = new Map(cached.items.map((item) => [item.itemKey, item]))
+        const itemMap = previewByKey
         // 提交时未指定分类则沿用识别时的默认分类
         const effectiveInput: CommitInput = {
           ...input,
@@ -1364,6 +1376,10 @@ export class AiWorkbenchService {
         error: getErrorMessage(error)
       })
       const code = (error as { code?: unknown }).code
+      if (code === 409 && isPublisherQuotaError(error)) {
+        // 未预检到的路径（如并发下另一个批次刚占掉名额）也要给可读结果，而不是「写入失败」
+        return { ...base, code: 'FAIL_QUOTA_EXCEEDED', message: getErrorMessage(error) }
+      }
       if (code === 409) {
         return { ...base, code: 'FAIL_TITLE_EXISTS', message: '产品标题已存在，请修改标题后重试' }
       }

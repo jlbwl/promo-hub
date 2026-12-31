@@ -6,6 +6,7 @@ import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { sanitizeRichText } from '../utils/sanitize.js'
 import { normalizeProductFields, validateProductFields } from '../utils/productFields.js'
 import { productService } from '../services/index.js'
+import { assertPublisherProductQuota } from '../services/PublisherQuota.js'
 import { productTeamScopeService, shouldApplyTeamScope } from '../services/ProductTeamScopeService.js'
 import { teamNameKeyOf } from '../services/TeamNameService.js'
 import { readDispatchTagByProductId } from '../data/dispatchSnapshot.js'
@@ -242,6 +243,9 @@ export const createProduct = async (req: Request, res: Response): Promise<void> 
       role: user?.role,
       managerId: productData.managerId
     })
+
+    // 接口层预检（三层防线之一）：放单者已有 1 个产品时直接 409，不进入建品事务
+    await assertPublisherProductQuota(String(productData.managerId || ''))
 
     const savedProduct = await productService.createProduct(productData as never, user?.role)
     logger.info('[ProductController] 产品创建成功', { productId: savedProduct.id })
