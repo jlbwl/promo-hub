@@ -50,6 +50,19 @@ RUN_DB_INTEGRATION=1 npx vitest run apps/api/src/__tests__/integration  # 财务
 
 **PR 变更行覆盖率**：CI 的 `diff-coverage` 作业读取覆盖率产物，只统计本次 PR 新增的可执行语句，低于 50% 时阻断合并；纯文档/样式改动不参与判定。脚本位置：`scripts/ci/diff-coverage.mjs`。该作业的 git diff 过滤只有 `*.ts` / `*.tsx`，因此新增纳入的 `apps/api/src/middleware/**` 改动会参与判定，`.vue` 改动仍不参与。
 
+**关键文件下限（D 批新增，2027-01-01）**：全局阈值只能守住「整体不塌」，资金核心文件掉到 30% 也可能被高水位文件盖住。因此对 C 批拆分出来的三个结算实现文件单独设**语句覆盖率 ≥55%** 的下限，实现为 `scripts/ci/key-file-coverage.mjs`，并接在 `pnpm test:coverage` 之后（CI 质量门第 5 步跑的就是它，因此自动阻塞）：
+
+| 文件 | 职责 | D2 补测前 | D2 补测后 |
+| --- | --- | --- | --- |
+| `apps/api/src/services/settlement/SettlementBatchWriter.ts` | 写侧：建批、登记付款、平台复核、经理撤销 | 61.4% | 61.4%（已有用例守住） |
+| `apps/api/src/services/settlement/SettlementPayout.ts` | 读侧与打款：批次/明细读取、打款登记、到账确认、凭证、导出、平台应付聚合 | 48.0% | 99.4% |
+| `apps/api/src/services/settlement/TeamTailSettlement.ts` | 尾款侧：预览/生成/确认/打款/退回/调整/批量/导出 | 76.7% | 76.7% |
+
+同一批补测（D2）还填了此前 0% 的控制器：`settlement.controller` 25.3% → 82.7%、`stats.controller` 0% → 98.2%、`category.controller` 0% → 100%。
+
+- 脚本同时校验「文件是否还在报告里」：文件掉出 `coverage.include` 会判失败，不会因为「没统计＝0/0」被当成满分；
+- 下限只允许上调；新增资金核心文件（如佣金、平台应收）时应加入同一份 `KEY_FILES` 清单。
+
 > 历史文档中「总覆盖 93.44%」是早期仅统计少量工具函数时的口径，已不再适用；请以本文件与 CI 实测为准。
 
 ## 三、质量门（CI 与部署共用）
@@ -60,7 +73,7 @@ RUN_DB_INTEGRATION=1 npx vitest run apps/api/src/__tests__/integration  # 财务
 2. `pnpm audit --prod --audit-level=high`（生产依赖漏洞，high 及以上阻断）
 3. `pnpm type-check`
 4. `pnpm lint`（`--max-warnings 452`：452 即当前实测警告数，也是硬上限，出现第 453 条即失败）
-5. `pnpm test:coverage`（阈值 56 / 48 / 46 / 56，口径见第二节）
+5. `pnpm test:coverage`（全局阈值 56 / 48 / 46 / 56，口径见第二节；同一命令末尾追加 `scripts/ci/key-file-coverage.mjs` 校验结算三文件语句 ≥55%）
 6. `pnpm test:migration-smoke`（**阻塞**：MySQL 8.0 service 上的空库全量迁移 + 关键 JOIN 冒烟）
 7. `RUN_DB_INTEGRATION=1 vitest run apps/api/src/__tests__/integration/settlementBatch.integration.test.ts`（**阻塞**：核心结算真实库用例）
 8. Playwright Chromium + `tests/settlement` 全量（**阻塞**：结算前端 E2E）
@@ -108,7 +121,7 @@ RUN_DB_INTEGRATION=1 npx vitest run apps/api/src/__tests__/integration  # 财务
 
 ## 五、已知盲区（后续补齐方向）
 
-1. 财务域服务覆盖率偏低（结算、佣金、类目、经理服务）；
+1. 财务域服务覆盖率偏低（结算三文件已设 55% 下限并达标，佣金、类目、经理服务仍未设下限）；
 2. `apps/api/src/__tests__/integration` 里结算之外的集成用例（佣金、平台应收、线索 ROI 等）仍是 CI 观察项，未阻塞发布；
 3. 前端页面层已纳入度量但水位低：`views/**` 语句 45.26%（函数 33.93%），是拉低全局数字的主因；`layouts/`、`router/` 基本只被间接覆盖，补测优先从管理端/经理端结算与客户、产品等视图入口开始；
 4. `apps/api/migrations` 未使用变量 16 处尚未清理，清理前该目录的 `no-unused-vars` 只能保持 off（`apps/api/src` 已于 D 批清零并放开为 error）；

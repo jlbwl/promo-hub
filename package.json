@@ -26,7 +26,7 @@
     "test:migration-smoke": "tsx scripts/e2e/migration-smoke.ts",
     "test:migration-rehearsal": "tsx scripts/e2e/migration-rehearsal.ts",
     "test:watch": "vitest",
-    "test:coverage": "pnpm build:shared && vitest run --coverage",
+    "test:coverage": "pnpm build:shared && vitest run --coverage && node scripts/ci/key-file-coverage.mjs",
     "test:ui": "vitest --ui",
     "pre-commit": "pnpm lint && pnpm type-check && pnpm test",
     "prepare": "git config core.hooksPath .githooks || true"
