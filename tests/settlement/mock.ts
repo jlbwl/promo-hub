@@ -330,10 +330,18 @@ export async function installSettlementMocks(page: Page, state: MockState): Prom
       if (body.action === 'reject') {
         batch.status = 'pending_funding'
         batch.fundingReviewRemark = String(body.remark || '')
+        // 驳回等于没收到款：复核时间与完成时间一并清空，经理端重新登记付款
+        batch.fundingConfirmedAt = null
+        batch.completedAt = null
       } else {
-        batch.status = 'funded'
+        // manager_only：经理向平台交款复核通过即批次完成（不代表推广者已拿到佣金，
+        // 真实发放由团队尾款打款闭环推进）；legacy_team_payout：历史批次仍需平台逐单打款，
+        // 复核后停在「已收款」，与 reviewSettlementFunding 的 approvedStatus 分支一致。
+        const managerOnly = batch.settleMode === 'manager_only'
+        batch.status = managerOnly ? 'completed' : 'funded'
         batch.fundingConfirmedAt = now
         batch.fundingReviewRemark = ''
+        batch.completedAt = managerOnly ? now : null
       }
       syncBatch(state, batch)
       return ok(detail)

@@ -103,8 +103,47 @@ test.describe('管理端 1440', () => {
     await expect(messageBox).toContainText('¥200.00')
     await messageBox.getByRole('button', { name: '确认收款' }).click()
     await expect(page.locator('.el-message').last()).toContainText('已确认收款')
+    // b-review 是默认的 manager_only 批次：经理向平台交款复核通过即批次完成，
+    // 不再推进订单/佣金发放；推广者是否拿到钱由团队尾款打款闭环决定，不在本用例断言。
+    await expect(page.locator('.detail-header .el-tag').first()).toHaveText('已完成')
+    expect(state.calls.some((call) => call.path.endsWith('/funding/confirm'))).toBe(true)
+  })
+
+  test('历史团队结算批次复核通过后仍停在「已收款」，待平台逐单打款', async ({ page }) => {
+    // legacy_team_payout 是历史批次：复核只确认收到经理款项，必须再逐单打款给推广者，
+    // 因此状态停在 funded（已收款），不会直接变成已完成。
+    seedDetail(
+      state,
+      makeBatch({
+        id: 'b-legacy-review',
+        batchNo: 'JS20261115025',
+        status: 'funded_pending_review',
+        settleMode: 'legacy_team_payout',
+        fundingAmountCents: 20000,
+        fundingAccount: '招商银行 6225****1234',
+        fundingRegisteredAt: now,
+      }),
+      [
+        makeItem({ id: 'i-61', batchId: 'b-legacy-review' }),
+        makeItem({ id: 'i-62', batchId: 'b-legacy-review', orderId: 'o-2' }),
+      ]
+    )
+    await page.goto(`${ADMIN_BASE}/settlements/b-legacy-review`)
+    await expect(page.locator('.detail-header .el-tag').first()).toHaveText('待复核')
+    await page.getByRole('button', { name: '复核通过' }).click()
+    const messageBox = page.locator('.el-message-box')
+    await expect(messageBox).toContainText('¥200.00')
+    await messageBox.getByRole('button', { name: '确认收款' }).click()
+    await expect(page.locator('.el-message').last()).toContainText('已确认收款')
     await expect(page.locator('.detail-header .el-tag').first()).toHaveText('已收款')
     expect(state.calls.some((call) => call.path.endsWith('/funding/confirm'))).toBe(true)
+    // 逐单打款入口仍在：明细行可以登记打款（manager_only 批次不提供该入口）
+    const itemsSection = page
+      .locator('section.detail-card')
+      .filter({ has: page.getByRole('heading', { level: 4, name: /^明细（/ }) })
+    await expect(
+      itemsSection.locator('.el-table__body-wrapper tbody tr').first().getByRole('button', { name: '登记打款' })
+    ).toBeVisible()
   })
 
   test('驳回付款必须填写原因并在详情回显', async ({ page }) => {
