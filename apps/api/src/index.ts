@@ -35,12 +35,16 @@ import {
   UPLOAD_DIR,
 } from './utils/imageProcessor.js'
 import { env, logEnvWarnings } from './config/env.js'
+import { assertPersistentStorageReady } from './utils/persistentStorage.js'
 
 // 确保数据目录存在（环境变量校验统一在 config/env.ts）
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DATA_DIR = env.dataDir || join(__dirname, '..', 'data')
 
 logEnvWarnings()
+
+// 敏感文件持久目录：生产环境缺变量/目录落在发布目录内直接启动失败（fail-fast）
+assertPersistentStorageReady()
 
 if (!existsSync(DATA_DIR)) {
   mkdirSync(DATA_DIR, { recursive: true })

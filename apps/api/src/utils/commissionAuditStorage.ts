@@ -15,7 +15,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import logger from './logger.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const DEFAULT_DIR = join(__dirname, '..', '..', 'data', 'commission-audits')
+export const DEFAULT_COMMISSION_AUDIT_DIR = join(__dirname, '..', '..', 'data', 'commission-audits')
 
 /** 允许落盘的图片类型 → 扩展名（只接受位图，杜绝上传可执行内容） */
 const ALLOWED_MIME: Record<string, string> = {
@@ -29,14 +29,23 @@ let warned = false
 
 export function getCommissionAuditDir(): string {
   const configured = (process.env.COMMISSION_AUDIT_DIR || '').trim()
-  if (!configured && process.env.NODE_ENV === 'production' && !warned) {
-    warned = true
-    logger.warn(
-      '[commission-audit] 未配置 COMMISSION_AUDIT_DIR，审单截图将写入 api 目录下的 data/commission-audits；' +
-        '发布替换 api 目录会导致截图丢失，请把该环境变量指向发布目录之外的持久化路径'
-    )
+  if (!configured) {
+    // 生产环境缺变量必须启动失败：审单截图回退到 api 目录会随发布丢失，留痕链直接断掉
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error(
+        '生产环境缺少 COMMISSION_AUDIT_DIR：AI 审单截图必须写入发布目录之外的持久目录' +
+          '（例如 /www/wwwroot/promo-hub/data/commission-audits），否则发布替换 api 目录会导致截图丢失'
+      )
+    }
+    if (!warned) {
+      warned = true
+      logger.warn(
+        '[commission-audit] 未配置 COMMISSION_AUDIT_DIR，审单截图将写入 api 目录下的 data/commission-audits（仅限开发/测试）；' +
+          '生产环境必须把该环境变量指向发布目录之外的持久化路径'
+      )
+    }
   }
-  const dir = configured || DEFAULT_DIR
+  const dir = configured || DEFAULT_COMMISSION_AUDIT_DIR
   mkdirSync(dir, { recursive: true })
   return dir
 }

@@ -12,20 +12,29 @@ import logger from './logger.js'
  */
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const DEFAULT_DIR = join(__dirname, '..', '..', 'data', 'settlement-vouchers')
+export const DEFAULT_SETTLEMENT_VOUCHER_DIR = join(__dirname, '..', '..', 'data', 'settlement-vouchers')
 
 let warned = false
 
 export function getSettlementVoucherDir(): string {
   const configured = (process.env.SETTLEMENT_VOUCHER_DIR || '').trim()
-  if (!configured && process.env.NODE_ENV === 'production' && !warned) {
-    warned = true
-    logger.warn(
-      '[settlement] 未配置 SETTLEMENT_VOUCHER_DIR，凭证将写入 api 目录下的 data/settlement-vouchers；' +
-        '发布替换 api 目录会导致凭证丢失，请把该环境变量指向发布目录之外的持久化路径'
-    )
+  if (!configured) {
+    // 生产环境缺变量必须启动失败：回退到 api 目录会让凭证随发布一起丢失
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error(
+        '生产环境缺少 SETTLEMENT_VOUCHER_DIR：结算凭证必须写入发布目录之外的持久目录' +
+          '（例如 /www/wwwroot/promo-settlement-data/vouchers），否则发布替换 api 目录会导致凭证丢失'
+      )
+    }
+    if (!warned) {
+      warned = true
+      logger.warn(
+        '[settlement] 未配置 SETTLEMENT_VOUCHER_DIR，凭证将写入 api 目录下的 data/settlement-vouchers（仅限开发/测试）；' +
+          '生产环境必须把该环境变量指向发布目录之外的持久化路径'
+      )
+    }
   }
-  const dir = configured || DEFAULT_DIR
+  const dir = configured || DEFAULT_SETTLEMENT_VOUCHER_DIR
   mkdirSync(dir, { recursive: true })
   return dir
 }

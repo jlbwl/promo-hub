@@ -15,20 +15,29 @@ import logger from './logger.js'
  */
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const DEFAULT_DIR = join(__dirname, '..', '..', 'data', 'manager-application-docs')
+export const DEFAULT_MANAGER_APPLICATION_DOC_DIR = join(__dirname, '..', '..', 'data', 'manager-application-docs')
 
 let warned = false
 
 export function getManagerApplicationDocDir(): string {
   const configured = (process.env.MANAGER_APPLICATION_DOC_DIR || '').trim()
-  if (!configured && process.env.NODE_ENV === 'production' && !warned) {
-    warned = true
-    logger.warn(
-      '[manager-application] 未配置 MANAGER_APPLICATION_DOC_DIR，证照将写入 api 目录下的 data/manager-application-docs；' +
-        '发布替换 api 目录会导致证照丢失，请把该环境变量指向发布目录之外的持久化路径'
-    )
+  if (!configured) {
+    // 生产环境缺变量必须启动失败：证照回退到 api 目录会随发布丢失，且属于必须留痕的敏感材料
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error(
+        '生产环境缺少 MANAGER_APPLICATION_DOC_DIR：经理入驻证照必须写入发布目录之外的持久目录' +
+          '（例如 /www/wwwroot/promo-manager-application-data/docs），否则发布替换 api 目录会导致证照丢失'
+      )
+    }
+    if (!warned) {
+      warned = true
+      logger.warn(
+        '[manager-application] 未配置 MANAGER_APPLICATION_DOC_DIR，证照将写入 api 目录下的 data/manager-application-docs（仅限开发/测试）；' +
+          '生产环境必须把该环境变量指向发布目录之外的持久化路径'
+      )
+    }
   }
-  const dir = configured || DEFAULT_DIR
+  const dir = configured || DEFAULT_MANAGER_APPLICATION_DOC_DIR
   mkdirSync(dir, { recursive: true })
   return dir
 }
