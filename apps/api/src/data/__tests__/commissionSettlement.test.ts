@@ -11,7 +11,9 @@ vi.mock('../../db.js', () => dbMocks)
 import {
   derivePrepayState,
   insertCommissionSnapshotTx,
+  listCommissionSettlements,
   markOrderReceivedTx,
+  readPrepayRefundTasks,
 } from '../commissionSettlement.js'
 
 interface FakeConn {
@@ -328,5 +330,74 @@ describe('markOrderReceivedTx 收单与预付', () => {
       ok: false,
       reason: 'ORDER_NOT_MARKABLE',
     })
+  })
+})
+
+/**
+ * 关键词 LIKE 语义（P3-2）：用户输入里的 % / _ / \ 必须按字面量匹配。
+ *
+ * 参数化只防注入，不防通配符：直接拼 `%${keyword}%` 时 `%` 会退化为「任意内容」、
+ * `_` 会退化为「任意单字符」，筛选结果与用户预期不符，还可能退化成全表扫描。
+ * 统一走 likeContains（转义 % _ !）+ 显式 ESCAPE '!'，与订单列表口径一致。
+ */
+describe('关键词 LIKE 转义（退款任务 / 核销列表）', () => {
+  const paramsOfFirstQuery = () => (dbMocks.query.mock.calls[0][1] || []) as unknown[]
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('退款任务：% 与 _ 按字面量匹配，四个字段共用同一转义参数', async () => {
+    dbMocks.query.mockResolvedValueOnce([{ total: 0 }]).mockResolvedValueOnce([])
+
+    await readPrepayRefundTasks({ keyword: '50%_off', page: 1, pageSize: 10 })
+
+    const sql = String(dbMocks.query.mock.calls[0][0])
+    expect(sql).toContain("LIKE ? ESCAPE '!'")
+    // 四个 LIKE 各自带 ESCAPE，参数是同一个已转义模式
+    expect(sql.match(/ESCAPE '!'/g)).toHaveLength(4)
+    expect(paramsOfFirstQuery().filter((item) => item === '%50!%!_off%')).toHaveLength(4)
+  })
+
+  it('退款任务：反斜杠按字面量匹配（转义符是 ! 而不是 \）', async () => {
+    dbMocks.query.mockResolvedValueOnce([{ total: 0 }]).mockResolvedValueOnce([])
+
+    await readPrepayRefundTasks({ keyword: 'a\\b', page: 1, pageSize: 10 })
+
+    // 反斜杠不受 NO_BACKSLASH_ESCAPES 影响，也不需要二次转义
+    expect(paramsOfFirstQuery()[0]).toBe('%a\\b%')
+  })
+
+  it('退款任务：普通关键词结果不变，仍是包含匹配', async () => {
+    dbMocks.query.mockResolvedValueOnce([{ total: 0 }]).mockResolvedValueOnce([])
+
+    await readPrepayRefundTasks({ keyword: '张三', page: 1, pageSize: 10 })
+
+    expect(paramsOfFirstQuery().slice(0, 4)).toEqual(['%张三%', '%张三%', '%张三%', '%张三%'])
+  })
+
+  it('核销列表：% 被转义，COUNT 与列表共用同一份 where', async () => {
+    dbMocks.query.mockResolvedValueOnce([{ total: 0 }]).mockResolvedValueOnce([])
+
+    await listCommissionSettlements({ keyword: '10%', page: 1, pageSize: 20 })
+
+    const countSql = String(dbMocks.query.mock.calls[0][0])
+    expect(countSql).toContain("LIKE ? ESCAPE '!'")
+    expect(paramsOfFirstQuery().filter((item) => item === '%10!%%')).toHaveLength(4)
+    // 列表 SQL 与 COUNT 同 where，参数一致
+    const listParams = (dbMocks.query.mock.calls[1][1] || []) as unknown[]
+    expect(listParams.slice(0, 4)).toEqual(['%10!%%', '%10!%%', '%10!%%', '%10!%%'])
+  })
+
+  it('核销列表：_ 按字面量匹配，普通关键词保持包含匹配', async () => {
+    dbMocks.query.mockResolvedValueOnce([{ total: 0 }]).mockResolvedValueOnce([])
+
+    await listCommissionSettlements({ keyword: 'p_1', page: 1, pageSize: 20 })
+    expect(paramsOfFirstQuery()[0]).toBe('%p!_1%')
+
+    vi.clearAllMocks()
+    dbMocks.query.mockResolvedValueOnce([{ total: 0 }]).mockResolvedValueOnce([])
+    await listCommissionSettlements({ keyword: '张三', page: 1, pageSize: 20 })
+    expect(paramsOfFirstQuery()[0]).toBe('%张三%')
   })
 })

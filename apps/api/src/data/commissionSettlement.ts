@@ -3,6 +3,7 @@ import type { OrderCommissionStage, OrderCommissionSummary } from '@promo/shared
 import { query, queryOne, withTransaction } from '../db.js'
 import logger from '../utils/logger.js'
 import { beijingWallClockToIso } from './utils.js'
+import { likeContains } from '../utils/like.js'
 import { TxAbort, type TxConn } from './settlement.js'
 import { assertOrderPayoutBatchReadyTx } from './settlementPayoutGate.js'
 import type { CommissionSnapshotDraft } from '../utils/commissionSnapshot.js'
@@ -1117,10 +1118,12 @@ export async function readPrepayRefundTasks(
     params.push(filters.status)
   }
   if (filters.keyword) {
+    // 关键词按字面量包含匹配：likeContains 转义 % / _ / !，配合 ESCAPE '!' 使用，
+    // 否则用户输入的 % 会变成通配符、把筛选条件放大成全表扫描（与订单/核销列表口径一致）
     where.push(
-      '(t.orderId LIKE ? OR o.userName LIKE ? OR o.userPhone LIKE ? OR o.productName LIKE ?)'
+      "(t.orderId LIKE ? ESCAPE '!' OR o.userName LIKE ? ESCAPE '!' OR o.userPhone LIKE ? ESCAPE '!' OR o.productName LIKE ? ESCAPE '!')"
     )
-    const like = `%${filters.keyword}%`
+    const like = likeContains(filters.keyword)
     params.push(like, like, like, like)
   }
   const whereSql = where.join(' AND ')
@@ -1541,10 +1544,11 @@ function buildSettlementBaseWhere(
 
   const keyword = (filters.keyword || '').trim()
   if (keyword) {
+    // 同订单列表：关键词按字面量包含匹配，% / _ / ! 由 likeContains 转义后配合 ESCAPE '!' 使用
     where.push(
-      `(${alias}.orderId LIKE ? OR ${alias}.payeeNameSnapshot LIKE ? OR ${alias}.payeePhoneSnapshot LIKE ? OR ${alias}.productNameSnapshot LIKE ?)`
+      `(${alias}.orderId LIKE ? ESCAPE '!' OR ${alias}.payeeNameSnapshot LIKE ? ESCAPE '!' OR ${alias}.payeePhoneSnapshot LIKE ? ESCAPE '!' OR ${alias}.productNameSnapshot LIKE ? ESCAPE '!')`
     )
-    const like = `%${keyword}%`
+    const like = likeContains(keyword)
     params.push(like, like, like, like)
   }
   if (filters.startDate) {
