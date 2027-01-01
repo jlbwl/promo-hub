@@ -1135,30 +1135,61 @@ async function readReceivedDayPage(params: {
     [...params.values, params.pageSize, params.offset]
   )) as Array<{ date?: string | null; count?: number | string | null; amountCents?: number | string | null }>
 
-  const dayRows: Array<Omit<OrderDayGroup, 'orders'> & { orders: OrderRow[] }> = []
-  for (const row of summaryRows) {
-    const date = String(row.date || '')
-    if (!date) continue
-    const count = Number(row.count) || 0
-    // 天数分页后每页天数有限，逐日取明细可沿用同一套 where 条件，避免一次拉回多天大结果集
-    const rows = (await query(
-      `SELECT ${ORDER_COLUMNS}
+  // 本页天按 date DESC 分页，落在同一段连续自然日里：一次取回整段区间的明细，避免逐日查询
+  // （单页最多 30 天 → 最多 30 次额外查询）。单日上限交给窗口函数按天分区截断，
+  // 取回行数上限仍是 RECEIVED_DAY_ORDER_LIMIT × 本页天数，不会因为天数变多而放大。
+  const daySummaries = summaryRows
+    .map((row) => ({
+      date: String(row.date || ''),
+      count: Number(row.count) || 0,
+      amount: toYuan(row.amountCents) ?? 0,
+    }))
+    .filter((day) => !!day.date)
+  if (daySummaries.length === 0) return { list: [], total: params.total, days: [], totalDays }
+
+  const rangeStart = `${daySummaries[daySummaries.length - 1].date} 00:00:00`
+  const rangeEnd = `${daySummaries[0].date} 00:00:00`
+  const detailRows = (await query(
+    `SELECT * FROM (
+       SELECT ${ORDER_COLUMNS},
+              DATE_FORMAT(rc.markedAt, '%Y-%m-%d') AS receivedDay,
+              ROW_NUMBER() OVER (
+                PARTITION BY DATE(rc.markedAt)
+                ORDER BY rc.markedAt DESC, id DESC
+              ) AS dayRank
        FROM orders
        JOIN daily_order_receipts rc ON rc.orderId = orders.id
        WHERE ${params.whereClause}
          AND rc.markedAt >= ? AND rc.markedAt < DATE_ADD(?, INTERVAL 1 DAY)
-       ORDER BY rc.markedAt DESC, id DESC
-       LIMIT ?`,
-      [...params.values, `${date} 00:00:00`, `${date} 00:00:00`, RECEIVED_DAY_ORDER_LIMIT]
-    )) as OrderRow[]
-    dayRows.push({
-      date,
-      count,
-      amount: toYuan(row.amountCents) ?? 0,
-      orders: rows,
-      hasMore: count > rows.length,
-    })
+     ) day_slice
+     WHERE dayRank <= ?
+     ORDER BY receivedDay DESC, dayRank ASC`,
+    [...params.values, rangeStart, rangeEnd, RECEIVED_DAY_ORDER_LIMIT]
+  )) as Array<OrderRow & { receivedDay?: string | null; dayRank?: number | string }>
+
+  // 内存按天归并，天顺序沿用天摘要（date DESC），天内顺序沿用窗口排序（收单时间倒序、id 兜底）
+  const ordersByDay = new Map<string, OrderRow[]>()
+  for (const row of detailRows) {
+    const date = String(row.receivedDay || '')
+    if (!date) continue
+    const order = { ...row }
+    delete order.receivedDay
+    delete order.dayRank
+    const bucket = ordersByDay.get(date)
+    if (bucket) bucket.push(order)
+    else ordersByDay.set(date, [order])
   }
+
+  const dayRows: Array<Omit<OrderDayGroup, 'orders'> & { orders: OrderRow[] }> = daySummaries.map((day) => {
+    const rows = ordersByDay.get(day.date) || []
+    return {
+      date: day.date,
+      count: day.count,
+      amount: day.amount,
+      orders: rows,
+      hasMore: day.count > rows.length,
+    }
+  })
 
   const normalized = await normalizeOrderRows(dayRows.flatMap((day) => day.orders))
   const byId = new Map(normalized.map((order) => [order.id, order]))
