@@ -435,6 +435,9 @@ describe('OrderService', () => {
       expect(incrementOrderMergedCount).not.toHaveBeenCalled()
     })
 
+  })
+
+  describe('复合码订单审核判重', () => {
     it('复合码订单按券商备注判重：不同券商备注不提示重复', async () => {
       vi.mocked(readOrder).mockResolvedValue({
         id: 'o1',

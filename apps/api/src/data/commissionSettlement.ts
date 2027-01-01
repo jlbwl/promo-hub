@@ -2490,6 +2490,62 @@ export async function reverseSettlementTx(
   }
 }
 
+interface LockedOffsetOrder {
+  id?: string
+  userPhone?: string | null
+}
+
+/** 按固定顺序锁定原结算订单与欠款订单，避免抵扣和退款登记并发超额。 */
+async function lockOffsetOrdersTx(
+  conn: TxConn,
+  settlementId: string,
+  offsetOrderId: string
+): Promise<Map<string, LockedOffsetOrder> | null> {
+  const [locatorRows] = await conn.query(
+    'SELECT orderId FROM commission_settlements WHERE id = ? LIMIT 1',
+    [settlementId]
+  )
+  const locator = (locatorRows as Array<{ orderId?: string }>)[0]
+  if (!locator?.orderId) return null
+
+  const orderIds = [...new Set([locator.orderId, offsetOrderId])].sort()
+  const lockedOrders = new Map<string, LockedOffsetOrder>()
+  for (const orderId of orderIds) {
+    const [orderRows] = await conn.query(
+      'SELECT id, userPhone FROM orders WHERE id = ? AND deleted = 0 LIMIT 1 FOR UPDATE',
+      [orderId]
+    )
+    const order = (orderRows as Array<LockedOffsetOrder>)[0]
+    if (order?.id) lockedOrders.set(orderId, order)
+  }
+  return lockedOrders
+}
+
+/** 返回退款登记扣除历史抵扣后的剩余额度；无有效退款时返回 null。 */
+async function readRemainingRefundCentsTx(
+  conn: TxConn,
+  offsetOrderId: string
+): Promise<number | null> {
+  const [refundRows] = await conn.query(
+    'SELECT COALESCE(SUM(amountCents), 0) AS refundCents FROM order_refunds WHERE orderId = ?',
+    [offsetOrderId]
+  )
+  const refundCents = Number(
+    (refundRows as Array<{ refundCents?: number | string }>)[0]?.refundCents
+  )
+  if (!Number.isFinite(refundCents) || refundCents <= 0) return null
+
+  const [offsetRows] = await conn.query(
+    `SELECT COALESCE(SUM(ABS(amountCents)), 0) AS offsetCents
+     FROM commission_settlements WHERE direction = -1 AND offsetOrderId = ?`,
+    [offsetOrderId]
+  )
+  const alreadyOffsetCents = Number(
+    (offsetRows as Array<{ offsetCents?: number | string }>)[0]?.offsetCents
+  )
+  return refundCents - (Number.isFinite(alreadyOffsetCents) ? alreadyOffsetCents : 0)
+}
+
 /**
  * 将待打款佣金整额用于抵扣同一收款人的历史退款欠款。
  * 欠款订单必须已有人工退款登记；只追加负数流水与 offset 动作。
@@ -2499,24 +2555,8 @@ export async function offsetSettlementTx(
 ): Promise<OffsetSettlementTxResult> {
   try {
     return await withTransaction(async (conn) => {
-      const [locatorRows] = await conn.query(
-        'SELECT orderId FROM commission_settlements WHERE id = ? LIMIT 1',
-        [input.settlementId]
-      )
-      const locator = (locatorRows as Array<{ orderId?: string }>)[0]
-      if (!locator?.orderId) return { ok: false, reason: 'SETTLEMENT_NOT_FOUND' } as const
-
-      // 固定订单锁顺序，序列化同一欠款订单上的抵扣与退款登记，避免并发超额抵扣。
-      const orderIds = [...new Set([locator.orderId, input.offsetOrderId])].sort()
-      const lockedOrders = new Map<string, { id?: string; userPhone?: string | null }>()
-      for (const orderId of orderIds) {
-        const [orderRows] = await conn.query(
-          'SELECT id, userPhone FROM orders WHERE id = ? AND deleted = 0 LIMIT 1 FOR UPDATE',
-          [orderId]
-        )
-        const order = (orderRows as Array<{ id?: string; userPhone?: string | null }>)[0]
-        if (order?.id) lockedOrders.set(orderId, order)
-      }
+      const lockedOrders = await lockOffsetOrdersTx(conn, input.settlementId, input.offsetOrderId)
+      if (!lockedOrders) return { ok: false, reason: 'SETTLEMENT_NOT_FOUND' } as const
 
       const locked = await lockStageSettlementTx(conn, input.settlementId)
       if (!locked.ok) return locked
@@ -2544,26 +2584,11 @@ export async function offsetSettlementTx(
         return { ok: false, reason: 'OFFSET_ORDER_PAYEE_MISMATCH' } as const
       }
 
-      const [refundRows] = await conn.query(
-        'SELECT COALESCE(SUM(amountCents), 0) AS refundCents FROM order_refunds WHERE orderId = ?',
-        [input.offsetOrderId]
-      )
-      const refundCents = Number(
-        (refundRows as Array<{ refundCents?: number | string }>)[0]?.refundCents
-      )
-      if (!Number.isFinite(refundCents) || refundCents <= 0) {
+      const remainingCents = await readRemainingRefundCentsTx(conn, input.offsetOrderId)
+      if (remainingCents === null) {
         return { ok: false, reason: 'OFFSET_ORDER_REFUND_MISSING' } as const
       }
 
-      const [offsetRows] = await conn.query(
-        `SELECT COALESCE(SUM(ABS(amountCents)), 0) AS offsetCents
-         FROM commission_settlements WHERE direction = -1 AND offsetOrderId = ?`,
-        [input.offsetOrderId]
-      )
-      const alreadyOffsetCents = Number(
-        (offsetRows as Array<{ offsetCents?: number | string }>)[0]?.offsetCents
-      )
-      const remainingCents = refundCents - (Number.isFinite(alreadyOffsetCents) ? alreadyOffsetCents : 0)
       const amountCents = Math.abs(Number(settlement.amountCents) || 0)
       if (amountCents > remainingCents) {
         return { ok: false, reason: 'OFFSET_AMOUNT_EXCEEDS_REFUND' } as const
