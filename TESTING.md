@@ -31,7 +31,7 @@ RUN_DB_INTEGRATION=1 npx vitest run apps/api/src/__tests__/integration  # 财务
 
 - `components/**`、`views/**`、`composables/**`、`layouts/**`、`router/**`
 
-**不在统计范围**（不计入下面数字，也不代表没有测试）：三端 `main.ts` / `App.vue` 等入口文件、`styles/`、`apps/user/src/utils/**`、`apps/api/src/routes/**`、`apps/api/src/config/**`，以及 `tests/e2e`、`tests/settlement`、`apps/api/src/__tests__/integration`（后三者由 Playwright / 真实库测试单独覆盖）。
+**不在统计范围**（不计入下面数字，也不代表没有测试）：三端 `main.ts` / `App.vue` 等入口文件、`styles/`、`apps/user/src/utils/**`、`apps/api/src/routes/**`、`apps/api/src/config/**`，以及 `tests/e2e`、`tests/settlement`、`apps/api/src/__tests__/integration`（后三者由 Playwright / 真实库测试单独覆盖）。其中 `apps/api/src/routes/**` 的鉴权档位由 D3 的路由鉴权快照用例守（见第四节），不依赖覆盖率。
 
 2027-01-01 实测（同一份测试、只改统计范围）：
 
@@ -106,6 +106,7 @@ RUN_DB_INTEGRATION=1 npx vitest run apps/api/src/__tests__/integration  # 财务
 ## 四、E2E 与真实库测试现状
 
 - Playwright 用例位于 `tests/e2e/` 与 `tests/settlement/`，Vitest 显式排除这两类目录；
+- **路由鉴权快照**（D3，`apps/api/src/routes/__tests__/authSnapshot.test.ts`）：遍历 Express 运行时路由表（含 `router.use(subRouter)` 下钻），共 234 条「方法 + 路径」路由：207 条非公开路由必须挂 `requireAdmin` / `requireManager` / `requireAuth` / `requireUser` / `requireFullManager` / `attachUser` 之一，27 条公开端点必须在白名单里逐条写明理由（如访客凭分享链接下单、一次性代维护票据、商品与宣传资料只读）。判定用中间件引用同一性而非函数名，改内部实现不会假通过；结算与平台应收共 46 条资金路由额外做「路由 → 档位」快照，`requireAdmin`/`requireManager` 被误换会直接失败；同时校验白名单无过期条目、鉴权档位分布与基线一致。该用例在 `pnpm test`（`test:coverage` 同样先跑全量）内执行，属阻塞项；
 - 结算前端用例（`tests/settlement` 全量 15 条）已进入质量门并阻塞发布：管理端批次列表/筛选/复核通过/驳回/打款到账/部分打款与超额拦截/导出对账，经理端建批与登记付款/撤批入口，移动端 375/320 勾选、底部操作区、详情与弹层。用例自带 Mock 路由，只依赖本地 dev server，不连后端与数据库；失败直接阻断，不设非阻塞开关，也不允许用放宽断言或 skip 凑绿；
 - `ci.yml` 仍保留两个**观察项**（均非阻塞）：
   - `db-integration`：跑 `apps/api/src/__tests__/integration` 全量，用于尽早发现结算之外的集成用例漂移；
