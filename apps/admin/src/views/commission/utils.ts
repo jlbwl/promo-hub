@@ -53,10 +53,8 @@ export const auditResultText = (order: Order): string => {
   return '合格'
 }
 
-/** 佣金金额展示：后端以分为单位，前端转元并保留两位小数 */
-export const formatCents = (cents?: number | null): string => {
-  return ((Number(cents) || 0) / 100).toFixed(2)
-}
+/** 佣金金额展示：后端以分为单位，前端转元并保留两位小数（shared money.ts 为唯一实现） */
+export { formatCents } from '@promo/shared/utils/helpers'
 
 /** 佣金阶段状态文案 */
 export const commissionStageText = (status?: OrderCommissionStageStatus | null): string => {

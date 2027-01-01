@@ -129,7 +129,7 @@
                 <span class="batch-card__meta">
                   <span>{{ formatTime(batch.latestAt) }}</span>
                   <span>{{ batch.count }} 条</span>
-                  <span v-if="batch.amountCents > 0">合计 ¥{{ formatAmount(batch.amountCents) }}</span>
+                  <span v-if="batch.amountCents > 0">合计 ¥{{ formatCents(batch.amountCents) }}</span>
                   <span
                     v-if="batch.unreadCount > 0"
                     class="batch-card__unread"
@@ -199,6 +199,7 @@
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { formatCents } from '@promo/shared/utils/helpers'
 import { ref, onMounted } from 'vue'
 import { showConfirmDialog, showToast } from 'vant'
 import { get, post, put } from '@promo/shared/utils/request'
@@ -279,8 +280,6 @@ const formatTime = (iso: string): string => {
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
-
-const formatAmount = (cents: number): string => (cents / 100).toFixed(2)
 
 const loadBatches = async (): Promise<void> => {
   loading.value = true

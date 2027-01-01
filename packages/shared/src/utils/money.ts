@@ -11,3 +11,11 @@ export function formatYuan(amount: number | null | undefined): string {
 export function formatCentsAsYuan(cents: number | null | undefined, withSymbol = true): string {
   return `${withSymbol ? '¥' : ''}${((Number(cents) || 0) / 100).toFixed(2)}`
 }
+
+/** 以「元」为单位的金额，带 ¥ 与千分位（zh-CN 货币格式） */
+export function formatYuanWithSymbol(amount: number | null | undefined): string {
+  return new Intl.NumberFormat('zh-CN', {
+    style: 'currency',
+    currency: 'CNY',
+  }).format(Number(amount) || 0)
+}

@@ -2,7 +2,12 @@
  * 佣金页共享纯函数：身份读取、脱敏、时间格式化、状态映射
  */
 import type { TagType } from 'vant'
-import { formatMoney, orderStatusText } from '@promo/shared/utils/helpers'
+import {
+  formatMoney,
+  orderStatusTagType,
+  orderStatusText,
+  type OrderStatusTagType,
+} from '@promo/shared/utils/helpers'
 import type { OrderCommissionSummary } from '@promo/shared/types'
 
 // 获取当前用户 ID
@@ -16,17 +21,15 @@ export const getUserId = () => {
   }
 }
 
-// 状态映射
-export const statusType = (status: string): TagType => {
-  const map: Record<string, TagType> = {
-    pending: 'warning',
-    approved: 'success',
-    pending_payment: 'primary',
-    settled: 'success',
-    rejected: 'danger',
-  }
-  return map[status] || 'default'
+// 状态映射：状态口径复用 shared，Vant Tag 没有 info 色，中性态落到 primary
+const VANT_TAG_TYPE: Record<OrderStatusTagType, TagType> = {
+  primary: 'primary',
+  success: 'success',
+  warning: 'warning',
+  danger: 'danger',
+  info: 'primary',
 }
+export const statusType = (status: string): TagType => VANT_TAG_TYPE[orderStatusTagType(status)]
 
 // 状态文案
 export const statusLabel = orderStatusText

@@ -1,30 +1,23 @@
 /**
  * 通用工具函数
  */
+import { formatCentsAsYuan, formatYuanWithSymbol } from './money.js'
 
-/** 格式化金额 */
-export function formatMoney(value: number): string {
-  return new Intl.NumberFormat('zh-CN', {
-    style: 'currency',
-    currency: 'CNY',
-  }).format(value)
-}
+// 金额格式化只有 money.ts 一处实现，这里保留历史导出名，避免三端调用方大范围改动
+/** 格式化金额（元，带 ¥ 与千分位） */
+export const formatMoney = formatYuanWithSymbol
 
 /** 整数分 → 展示金额（固定两位小数，不用货币符号，表格/导出对齐用） */
-export function formatCents(cents: number | null | undefined): string {
-  const value = Number(cents) || 0
-  return (value / 100).toFixed(2)
-}
+export const formatCents = (cents: number | null | undefined): string =>
+  formatCentsAsYuan(cents, false)
 
 /** 整数分 → 带 ¥ 前缀的展示金额，金额统一到分 */
-export function formatCentsWithSymbol(cents: number | null | undefined): string {
-  return `¥${formatCents(cents)}`
-}
+export const formatCentsWithSymbol = (cents: number | null | undefined): string =>
+  formatCentsAsYuan(cents, true)
 
 /** 整数分 → 后端入参（元，字符串，避免浮点误差） */
-export function centsToYuanInput(cents: number | null | undefined): string {
-  return formatCents(cents)
-}
+export const centsToYuanInput = (cents: number | null | undefined): string =>
+  formatCentsAsYuan(cents, false)
 
 /** 用户输入的元（字符串/数字）→ 整数分；格式非法返回 null */
 export function yuanToCents(value: string | number | null | undefined): number | null {
