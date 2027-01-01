@@ -5,6 +5,7 @@ const dataMocks = vi.hoisted(() => ({
   readPlatformReceipt: vi.fn(),
   readPlatformReceiptByPeriod: vi.fn(),
   listPlatformReceipts: vi.fn(),
+  listPlatformReceiptsForExport: vi.fn(),
   listPlatformReceiptAdjustments: vi.fn(),
   readPlatformReceiptVouchers: vi.fn(),
   computeManagerDueAmount: vi.fn(),
@@ -61,6 +62,13 @@ const receiptRow = {
 }
 
 const service = new PlatformReceiptService()
+
+/** 把流式 CSV 分块拼回完整文件，模拟控制器逐块写响应体 */
+const collectCsv = async (chunks: AsyncIterable<string>): Promise<string> => {
+  let csv = ''
+  for await (const chunk of chunks) csv += chunk
+  return csv
+}
 
 describe('PlatformReceiptService', () => {
   beforeEach(() => {
@@ -206,6 +214,20 @@ describe('PlatformReceiptService', () => {
     expect(result.changed).toBe(true)
   })
 
+  it('未填备注时留痕默认写入当前净应收口径说明', async () => {
+    dataMocks.adjustPlatformReceiptAmount.mockResolvedValue({
+      ok: true,
+      changed: true,
+      fromAmountCents: 1990,
+    })
+
+    await service.adjustAmount('rcp_1', { amount: '15.00' }, admin)
+
+    const input = dataMocks.adjustPlatformReceiptAmount.mock.calls[0][0]
+    expect(input.remark).toContain('当前净应收')
+    expect(input.remark).toContain('含周期后发生的退款、冲正与抵扣')
+  })
+
   it('已登记待确认时不允许调整金额（409）', async () => {
     dataMocks.adjustPlatformReceiptAmount.mockResolvedValue({
       ok: false,
@@ -332,19 +354,16 @@ describe('PlatformReceiptService', () => {
   })
 
   it('导出 CSV 含全额/退款/冲正/抵扣/应缴/已收/状态列且带 BOM', async () => {
-    dataMocks.listPlatformReceipts.mockResolvedValue({
-      list: [
-        {
-          ...receiptRow,
-          status: 'registered',
-          paidAmountCents: '1990',
-          offsetAmountCents: '30',
-        },
-      ],
-      total: 1,
-    })
+    dataMocks.listPlatformReceiptsForExport.mockResolvedValue([
+      {
+        ...receiptRow,
+        status: 'registered',
+        paidAmountCents: '1990',
+        offsetAmountCents: '30',
+      },
+    ])
 
-    const csv = await service.exportCsv({}, admin)
+    const csv = await collectCsv(await service.exportCsv({}, admin))
 
     expect(csv.startsWith('\uFEFF')).toBe(true)
     expect(csv).toContain('"收款单号"')
@@ -352,11 +371,71 @@ describe('PlatformReceiptService', () => {
     expect(csv).toContain('"退款冲减(元)"')
     expect(csv).toContain('"冲正冲减(元)"')
     expect(csv).toContain('"抵扣冲减(元)"')
-    expect(csv).toContain('"当前应缴(元)"')
+    // 金额口径落定为「当前净应收」，表头显式标注
+    expect(csv).toContain('"当前净应收(元)"')
+    expect(csv).toContain('"系统应缴(生成时快照,元)"')
     expect(csv).toContain('"已收金额(元)"')
     expect(csv).toContain('"已登记待确认"')
     expect(csv).toContain('"0.30"')
     expect(csv).toContain('"19.90"')
+  })
+
+  it('导出超过旧版 5000 条上限时分批读完全量，不静默缺行', async () => {
+    const total = 5230
+    dataMocks.listPlatformReceiptsForExport.mockImplementation(
+      async (_params: unknown, cursor: { id: string } | null, limit: number) => {
+        const start = cursor ? Number(cursor.id.replace('rcp_', '')) + 1 : 0
+        return Array.from({ length: Math.min(limit, total - start) }, (_, offset) => {
+          const index = start + offset
+          return {
+            ...receiptRow,
+            id: `rcp_${index}`,
+            receiptNo: `SK20261122${String(index).padStart(4, '0')}`,
+          }
+        })
+      }
+    )
+
+    const chunks: string[] = []
+    for await (const chunk of await service.exportCsv({}, admin)) chunks.push(chunk)
+    const rows = chunks
+      .join('')
+      .replace(/^\uFEFF/, '')
+      .split('\r\n')
+      .filter((line) => line !== '')
+
+    expect(rows).toHaveLength(total + 1)
+    expect(rows[0]).toContain('"当前净应收(元)"')
+    expect(rows[rows.length - 1]).toContain(`"SK20261122${String(total - 1).padStart(4, '0')}"`)
+    expect(chunks.length).toBeGreaterThan(1)
+    expect(dataMocks.listPlatformReceiptsForExport.mock.calls[0][1]).toBeNull()
+  })
+
+  it('备注/付款账户等用户可控单元格以危险字符开头时前置单引号，原有转义与列序不变', async () => {
+    dataMocks.listPlatformReceiptsForExport.mockResolvedValue([
+      {
+        ...receiptRow,
+        paidAccount: '=HYPERLINK("http://evil")',
+        paidVoucherNo: '@SUM(A1)',
+        remark: '+86 转账',
+      },
+    ])
+
+    const csv = await collectCsv(await service.exportCsv({}, admin))
+    const rows = csv.replace(/^\uFEFF/, '').split('\r\n').filter((line) => line !== '')
+
+    expect(rows[0]).toBe(
+      [
+        '"收款单号"', '"经理"', '"团队"', '"周期开始"', '"周期结束"', '"订单数"',
+        '"渠道价合计(元)"', '"退款冲减(元)"', '"冲正冲减(元)"', '"抵扣冲减(元)"',
+        '"系统应缴(生成时快照,元)"', '"当前净应收(元)"', '"已收金额(元)"', '"状态"',
+        '"付款账户"', '"付款凭证号"', '"登记时间"', '"确认时间"', '"备注"',
+      ].join(',')
+    )
+    const cells = rows[1].split(',')
+    expect(cells[14]).toBe(`"'=HYPERLINK(""http://evil"")"`)
+    expect(cells[15]).toBe(`"'@SUM(A1)"`)
+    expect(cells[18]).toBe(`"'+86 转账"`)
   })
 
   it('下载凭证必须是 receipt_funding 作用域', async () => {

@@ -82,7 +82,12 @@ export function buildPeriodKey(periodStart: string, periodEnd: string): string {
 }
 
 /**
- * 系统应缴金额：周期内合格订单渠道价全额 − 已发生冲减。
+ * 系统应缴金额：周期内合格订单渠道价全额 − 已发生冲减 =「当前净应收」。
+ *
+ * 口径（产品已定，落定不改）：**当前净应收**——永远反映最新净额。
+ * 只有「合格订单」按周期截止（reviewedAt 落在周期内）取数；退款 / 冲正 / 抵扣三类冲减
+ * **不加时间窗**，周期结束后发生的冲减同样扣减，因此金额不按周期截止时间冻结。
+ * 如需追溯某时点的应缴，请用 platform_receipt_adjustments 的调整留痕（from/to 快照）。
  *
  * 渠道价（orders.channelPriceCents）是渠道经理与平台的结算基数，与用户端放单价
  * （orders.productPriceCents，也是佣金基数）相差 CHANNEL_PRICE_DIFF；历史订单没有
@@ -90,7 +95,7 @@ export function buildPeriodKey(periodStart: string, periodEnd: string): string {
  *
  * 合格订单：orders.deleted = 0，status ∈ approved / pending_payment / settled，
  * reviewedAt 落在 [periodStart 00:00, periodEnd + 1 天)。
- * 冲减（只扣实际发生的）：
+ * 冲减（只扣实际发生的，且不限发生时间）：
  * - 退款：order_refunds 中该订单的实退金额（manual / review_reject 都算）；
  * - 冲正：commission_settlements.direction = -1 且 offsetOrderId = '' 的金额；若该订单已有退款记录，
  *   冲正金额不再重复扣（人工退款会同时写退款行与冲正行）；
@@ -177,7 +182,6 @@ export interface PlatformReceiptListParams {
   periodEnd?: string
   page?: number
   pageSize?: number
-  forExport?: boolean
 }
 
 const RECEIPT_SELECT = `
@@ -191,9 +195,11 @@ const RECEIPT_SELECT = `
          r.reviewRemark, r.remark, r.idempotencyKey, r.createdBy, r.createdAt, r.updatedAt, r.version
   FROM platform_receipts r`
 
-export async function listPlatformReceipts(
-  params: PlatformReceiptListParams
-): Promise<{ list: PlatformReceiptRow[]; total: number }> {
+/** 应收列表筛选条件：列表与导出共用，避免两处口径漂移 */
+function buildPlatformReceiptsWhere(params: PlatformReceiptListParams): {
+  whereClause: string
+  values: unknown[]
+} {
   const where: string[] = ['1 = 1']
   const values: unknown[] = []
   if (params.managerId) {
@@ -223,9 +229,15 @@ export async function listPlatformReceipts(
     where.push('r.periodStart <= ?')
     values.push(parseDate(params.periodEnd))
   }
-  const whereClause = where.join(' AND ')
+  return { whereClause: where.join(' AND '), values }
+}
+
+export async function listPlatformReceipts(
+  params: PlatformReceiptListParams
+): Promise<{ list: PlatformReceiptRow[]; total: number }> {
+  const { whereClause, values } = buildPlatformReceiptsWhere(params)
   const page = Math.max(1, params.page || 1)
-  const pageSize = params.forExport ? 5000 : Math.min(100, Math.max(1, params.pageSize || 20))
+  const pageSize = Math.min(100, Math.max(1, params.pageSize || 20))
 
   const countRow = await queryOne<{ total?: number | string }>(
     `SELECT COUNT(1) AS total FROM platform_receipts r WHERE ${whereClause}`,
@@ -237,11 +249,51 @@ export async function listPlatformReceipts(
   const list = (await query(
     `${RECEIPT_SELECT}
      WHERE ${whereClause}
-     ORDER BY r.periodStart DESC, r.createdAt DESC
+     ORDER BY r.periodStart DESC, r.createdAt DESC, r.id DESC
      LIMIT ? OFFSET ?`,
     [...values, pageSize, (page - 1) * pageSize]
   )) as PlatformReceiptRow[]
   return { list, total }
+}
+
+export interface PlatformReceiptExportCursor {
+  /** 已按 YYYY-MM-DD 归一（与 SELECT 的 DATE_FORMAT 输出一致） */
+  periodStart: string
+  createdAt: string | Date
+  id: string
+}
+
+/**
+ * 导出专用：按 (periodStart, createdAt, id) 倒序 keyset 分批读取，全量导出不设条数上限。
+ * 用游标而非 OFFSET，避免深分页扫描；以 id 兜底排序，保证并发写入时也不重不漏。
+ */
+export async function listPlatformReceiptsForExport(
+  params: PlatformReceiptListParams,
+  cursor: PlatformReceiptExportCursor | null,
+  limit: number
+): Promise<PlatformReceiptRow[]> {
+  const { whereClause, values } = buildPlatformReceiptsWhere(params)
+  const conditions = [whereClause]
+  const queryValues = [...values]
+  if (cursor) {
+    conditions.push(
+      `(r.periodStart < ? OR (r.periodStart = ? AND (r.createdAt < ? OR (r.createdAt = ? AND r.id < ?))))`
+    )
+    queryValues.push(
+      cursor.periodStart,
+      cursor.periodStart,
+      cursor.createdAt,
+      cursor.createdAt,
+      cursor.id
+    )
+  }
+  return (await query(
+    `${RECEIPT_SELECT}
+     WHERE ${conditions.join(' AND ')}
+     ORDER BY r.periodStart DESC, r.createdAt DESC, r.id DESC
+     LIMIT ?`,
+    [...queryValues, limit]
+  )) as PlatformReceiptRow[]
 }
 
 export async function readPlatformReceipt(id: string): Promise<PlatformReceiptRow | null> {

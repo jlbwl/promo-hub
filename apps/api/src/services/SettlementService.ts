@@ -13,6 +13,7 @@ import {
   readOrdersForSettlement,
   listSettlementBatches,
   listSettlementItems,
+  listSettlementItemsForExport,
   listCommissionPaidBatches,
   listCommissionPaidBatchItems,
   commissionPaidBatchId,
@@ -60,12 +61,14 @@ import {
   type SettlementVoucherRow,
   type SettlementBatchListParams,
   type SettlementItemListParams,
+  type SettlementItemExportCursor,
   type SettlementReconciliationParams,
   type CustomerRecord,
 } from '../data/index.js'
 import { formatMySQLDateTime, toBeijingText } from '../data/utils.js'
 import { BATCH_PAYOUT_GATE_MESSAGES } from '../data/settlementPayoutGate.js'
 import { toVoucherApiUrl } from '../utils/settlementVoucherStorage.js'
+import { escapeCsvCell, toCsvLine, UTF8_BOM } from '../utils/csv.js'
 import { resolveChannelPriceCents } from '../utils/channelPrice.js'
 import { maskPhone } from '../utils/phone.js'
 import { toTeamPaymentView } from '../utils/dailyOrders.js'
@@ -374,13 +377,79 @@ function mapVoucher(row: SettlementVoucherRow): Record<string, unknown> {
   return { ...row, size: Number(row.size) || 0 }
 }
 
-function escapeCsv(value: unknown): string {
-  const text = value === null || value === undefined ? '' : String(value)
-  return `"${text.replace(/"/g, '""')}"`
-}
-
 function centsToYuan(cents: number): string {
   return (cents / 100).toFixed(2)
+}
+
+/** 明细导出每批读取条数：分批读、分批写，不在内存里拼整个文件 */
+const ITEM_EXPORT_BATCH_SIZE = 500
+
+/** 明细导出表头：列与顺序与历史导出一致 */
+const SETTLEMENT_ITEMS_CSV_HEADER = [
+  '批次号',
+  '订单号',
+  '用户姓名',
+  '手机号',
+  '收款账号',
+  '产品',
+  '订单金额(元)',
+  '差价(元)',
+  '应付金额(元)',
+  '已付金额(元)',
+  '明细状态',
+  '打款方式',
+  '打款凭证号',
+  '打款时间',
+  '到账确认时间',
+]
+
+type SettlementItemExportRow = Awaited<ReturnType<typeof listSettlementItemsForExport>>[number]
+
+function buildSettlementItemCsvLine(row: SettlementItemExportRow): string {
+  return toCsvLine([
+    row.batchNo,
+    row.orderId,
+    row.payeeNameSnapshot,
+    maskPhone(row.payeePhoneSnapshot),
+    row.payeeAccountSnapshot,
+    row.productNameSnapshot,
+    centsToYuan(Number(row.grossAmountCents) || 0),
+    centsToYuan(Number(row.feeCents) || 0),
+    centsToYuan(Number(row.payableAmountCents) || 0),
+    centsToYuan(Number(row.paidAmountCents) || 0),
+    row.status,
+    row.paymentMethod,
+    row.payoutVoucherNo,
+    toBeijingText(row.paidAt),
+    toBeijingText(row.confirmedAt),
+  ])
+}
+
+/**
+ * 明细导出：游标分批取数，逐批产出文本块。
+ * 全量导出不设条数上限——超过旧版 5000 条的筛选结果会完整导出，不再静默缺行。
+ */
+async function* buildSettlementItemsCsv(
+  params: SettlementItemListParams
+): AsyncIterable<string> {
+  const headerChunk = `${UTF8_BOM}${toCsvLine(SETTLEMENT_ITEMS_CSV_HEADER)}`
+  let emitted = false
+  let cursor: SettlementItemExportCursor | null = null
+  while (true) {
+    const rows = await listSettlementItemsForExport(params, cursor, ITEM_EXPORT_BATCH_SIZE)
+    if (rows.length === 0) break
+    let chunk = emitted ? '' : headerChunk
+    emitted = true
+    for (const row of rows) {
+      chunk += buildSettlementItemCsvLine(row)
+    }
+    yield chunk
+    if (rows.length < ITEM_EXPORT_BATCH_SIZE) break
+    const last = rows[rows.length - 1]
+    cursor = { createdAt: last.createdAt, id: last.id }
+  }
+  // 无数据时也要给出一份「只有表头」的 CSV
+  if (!emitted) yield headerChunk
 }
 
 export class SettlementService {
@@ -1029,59 +1098,27 @@ export class SettlementService {
       toBeijingText(batch.completedAt as string | Date | null | undefined),
       batch.cancelReason,
     ]
-    return `\uFEFF${header.map(escapeCsv).join(',')}\n${line.map(escapeCsv).join(',')}\n`
+    return `\uFEFF${header.map(escapeCsvCell).join(',')}\n${line.map(escapeCsvCell).join(',')}\n`
   }
 
-  async exportItemsCsv(query: ItemListQuery, operator: SettlementOperator): Promise<string> {
+  /**
+   * 导出明细 CSV（全量，不截断）：按 (createdAt, id) 游标分批读取，逐批产出文本块，
+   * 由控制器流式写回，不在内存里拼整个文件。
+   * 鉴权与筛选条件在这里同步收敛后再返回生成器，保证出错时还没开始写响应体。
+   */
+  async exportItemsCsv(
+    query: ItemListQuery,
+    operator: SettlementOperator
+  ): Promise<AsyncIterable<string>> {
     const managerId = operator.role === 'admin' ? query.managerId : operator.id
-    const result = await listSettlementItems({
+    return buildSettlementItemsCsv({
       batchId: query.batchId,
       managerId,
       status: query.status,
       keyword: query.keyword,
       startDate: query.startDate,
       endDate: query.endDate,
-      forExport: true,
     })
-    const header = [
-      '批次号',
-      '订单号',
-      '用户姓名',
-      '手机号',
-      '收款账号',
-      '产品',
-      '订单金额(元)',
-      '差价(元)',
-      '应付金额(元)',
-      '已付金额(元)',
-      '明细状态',
-      '打款方式',
-      '打款凭证号',
-      '打款时间',
-      '到账确认时间',
-    ]
-    const lines = result.list.map((row) =>
-      [
-        row.batchNo,
-        row.orderId,
-        row.payeeNameSnapshot,
-        maskPhone(row.payeePhoneSnapshot),
-        row.payeeAccountSnapshot,
-        row.productNameSnapshot,
-        centsToYuan(Number(row.grossAmountCents) || 0),
-        centsToYuan(Number(row.feeCents) || 0),
-        centsToYuan(Number(row.payableAmountCents) || 0),
-        centsToYuan(Number(row.paidAmountCents) || 0),
-        row.status,
-        row.paymentMethod,
-        row.payoutVoucherNo,
-        toBeijingText(row.paidAt),
-        toBeijingText(row.confirmedAt),
-      ]
-        .map(escapeCsv)
-        .join(',')
-    )
-    return `\uFEFF${header.map(escapeCsv).join(',')}\n${lines.join('\n')}\n`
   }
 
   /**
@@ -1192,7 +1229,7 @@ export class SettlementService {
         centsToYuan(team.netAmountCents),
         directionText(team.settlementDirection),
       ]
-        .map(escapeCsv)
+        .map(escapeCsvCell)
         .join(',')
     )
     const totalLine = [
@@ -1215,9 +1252,9 @@ export class SettlementService {
       centsToYuan(preview.totals.netAmountCents),
       '',
     ]
-      .map(escapeCsv)
+      .map(escapeCsvCell)
       .join(',')
-    return `\uFEFF${header.map(escapeCsv).join(',')}\n${[...lines, totalLine].join('\n')}\n`
+    return `\uFEFF${header.map(escapeCsvCell).join(',')}\n${[...lines, totalLine].join('\n')}\n`
   }
 
   /**
@@ -1858,7 +1895,7 @@ export class SettlementService {
       '券商备注',
     ]
 
-    const noteLine = escapeCsv(
+    const noteLine = escapeCsvCell(
       '口径说明：客户信息与订单金额为导出时点回查订单表所得，金额类为快照口径；券商备注为复合码订单 orders.remark 的导出时点值，非复合码订单留空；时间为北京时间（UTC+8）；空值表示无可取值。'
     )
 
@@ -1944,7 +1981,7 @@ export class SettlementService {
       '',
     ]
 
-    const lines: string[] = [noteLine, header.map(escapeCsv).join(',')]
+    const lines: string[] = [noteLine, header.map(escapeCsvCell).join(',')]
 
     settlements.forEach((settlement) => {
       const bucket = emptyBucket()
@@ -1990,7 +2027,7 @@ export class SettlementService {
         addItem(bucket, row, item, orderPrice)
       })
 
-      bucket.orderRows.forEach((row) => lines.push(row.map(escapeCsv).join(',')))
+      bucket.orderRows.forEach((row) => lines.push(row.map(escapeCsvCell).join(',')))
       const snapshotNetCents = Number(settlement.netAmountCents) || 0
       const adjustmentCents = Number(settlement.adjustmentCents) || 0
       const carryInCents = Number(settlement.carryInCents) || 0
@@ -2013,7 +2050,7 @@ export class SettlementService {
           anchor: '团队小计',
           remark,
         })
-          .map(escapeCsv)
+          .map(escapeCsvCell)
           .join(',')
       )
 
@@ -2042,7 +2079,7 @@ export class SettlementService {
           anchor: '合计',
           remark: '',
         })
-          .map(escapeCsv)
+          .map(escapeCsvCell)
           .join(',')
       )
     }
@@ -2249,10 +2286,10 @@ export class SettlementService {
         row.operatorName,
         row.remark,
       ]
-        .map(escapeCsv)
+        .map(escapeCsvCell)
         .join(',')
     )
-    return `\uFEFF${header.map(escapeCsv).join(',')}\n${lines.join('\n')}\n`
+    return `\uFEFF${header.map(escapeCsvCell).join(',')}\n${lines.join('\n')}\n`
   }
 
   private toCommissionPaidBatchView(row: {

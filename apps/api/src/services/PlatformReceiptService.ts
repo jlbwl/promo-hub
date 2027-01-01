@@ -7,6 +7,7 @@ import {
   insertSettlementVoucher,
   listPlatformReceiptAdjustments,
   listPlatformReceipts,
+  listPlatformReceiptsForExport,
   readManager,
   readPlatformReceipt,
   readPlatformReceiptByPeriod,
@@ -16,9 +17,12 @@ import {
   recalculatePlatformReceiptDue,
   registerPlatformReceiptPayment,
   reviewPlatformReceipt,
+  type PlatformReceiptListParams,
+  type PlatformReceiptExportCursor,
   type PlatformReceiptRow,
 } from '../data/index.js'
 import { RECEIPT_STATUS } from '../data/platformReceipt.js'
+import { toCsvLine, UTF8_BOM } from '../utils/csv.js'
 import { toVoucherApiUrl } from '../utils/settlementVoucherStorage.js'
 import { formatBeijingDateTime } from '../utils/timezone.js'
 import { toBeijingText } from '../data/utils.js'
@@ -150,13 +154,95 @@ function mapVoucher(row: {
   return { ...row, scope: 'receipt_funding', size: Number(row.size) || 0 }
 }
 
-function escapeCsv(value: unknown): string {
-  const text = value === null || value === undefined ? '' : String(value)
-  return `"${text.replace(/"/g, '""')}"`
-}
-
 function centsToYuan(cents: number): string {
   return (cents / 100).toFixed(2)
+}
+
+/**
+ * 金额口径说明（产品已定，落定不改）：应收单上的应缴金额一律是「当前净应收」——
+ * 永远反映最新净额，只对合格订单按周期取数，退款 / 冲正 / 抵扣不按周期截止时间过滤，
+ * 因此周期结束后发生的冲减也会实时反映在金额里，需要历史点位请查调整留痕。
+ */
+export const RECEIPT_AMOUNT_SCOPE_NOTE =
+  '当前净应收：含周期后发生的退款、冲正与抵扣'
+
+/** 应收导出每批读取条数：分批读、分批写，不在内存里拼整个文件 */
+const RECEIPT_EXPORT_BATCH_SIZE = 500
+
+/** 应收导出表头：列与顺序与历史导出一致，金额列在表头标注口径 */
+const RECEIPT_CSV_HEADER = [
+  '收款单号',
+  '经理',
+  '团队',
+  '周期开始',
+  '周期结束',
+  '订单数',
+  '渠道价合计(元)',
+  '退款冲减(元)',
+  '冲正冲减(元)',
+  '抵扣冲减(元)',
+  '系统应缴(生成时快照,元)',
+  '当前净应收(元)',
+  '已收金额(元)',
+  '状态',
+  '付款账户',
+  '付款凭证号',
+  '登记时间',
+  '确认时间',
+  '备注',
+]
+
+type PlatformReceiptExportRow = Awaited<ReturnType<typeof listPlatformReceiptsForExport>>[number]
+
+function buildPlatformReceiptCsvLine(row: PlatformReceiptExportRow): string {
+  return toCsvLine([
+    row.receiptNo,
+    row.managerNameSnapshot,
+    row.teamName,
+    row.periodStart,
+    row.periodEnd,
+    Number(row.orderCount) || 0,
+    centsToYuan(Number(row.grossAmountCents) || 0),
+    centsToYuan(Number(row.refundAmountCents) || 0),
+    centsToYuan(Number(row.reversalAmountCents) || 0),
+    centsToYuan(Number(row.offsetAmountCents) || 0),
+    centsToYuan(Number(row.systemDueAmountCents) || 0),
+    centsToYuan(Number(row.dueAmountCents) || 0),
+    row.paidAmountCents === null ? '' : centsToYuan(Number(row.paidAmountCents) || 0),
+    RECEIPT_STATUS_TEXT[row.status as ReceiptStatus] || row.status,
+    row.paidAccount,
+    row.paidVoucherNo,
+    toBeijingText(row.registeredAt),
+    toBeijingText(row.confirmedAt),
+    row.remark,
+  ])
+}
+
+/**
+ * 应收导出：游标分批取数，逐批产出文本块。
+ * 全量导出不设条数上限——超过旧版 5000 条的筛选结果会完整导出，不再静默缺行。
+ */
+async function* buildPlatformReceiptsCsv(
+  params: PlatformReceiptListParams
+): AsyncIterable<string> {
+  const headerChunk = `${UTF8_BOM}${toCsvLine(RECEIPT_CSV_HEADER)}`
+  let emitted = false
+  let cursor: PlatformReceiptExportCursor | null = null
+  while (true) {
+    const rows = await listPlatformReceiptsForExport(params, cursor, RECEIPT_EXPORT_BATCH_SIZE)
+    if (rows.length === 0) break
+    let chunk = emitted ? '' : headerChunk
+    emitted = true
+    for (const row of rows) {
+      chunk += buildPlatformReceiptCsvLine(row)
+    }
+    yield chunk
+    if (rows.length < RECEIPT_EXPORT_BATCH_SIZE) break
+    const last = rows[rows.length - 1]
+    cursor = { periodStart: last.periodStart, createdAt: last.createdAt, id: last.id }
+  }
+  // 无数据时也要给出一份「只有表头」的 CSV
+  if (!emitted) yield headerChunk
 }
 
 export class PlatformReceiptService {
@@ -250,7 +336,7 @@ export class PlatformReceiptService {
     return this.buildDetail(receipt)
   }
 
-  /** 人工调整应缴金额，仅「应缴未登记」可调，调整前后值留痕 */
+  /** 人工调整应缴金额，仅「应缴未登记」可调，调整前后值留痕（留痕注明当前净应收口径） */
   async adjustAmount(
     id: string,
     input: AdjustAmountInput,
@@ -271,7 +357,9 @@ export class PlatformReceiptService {
       adjustmentId: `pra_${randomUUID()}`,
       operatorId: operator.id,
       operatorName: operator.name || operator.id,
-      remark: String(input.remark || '').trim().slice(0, 500) || '人工调整',
+      remark:
+        String(input.remark || '').trim().slice(0, 500) ||
+        `人工调整（口径：${RECEIPT_AMOUNT_SCOPE_NOTE}）`,
     })
     if (!result.ok) {
       if (result.reason === 'NOT_FOUND') throwNotFound('应收单不存在')
@@ -282,7 +370,7 @@ export class PlatformReceiptService {
     return { ...(await this.buildDetail(receipt)), changed: result.changed }
   }
 
-  /** 系统重算应缴金额（仅未登记），变化时同样留痕 */
+  /** 系统重算应缴金额（仅未登记），变化时同样留痕（留痕注明当前净应收口径） */
   async recalculate(id: string, operator: ReceiptOperator): Promise<Record<string, unknown>> {
     assertAdmin(operator)
     const receipt = await readPlatformReceipt(id)
@@ -306,7 +394,7 @@ export class PlatformReceiptService {
       adjustmentId: `pra_${randomUUID()}`,
       operatorId: operator.id,
       operatorName: operator.name || operator.id,
-      remark: '系统重算',
+      remark: `系统重算（口径：${RECEIPT_AMOUNT_SCOPE_NOTE}）`,
     })
     if (!result.ok) {
       if (result.reason === 'NOT_FOUND') throwNotFound('应收单不存在')
@@ -486,64 +574,20 @@ export class PlatformReceiptService {
     return { storageKey: voucher.storageKey, fileName: voucher.fileName, mime: voucher.mime }
   }
 
-  /** 应收列表导出（仅管理员） */
-  async exportCsv(query: ReceiptListQuery, operator: ReceiptOperator): Promise<string> {
+  /**
+   * 应收列表导出（仅管理员）：全量导出不设条数上限，按 (periodStart, createdAt, id) 游标
+   * 分批读取并逐批产出文本块，由控制器流式写回，不再静默截断在 5000 条。
+   * 金额口径见 RECEIPT_AMOUNT_SCOPE_NOTE（当前净应收，含周期后发生的退款、冲正与抵扣）。
+   */
+  async exportCsv(query: ReceiptListQuery, operator: ReceiptOperator): Promise<AsyncIterable<string>> {
     assertAdmin(operator)
-    const result = await listPlatformReceipts({
+    return buildPlatformReceiptsCsv({
       managerId: query.managerId,
       status: query.status,
       keyword: query.keyword,
       periodStart: query.periodStart,
       periodEnd: query.periodEnd,
-      forExport: true,
     })
-    const header = [
-      '收款单号',
-      '经理',
-      '团队',
-      '周期开始',
-      '周期结束',
-      '订单数',
-      '渠道价合计(元)',
-      '退款冲减(元)',
-      '冲正冲减(元)',
-      '抵扣冲减(元)',
-      '系统应缴(元)',
-      '当前应缴(元)',
-      '已收金额(元)',
-      '状态',
-      '付款账户',
-      '付款凭证号',
-      '登记时间',
-      '确认时间',
-      '备注',
-    ]
-    const lines = result.list.map((row) =>
-      [
-        row.receiptNo,
-        row.managerNameSnapshot,
-        row.teamName,
-        row.periodStart,
-        row.periodEnd,
-        Number(row.orderCount) || 0,
-        centsToYuan(Number(row.grossAmountCents) || 0),
-        centsToYuan(Number(row.refundAmountCents) || 0),
-        centsToYuan(Number(row.reversalAmountCents) || 0),
-        centsToYuan(Number(row.offsetAmountCents) || 0),
-        centsToYuan(Number(row.systemDueAmountCents) || 0),
-        centsToYuan(Number(row.dueAmountCents) || 0),
-        row.paidAmountCents === null ? '' : centsToYuan(Number(row.paidAmountCents) || 0),
-        RECEIPT_STATUS_TEXT[row.status as ReceiptStatus] || row.status,
-        row.paidAccount,
-        row.paidVoucherNo,
-        toBeijingText(row.registeredAt),
-        toBeijingText(row.confirmedAt),
-        row.remark,
-      ]
-        .map(escapeCsv)
-        .join(',')
-    )
-    return `\uFEFF${header.map(escapeCsv).join(',')}\n${lines.join('\n')}\n`
   }
 
   private async buildDetail(receipt: PlatformReceiptRow): Promise<Record<string, unknown>> {

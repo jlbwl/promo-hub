@@ -1357,17 +1357,20 @@ export interface PlatformReceipt {
   periodStart: string
   periodEnd: string
   periodKey: string
-  /** 系统按周期内审核通过订单推广费全额计算的值 */
+  /** 系统按周期内审核通过订单渠道价合计计算的值（生成时快照，重算或人工调整后不再等于当前应缴） */
   systemDueAmountCents: number
   /** 周期内合格订单推广费全额（冲减前） */
   grossAmountCents: number
-  /** 已发生退款冲减（order_refunds 实退金额） */
+  /** 已发生退款冲减（order_refunds 实退金额，不限发生时间） */
   refundAmountCents: number
-  /** 已发生冲正冲减（无退款记录时取 offsetOrderId 为空的 direction=-1 流水） */
+  /** 已发生冲正冲减（无退款记录时取 offsetOrderId 为空的 direction=-1 流水，不限发生时间） */
   reversalAmountCents: number
-  /** 已发生抵扣冲减（offsetOrderId 非空的 direction=-1 流水，与冲正互斥计数） */
+  /** 已发生抵扣冲减（offsetOrderId 非空的 direction=-1 流水，与冲正互斥计数，不限发生时间） */
   offsetAmountCents: number
-  /** 当前应缴金额（可能被人工调整） */
+  /**
+   * 当前净应收：永远反映最新净额，含周期后发生的退款、冲正与抵扣（可能被人工调整）。
+   * 口径不按周期截止时间冻结，历史点位见调整留痕。
+   */
   dueAmountCents: number
   orderCount: number
   status: PlatformReceiptStatus

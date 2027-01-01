@@ -62,7 +62,8 @@
     </div>
 
     <p class="receipt-tip">
-      应缴金额 = 周期内审核通过订单的推广费全额。登记付款后需平台确认，确认前不算已到账。
+      应缴金额为「当前净应收」：周期内审核通过订单的渠道价合计，减去已发生的退款、冲正与抵扣，
+      含周期后发生的冲减，永远反映最新净额。登记付款后需平台确认，确认前不算已到账。
     </p>
 
     <div
@@ -194,7 +195,7 @@
               <el-descriptions-item label="抵扣冲减">
                 {{ formatCents(detail.receipt.offsetAmountCents) }}
               </el-descriptions-item>
-              <el-descriptions-item label="应缴金额">
+              <el-descriptions-item label="当前净应收">
                 {{ formatCents(detail.receipt.dueAmountCents) }}
               </el-descriptions-item>
               <el-descriptions-item label="已登记付款">

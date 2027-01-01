@@ -652,12 +652,15 @@ export interface SettlementItemListParams {
   endDate?: string
   page?: number
   pageSize?: number
-  forExport?: boolean
 }
 
-export async function listSettlementItems(
-  params: SettlementItemListParams
-): Promise<{ list: Array<SettlementItemRow & { batchNo: string; managerId: string }>; total: number }> {
+type SettlementItemRowWithBatch = SettlementItemRow & { batchNo: string; managerId: string }
+
+/** 明细筛选条件：列表与导出共用同一套 SQL 片段，避免两处口径漂移 */
+function buildSettlementItemsWhere(params: SettlementItemListParams): {
+  whereClause: string
+  values: unknown[]
+} {
   const where: string[] = ['1 = 1']
   const values: unknown[] = []
   if (params.batchId) {
@@ -688,9 +691,15 @@ export async function listSettlementItems(
     where.push('i.createdAt < DATE_ADD(?, INTERVAL 1 DAY)')
     values.push(`${params.endDate} 00:00:00`)
   }
-  const whereClause = where.join(' AND ')
+  return { whereClause: where.join(' AND '), values }
+}
+
+export async function listSettlementItems(
+  params: SettlementItemListParams
+): Promise<{ list: SettlementItemRowWithBatch[]; total: number }> {
+  const { whereClause, values } = buildSettlementItemsWhere(params)
   const page = Math.max(1, params.page || 1)
-  const pageSize = params.forExport ? 5000 : Math.min(100, Math.max(1, params.pageSize || 20))
+  const pageSize = Math.min(100, Math.max(1, params.pageSize || 20))
 
   const countRow = await queryOne<{ total?: number | string }>(
     `SELECT COUNT(1) AS total FROM settlement_items i
@@ -705,10 +714,42 @@ export async function listSettlementItems(
      FROM settlement_items i
      JOIN settlement_batches b ON b.id = i.batchId
      WHERE ${whereClause}
-     ORDER BY i.createdAt DESC LIMIT ? OFFSET ?`,
+     ORDER BY i.createdAt DESC, i.id DESC LIMIT ? OFFSET ?`,
     [...values, pageSize, (page - 1) * pageSize]
-  )) as Array<SettlementItemRow & { batchNo: string; managerId: string }>
+  )) as SettlementItemRowWithBatch[]
   return { list, total }
+}
+
+export interface SettlementItemExportCursor {
+  createdAt: string | Date
+  id: string
+}
+
+/**
+ * 导出专用：按 (createdAt, id) 倒序 keyset 分批读取，全量导出不设条数上限。
+ * 用游标而非 OFFSET，避免深分页扫描；以 id 兜底排序，保证并发写入时也不重不漏。
+ */
+export async function listSettlementItemsForExport(
+  params: SettlementItemListParams,
+  cursor: SettlementItemExportCursor | null,
+  limit: number
+): Promise<SettlementItemRowWithBatch[]> {
+  const { whereClause, values } = buildSettlementItemsWhere(params)
+  const conditions = [whereClause]
+  const queryValues = [...values]
+  if (cursor) {
+    conditions.push('(i.createdAt < ? OR (i.createdAt = ? AND i.id < ?))')
+    queryValues.push(cursor.createdAt, cursor.createdAt, cursor.id)
+  }
+  return (await query(
+    `SELECT i.*, b.batchNo AS batchNo, b.managerId AS managerId
+     FROM settlement_items i
+     JOIN settlement_batches b ON b.id = i.batchId
+     WHERE ${conditions.join(' AND ')}
+     ORDER BY i.createdAt DESC, i.id DESC
+     LIMIT ?`,
+    [...queryValues, limit]
+  )) as SettlementItemRowWithBatch[]
 }
 
 // ============================================

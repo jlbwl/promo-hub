@@ -1116,7 +1116,8 @@
         </el-form-item>
       </el-form>
       <p class="receipt-dialog-tip">
-        应缴金额 = 周期内合格订单推广费全额 − 已发生的退款/冲正/抵扣冲减，未发生的冲减不预扣；
+        应缴金额为「当前净应收」= 周期内合格订单渠道价合计 − 已发生的退款/冲正/抵扣冲减，
+        未发生的冲减不预扣，周期后发生的冲减同样计入（不按周期截止时间冻结）；
         被驳回后不再合格的订单不计入应缴。创建后可人工调整并留痕。
         初始状态为「应缴未登记」，不会视为已到账。经理端登记付款须一次付清。
       </p>
@@ -1188,7 +1189,7 @@
           <el-descriptions-item label="系统计算应缴">
             {{ formatCents(receiptDetail.receipt.systemDueAmountCents) }}
           </el-descriptions-item>
-          <el-descriptions-item label="当前应缴">
+          <el-descriptions-item label="当前净应收">
             <strong class="amount">{{ formatCents(receiptDetail.receipt.dueAmountCents) }}</strong>
           </el-descriptions-item>
           <el-descriptions-item label="已收金额">
@@ -1220,6 +1221,11 @@
             {{ receiptDetail.receipt.reviewRemark }}
           </el-descriptions-item>
         </el-descriptions>
+
+        <p class="receipt-amount-scope">
+          金额口径：当前净应收——含周期后发生的退款、冲正与抵扣，永远反映最新净额，不按周期截止时间冻结；
+          历史点位见下方调整留痕。「系统计算应缴」为生成时快照。
+        </p>
 
         <div class="receipt-actions">
           <template v-if="receiptDetail.receipt.status === 'unregistered'">
@@ -2716,6 +2722,13 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.receipt-amount-scope {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #909399;
 }
 
 .receipt-settled-tip {

@@ -8,6 +8,7 @@ import { sendSuccess, sendError, sendServerError } from '../utils/response.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { resolveSettlementVoucherPath } from '../utils/settlementVoucherStorage.js'
+import { writeCsvChunk } from '../utils/csv.js'
 import { decodeMultipartFileName } from '../utils/uploadFileName.js'
 import { settlementService, type SettlementOperator } from '../services/SettlementService.js'
 import logger from '../utils/logger.js'
@@ -358,11 +359,11 @@ export const exportSettlementBatch = async (req: Request, res: Response): Promis
   }
 }
 
-/** 导出明细（平台→推广者） */
+/** 导出明细（平台→推广者）：分批读取 + 流式写出，筛选结果全量导出，不截断 */
 export const exportSettlementItems = async (req: Request, res: Response): Promise<void> => {
   try {
     const operator = currentOperator(req)
-    const csv = await settlementService.exportItemsCsv(
+    const chunks = await settlementService.exportItemsCsv(
       {
         batchId: optionalString(req.query.batchId),
         managerId: optionalString(req.query.managerId),
@@ -375,7 +376,22 @@ export const exportSettlementItems = async (req: Request, res: Response): Promis
     )
     res.setHeader('Content-Type', 'text/csv; charset=utf-8')
     res.setHeader('Content-Disposition', 'attachment; filename="settlement-items.csv"')
-    res.send(csv)
+    res.setHeader('Cache-Control', 'no-store')
+    try {
+      for await (const chunk of chunks) {
+        await writeCsvChunk(res, chunk)
+      }
+    } catch (error) {
+      // 已开始写响应体时无法再改回 JSON：结尾标记显式中断，避免把截断的 CSV 当完整数据
+      if (!res.headersSent) throw error
+      logger.error('[导出结算明细] 分批读取失败，导出中止:', { error: getErrorMessage(error) })
+      try {
+        await writeCsvChunk(res, '#导出中断，数据不完整\n')
+      } catch {
+        // 连接已断开时忽略写入异常
+      }
+    }
+    res.end()
   } catch (error) {
     sendSettlementError(res, error, '导出结算明细失败')
   }
