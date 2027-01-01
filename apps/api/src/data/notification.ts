@@ -236,7 +236,7 @@ const BATCH_TYPE_EXPR = `COALESCE(NULLIF(batchType, ''),
   CASE type WHEN 'settlement' THEN 'settlement' WHEN 'system' THEN 'system' ELSE 'prepay' END)`
 
 /** 参与对账的批次类型：系统通知（其他通知）不参与 */
-const RECONCILABLE_TYPES = ['prepay', 'settlement'] as const
+type ReconcilableBatchType = 'prepay' | 'settlement'
 
 /**
  * 未对账批次数（底部角标数据源）。
@@ -271,7 +271,7 @@ export async function countUnreconciledNotificationBatches(userId: string): Prom
  */
 export async function reconcileNotificationBatches(
   userId: string,
-  options: { batchType: (typeof RECONCILABLE_TYPES)[number]; batchNo?: string },
+  options: { batchType: ReconcilableBatchType; batchNo?: string },
   operator: string
 ): Promise<NotificationReconcileResult> {
   const batchFilter = options.batchNo ? " AND COALESCE(batchNo, '') = ?" : ''

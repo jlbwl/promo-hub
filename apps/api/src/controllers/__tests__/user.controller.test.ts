@@ -143,9 +143,6 @@ const makeRes = (): Response => {
 
 const makeNext = (): Mock => vi.fn()
 
-const nextError = (next: Mock): AppError =>
-  next.mock.calls[0][0] as unknown as AppError
-
 const jsonPayload = (res: Response) =>
   (res.json as Mock).mock.calls[0][0] as unknown as {
     code: number

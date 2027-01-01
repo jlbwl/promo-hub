@@ -17,8 +17,6 @@ interface FakeState {
   adjustments: Row[]
 }
 
-let current: FakeState
-
 function baseHeader(overrides: Row = {}): Row {
   return {
     id: 'tts1',
@@ -70,7 +68,6 @@ function baseHeader(overrides: Row = {}): Row {
 }
 
 function install(state: FakeState): void {
-  current = state
   const conn = {
     query: vi.fn(async (sql: string, params: unknown[] = []) => {
       const text = String(sql).replace(/\s+/g, ' ').trim()
@@ -114,7 +111,6 @@ const ADMIN = { id: 'admin1', name: '管理员A', role: 'admin' }
 
 beforeEach(() => {
   vi.clearAllMocks()
-  current = { header: baseHeader(), adjustments: [] }
 })
 
 describe('团队尾款调整单', () => {

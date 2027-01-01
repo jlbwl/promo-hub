@@ -92,14 +92,30 @@ module.exports = [
     },
   },
   {
-    // 未使用变量：存量只落在 apps/api（42 处 apps/api/src + 16 处 apps/api/migrations，
-    // 明细见 TESTING.md 第三节「Lint 覆盖面现状」）与 scripts/test-api.js（1 处）。
-    // 这里对「已经清零」的前端三端与 shared 直接开启为 error，新增代码一旦留下未使用变量即阻断；
-    // apps/api 属于存量欠账，仍保持 off，清理到一个目录就放开一个目录，不放宽本段范围。
+    // D1 门禁加固：给「最容易长成巨无霸」的后端四目录与三端页面层加复杂度上限。
+    // 先全部落为 warn 并实测存量，实测数字登记进 TESTING.md，后续按目录清理后再逐条升 error。
+    files: [
+      'apps/api/src/{services,data,controllers,utils}/**/*.ts',
+      'apps/{admin,manager,user}/src/views/**/*.{ts,vue}',
+    ],
+    rules: {
+      complexity: ['warn', { max: 20 }],
+      'max-lines-per-function': ['warn', { max: 200 }],
+      'max-params': ['warn', { max: 6 }],
+      'max-depth': ['warn', { max: 5 }],
+    },
+  },
+  {
+    // 未使用变量：存量只落在 apps/api（migrations 16 处，明细见 TESTING.md 第三节）
+    // 与 scripts/test-api.js（1 处）。apps/api/src 已在 D1 清零并放开为 error，
+    // 迁移脚本属于一次性历史脚本，仍保持 off。
+    // 这里对「已经清零」的前端三端、shared 与 apps/api/src 直接开启为 error，
+    // 新增代码一旦留下未使用变量即阻断；apps/api/migrations 属于一次性历史脚本，仍保持 off。
     files: [
       'apps/admin/src/**/*.{ts,vue}',
       'apps/manager/src/**/*.{ts,vue}',
       'apps/user/src/**/*.{ts,vue}',
+      'apps/api/src/**/*.ts',
       'packages/shared/src/**/*.{ts,vue}',
     ],
     rules: {

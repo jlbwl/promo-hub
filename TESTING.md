@@ -59,7 +59,7 @@ RUN_DB_INTEGRATION=1 npx vitest run apps/api/src/__tests__/integration  # 财务
 1. `pnpm install --frozen-lockfile`
 2. `pnpm audit --prod --audit-level=high`（生产依赖漏洞，high 及以上阻断）
 3. `pnpm type-check`
-4. `pnpm lint`（`--max-warnings 336`：336 即当前实测警告数，也是硬上限，出现第 337 条即失败）
+4. `pnpm lint`（`--max-warnings 452`：452 即当前实测警告数，也是硬上限，出现第 453 条即失败）
 5. `pnpm test:coverage`（阈值 56 / 48 / 46 / 56，口径见第二节）
 6. `pnpm test:migration-smoke`（**阻塞**：MySQL 8.0 service 上的空库全量迁移 + 关键 JOIN 冒烟）
 7. `RUN_DB_INTEGRATION=1 vitest run apps/api/src/__tests__/integration/settlementBatch.integration.test.ts`（**阻塞**：核心结算真实库用例）
@@ -67,10 +67,24 @@ RUN_DB_INTEGRATION=1 npx vitest run apps/api/src/__tests__/integration  # 财务
 
 **Lint 棘轮**：每清理一批警告，就把 `package.json` 中 `--max-warnings` 同步下调到新的实测值（`.githooks/pre-commit` 里的同值也要一起改），**上限只降不升**；新增代码必须先清理自己引入的警告，不能靠调高上限通过。
 
-**Lint 覆盖面现状**（2027-01-01）：
+> 唯一一次上抬：D 批（2027-01-01）新增复杂度过闸规则后，上限由 336 抬到 452（+116 条全部来自新规则，不含任何既有规则放宽），见下方「复杂度门禁」。
 
-- 全局警告 336 条、0 error，组成以 `no-console`（存量）与 `vue/*` 风格项为主；
-- `no-unused-vars` / `@typescript-eslint/no-unused-vars`：**前端三端与 `packages/shared` 已开启为 error**，新增代码留下未使用变量直接阻断；`apps/api` 存量 58 处（`apps/api/src` 42 处 + `apps/api/migrations` 16 处）与 `scripts/test-api.js:27` 仍为 off，按目录清理完一个就放开一个；
+**复杂度门禁**（D 批新增，2027-01-01）：`apps/api/src/{services,data,controllers,utils}/**/*.ts` 与 `apps/{admin,manager,user}/src/views/**/*.{ts,vue}` 开启四条上限，全部为 `warn`（先度量、后收紧），实测新增 116 条：
+
+| 规则 | 阈值 | 新增警告 | 主要分布（生产代码 / 测试代码） |
+| --- | --- | --- | --- |
+| `complexity` | 20 | 52 | api/controllers 10、api/data 15、api/services 11、api/utils 13、views 2（全在生产代码）/ 测试代码 1 |
+| `max-lines-per-function` | 200 | 57 | 生产代码 21（views 15、data 5、services 1）/ 测试代码 36（`describe` 巨块为主） |
+| `max-params` | 6 | 7 | api/services 5（其中 AiWorkbenchService 3 处）、api/data 1、api/utils 1（生产 5 / 测试 2） |
+| `max-depth` | 5 | 0 | 当前无函数嵌套超过 5 层 |
+| 合计 | — | **116** | 生产代码 77 / 测试代码 39 |
+
+清理顺序建议：先按目录把生产代码的 `complexity` 降到 0（`api/data` 与 `api/utils` 是大头），再把对应目录的 `complexity` 从 `warn` 升 `error`，最后处理 `views` 的 `max-lines-per-function`（`composables` 拆分已在进行中）。
+
+**Lint 覆盖面现状**（2027-01-01，D 批后）：
+
+- 全局警告 452 条、0 error：既有 336 条（`vue/*` 风格项与 `no-console` 存量为主）+ D 批复杂度四条规则新增 116 条；
+- `no-unused-vars` / `@typescript-eslint/no-unused-vars`：**前端三端、`packages/shared` 与 `apps/api/src` 均已开启为 error**，新增代码留下未使用变量直接阻断；剩余存量只在 `apps/api/migrations`（16 处）与 `scripts/test-api.js:27`，仍为 off，按目录清理完一个就放开一个；
 - `scripts/` 已从 `ignores` 移除，纳入「语法 + 基础规则」校验（此前整体忽略，连语法错误都发现不了）。脚本的 console 输出即其日志、且存在存量，因此 `scripts/` 内关闭 `no-console`（223 处）、`@typescript-eslint/no-explicit-any`（5 处，`scripts/migrate-passwords.ts`）、`no-unused-vars`（1 处）——这三个数字是存量登记，不允许再涨；
 - 唯一例外：`scripts/diagnose-employees.js` 首行为空行、shebang 落在第 2 行，ESLint 报 `'#!' can only be used at the start of a file`。该文件当前从校验中排除（见 `eslint.config.js` 注释），修掉首行空行后必须立即删除该 exclude。
 
@@ -97,7 +111,7 @@ RUN_DB_INTEGRATION=1 npx vitest run apps/api/src/__tests__/integration  # 财务
 1. 财务域服务覆盖率偏低（结算、佣金、类目、经理服务）；
 2. `apps/api/src/__tests__/integration` 里结算之外的集成用例（佣金、平台应收、线索 ROI 等）仍是 CI 观察项，未阻塞发布；
 3. 前端页面层已纳入度量但水位低：`views/**` 语句 45.26%（函数 33.93%），是拉低全局数字的主因；`layouts/`、`router/` 基本只被间接覆盖，补测优先从管理端/经理端结算与客户、产品等视图入口开始；
-4. `apps/api` 未使用变量 58 处尚未清理（`apps/api/src` 42 处 + `apps/api/migrations` 16 处），清理前该目录的 `no-unused-vars` 只能保持 off；
+4. `apps/api/migrations` 未使用变量 16 处尚未清理，清理前该目录的 `no-unused-vars` 只能保持 off（`apps/api/src` 已于 D 批清零并放开为 error）；
 5. `scripts/diagnose-employees.js` 因 shebang 不在首行被排除在校验外（同时 Node 也无法直接执行），属待修项；
 6. `apps/manager/src/router/index.ts`、`apps/user/src/views/profile/components/UserHeader.vue` 因插桩解析失败暂未计入覆盖率分母；
 7. 前端用户可见的故障路径（分页失败、竞态、上传限制差异）依赖人工走查。

@@ -93,7 +93,7 @@ vi.mock('../../utils/auditLog.js', () => ({
   logAdminOperation: vi.fn(),
 }))
 
-import { readUsers, readUserByPhone, readManagerByPhone, readAdminByPhone, insertUser, insertCustomer, queryOne, withTransaction } from '../../data/index.js'
+import { readUserByPhone, readManagerByPhone, readAdminByPhone, insertUser, insertCustomer, queryOne, withTransaction } from '../../data/index.js'
 import { verifySmsCode, sendSmsCode } from '../../utils/sms.js'
 import { verifyPassword } from '../../utils/password.js'
 import { registerUser } from '../user-register.controller.js'

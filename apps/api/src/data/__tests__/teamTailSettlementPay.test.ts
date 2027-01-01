@@ -38,8 +38,6 @@ interface FakeState {
   conn: { query: ReturnType<typeof vi.fn> }
 }
 
-let current: FakeState
-
 function baseHeader(overrides: Row = {}): Row {
   return {
     id: 'tts1',
@@ -372,19 +370,9 @@ function makeState(overrides: Partial<FakeState> = {}): FakeState {
 }
 
 function install(state: FakeState): void {
-  current = state
-  dbMocks.withTransaction.mockImplementation(async (fn: (conn: unknown) => unknown) => {
-    const backup: FakeState = structuredClone({
-      ...state,
-      conn: undefined as unknown as FakeState['conn'],
-    }) as FakeState
-    try {
-      return await fn(state.conn)
-    } catch (error) {
-      current = { ...backup, conn: state.conn }
-      throw error
-    }
-  })
+  dbMocks.withTransaction.mockImplementation(async (fn: (conn: unknown) => unknown) =>
+    fn(state.conn)
+  )
 }
 
 const ADMIN = { id: 'admin1', name: '管理员A', role: 'admin' }

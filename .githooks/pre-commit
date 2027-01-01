@@ -9,4 +9,4 @@ cd "$(git rev-parse --show-toplevel)"
 FILES=$(git diff --cached --name-only --diff-filter=ACMR -- '*.js' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.vue')
 [ -z "$FILES" ] && exit 0
 
-printf '%s\n' "$FILES" | tr '\n' '\0' | xargs -0 npx --no-install eslint --max-warnings 336
+printf '%s\n' "$FILES" | tr '\n' '\0' | xargs -0 npx --no-install eslint --max-warnings 452

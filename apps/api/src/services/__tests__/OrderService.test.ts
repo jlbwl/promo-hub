@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { orderService, ALLOWED_TRANSITIONS } from '../OrderService.js'
 
 // Mock console to keep test output clean
@@ -45,7 +45,6 @@ vi.mock('../../db.js', () => {
 
 import {
   readProduct,
-  readOrders,
   readOrder,
   getOrdersPaginated,
   readUser,

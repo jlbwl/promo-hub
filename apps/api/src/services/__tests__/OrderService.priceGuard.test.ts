@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { AppError } from '@promo/shared'
 import { orderService } from '../OrderService.js'
 
@@ -33,7 +33,7 @@ vi.mock('../../db.js', () => {
   }
 })
 
-import { readProduct, insertOrder, insertCommissionSnapshotTx } from '../../data/index.js'
+import { readProduct, insertOrder } from '../../data/index.js'
 import { query } from '../../db.js'
 
 const mockProduct = {
