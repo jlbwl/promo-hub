@@ -6,7 +6,7 @@
 
 ```bash
 pnpm test                  # 构建 shared 后运行 Vitest
-pnpm test:coverage         # 同上，并输出覆盖率（带 50% 阈值门禁）
+pnpm test:coverage         # 同上，并输出覆盖率（阈值门禁见第二节）
 pnpm test:e2e              # Playwright（需要已启动的页面）
 pnpm test:e2e:full         # 准备测试库 + 种子数据后跑完整 E2E
 pnpm test:migration-smoke  # 空库全量迁移 + 关键 JOIN 冒烟（需要独立测试库）
@@ -15,7 +15,9 @@ RUN_DB_INTEGRATION=1 npx vitest run apps/api/src/__tests__/integration  # 财务
 
 ## 二、覆盖范围与当前水位
 
-覆盖率只统计 `vitest.config.ts` 中 `coverage.include` 列出的范围：
+覆盖率范围由 `vitest.config.ts` 的 `coverage.include` 决定，当前包含：
+
+服务端 / 共享层
 
 - `packages/shared/src/types/**`
 - `packages/shared/src/utils/**`
@@ -23,24 +25,30 @@ RUN_DB_INTEGRATION=1 npx vitest run apps/api/src/__tests__/integration  # 财务
 - `apps/api/src/services/**`
 - `apps/api/src/data/**`
 - `apps/api/src/controllers/**`
+- `apps/api/src/middleware/**`（2027-01-01 纳入度量）
 
-**不在统计范围**（因此不计入下面的数字，也不代表没有测试）：
+前端三端页面层（`apps/{admin,manager,user}/src`，2027-01-01 纳入度量）
 
-- `apps/api/src/middleware/**`
-- 三个前端的 `views/`、`components/`、`stores/` 等
+- `components/**`、`views/**`、`composables/**`、`layouts/**`、`router/**`
 
-2026-12-02 实测（纳入 `data/`、`controllers/` 后）：
+**不在统计范围**（不计入下面数字，也不代表没有测试）：三端 `main.ts` / `App.vue` 等入口文件、`styles/`、`apps/user/src/utils/**`、`apps/api/src/routes/**`、`apps/api/src/config/**`，以及 `tests/e2e`、`tests/settlement`、`apps/api/src/__tests__/integration`（后三者由 Playwright / 真实库测试单独覆盖）。
 
-| 指标 | 实测 | 门禁阈值 |
-| --- | --- | --- |
-| 语句 Statements | 54.60% | 50% |
-| 分支 Branches | 46.54% | 42% |
-| 函数 Functions | 54.88% | 51% |
-| 行 Lines | 55.86% | 51% |
+2027-01-01 实测（同一份测试、只改统计范围）：
 
-阈值配置在 `vitest.config.ts` 的 `coverage.thresholds`，低于任一阈值时 `pnpm test:coverage` 失败。阈值按实测水位保留 3–5 点缓冲，后续补测后按季度上调。
+| 指标 | 纳入前（仅服务端/共享） | 纳入后（+ middleware + 前端页面层） | 门禁阈值 |
+| --- | --- | --- | --- |
+| 语句 Statements | 66.49% | 58.03% | 56% |
+| 分支 Branches | 56.57% | 50.45% | 48% |
+| 函数 Functions | 69.12% | 47.78% | 46% |
+| 行 Lines | 67.80% | 58.97% | 56% |
 
-**PR 变更行覆盖率**：CI 的 `diff-coverage` 作业读取覆盖率产物，只统计本次 PR 新增的可执行语句，低于 50% 时阻断合并；纯文档/样式改动不参与判定。脚本位置：`scripts/ci/diff-coverage.mjs`。
+新纳入部分的自身水位：`middleware/**` 语句 77.71%；三端页面层整体语句 49.61%（`components/**` 78.63%、`composables/**` 78.01%、`layouts+router` 50.39%、**`views/**` 45.26% 是主要缺口**）。
+
+阈值配置在 `vitest.config.ts` 的 `coverage.thresholds`，低于任一阈值时 `pnpm test:coverage` 失败。本次纳入新目录后全局水位必然下降，因此阈值按「新实测水位 − 2 点」重设为 56 / 48 / 46 / 56，**先保证口径真实、门禁不假红**；此后阈值只允许上调、不允许下调，补测抬高水位后同步上调。
+
+**两个文件因插桩解析失败被排除**（v8 provider 对未覆盖文件重映射时报 `Failed to parse ... Excluding it from coverage`，不影响流程但会打印错误）：`apps/manager/src/router/index.ts`、`apps/user/src/views/profile/components/UserHeader.vue`。它们当前不计入分母，列为观察项；确认原因后应修复或显式写进 `coverage.exclude`。
+
+**PR 变更行覆盖率**：CI 的 `diff-coverage` 作业读取覆盖率产物，只统计本次 PR 新增的可执行语句，低于 50% 时阻断合并；纯文档/样式改动不参与判定。脚本位置：`scripts/ci/diff-coverage.mjs`。该作业的 git diff 过滤只有 `*.ts` / `*.tsx`，因此新增纳入的 `apps/api/src/middleware/**` 改动会参与判定，`.vue` 改动仍不参与。
 
 > 历史文档中「总覆盖 93.44%」是早期仅统计少量工具函数时的口径，已不再适用；请以本文件与 CI 实测为准。
 
@@ -51,13 +59,20 @@ RUN_DB_INTEGRATION=1 npx vitest run apps/api/src/__tests__/integration  # 财务
 1. `pnpm install --frozen-lockfile`
 2. `pnpm audit --prod --audit-level=high`（生产依赖漏洞，high 及以上阻断）
 3. `pnpm type-check`
-4. `pnpm lint`（`--max-warnings 459`：当前警告数即为**基线上限**，CI 只要出现第 460 条就失败）
-5. `pnpm test:coverage`（含 50% 覆盖率阈值）
+4. `pnpm lint`（`--max-warnings 336`：336 即当前实测警告数，也是硬上限，出现第 337 条即失败）
+5. `pnpm test:coverage`（阈值 56 / 48 / 46 / 56，口径见第二节）
 6. `pnpm test:migration-smoke`（**阻塞**：MySQL 8.0 service 上的空库全量迁移 + 关键 JOIN 冒烟）
 7. `RUN_DB_INTEGRATION=1 vitest run apps/api/src/__tests__/integration/settlementBatch.integration.test.ts`（**阻塞**：核心结算真实库用例）
 8. Playwright Chromium + `tests/settlement` 全量（**阻塞**：结算前端 E2E）
 
-**Lint 棘轮**：每清理一批警告，就把 `package.json` 中 `--max-warnings` 同步下调到新的实测值，只允许下降、不允许上升；新增代码必须先清理自己引入的警告，不能靠调高上限通过。
+**Lint 棘轮**：每清理一批警告，就把 `package.json` 中 `--max-warnings` 同步下调到新的实测值（`.githooks/pre-commit` 里的同值也要一起改），**上限只降不升**；新增代码必须先清理自己引入的警告，不能靠调高上限通过。
+
+**Lint 覆盖面现状**（2027-01-01）：
+
+- 全局警告 336 条、0 error，组成以 `no-console`（存量）与 `vue/*` 风格项为主；
+- `no-unused-vars` / `@typescript-eslint/no-unused-vars`：**前端三端与 `packages/shared` 已开启为 error**，新增代码留下未使用变量直接阻断；`apps/api` 存量 58 处（`apps/api/src` 42 处 + `apps/api/migrations` 16 处）与 `scripts/test-api.js:27` 仍为 off，按目录清理完一个就放开一个；
+- `scripts/` 已从 `ignores` 移除，纳入「语法 + 基础规则」校验（此前整体忽略，连语法错误都发现不了）。脚本的 console 输出即其日志、且存在存量，因此 `scripts/` 内关闭 `no-console`（223 处）、`@typescript-eslint/no-explicit-any`（5 处，`scripts/migrate-passwords.ts`）、`no-unused-vars`（1 处）——这三个数字是存量登记，不允许再涨；
+- 唯一例外：`scripts/diagnose-employees.js` 首行为空行、shebang 落在第 2 行，ESLint 报 `'#!' can only be used at the start of a file`。该文件当前从校验中排除（见 `eslint.config.js` 注释），修掉首行空行后必须立即删除该 exclude。
 
 **阻断链路**：`ci.yml` 的 `build` 依赖 `quality-check`；`deploy.yml` 的 `build` 依赖 `quality`，`deploy` 依赖 `build`。因此第 6~8 步任一失败时，构建与发布都不会继续（不是「只让 CI 变红」的观察项）。
 
@@ -81,5 +96,8 @@ RUN_DB_INTEGRATION=1 npx vitest run apps/api/src/__tests__/integration  # 财务
 
 1. 财务域服务覆盖率偏低（结算、佣金、类目、经理服务）；
 2. `apps/api/src/__tests__/integration` 里结算之外的集成用例（佣金、平台应收、线索 ROI 等）仍是 CI 观察项，未阻塞发布；
-3. `middleware/` 与前端各端页面层尚未纳入覆盖率度量；
-4. 前端用户可见的故障路径（分页失败、竞态、上传限制差异）依赖人工走查。
+3. 前端页面层已纳入度量但水位低：`views/**` 语句 45.26%（函数 33.93%），是拉低全局数字的主因；`layouts/`、`router/` 基本只被间接覆盖，补测优先从管理端/经理端结算与客户、产品等视图入口开始；
+4. `apps/api` 未使用变量 58 处尚未清理（`apps/api/src` 42 处 + `apps/api/migrations` 16 处），清理前该目录的 `no-unused-vars` 只能保持 off；
+5. `scripts/diagnose-employees.js` 因 shebang 不在首行被排除在校验外（同时 Node 也无法直接执行），属待修项；
+6. `apps/manager/src/router/index.ts`、`apps/user/src/views/profile/components/UserHeader.vue` 因插桩解析失败暂未计入覆盖率分母；
+7. 前端用户可见的故障路径（分页失败、竞态、上传限制差异）依赖人工走查。

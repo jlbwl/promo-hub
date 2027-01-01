@@ -64,6 +64,8 @@ jobs:
         run: pnpm lint
 
       # 必须带覆盖率：部署门禁与 CI 使用同一入口，避免覆盖率跌破阈值仍可上线。
+      # 统计范围与阈值只来自仓库根 vitest.config.ts 的 coverage 段（当前含 middleware 与三端页面层），
+      # 不要在这里另加 include 参数，否则两处口径会漂移。
       - name: Test & Coverage
         run: pnpm test:coverage
 

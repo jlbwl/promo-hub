@@ -34,7 +34,15 @@ export default defineConfig({
         'apps/api/src/utils/**/*.ts',
         'apps/api/src/services/**/*.ts',
         'apps/api/src/data/**/*.ts',
-        'apps/api/src/controllers/**/*.ts'
+        'apps/api/src/controllers/**/*.ts',
+        // 2026-12-02 评估 P2：middleware 与前端页面层原先不在度量范围内，导致
+        // 「覆盖率 50% 达标」与真实可信度脱钩。这里只纳入度量，不靠补测刷数字。
+        'apps/api/src/middleware/**/*.ts',
+        'apps/{admin,manager,user}/src/components/**/*.{ts,vue}',
+        'apps/{admin,manager,user}/src/views/**/*.{ts,vue}',
+        'apps/{admin,manager,user}/src/composables/**/*.ts',
+        'apps/{admin,manager,user}/src/layouts/**/*.{ts,vue}',
+        'apps/{admin,manager,user}/src/router/**/*.ts'
       ],
       exclude: [
         '**/*.d.ts',
@@ -43,13 +51,17 @@ export default defineConfig({
         '**/*.test.{js,ts,tsx}',
         '**/__tests__/**'
       ],
-      // 覆盖率门禁：已纳入 data/、controllers/，阈值按实测水位保留 3–5 点缓冲。
-      // 2026-12-02 实测（含新增目录）：语句 54.60% / 分支 46.54% / 函数 54.88% / 行 55.86%。
+      // 覆盖率门禁：2027-01-01 起把 middleware/ 与三端前端页面层（components/views/
+      // composables/layouts/router）纳入统计。这批目录存量测试很少，计入后全局水位必然下降，
+      // 因此阈值同步下调到「新实测水位 - 2 点」作为基线，先保证口径真实、门禁不假红。
+      // 实测对比：纳入前 语句 66.49% / 分支 56.57% / 函数 69.12% / 行 67.80%；
+      //          纳入后 语句 58.03% / 分支 50.45% / 函数 47.78% / 行 58.97%。
+      // 棘轮：阈值只允许上调、不允许下调；补测抬高水位后需同步上调这里的数字。
       thresholds: {
-        statements: 50,
-        branches: 42,
-        functions: 51,
-        lines: 51
+        statements: 56,
+        branches: 48,
+        functions: 46,
+        lines: 56
       }
     }
   }

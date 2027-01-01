@@ -92,6 +92,46 @@ module.exports = [
     },
   },
   {
+    // 未使用变量：存量只落在 apps/api（42 处 apps/api/src + 16 处 apps/api/migrations，
+    // 明细见 TESTING.md 第三节「Lint 覆盖面现状」）与 scripts/test-api.js（1 处）。
+    // 这里对「已经清零」的前端三端与 shared 直接开启为 error，新增代码一旦留下未使用变量即阻断；
+    // apps/api 属于存量欠账，仍保持 off，清理到一个目录就放开一个目录，不放宽本段范围。
+    files: [
+      'apps/admin/src/**/*.{ts,vue}',
+      'apps/manager/src/**/*.{ts,vue}',
+      'apps/user/src/**/*.{ts,vue}',
+      'packages/shared/src/**/*.{ts,vue}',
+    ],
+    rules: {
+      // 基础规则对 TS 语法会误报，只保留 TS 版本
+      'no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        {
+          args: 'after-used',
+          argsIgnorePattern: '^_',
+          varsIgnorePattern: '^_',
+          ignoreRestSiblings: true,
+          caughtErrors: 'none',
+        },
+      ],
+    },
+  },
+  {
+    // scripts/ 此前被整体 ignores，等于完全不校验（连语法错误都发现不了）。
+    // 现在纳入到「语法 + 基础规则」层面：保留推荐规则里能过的检查，
+    // 关闭三类与脚本定位冲突或属于存量的规则，存量数量登记在 TESTING.md。
+    files: ['scripts/**/*.{js,mjs,cjs,ts,tsx}'],
+    rules: {
+      // 独立脚本直接用 console 作为日志输出
+      'no-console': 'off',
+      // 存量：scripts/migrate-passwords.ts 有 5 处显式 any（迁移脚本，不在本次改动范围）
+      '@typescript-eslint/no-explicit-any': 'off',
+      // 存量：scripts/test-api.js 有 1 处未使用变量；scripts/ 本次只要求语法层面的校验
+      '@typescript-eslint/no-unused-vars': 'off',
+    },
+  },
+  {
     ignores: [
       'node_modules/',
       'dist/',
@@ -104,7 +144,12 @@ module.exports = [
       'apps/**/dist_*/',
       'apps/**/public/',
       'packages/**/dist/',
-      'scripts/',
+      // scripts/ 已纳入校验，仅排除下面这个自身语法就坏掉的文件（见该行注释）
+      // scripts/diagnose-employees.js：首行为空行、shebang 落在第 2 行，ESLint 报
+      // 「'#!' can only be used at the start of a file」，Node 直接执行也会失败。
+      // 该文件在 scripts/ 目录内，本次只做门禁与文档改动、不动脚本内容，
+      // 因此先从校验中排除；修掉首行空行后请删除这一行，恢复全量校验。
+      'scripts/diagnose-employees.js',
       // 本地产物/审查资料（不入库），避免不同机器上的本地目录让 lint 结果漂移
       '.audit/',
       '.screenshots/',

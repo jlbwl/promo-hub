@@ -42,7 +42,7 @@ pnpm build
 
 ```bash
 pnpm test              # 单元/组件测试
-pnpm test:coverage     # 覆盖率（含 50% 阈值门禁）
+pnpm test:coverage     # 覆盖率（阈值门禁：语句 56 / 分支 48 / 函数 46 / 行 56）
 pnpm test:e2e          # Playwright E2E（本地，需要已启动的前端）
 pnpm test:migration-smoke  # 空库全量迁移冒烟（需要独立测试库）
 ```
