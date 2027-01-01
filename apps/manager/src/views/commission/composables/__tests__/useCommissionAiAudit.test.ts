@@ -74,6 +74,8 @@ function previewOf(rows: AiAuditRow[]): AiAuditAnalyzeResult {
     images: [],
     headerImageIndex: 0,
     warnings: [],
+    poolTruncated: false,
+    pool: { limit: 2000, total: rows.length, poolTruncated: false, supplemented: 0, supplementTruncated: false },
   }
 }
 

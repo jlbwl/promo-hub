@@ -16,7 +16,8 @@
 import { randomUUID } from 'node:crypto'
 import sharp from 'sharp'
 import { AppError, formatDate, getErrorMessage, throwBadRequest } from '@promo/shared'
-import { readOrder, readOrdersForCommissionAudit } from '../data/index.js'
+import { readOrder, readCommissionAuditOrderPool, readCommissionAuditOrdersOutsidePool } from '../data/index.js'
+import type { CommissionAuditOrderRow, CommissionAuditPoolLookupKeys } from '../data/index.js'
 import { orderService } from './OrderService.js'
 import { getCacheService } from './cache/index.js'
 import { isAliyunOcrConfigured, recognizeRowText, recognizeTableGrids } from './AliyunOcrService.js'
@@ -40,6 +41,7 @@ import type {
   CommissionAuditCommitResult,
   CommissionAuditCommitRowResult,
   CommissionAuditImage,
+  CommissionAuditPoolInfo,
   CommissionAuditPreviewRow,
   CommissionAuditRow,
   TableGrid,
@@ -102,7 +104,7 @@ const uploadMarkKey = (managerId: string, fileHash: string): string =>
   `commission-audit:upload:${managerId}:${fileHash}`
 
 /** 匹配池：订单行 → 匹配器需要的精简结构 */
-function toMatchableOrders(rows: Awaited<ReturnType<typeof readOrdersForCommissionAudit>>): MatchableOrder[] {
+function toMatchableOrders(rows: CommissionAuditOrderRow[]): MatchableOrder[] {
   return rows.map((row) => ({
     id: row.id,
     productName: row.productName,
@@ -116,6 +118,90 @@ function toMatchableOrders(rows: Awaited<ReturnType<typeof readOrdersForCommissi
     remark: row.remark,
     deleted: row.deleted,
   }))
+}
+
+/** 截图行 → 池外补查用的关键字段（原样取值，脱敏/位数判断交给数据层） */
+function buildPoolLookupKeys(rows: CommissionAuditRow[]): CommissionAuditPoolLookupKeys {
+  const names: string[] = []
+  const phones: string[] = []
+  const numbers: string[] = []
+  const brokers: string[] = []
+  for (const row of rows) {
+    if (row.customerName) names.push(row.customerName)
+    if (row.phone) phones.push(row.phone)
+    if (row.marginAccount) numbers.push(row.marginAccount)
+    if (row.bankCardNo) numbers.push(row.bankCardNo)
+    if (row.branchCode) numbers.push(row.branchCode)
+    const broker = row.brokerKey || row.brokerName
+    if (broker) brokers.push(broker)
+  }
+  return { names, phones, numbers, brokers }
+}
+
+interface LoadedAuditPool {
+  orders: MatchableOrder[]
+  /** 匹配池是否因上限被截断 */
+  poolTruncated: boolean
+  info: CommissionAuditPoolInfo
+  /** 给「未命中」行补的范围说明（未截断时为 undefined） */
+  poolLimitedNote?: string
+  warnings: string[]
+}
+
+/**
+ * 加载审单匹配池：保留「最近 N 单」上限，但把截断事实显式返回，
+ * 并对截图候选行按关键字段做一次池外精确补查。
+ *
+ * 补查命中的订单仍然走原有匹配规则（券商/姓名/手机号/账号逐项比对），
+ * 这里只负责把「本来不在池子里」的订单补进来，不放宽任何判定。
+ */
+async function loadAuditPool(managerId: string, rows: CommissionAuditRow[]): Promise<LoadedAuditPool> {
+  const pool = await readCommissionAuditOrderPool(managerId)
+  const warnings: string[] = []
+  let supplemented: CommissionAuditOrderRow[] = []
+  let supplementTruncated = false
+
+  if (pool.truncated) {
+    const matched = await readCommissionAuditOrdersOutsidePool(
+      managerId,
+      buildPoolLookupKeys(rows),
+      pool.rows.map((row) => row.id)
+    )
+    supplemented = matched.rows
+    supplementTruncated = matched.truncated
+    warnings.push(
+      `匹配范围受限：本次只取本渠道最近 ${pool.limit} 单（名下共 ${pool.total} 单）参与匹配，` +
+        `更早的 ${pool.total - pool.rows.length} 单不在池内；已按截图关键字段补查池外订单 ${supplemented.length} 单，` +
+        '仍未命中的行请到佣金列表人工核对'
+    )
+    if (supplementTruncated) {
+      warnings.push('池外补查结果已触顶（条件过宽被截断），可能仍有池外订单未参与匹配')
+    }
+  }
+
+  const info: CommissionAuditPoolInfo = {
+    limit: pool.limit,
+    total: pool.total,
+    poolTruncated: pool.truncated,
+    supplemented: supplemented.length,
+    supplementTruncated,
+  }
+  const poolLimitedNote = pool.truncated
+    ? `匹配池只覆盖最近 ${pool.limit} 单（名下共 ${pool.total} 单），更早订单未参与匹配，请到佣金列表人工核对`
+    : undefined
+
+  logger.info('[佣金AI审单] 匹配池加载完成', {
+    managerId,
+    ...info,
+  })
+
+  return {
+    orders: toMatchableOrders([...pool.rows, ...supplemented]),
+    poolTruncated: pool.truncated,
+    info,
+    ...(poolLimitedNote ? { poolLimitedNote } : {}),
+    warnings,
+  }
 }
 
 /** 行高过小（如 11 行数据只有 128px 高）的截图，OCR 表格模式几乎无法还原行，先放大再识别 */
@@ -373,9 +459,13 @@ class CommissionAuditService {
       auditImages[index].rowCount = rows.filter((row) => row.imageIndex === index).length
     }
 
-    // 匹配池只取本渠道经理名下订单（权限边界：绝不跨渠道）
-    const orders = toMatchableOrders(await readOrdersForCommissionAudit(input.managerId))
-    const preview = matchCommissionRows(rows, orders, { dateWindowDays: readDateWindowDays() })
+    // 匹配池只取本渠道经理名下订单（权限边界：绝不跨渠道）；池被截断时按截图关键字段补查池外订单
+    const pool = await loadAuditPool(input.managerId, rows)
+    warnings.push(...pool.warnings)
+    const preview = matchCommissionRows(rows, pool.orders, {
+      dateWindowDays: readDateWindowDays(),
+      ...(pool.poolLimitedNote ? { poolLimitedNote: pool.poolLimitedNote } : {}),
+    })
 
     // 重复上传提示：同一张图 24 小时内再传，说明可能重复提交
     const cache = getCacheService()
@@ -398,6 +488,8 @@ class CommissionAuditService {
       images: auditImages,
       headerImageIndex,
       warnings,
+      poolTruncated: pool.poolTruncated,
+      pool: pool.info,
     }
 
     const cached: CachedPreview = { managerId: input.managerId, createdAt: Date.now(), rows: preview }
@@ -447,12 +539,13 @@ class CommissionAuditService {
     }
 
     const batchToken = randomUUID()
-    const orders = toMatchableOrders(await readOrdersForCommissionAudit(input.managerId))
-    const preview = matchCommissionRows(
-      parsed.rows.map((entry) => entry.row),
-      orders,
-      { dateWindowDays: readDateWindowDays() }
-    )
+    const parsedRows = parsed.rows.map((entry) => entry.row)
+    const pool = await loadAuditPool(input.managerId, parsedRows)
+    warnings.push(...pool.warnings)
+    const preview = matchCommissionRows(parsedRows, pool.orders, {
+      dateWindowDays: readDateWindowDays(),
+      ...(pool.poolLimitedNote ? { poolLimitedNote: pool.poolLimitedNote } : {}),
+    })
     const result: CommissionAuditAnalyzeResult = {
       batchToken,
       expiresAt: Date.now() + PREVIEW_TTL_SECONDS * 1000,
@@ -461,6 +554,8 @@ class CommissionAuditService {
       images: [],
       headerImageIndex: null,
       warnings,
+      poolTruncated: pool.poolTruncated,
+      pool: pool.info,
     }
     const cached: CachedPreview = { managerId: input.managerId, createdAt: Date.now(), rows: preview }
     await getCacheService().set(previewCacheKey(input.managerId, batchToken), cached, PREVIEW_TTL_SECONDS)

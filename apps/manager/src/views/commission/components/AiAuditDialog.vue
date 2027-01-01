@@ -156,6 +156,17 @@
       class="batch-warning"
     />
 
+    <!-- 匹配池被上限截断时必须显著提示：否则历史订单会被误当成「库里没有」 -->
+    <el-alert
+      v-if="preview?.poolTruncated"
+      type="error"
+      :closable="false"
+      show-icon
+      class="pool-warning"
+      title="匹配范围受限：只匹配了最近一段时间的佣金记录"
+      :description="poolNotice"
+    />
+
     <template v-if="preview">
       <div class="summary-row">
         <span class="summary-title">识别 {{ preview.summary.total }} 行</span>
@@ -428,6 +439,22 @@ const {
 
 const batchWarnings = computed(() => preview.value?.warnings ?? [])
 
+/** 匹配池截断的具体说明：池上限、总量、池外补查结果，避免把「未命中」误读成「库里没有」 */
+const poolNotice = computed(() => {
+  const pool = preview.value?.pool
+  if (!preview.value?.poolTruncated || !pool) return ''
+  const outside = Math.max(0, pool.total - pool.limit)
+  const parts = [
+    `本渠道名下共 ${pool.total} 条佣金记录，本次只把最近 ${pool.limit} 条放进匹配池，更早的 ${outside} 条默认不参与匹配。`,
+    pool.supplemented > 0
+      ? `已按截图关键字段（姓名/手机号/卡号可见段/券商）从池外补查 ${pool.supplemented} 条，补到的记录同样按原有匹配规则判定。`
+      : '已按截图关键字段尝试补查池外订单，但没有补到对应记录。',
+    pool.supplementTruncated ? '池外补查结果已触顶，可能仍有订单未参与匹配。' : '',
+    '「未命中」不代表库里一定没有这条记录，请到佣金列表中人工核对。',
+  ]
+  return parts.filter(Boolean).join('')
+})
+
 const summaryTags = computed(() => {
   const summary = preview.value?.summary
   if (!summary) return []
@@ -593,6 +620,11 @@ defineExpose({ open })
 
 .batch-warning {
   margin-top: 10px;
+}
+
+.pool-warning {
+  margin-top: 10px;
+  border-width: 2px;
 }
 
 .summary-row {

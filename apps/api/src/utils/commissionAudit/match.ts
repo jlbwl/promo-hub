@@ -87,6 +87,11 @@ export const DEFAULT_OPEN_DATE_WINDOW_DAYS = 3
 export interface MatchOptions {
   /** 开户日期与做单时间允许相差的天数（越小越严） */
   dateWindowDays?: number
+  /**
+   * 匹配池被上限截断时的说明（如「仅最近 2000 单」）。
+   * 只用于给「未命中」补一句范围说明，绝不改变任何命中判定。
+   */
+  poolLimitedNote?: string
 }
 
 /** 候选订单摘要最多展示条数 */
@@ -338,11 +343,12 @@ export function matchRow(
     } else {
       reason = `本渠道佣金记录中没有券商「${row.brokerKey || row.brokerName}」`
     }
+    const poolNote = options.poolLimitedNote ? `；${options.poolLimitedNote}` : ''
     return {
       status: 'not_found',
       orderId: null,
       matchedFields: [],
-      reason,
+      reason: `${reason}${poolNote}`,
       candidates: sameBroker.slice(0, MAX_CANDIDATES).map(toCandidate),
       fallback: false,
     }

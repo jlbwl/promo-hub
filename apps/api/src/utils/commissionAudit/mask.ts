@@ -170,6 +170,69 @@ function normalizePhoneInput(input: string): string {
 }
 
 /**
+ * 二次精确查询用的可见段模式。
+ *
+ * 只描述「哪些字符是截图上确实可见的」：明文整值走等值查询，脱敏值按首尾可见段收窄。
+ * SQL 拼装（LIKE/转义）不在这里做，保证本文件保持纯函数、可单测。
+ */
+export interface LookupPattern {
+  /** 明文整值：应当等值匹配 */
+  exact?: string
+  /** 首段可见字符 */
+  prefix?: string
+  /** 尾段可见字符 */
+  suffix?: string
+}
+
+/** 姓名查询模式：明文严格等值；脱敏按首尾可见字收窄（可见字不足 2 个返回 null，避免过宽） */
+export function buildNameLookupPattern(input: string): LookupPattern | null {
+  const value = normalizeName(input)
+  if (!value) return null
+  if (!value.includes('*')) return value.length >= 2 ? { exact: value } : null
+  const parts = value.split('*').filter(Boolean)
+  const prefix = parts[0] ?? ''
+  const suffix = parts.length > 1 ? parts[parts.length - 1] : ''
+  if (prefix.length + suffix.length < 2) return null
+  return {
+    ...(prefix ? { prefix } : {}),
+    ...(suffix && suffix !== prefix ? { suffix } : {}),
+  }
+}
+
+/** 手机号查询模式：明文且 ≥7 位走等值；可见段按前缀（≥3 位）/后缀（≥4 位）收窄 */
+export function buildPhoneLookupPattern(input: string): LookupPattern | null {
+  const value = normalizePhoneInput(input)
+  const parts = splitMasked(value)
+  if (parts.visibleDigits === 0) return null
+  if (!parts.masked) return parts.visibleDigits >= 7 ? { exact: parts.prefix } : null
+  const prefix = parts.prefix.length >= MIN_PHONE_PREFIX ? parts.prefix : ''
+  const suffix = parts.suffix.length >= MIN_PHONE_SUFFIX ? parts.suffix : ''
+  if (!prefix && !suffix) return null
+  return {
+    ...(prefix ? { prefix } : {}),
+    ...(suffix && suffix !== prefix ? { suffix } : {}),
+  }
+}
+
+/**
+ * 卡号/账号/营业部查询模式：可见数字 ≥6 位才参与。
+ * 明文（如营业部代码 `277576`）走等值，脱敏按前后可见段收窄；
+ * 库内这些数字可能落在 fundAccount，也可能写在订单备注（`中泰[卡277576]`），由调用方决定字段。
+ */
+export function buildNumberLookupPattern(input: string): LookupPattern | null {
+  const parts = splitMasked(input)
+  if (parts.visibleDigits < MIN_CARD_PREFIX) return null
+  if (!parts.masked) return { exact: parts.prefix }
+  const prefix = parts.prefix.length >= MIN_CARD_PREFIX ? parts.prefix : ''
+  const suffix = parts.suffix.length >= MIN_CARD_SUFFIX ? parts.suffix : ''
+  if (!prefix && !suffix) return null
+  return {
+    ...(prefix ? { prefix } : {}),
+    ...(suffix && suffix !== prefix ? { suffix } : {}),
+  }
+}
+
+/**
  * 手机号比对（截图侧常是可见段：`137****0485`、`135-7621`，库内是明文 11 位）。
  *
  * 规则与卡号一致，但门槛更贴合手机号：前缀 ≥3 位、后缀 ≥4 位才参与判定；

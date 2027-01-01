@@ -85,6 +85,19 @@ export interface AiAuditSummary {
   reject: number
 }
 
+export interface AiAuditPoolInfo {
+  /** 匹配池上限（最近 N 单） */
+  limit: number
+  /** 该渠道经理名下参与匹配的订单总数 */
+  total: number
+  /** 是否有更早的订单未进入匹配池 */
+  poolTruncated: boolean
+  /** 本次按截图关键字段从池外精确补查补回的订单数 */
+  supplemented: number
+  /** 池外补查自身是否触顶 */
+  supplementTruncated: boolean
+}
+
 export interface AiAuditAnalyzeResult {
   batchToken: string
   expiresAt: number
@@ -94,6 +107,9 @@ export interface AiAuditAnalyzeResult {
   /** 实际使用的表头来源（0 起）；无表头为 null */
   headerImageIndex: number | null
   warnings: string[]
+  /** 匹配池是否被上限截断：为 true 时预览必须显著提示「匹配范围受限」 */
+  poolTruncated: boolean
+  pool: AiAuditPoolInfo
 }
 
 export interface AiAuditCommitRowResult {

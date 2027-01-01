@@ -3,7 +3,13 @@ import logger from '../utils/logger.js'
 import { formatDate, getErrorMessage, throwBadRequest } from '@promo/shared'
 import type { OrderStats } from '@promo/shared'
 import { query, queryOne, withTransaction } from '../db.js'
-import { likeContains } from '../utils/like.js'
+import { escapeLikePattern, likeContains } from '../utils/like.js'
+import {
+  buildNameLookupPattern,
+  buildNumberLookupPattern,
+  buildPhoneLookupPattern,
+  type LookupPattern,
+} from '../utils/commissionAudit/mask.js'
 import { readYuan, toCents, toYuan } from '../utils/moneyDualWrite.js'
 import type { OrderRow } from '../data-memory.js'
 
@@ -259,6 +265,184 @@ export async function readOrdersForCommissionAudit(
     createdAt: formatDate(row.createdAt ?? null),
     deleted: Number(row.deleted ?? 0) === 1,
   }))
+}
+
+/** 佣金 AI 审单匹配池上限：只取本渠道最近 N 单（保留上限，避免历史订单全量进内存） */
+export const COMMISSION_AUDIT_POOL_LIMIT = 2000
+/** 池外精确补查单次最多补回的行数（补查本身同样有界，防止异常宽条件把整库拉进内存） */
+export const COMMISSION_AUDIT_SUPPLEMENT_LIMIT = 500
+
+export interface CommissionAuditOrderPool {
+  rows: CommissionAuditOrderRow[]
+  /** 该经理名下参与匹配的订单总数（不受上限影响，用于判断是否截断） */
+  total: number
+  limit: number
+  /** 是否因上限被截断：true 表示还有更早的订单没有进入匹配池 */
+  truncated: boolean
+}
+
+/**
+ * 读取佣金审单匹配池，并显式返回是否被上限截断。
+ *
+ * 原实现只返回行数组，调用方拿不到「还有更早订单没参与匹配」这一事实，
+ * 历史订单会被静默报成「未命中」。这里把总数与上限一起返回，由调用方
+ * 在结果里给出 poolTruncated 警告，并按截图关键字段做池外精确补查。
+ */
+export async function readCommissionAuditOrderPool(
+  managerId: string,
+  limit = COMMISSION_AUDIT_POOL_LIMIT
+): Promise<CommissionAuditOrderPool> {
+  const rows = await readOrdersForCommissionAudit(managerId, limit)
+  const countRow = (await queryOne(
+    `SELECT COUNT(*) AS total FROM orders WHERE managerId = ? AND status <> 'merged'`,
+    [managerId]
+  )) as { total?: number | string } | null
+  const total = Number(countRow?.total) || 0
+  return { rows, total, limit, truncated: total > rows.length }
+}
+
+/** 池外补查用的关键字段（均来自截图原文，可能带脱敏） */
+export interface CommissionAuditPoolLookupKeys {
+  /** 客户姓名：明文等值，脱敏按可见字收窄 */
+  names?: string[]
+  /** 手机号：明文等值，可见段按前后缀收窄 */
+  phones?: string[]
+  /** 保证金账号 / 银行卡号 / 营业部代码：按可见数字在 fundAccount 与备注里查 */
+  numbers?: string[]
+  /** 截图券商（如「中泰」）：只用于收窄可见字过短的脱敏姓名，不单独作为查询条件 */
+  brokers?: string[]
+}
+
+/** `prefix%` / `%suffix` / `prefix%suffix`（已转义，配合 SQL 的 ESCAPE '!'） */
+function likePatternOf(pattern: LookupPattern): string {
+  const prefix = pattern.prefix ? escapeLikePattern(pattern.prefix) : ''
+  const suffix = pattern.suffix ? escapeLikePattern(pattern.suffix) : ''
+  return `${prefix}%${suffix}`
+}
+
+/** 可见数字在「资金账号」或「订单备注」中的包含匹配（备注常写 `中泰[卡277576]`） */
+function numberClause(pattern: LookupPattern): { sql: string; params: string[] } | null {
+  if (pattern.exact) {
+    const value = likeContains(pattern.exact)
+    return { sql: `(fundAccount LIKE ? ESCAPE '!' OR remark LIKE ? ESCAPE '!')`, params: [value, value] }
+  }
+  const clauses: string[] = []
+  const params: string[] = []
+  if (pattern.prefix) {
+    const value = `${escapeLikePattern(pattern.prefix)}%`
+    clauses.push(`(fundAccount LIKE ? ESCAPE '!' OR remark LIKE ? ESCAPE '!')`)
+    params.push(value, value)
+  }
+  if (pattern.suffix) {
+    const value = `%${escapeLikePattern(pattern.suffix)}`
+    clauses.push(`(fundAccount LIKE ? ESCAPE '!' OR remark LIKE ? ESCAPE '!')`)
+    params.push(value, value)
+  }
+  if (clauses.length === 0) return null
+  return { sql: clauses.join(' AND '), params }
+}
+
+/**
+ * 池外精确补查：按截图关键字段（姓名/手机号/备注券商/卡号可见段）定向查本人名下
+ * 未进入匹配池的订单，补到的订单仍走原有匹配规则参与判定。
+ *
+ * 边界：
+ * - 仍然只按 managerId 过滤，绝不跨渠道；
+ * - 只查池外（excludeIds 在内存里排除，避免 2000 个 id 拼进 SQL）；
+ * - 券商只用于收窄「可见字过短的脱敏姓名（如 `陈*`）」，不单独作为条件，
+ *   否则会把该券商全部订单拉进池子，反而让别的行匹配变模糊。
+ */
+export async function readCommissionAuditOrdersOutsidePool(
+  managerId: string,
+  keys: CommissionAuditPoolLookupKeys,
+  excludeIds: string[],
+  limit = COMMISSION_AUDIT_SUPPLEMENT_LIMIT
+): Promise<{ rows: CommissionAuditOrderRow[]; truncated: boolean }> {
+  const clauses: string[] = []
+  const params: unknown[] = []
+
+  const push = (sql: string, values: unknown[]): void => {
+    clauses.push(sql)
+    params.push(...values)
+  }
+
+  const brokers = (keys.brokers ?? []).map((item) => String(item ?? '').trim()).filter(Boolean)
+
+  for (const name of new Set((keys.names ?? []).map((item) => String(item ?? '').trim()).filter(Boolean))) {
+    const pattern = buildNameLookupPattern(name)
+    if (!pattern) continue
+    if (pattern.exact) {
+      push('userName = ?', [pattern.exact])
+      continue
+    }
+    const visible = (pattern.prefix?.length ?? 0) + (pattern.suffix?.length ?? 0)
+    // 可见字过短的脱敏姓名（`陈*`、`鲁*锋`）单独 LIKE 太宽，用截图券商收窄
+    if (visible <= 2 && brokers.length > 0) {
+      const brokerPattern = likeContains(brokers[0])
+      push(
+        `(userName LIKE ? ESCAPE '!' AND (optionLabel LIKE ? ESCAPE '!' OR remark LIKE ? ESCAPE '!'))`,
+        [likePatternOf(pattern), brokerPattern, brokerPattern]
+      )
+      continue
+    }
+    push('userName LIKE ? ESCAPE \'!\'', [likePatternOf(pattern)])
+  }
+
+  for (const phone of new Set((keys.phones ?? []).map((item) => String(item ?? '').trim()).filter(Boolean))) {
+    const pattern = buildPhoneLookupPattern(phone)
+    if (!pattern) continue
+    if (pattern.exact) push('userPhone = ?', [pattern.exact])
+    else push('userPhone LIKE ? ESCAPE \'!\'', [likePatternOf(pattern)])
+  }
+
+  for (const number of new Set((keys.numbers ?? []).map((item) => String(item ?? '').trim()).filter(Boolean))) {
+    const pattern = buildNumberLookupPattern(number)
+    if (!pattern) continue
+    const clause = numberClause(pattern)
+    if (clause) push(clause.sql, clause.params)
+  }
+
+  if (clauses.length === 0) return { rows: [], truncated: false }
+
+  const excluded = new Set(excludeIds)
+  const sql = `SELECT id, productName, optionLabel, userName, userPhone, remark, fundAccount, productPrice, productPriceCents, status, createdAt, deleted
+     FROM orders
+     WHERE managerId = ? AND status <> 'merged' AND (${clauses.join(' OR ')})
+     ORDER BY createdAt DESC
+     LIMIT ?`
+  const raw = (await query(sql, [managerId, ...params, limit])) as Array<{
+    id: string
+    productName?: string | null
+    optionLabel?: string | null
+    userName?: string | null
+    userPhone?: string | null
+    remark?: string | null
+    fundAccount?: string | null
+    productPrice?: number | string | null
+    productPriceCents?: number | string | null
+    status?: string | null
+    createdAt?: string | Date | null
+    deleted?: number | string | boolean | null
+  }>
+
+  const rows = raw
+    .filter((row) => !excluded.has(row.id))
+    .map((row) => ({
+      id: row.id,
+      productName: row.productName || '',
+      optionLabel: row.optionLabel || '',
+      userName: row.userName || '',
+      userPhone: row.userPhone || '',
+      remark: row.remark || '',
+      fundAccount: row.fundAccount || '',
+      productPrice: readYuan(row.productPriceCents, row.productPrice),
+      status: row.status || '',
+      createdAt: formatDate(row.createdAt ?? null),
+      deleted: Number(row.deleted ?? 0) === 1,
+    }))
+
+  // LIMIT 命中说明条件仍然过宽，补查结果被截断——调用方需要显式提示，不能假装补全了
+  return { rows, truncated: raw.length >= limit }
 }
 
 export async function getOrderStats(managerId?: string): Promise<OrderStats> {

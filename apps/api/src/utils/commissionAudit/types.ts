@@ -147,6 +147,20 @@ export interface CommissionAuditImage {
   fileHash: string
 }
 
+/** 匹配池覆盖范围（历史订单可能不在池内，必须显式告知） */
+export interface CommissionAuditPoolInfo {
+  /** 匹配池上限（最近 N 单） */
+  limit: number
+  /** 该渠道经理名下参与匹配的订单总数 */
+  total: number
+  /** 是否有更早的订单未进入匹配池 */
+  poolTruncated: boolean
+  /** 本次按截图关键字段从池外精确补查补回的订单数 */
+  supplemented: number
+  /** 池外补查自身是否触顶（条件过宽，补查结果被截断） */
+  supplementTruncated: boolean
+}
+
 export interface CommissionAuditAnalyzeResult {
   batchToken: string
   expiresAt: number
@@ -157,6 +171,10 @@ export interface CommissionAuditAnalyzeResult {
   headerImageIndex: number | null
   /** 批次级提醒：识别质量、重复上传、忽略的重复图片等 */
   warnings: string[]
+  /** 匹配池是否被上限截断：前端需显著提示「匹配范围受限」 */
+  poolTruncated: boolean
+  /** 匹配池覆盖范围明细（上限/总数/补查数） */
+  pool: CommissionAuditPoolInfo
 }
 
 /** 提交审核的单行入参：由操作者在预览里确认的「截图行 → 佣金记录」 */
