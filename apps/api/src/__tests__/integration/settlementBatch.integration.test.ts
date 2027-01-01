@@ -51,6 +51,8 @@ let ctx!: DbTestContext
 
 const manager = { id: 'mgr-int-1', role: 'manager' as const, name: '集成测试经理' }
 const admin = { id: 'admin-int-1', role: 'admin' as const, name: '集成测试管理员' }
+const promoter = { id: 'user-int-1' }
+const productId = 'prod-int-1'
 
 async function recreateDatabase(): Promise<void> {
   const conn = await mysql.createConnection(DB_CONFIG)
@@ -96,12 +98,13 @@ async function insertOrder(id: string, overrides: Record<string, unknown> = {}):
     fundAccount: '6222000000000000',
     status: 'approved',
     deleted: 0,
+    completedAt: null,
     ...overrides,
   }
   await ctx.pool.query(
     `INSERT INTO orders
-      (id, managerId, productName, productPrice, userName, userPhone, teamName, fundAccount, status, deleted)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, managerId, productName, productPrice, userName, userPhone, teamName, fundAccount, status, deleted, completedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       row.id,
       row.managerId,
@@ -113,8 +116,127 @@ async function insertOrder(id: string, overrides: Record<string, unknown> = {}):
       row.fundAccount,
       row.status,
       row.deleted,
+      row.completedAt,
     ]
   )
+}
+
+/** 显式建佣金记录：只看订单状态无法证明「佣金没有提前置为已发放」 */
+async function insertCommission(orderId: string): Promise<void> {
+  await ctx.pool.query(
+    `INSERT INTO commissions (id, orderId, userId, managerId, productName, amount, status, amountCents)
+     VALUES (?, ?, ?, ?, ?, '10.00', 'pending', 1000)`,
+    [`cm_${orderId}`, orderId, promoter.id, manager.id, '集成测试产品']
+  )
+}
+
+/** 佣金快照：尾款预览与打款的前置，缺失会被挡成「缺少佣金快照」 */
+async function insertCommissionSnapshot(orderId: string): Promise<void> {
+  await ctx.pool.query(
+    `INSERT INTO commission_snapshots
+      (id, orderId, productId, productNameSnapshot, productPriceCents, prepayAmountCents, tailAmountCents)
+     VALUES (?, ?, ?, ?, 10000, 0, 10000)`,
+    [`snap_${orderId}`, orderId, productId, '集成测试产品']
+  )
+}
+
+type OrderState = {
+  status: string
+  settledAt: string | null
+  payoutBatchId: string | null
+}
+
+type CommissionState = { status: string; paidAt: string | null }
+
+async function readOrderState(orderId: string): Promise<OrderState> {
+  const [rows] = await ctx.pool.query(
+    'SELECT status, settledAt, payoutBatchId FROM orders WHERE id = ?',
+    [orderId]
+  )
+  const row = (rows as OrderState[])[0]
+  return {
+    status: row.status,
+    settledAt: row.settledAt ? String(row.settledAt) : null,
+    payoutBatchId: row.payoutBatchId || null,
+  }
+}
+
+async function readCommissionState(orderId: string): Promise<CommissionState> {
+  const [rows] = await ctx.pool.query('SELECT status, paidAt FROM commissions WHERE orderId = ?', [
+    orderId,
+  ])
+  const row = (rows as CommissionState[])[0]
+  return { status: row.status, paidAt: row.paidAt ? String(row.paidAt) : null }
+}
+
+async function countMarkPaidOps(orderId: string): Promise<number> {
+  const [rows] = await ctx.pool.query(
+    "SELECT COUNT(*) AS cnt FROM commission_settlement_operations WHERE orderId = ? AND action = 'mark_paid'",
+    [orderId]
+  )
+  return Number((rows as Array<{ cnt: number }>)[0].cnt)
+}
+
+/**
+ * 经理交款闭环：建批 → 登记付款 → 平台复核通过。
+ * 复核通过后批次 completed，但订单/佣金不应被推进（真实打款见团队尾款流程）。
+ */
+async function createReviewedManagerBatch(
+  orderId: string,
+  key: string
+): Promise<{ batchId: string; amountCents: number }> {
+  await insertOrder(orderId, { completedAt: '2026-03-01 10:00:00' })
+  await insertCommission(orderId)
+  await insertCommissionSnapshot(orderId)
+
+  const created = await ctx.service.createBatch(
+    { orderIds: [orderId], idempotencyKey: `${key}-create` },
+    manager
+  )
+  const batch = created.batch as Record<string, unknown>
+  const batchId = String(batch.id)
+  const amountCents = Number(batch.totalPayableCents)
+
+  await ctx.service.registerFunding(
+    batchId,
+    { amountCents, fundingAccount: '集成测试账户', fundingVoucherNo: `FV-${key}` },
+    manager
+  )
+  const reviewed = await ctx.service.reviewFunding(batchId, 'approve', '', admin)
+  expect((reviewed.batch as Record<string, unknown>).status).toBe('completed')
+
+  return { batchId, amountCents }
+}
+
+/**
+ * 生成并确认团队尾款快照，准备好打款凭证（不打款）。
+ * 尾款双重前置要求源批次 completed + fundingConfirmedAt，由 createReviewedManagerBatch 满足。
+ */
+async function prepareConfirmedTeamTail(batchId: string, key: string): Promise<{
+  settlementId: string
+  netAmountCents: number
+  voucherId: string
+  voucherNo: string
+}> {
+  const generated = await ctx.service.generateTeamTailSettlements(batchId, admin)
+  expect(generated.createdCount).toBe(1)
+  const settlement = generated.settlements[0]
+  const settlementId = settlement.id
+  const netAmountCents = Number(settlement.netAmountCents)
+  expect(netAmountCents).toBeGreaterThan(0)
+
+  const confirmed = await ctx.service.confirmTeamTailSettlement(settlementId, { remark: '' }, admin)
+  expect(confirmed.settlement.status).toBe('confirmed')
+
+  const voucherId = `tv_${key}`
+  const voucherNo = `TT-V-${key}`
+  await ctx.pool.query(
+    `INSERT INTO settlement_vouchers
+      (id, scope, batchId, itemId, fileUrl, storageKey, fileHash, fileName, mime, size, uploadedBy, reviewStatus)
+     VALUES (?, 'team_tail_payout', ?, ?, '', ?, ?, 'tail.png', 'image/png', 1, ?, 'pending')`,
+    [voucherId, batchId, settlementId, `team-tail/${key}`, `hash-${key}`, admin.id]
+  )
+  return { settlementId, netAmountCents, voucherId, voucherNo }
 }
 
 /**
@@ -153,6 +275,28 @@ async function insertBatchRow(params: {
       'system-backfill',
     ]
   )
+}
+
+/**
+ * 插入一条「历史团队结算」批次（legacy_team_payout）并停在待复核。
+ * 这类批次复核通过只到 funded，仍走逐笔确认，绝不能直接写订单/佣金为已发放。
+ */
+async function insertLegacyFundingPendingBatch(params: {
+  id: string
+  batchNo: string
+  orderId: string
+}): Promise<void> {
+  await ctx.pool.query(
+    `INSERT INTO settlement_batches
+      (id, batchNo, managerId, managerNameSnapshot, status, settleMode, totalPayableCents, itemCount,
+       idempotencyKey, requestHash, createdBy, remark, createdAt, updatedAt,
+       fundingAmountCents, fundingAccount, fundingRegisteredBy, fundingRegisteredAt)
+     VALUES (?, ?, ?, ?, 'funded_pending_review', 'legacy_team_payout', 10000, 1,
+             ?, '', ?, '', '2026-03-01 10:00:00', '2026-03-01 10:00:00',
+             10000, '集成测试账户', ?, '2026-03-01 10:00:00')`,
+    [params.id, params.batchNo, manager.id, '集成测试团队', `key-${params.id}`, manager.id, manager.id]
+  )
+  await ctx.pool.query('UPDATE orders SET payoutBatchId = ? WHERE id = ?', [params.id, params.orderId])
 }
 
 function makePreview(params: {
@@ -267,6 +411,22 @@ describeDb('财务域真实库集成测试', () => {
       readSettlementBatch: settlementModule.readSettlementBatch,
       readSettlementItemsByBatch: settlementModule.readSettlementItemsByBatch,
     }
+
+    // 佣金表对 managers / users 有外键，先落测试经理与推广者，避免 fixture 被外键拦住
+    await ctx.pool.query(
+      `INSERT INTO managers (id, username, password, name, teamName, status, accountType, role)
+       VALUES (?, ?, '', ?, ?, 'active', 'manager', 'manager')`,
+      [manager.id, 'int_manager', '集成测试经理', '集成测试团队']
+    )
+    await ctx.pool.query(
+      `INSERT INTO users (id, phone, password, nickname, status) VALUES (?, ?, '', ?, 'active')`,
+      [promoter.id, '13900000000', '集成测试推广者']
+    )
+    // 佣金快照对 products 有外键
+    await ctx.pool.query(
+      `INSERT INTO products (id, title, price, status, stock, managerId) VALUES (?, ?, 100, 'active', 1, ?)`,
+      [productId, '集成测试产品', manager.id]
+    )
   }, 180_000)
 
   afterAll(async () => {
@@ -506,5 +666,149 @@ describeDb('财务域真实库集成测试', () => {
     const consumedSource = await ctx.readTeamTailSettlement(source.id)
     expect(consumedSource?.carryoverStatus).toBe('used')
     expect(consumedSource?.carryoverUsedBySettlementId).toBe(target.id)
+  })
+
+  it('DB-01 经理交款复核通过只完成交款确认：订单/佣金都不提前置为已发放', async () => {
+    const orderId = 'ord-db01-1'
+    const { batchId } = await createReviewedManagerBatch(orderId, 'db01')
+
+    const batch = await ctx.readSettlementBatch(batchId)
+    expect(batch?.status).toBe('completed')
+    expect(batch?.fundingConfirmedBy).toBe(admin.id)
+    expect(batch?.completedAt).toBeTruthy()
+
+    const order = await readOrderState(orderId)
+    expect(order.status).toBe('approved') // 未被推进为 settled
+    expect(order.settledAt).toBeNull()
+    expect(order.payoutBatchId).toBe(batchId) // 仍占用本批次
+
+    const commission = await readCommissionState(orderId)
+    expect(commission.status).toBe('pending')
+    expect(commission.paidAt).toBeNull()
+
+    expect(await countMarkPaidOps(orderId)).toBe(0)
+  })
+
+  it('DB-02 真实尾款打款后订单才 settled、佣金才 paid', async () => {
+    const orderId = 'ord-db02-1'
+    const { batchId } = await createReviewedManagerBatch(orderId, 'db02')
+    const prepared = await prepareConfirmedTeamTail(batchId, 'db02')
+
+    const paid = await ctx.service.payTeamTailSettlement(
+      prepared.settlementId,
+      {
+        amountCents: prepared.netAmountCents,
+        voucherId: prepared.voucherId,
+        voucherNo: prepared.voucherNo,
+      },
+      admin
+    )
+    expect(paid.alreadyPaid).toBe(false)
+    expect(paid.paidOrderCount).toBe(1)
+
+    const order = await readOrderState(orderId)
+    expect(order.status).toBe('settled')
+    expect(order.settledAt).toBeTruthy()
+
+    const commission = await readCommissionState(orderId)
+    expect(commission.status).toBe('paid')
+    expect(commission.paidAt).toBeTruthy()
+
+    expect(await countMarkPaidOps(orderId)).toBeGreaterThanOrEqual(1)
+  })
+
+  it('DB-03 重复打款 alreadyPaid：不新增 mark_paid、不重复改写订单与佣金', async () => {
+    const orderId = 'ord-db03-1'
+    const { batchId } = await createReviewedManagerBatch(orderId, 'db03')
+    const prepared = await prepareConfirmedTeamTail(batchId, 'db03')
+
+    const first = await ctx.service.payTeamTailSettlement(
+      prepared.settlementId,
+      {
+        amountCents: prepared.netAmountCents,
+        voucherId: prepared.voucherId,
+        voucherNo: prepared.voucherNo,
+      },
+      admin
+    )
+    expect(first.alreadyPaid).toBe(false)
+
+    const afterFirstOrder = await readOrderState(orderId)
+    const afterFirstCommission = await readCommissionState(orderId)
+    const afterFirstOps = await countMarkPaidOps(orderId)
+    expect(afterFirstOrder.status).toBe('settled')
+    expect(afterFirstCommission.status).toBe('paid')
+
+    const second = await ctx.service.payTeamTailSettlement(
+      prepared.settlementId,
+      {
+        amountCents: prepared.netAmountCents,
+        voucherId: prepared.voucherId,
+        voucherNo: prepared.voucherNo,
+      },
+      admin
+    )
+    expect(second.alreadyPaid).toBe(true)
+    expect(second.paidOrderCount).toBe(0)
+
+    expect(await countMarkPaidOps(orderId)).toBe(afterFirstOps)
+    expect(await readOrderState(orderId)).toEqual(afterFirstOrder)
+    expect(await readCommissionState(orderId)).toEqual(afterFirstCommission)
+  })
+
+  it('DB-04 复核驳回只退回 pending_funding，legacy 复核通过只到 funded，两条路径都不写发放', async () => {
+    // 路径 A：经理批次复核驳回
+    const rejectOrderId = 'ord-db04-reject-1'
+    await insertOrder(rejectOrderId, { completedAt: '2026-03-01 10:00:00' })
+    await insertCommission(rejectOrderId)
+    const created = await ctx.service.createBatch(
+      { orderIds: [rejectOrderId], idempotencyKey: 'db04-reject-create' },
+      manager
+    )
+    const rejectBatch = created.batch as Record<string, unknown>
+    const rejectBatchId = String(rejectBatch.id)
+    await ctx.service.registerFunding(
+      rejectBatchId,
+      {
+        amountCents: Number(rejectBatch.totalPayableCents),
+        fundingAccount: '集成测试账户',
+        fundingVoucherNo: 'FV-db04-reject',
+      },
+      manager
+    )
+    const rejected = await ctx.service.reviewFunding(rejectBatchId, 'reject', '金额不符', admin)
+    expect((rejected.batch as Record<string, unknown>).status).toBe('pending_funding')
+
+    const rejectedOrder = await readOrderState(rejectOrderId)
+    expect(rejectedOrder.status).toBe('approved')
+    expect(rejectedOrder.settledAt).toBeNull()
+    expect(rejectedOrder.payoutBatchId).toBe(rejectBatchId)
+    expect((await readCommissionState(rejectOrderId)).status).toBe('pending')
+    expect(await countMarkPaidOps(rejectOrderId)).toBe(0)
+
+    // 路径 B：历史团队结算批次复核通过只到 funded
+    const legacyOrderId = 'ord-db04-legacy-1'
+    await insertOrder(legacyOrderId, { completedAt: '2026-03-01 10:00:00' })
+    await insertCommission(legacyOrderId)
+    await insertLegacyFundingPendingBatch({
+      id: 'batch-db04-legacy',
+      batchNo: 'BATCH-DB04-LEGACY',
+      orderId: legacyOrderId,
+    })
+
+    const legacyReviewed = await ctx.service.reviewFunding(
+      'batch-db04-legacy',
+      'approve',
+      '',
+      admin
+    )
+    expect((legacyReviewed.batch as Record<string, unknown>).status).toBe('funded')
+
+    const legacyOrder = await readOrderState(legacyOrderId)
+    expect(legacyOrder.status).toBe('approved')
+    expect(legacyOrder.settledAt).toBeNull()
+    expect(legacyOrder.payoutBatchId).toBe('batch-db04-legacy')
+    expect((await readCommissionState(legacyOrderId)).status).toBe('pending')
+    expect(await countMarkPaidOps(legacyOrderId)).toBe(0)
   })
 })

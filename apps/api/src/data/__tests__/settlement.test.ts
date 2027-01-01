@@ -380,7 +380,8 @@ describe('settlement data layer', () => {
 
 /**
  * 发放推进口径：不依赖订单停在 pending_payment，而是看订单实际状态与批次归属。
- * 覆盖逐笔「确认到账」与经理批次「复核通过即完成」两条路径，以及异常状态下不误改订单。
+ * 覆盖两条路径：逐笔「确认到账」会推进订单/佣金；经理批次「复核通过」只完成
+ * 交款确认，不得推进订单/佣金，以及异常状态下不误改订单。
  */
 describe('结算完成后订单与佣金推进', () => {
   beforeEach(() => {
@@ -467,7 +468,7 @@ describe('结算完成后订单与佣金推进', () => {
     setupTransaction(conn)
   }
 
-  it('经理批次复核通过即完成发放：批次 completed，并按明细推进订单与佣金', async () => {
+  it('经理批次复核通过只完成交款确认：批次 completed，不推进订单与佣金', async () => {
     const conn: FakeConn = { query: vi.fn() }
     mockReviewTx(conn, 'manager_only')
 
@@ -478,30 +479,37 @@ describe('结算完成后订单与佣金推进', () => {
     )
     expect(batchUpdate?.[1]).toEqual(expect.arrayContaining(['completed']))
 
-    const orderUpdate = conn.query.mock.calls.find((call) => String(call[0]).includes('UPDATE orders o'))
-    const orderSql = String(orderUpdate?.[0])
-    expect(orderSql).toContain('INNER JOIN settlement_items')
-    expect(orderSql).toContain("o.status IN ('approved', 'pending_payment')")
-    expect(orderSql).toContain('o.deleted = 0')
-    expect(orderSql).toContain('o.payoutBatchId = ?')
-    expect(orderSql).toContain('COALESCE(o.settledAt, ?)')
-    // 已驳回 / 已合并 / 已删除不在推进范围内
-    expect(orderSql).not.toContain("'rejected'")
+    // completed 只表示「经理向平台交款已复核」，不表示推广者佣金已打款：
+    // 复核动作不得顺手把订单置为已发放、把佣金置为已发放（真实打款走团队尾款流程）。
+    expect(conn.query.mock.calls.some((call) => String(call[0]).includes('UPDATE orders'))).toBe(false)
+    expect(conn.query.mock.calls.some((call) => String(call[0]).includes('UPDATE commissions'))).toBe(
+      false
+    )
 
-    const commissionUpdate = conn.query.mock.calls.find((call) => String(call[0]).includes('UPDATE commissions c'))
-    expect(String(commissionUpdate?.[0])).toContain("o.status = 'settled'")
+    // 批次级凭证复核状态照常写入
+    const voucherUpdate = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('UPDATE settlement_vouchers')
+    )
+    expect(voucherUpdate?.[1]).toEqual(['approved', 'a1', expect.any(String), '', 'b1'])
   })
 
-  it('历史团队批次复核通过只置 funded，不推进订单（仍走逐笔确认）', async () => {
+  it('历史团队批次复核通过只置 funded，不推进订单与佣金（仍走逐笔确认）', async () => {
     const conn: FakeConn = { query: vi.fn() }
     mockReviewTx(conn, 'legacy_team_payout')
 
     await expect(reviewSettlementFunding('b1', 'approve', 'a1', '')).resolves.toBe('ok')
 
+    const batchUpdate = conn.query.mock.calls.find((call) =>
+      String(call[0]).includes('SET status = ?, fundingConfirmedBy')
+    )
+    expect(batchUpdate?.[1]).toEqual(expect.arrayContaining(['funded']))
     expect(conn.query.mock.calls.some((call) => String(call[0]).includes('UPDATE orders'))).toBe(false)
+    expect(conn.query.mock.calls.some((call) => String(call[0]).includes('UPDATE commissions'))).toBe(
+      false
+    )
   })
 
-  it('复核驳回不推进订单，批次退回待付款', async () => {
+  it('复核驳回不推进订单与佣金，批次退回待付款', async () => {
     const conn: FakeConn = { query: vi.fn() }
     mockReviewTx(conn, 'manager_only')
 
@@ -512,5 +520,8 @@ describe('结算完成后订单与佣金推进', () => {
     )
     expect(batchUpdate?.[1]).toEqual(expect.arrayContaining(['pending_funding']))
     expect(conn.query.mock.calls.some((call) => String(call[0]).includes('UPDATE orders'))).toBe(false)
+    expect(conn.query.mock.calls.some((call) => String(call[0]).includes('UPDATE commissions'))).toBe(
+      false
+    )
   })
 })
