@@ -13,7 +13,7 @@ const router: Router = Router()
 
 router.get('/cart', requireAuth, getCartItems)
 // 经理下所有购物车：仅经理/管理员可查看（无前端调用，保留作内部接口）
-// 经理端收藏与放单无关，对放单者 403（方案 §3.2 必须显式排除的越权面）
+// 经理端收藏与放单无关，对团队放单 403（方案 §3.2 必须显式排除的越权面）
 router.get('/manager/cart', requireFullManager, getManagerCart)
 router.post('/cart', requireAuth, addItemToCart)
 router.delete('/cart/batch', requireAuth, removeItemsFromCart)

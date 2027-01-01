@@ -341,9 +341,9 @@ export const adminUpdateProductPrepayRatio = async (req: Request, res: Response)
     if (!product) {
       return sendError(res, '产品不存在', 404)
     }
-    // 预付强制点 3（后台唯一改预付入口）：放单者产品不支持预付，避免运营一键绕过建品/改品约束
+    // 预付强制点 3（后台唯一改预付入口）：团队放单产品不支持预付，避免运营一键绕过建品/改品约束
     if (product.ownerType === 'publisher') {
-      return sendError(res, '放单者产品不支持预付', 400)
+      return sendError(res, '团队放单产品不支持预付', 400)
     }
 
     const before = product.prepayRatio === null || product.prepayRatio === undefined
@@ -401,7 +401,7 @@ type AdminStatsRow = {
  */
 export const getAdminStats = async (_req: Request, res: Response): Promise<void> => {
   try {
-    // 渠道数口径与「渠道管理」列表一致：排除放单者（Q9 已决策）。
+    // 渠道数口径与「渠道管理」列表一致：排除团队放单（Q9 已决策）。
     // accountType 列由迁移 20261231120000 新增，缺列环境（未迁移）退回原口径，避免统计整体 500。
     const hasAccountType = await columnExists('managers', 'accountType')
     const managerScope = hasAccountType ? " AND accountType <> 'publisher'" : ''

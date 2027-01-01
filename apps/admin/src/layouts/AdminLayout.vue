@@ -73,7 +73,7 @@
               渠道管理
             </el-menu-item>
             <el-menu-item index="/publishers">
-              放单者管理
+              团队放单管理
             </el-menu-item>
             <el-menu-item index="/manager-applications">
               <span>渠道经理入驻审核</span>

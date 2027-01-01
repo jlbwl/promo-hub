@@ -163,7 +163,7 @@ import type { BatchOptionRow, ProductOptionItem } from '../composables/useProduc
 import { isPublisherProductActionHidden } from '../../../composables/publisherSession'
 
 /**
- * 放单者按钮级收口：海报批量识别（AI 批量添加）不在放单者可用范围内，
+ * 团队放单按钮级收口：海报批量识别（AI 批量添加）不在团队放单可用范围内，
  * 直接不渲染入口；服务端能力与权限不放宽。
  */
 const hidePosterBatchAdd = isPublisherProductActionHidden('poster-batch-add')

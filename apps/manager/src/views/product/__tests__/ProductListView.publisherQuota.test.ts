@@ -1,6 +1,6 @@
 /**
  * 产品管理「新建产品」名额门禁：
- * 放单者名额已满时按钮置灰并给出提示文案，是否已满完全以服务端 canCreate 为准；
+ * 团队放单名额已满时按钮置灰并给出提示文案，是否已满完全以服务端 canCreate 为准；
  * 普通渠道经理不受影响（不请求名额接口，按钮可用）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -118,11 +118,11 @@ beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
   route.query = {}
-  // 放单者会话
+  // 团队放单会话
   localStorage.setItem('manager_info', JSON.stringify({ id: 'm1', accountType: 'publisher' }))
 })
 
-describe('放单者名额已满', () => {
+describe('团队放单名额已满', () => {
   it('新建产品保留但置灰，并在按钮旁给出提示文案', async () => {
     mockRequests(false)
 

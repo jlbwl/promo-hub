@@ -224,7 +224,7 @@ describe('PublisherAccountService.openForUser（后台一键开通）', () => {
     expect(result.applicationId).toBe('ma_1')
     expect(result.phone).toBe('13800138000')
 
-    // 账号：放单者子类型、teamName 置空、手机号沿用用户账号
+    // 账号：团队放单子类型、teamName 置空、手机号沿用用户账号
     expect(dataMock.insertManager).toHaveBeenCalledWith(
       expect.objectContaining({
         id: result.managerId,
@@ -291,7 +291,7 @@ describe('PublisherAccountService.openForUser（后台一键开通）', () => {
 })
 
 describe('PublisherAccountService.getManagerQuota（新建产品按钮禁用口径）', () => {
-  it('放单者已占满名额：canCreate=false，remaining=0（不为负）', async () => {
+  it('团队放单已占满名额：canCreate=false，remaining=0（不为负）', async () => {
     dataMock.readManagerAccountType.mockResolvedValue('publisher')
     dataMock.readPublisherQuota.mockResolvedValue(1)
     dataMock.countManagerProducts.mockResolvedValue(1)
@@ -305,7 +305,7 @@ describe('PublisherAccountService.getManagerQuota（新建产品按钮禁用口�
     })
   })
 
-  it('放单者名额未占满：canCreate=true，剩余名额来自服务端配额', async () => {
+  it('团队放单名额未占满：canCreate=true，剩余名额来自服务端配额', async () => {
     dataMock.readManagerAccountType.mockResolvedValue('publisher')
     dataMock.readPublisherQuota.mockResolvedValue(2)
     dataMock.countManagerProducts.mockResolvedValue(1)
@@ -341,7 +341,7 @@ describe('PublisherAccountService.listPublishers（管理端列表）', () => {
         userId: 'u1',
         managerId: 'm1',
         phone: '13800138000',
-        managerName: '放单者1',
+        managerName: '团队放单1',
         managerStatus: 'active',
         profileStatus: 'active',
         source: 'apply',
@@ -354,7 +354,7 @@ describe('PublisherAccountService.listPublishers（管理端列表）', () => {
         userId: 'u2',
         managerId: 'm2',
         phone: '13900139000',
-        managerName: '放单者2',
+        managerName: '团队放单2',
         managerStatus: 'inactive',
         profileStatus: 'disabled',
         source: 'manual',
@@ -387,7 +387,7 @@ describe('PublisherAccountService.listPublishers（管理端列表）', () => {
     expect(result.list[1]).toMatchObject({
       managerId: 'm2',
       phoneMasked: '139****9000',
-      userName: '放单者2',
+      userName: '团队放单2',
       source: 'manual',
       status: 'disabled',
       products: [],
@@ -420,7 +420,7 @@ describe('PublisherAccountService 停用联动', () => {
     expect(dataMock.updatePublisherProfileStatus).toHaveBeenCalledWith('m1', 'disabled', txMock.conn)
   })
 
-  it('非放单者账号：拒绝走放单资格启停', async () => {
+  it('非团队放单账号：拒绝走放单资格启停', async () => {
     dataMock.readPublisherProfileByManagerId.mockResolvedValue(profile)
     dataMock.readManager.mockResolvedValue({ id: 'm1', status: 'active', accountType: 'manager' })
 

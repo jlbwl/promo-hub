@@ -537,12 +537,12 @@ const route = useRoute()
 const { isMobile } = useIsMobile()
 
 /**
- * 放单者按钮级收口（纯视觉，不放宽服务端 403）：
- * 批量下架对放单者不可用，直接不渲染，避免点了才报错。
+ * 团队放单按钮级收口（纯视觉，不放宽服务端 403）：
+ * 批量下架对团队放单不可用，直接不渲染，避免点了才报错。
  */
 const hideOfflineAll = isPublisherProductActionHidden('batch-offline-all')
 
-// 放单者名额：新建产品按钮置灰与提示文案，canCreate 只认服务端返回
+// 团队放单名额：新建产品按钮置灰与提示文案，canCreate 只认服务端返回
 const { quotaFull, refresh: refreshPublisherQuota } = usePublisherQuota()
 
 const pageRef = ref<HTMLElement | null>(null)
@@ -984,7 +984,7 @@ watch(searchStatus, (status) => {
     margin-top: 16px;
   }
 
-  // 放单者名额已满：新建产品置灰时在按钮旁给出原因
+  // 团队放单名额已满：新建产品置灰时在按钮旁给出原因
   .quota-full-hint {
     margin: 0 0 0 8px;
     font-size: 12px;

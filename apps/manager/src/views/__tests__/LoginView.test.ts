@@ -200,13 +200,13 @@ describe('经理端短信登录', () => {  it('接口未返回 token 时不写�
 })
 
 describe('用户端「我要放单」工作台入口', () => {
-  it('携带 publisherTicket：换取登录态并直接落地产品管理（放单者无仪表盘权限）', async () => {
+  it('携带 publisherTicket：换取登录态并直接落地产品管理（团队放单无仪表盘权限）', async () => {
     queryState.query = { publisherTicket: 'pub-ticket' }
     vi.mocked(post).mockResolvedValue({
       code: 0,
       message: 'ok',
       data: {
-        manager: { id: 'm1', name: '放单者', phone: '13911112222', accountType: 'publisher' },
+        manager: { id: 'm1', name: '团队放单', phone: '13911112222', accountType: 'publisher' },
         token: 'pub-token',
         refreshToken: 'pub-refresh',
       },
@@ -241,7 +241,7 @@ describe('用户端「我要放单」工作台入口', () => {
       code: 0,
       message: 'ok',
       data: {
-        manager: { id: 'm1', name: '放单者', phone: '13911112222', accountType: 'publisher' },
+        manager: { id: 'm1', name: '团队放单', phone: '13911112222', accountType: 'publisher' },
         token: 'pub-token',
       },
     } as never)
@@ -254,13 +254,13 @@ describe('用户端「我要放单」工作台入口', () => {
   })
 })
 
-describe('放单者短信/密码登录', () => {
-  it('放单者短信登录成功：落地产品管理而不是仪表盘', async () => {
+describe('团队放单短信/密码登录', () => {
+  it('团队放单短信登录成功：落地产品管理而不是仪表盘', async () => {
     vi.mocked(post).mockResolvedValue({
       code: 0,
       message: 'ok',
       data: {
-        manager: { id: 'm1', name: '放单者', phone: '13900000000', accountType: 'publisher' },
+        manager: { id: 'm1', name: '团队放单', phone: '13900000000', accountType: 'publisher' },
         token: 'pub-token',
       },
     } as never)

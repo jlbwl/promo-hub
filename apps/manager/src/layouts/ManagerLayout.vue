@@ -280,7 +280,7 @@ const ALL_MENU_ITEMS = [
   { path: '/profile', label: '个人中心', shortLabel: '我的', icon: User },
 ]
 
-// 放单者收口：只渲染产品管理 / 佣金 / 结算（应缴平台在结算页内），消息走顶栏入口；
+// 团队放单收口：只渲染产品管理 / 佣金 / 结算（应缴平台在结算页内），消息走顶栏入口；
 // 仪表盘、AI 工作台、个人中心不渲染（路由守卫同样兜底，服务端 403 是最终约束）
 const menuItems = computed(() =>
   isPublisherSession()
@@ -462,7 +462,7 @@ const handleLogout = async () => {
   })
 }
 
-// 放单者会话固定为「经理端子类型」，布局挂载后不会在同一页面切换身份
+// 团队放单会话固定为「经理端子类型」，布局挂载后不会在同一页面切换身份
 const isPublisher = isPublisherSession()
 
 // 返回用户端：只退经理端会话，用户端登录态不动（语义见 useManagerLogout）
@@ -743,7 +743,7 @@ const handleBackToUser = async () => {
     white-space: nowrap;
   }
 
-  /* 放单者会同时出现「返回用户端 / 退出登录」两个按钮，统一分组避免挤压 */
+  /* 团队放单会同时出现「返回用户端 / 退出登录」两个按钮，统一分组避免挤压 */
   .drawer-footer-actions {
     display: flex;
     flex: none;

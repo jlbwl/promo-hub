@@ -1,5 +1,5 @@
 /**
- * 佣金「AI 一键审单」路由（仅渠道经理）
+ * 佣金「AI 一键审单」路由（渠道经理与团队放单）
  *
  * POST /api/commission-audit/analyze  上传 1-5 张佣金明细截图，识别 + 匹配 → 预览（不改资金状态）
  * POST /api/commission-audit/commit   操作者确认后批量通过审核（只认预览缓存里的匹配结论）
@@ -8,7 +8,7 @@
  */
 import { Router } from 'express'
 import multer from 'multer'
-import { requireManager, requireFullManager } from '../middleware/auth.js'
+import { requireManager } from '../middleware/auth.js'
 import { ocrLimiter } from '../middleware/rateLimit.js'
 import { analyzeCommissionAudit, commitCommissionAudit, importCommissionAudit } from '../controllers/commissionAudit.controller.js'
 import { MAX_AUDIT_IMAGES } from '../services/CommissionAuditService.js'
@@ -31,8 +31,8 @@ router.post(
   analyzeCommissionAudit
 )
 
-router.post('/commission-audit/import', ocrLimiter, requireFullManager, importCommissionAudit)
+router.post('/commission-audit/import', ocrLimiter, requireManager, importCommissionAudit)
 
-router.post('/commission-audit/commit', ocrLimiter, requireFullManager, commitCommissionAudit)
+router.post('/commission-audit/commit', ocrLimiter, requireManager, commitCommissionAudit)
 
 export default router

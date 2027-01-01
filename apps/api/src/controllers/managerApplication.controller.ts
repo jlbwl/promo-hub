@@ -69,7 +69,7 @@ export async function submitManagerApplication(req: Request, res: Response): Pro
     const result = await managerApplicationService.submit({
       phone: typeof body.phone === 'string' ? body.phone : '',
       teamName: typeof body.teamName === 'string' ? body.teamName : '',
-      // 放单者开通复用同一入驻表单，仅用类型字段区分（缺省=渠道经理入驻）
+      // 团队放单开通复用同一入驻表单，仅用类型字段区分（缺省=渠道经理入驻）
       accountType: typeof body.accountType === 'string' ? body.accountType : '',
       license: licenseFile ? toDoc(licenseFile) : undefined,
       idCard: idCardFile ? toDoc(idCardFile) : undefined,

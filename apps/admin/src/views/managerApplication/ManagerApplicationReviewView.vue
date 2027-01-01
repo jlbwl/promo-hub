@@ -122,7 +122,7 @@
         min-width="200"
       >
         <template #default="{ row }">
-          <!-- 后台一键开通的放单者没有证照（线下核验），无证照时不渲染下载入口 -->
+          <!-- 后台一键开通的团队放单没有证照（线下核验），无证照时不渲染下载入口 -->
           <el-button
             v-if="row.licenseSize > 0"
             link

@@ -13,7 +13,7 @@ import { likeContains } from '../utils/like.js'
 export type ProductListingRequestStatus = 'pending' | 'approved' | 'rejected'
 
 /** 工单来源：经理提交（含历史数据）/ AI 工作台生成草稿自动提交 */
-/** 工单来源：manager=经理主动申请 / ai_workbench=AI 批量草稿 / publisher=放单者强制审核 */
+/** 工单来源：manager=经理主动申请 / ai_workbench=AI 批量草稿 / publisher=团队放单强制审核 */
 export type ProductListingRequestSource = 'manager' | 'ai_workbench' | 'publisher'
 
 export interface ProductListingRequestRow {

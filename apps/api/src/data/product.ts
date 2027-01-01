@@ -167,7 +167,7 @@ export async function writeProducts(products: Product[]): Promise<void> {
 export async function insertProduct(p: Product): Promise<void> {
   const hasCategoryId = await columnExists('products', 'categoryId')
   const hasCategoryNameSnapshot = await columnExists('products', 'categoryNameSnapshot')
-  // 放单者配额依赖 ownerType 生成列 publisherSlot；未迁移环境不写该列，建品行为与升级前一致
+  // 团队放单配额依赖 ownerType 生成列 publisherSlot；未迁移环境不写该列，建品行为与升级前一致
   const hasOwnerType = await columnExists('products', 'ownerType')
 
   const columns: string[] = ['id', 'title', 'description', 'coverImage', 'images', 'price', 'priceCents', 'channelPrice', 'channelPriceCents', 'originalPrice', 'prepayRatio', 'category']

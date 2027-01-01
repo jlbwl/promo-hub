@@ -210,10 +210,10 @@ describe('列表接口返回删除可用性', () => {
     expect(list[0].password).toBeUndefined()
   })
 
-  it('getManagers：默认排除放单者，accountType=all 时一并返回（Q9）', async () => {
+  it('getManagers：默认排除团队放单，accountType=all 时一并返回（Q9）', async () => {
     vi.mocked(readManagers).mockResolvedValue([
       { id: 'm1', teamName: '华东一区', name: '经理A', accountType: 'manager' },
-      { id: 'm2', teamName: '', name: '放单者B', accountType: 'publisher' },
+      { id: 'm2', teamName: '', name: '团队放单B', accountType: 'publisher' },
     ] as never)
 
     const res = makeRes()

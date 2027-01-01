@@ -18,7 +18,7 @@ export type ManagerApplicationStatus = 'pending' | 'approved' | 'rejected'
 export interface ManagerApplicationRow {
   id: string
   phone: string
-  /** 申请类型：manager=渠道经理入驻 / publisher=放单者开通 */
+  /** 申请类型：manager=渠道经理入驻 / publisher=团队放单开通 */
   accountType: 'manager' | 'publisher'
   licenseStorageKey: string
   licenseFileName: string

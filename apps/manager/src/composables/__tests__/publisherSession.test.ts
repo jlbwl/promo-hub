@@ -9,7 +9,7 @@ import {
 } from '../publisherSession'
 
 /**
- * 放单者前端收口口径：菜单只留产品/佣金/结算，路由兜底同一份白名单。
+ * 团队放单前端收口口径：菜单只留产品/佣金/结算，路由兜底同一份白名单。
  * 这里只验证纯函数，渲染侧由 ManagerLayout / LoginView 单测覆盖。
  */
 
@@ -28,7 +28,7 @@ describe('readManagerAccountType', () => {
     expect(readManagerAccountType()).toBe('manager')
   })
 
-  it('accountType=publisher：识别为放单者', () => {
+  it('accountType=publisher：识别为团队放单', () => {
     localStorage.setItem('manager_info', JSON.stringify({ id: 'm1', accountType: 'publisher' }))
     expect(readManagerAccountType()).toBe('publisher')
     expect(isPublisherSession()).toBe(true)
@@ -74,7 +74,7 @@ describe('按钮级收口清单', () => {
     expect([...PUBLISHER_HIDDEN_PRODUCT_ACTIONS]).toEqual(['batch-offline-all', 'poster-batch-add'])
   })
 
-  it('放单者：两个批量入口都不渲染；普通经理：全部保留', () => {
+  it('团队放单：两个批量入口都不渲染；普通经理：全部保留', () => {
     localStorage.setItem('manager_info', JSON.stringify({ id: 'm1', accountType: 'publisher' }))
     expect(isPublisherProductActionHidden('batch-offline-all')).toBe(true)
     expect(isPublisherProductActionHidden('poster-batch-add')).toBe(true)

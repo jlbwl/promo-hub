@@ -7,10 +7,10 @@
       <div class="toolbar-main">
         <div class="toolbar-text">
           <h3 class="toolbar-title">
-            放单者管理
+            团队放单管理
           </h3>
           <p class="toolbar-tip">
-            放单者是用户端「我要放单」开通的经理账号子类型（不属于渠道列表），名额固定 1 个；停用会同时下架其已上架产品。
+            团队放单是用户端「我要放单」开通的经理账号子类型（不属于渠道列表），名额固定 1 个；停用会同时下架其已上架产品。
           </p>
         </div>
         <el-button
@@ -43,7 +43,7 @@
       </div>
       <el-empty
         v-else-if="!loading && !list.length"
-        description="暂无放单者"
+        description="暂无团队放单"
         :image-size="96"
       />
       <template v-else>
@@ -193,7 +193,7 @@ import {
   type PublisherAccountStatus,
 } from './api'
 
-/** 放单者管理：列表 + 停用/恢复（停用联动下架产品，服务端同一事务） */
+/** 团队放单管理：列表 + 停用/恢复（停用联动下架产品，服务端同一事务） */
 
 const list = ref<AdminPublisherItem[]>([])
 const loading = ref(false)
@@ -232,7 +232,7 @@ const loadData = async (): Promise<void> => {
     list.value = data.list || []
     pagination.total = data.total || 0
   } catch (error) {
-    loadError.value = getErrorMessage(error, '放单者列表加载失败')
+    loadError.value = getErrorMessage(error, '团队放单列表加载失败')
     ElMessage.error(loadError.value)
   } finally {
     loading.value = false

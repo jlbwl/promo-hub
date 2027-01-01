@@ -96,7 +96,7 @@ vi.mock('../../data/index.js', () => ({
   readPublishedProductsForLinkCheck: vi.fn(async () => []),
   readManager: vi.fn(async () => null),
   insertOperationLog: vi.fn(async () => undefined),
-  // 放单者账号类型 / 名额：默认普通经理（与存量口径一致），单个用例内按需改写
+  // 团队放单账号类型 / 名额：默认普通经理（与存量口径一致），单个用例内按需改写
   readManagerAccountType: vi.fn(async () => 'manager'),
   readPublisherQuota: vi.fn(async () => 1),
   countManagerProducts: vi.fn(async () => 0),
@@ -477,7 +477,7 @@ describe('ProductService', () => {
       expect((result as { linkConflictNotice?: string }).linkConflictNotice).toContain('已自动下架低价产品')
     })
 
-    it('放单者已有 1 个产品 → 第二件被拒，且不触达落库', async () => {
+    it('团队放单已有 1 个产品 → 第二件被拒，且不触达落库', async () => {
       vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
       vi.mocked(readManagerAccountType).mockResolvedValueOnce('publisher')
       vi.mocked(countManagerProducts).mockResolvedValueOnce(1)
@@ -489,7 +489,7 @@ describe('ProductService', () => {
       expect(insertProduct).not.toHaveBeenCalled()
     })
 
-    it('放单者删除原产品后名额释放：先被拒，删除后计数归零可再建 1 件', async () => {
+    it('团队放单删除原产品后名额释放：先被拒，删除后计数归零可再建 1 件', async () => {
       // 原产品仍占额
       vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
       vi.mocked(readManagerAccountType).mockResolvedValueOnce('publisher')
@@ -528,7 +528,7 @@ describe('ProductService', () => {
       expect(insertProduct).toHaveBeenCalledWith(expect.objectContaining({ ownerType: 'manager' }))
     })
 
-    it('并发建品撞上放单者槽位唯一索引 → ER_DUP_ENTRY 映射为可读 409', async () => {
+    it('并发建品撞上团队放单槽位唯一索引 → ER_DUP_ENTRY 映射为可读 409', async () => {
       vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
       vi.mocked(queryOne).mockResolvedValueOnce(null)
       vi.mocked(readManagerAccountType).mockResolvedValueOnce('publisher')
@@ -545,7 +545,7 @@ describe('ProductService', () => {
       )
     })
 
-    it('放单者建品：强制 draft + 预付强制 0 + 提交 source=publisher 审核工单', async () => {
+    it('团队放单建品：强制 draft + 预付强制 0 + 提交 source=publisher 审核工单', async () => {
       vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
       vi.mocked(queryOne).mockResolvedValueOnce(null)
       vi.mocked(readManagerAccountType).mockResolvedValue('publisher')
@@ -570,7 +570,7 @@ describe('ProductService', () => {
       )
     })
 
-    it('放单者有未结清应缴 → 禁止新建（应缴前置）', async () => {
+    it('团队放单有未结清应缴 → 禁止新建（应缴前置）', async () => {
       vi.mocked(queryOne).mockResolvedValueOnce({ id: 'm1', status: 'active' })
       vi.mocked(readManagerAccountType).mockResolvedValue('publisher')
       vi.mocked(countManagerProducts).mockResolvedValue(0)
@@ -882,7 +882,7 @@ describe('ProductService', () => {
       }
     })
 
-    it('放单者改品：显式传非 0 预付比例 → 400', async () => {
+    it('团队放单改品：显式传非 0 预付比例 → 400', async () => {
       vi.mocked(queryOne).mockResolvedValue({
         id: 'p1',
         managerId: 'm1',
@@ -894,11 +894,11 @@ describe('ProductService', () => {
 
       await expect(
         productService.updateProduct('p1', 'm1', { prepayRatio: 10 }, 'manager')
-      ).rejects.toThrow('放单者产品不支持预付')
+      ).rejects.toThrow('团队放单产品不支持预付')
       expect(updateProduct).not.toHaveBeenCalled()
     })
 
-    it('放单者改品：预付入参一律覆盖为 0（不写非 0 值）', async () => {
+    it('团队放单改品：预付入参一律覆盖为 0（不写非 0 值）', async () => {
       vi.mocked(queryOne).mockResolvedValue({
         id: 'p1',
         managerId: 'm1',
@@ -919,7 +919,7 @@ describe('ProductService', () => {
       )
     })
 
-    it('放单者提交上架：状态保持 draft，只生成 source=publisher 审核工单', async () => {
+    it('团队放单提交上架：状态保持 draft，只生成 source=publisher 审核工单', async () => {
       vi.mocked(queryOne).mockResolvedValue({
         id: 'p1',
         managerId: 'm1',

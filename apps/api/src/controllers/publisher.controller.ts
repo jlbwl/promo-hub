@@ -7,7 +7,7 @@ import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail, maskPhone } from '../utils/auditDetail.js'
 
 /**
- * 放单者（经理账号子类型）身份与工作台入口。
+ * 团队放单（经理账号子类型）身份与工作台入口。
  *
  * 口径（方案 §8 P1「身份」「开通」）：
  * - `GET /publishers/me`：状态 / 名额 / 产品数，供用户端入口判断；
@@ -79,7 +79,7 @@ export const openPublisherForUser = asyncHandler(
   }
 )
 
-/** GET /admin/publishers —— 放单者管理列表（手机号脱敏、来源、开通时间、状态、名下产品） */
+/** GET /admin/publishers —— 团队放单管理列表（手机号脱敏、来源、开通时间、状态、名下产品） */
 export const listPublishers = asyncHandler(async (req: Request, res: Response): Promise<void> => {
   const { page, pageSize } = readPageParams(req)
   const { list, total } = await publisherAccountService.listPublishers({ page, pageSize })
@@ -118,7 +118,7 @@ export const updatePublisherStatus = asyncHandler(
           status === 'active'
             ? '放单资格已恢复（账号启用）'
             : '放单资格已停用（账号停用并下架已上架产品）',
-        meta: { 账号类型: '放单者', 放单名额: 1 },
+        meta: { 账号类型: '团队放单', 放单名额: 1 },
         changes: [
           {
             field: 'accountType',

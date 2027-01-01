@@ -5,11 +5,11 @@ import express from 'express'
 import jwt from 'jsonwebtoken'
 
 /**
- * 放单者白名单「入口矩阵」路由级回归（方案 §3.2 / 附录 A）。
+ * 团队放单白名单「入口矩阵」路由级回归（方案 §3.2 / 附录 A）。
  *
- * 这里不绕过鉴权链路：真实挂载路由 + 真实 requireFullManager，只把各 controller
- * 换成桩，确保新增的越权面（AI 工作台、批量下架、AI 一键审单、订单自审、线索/ROI、收藏）
- * 逐条 403；同时验证普通经理不受影响。
+ * 这里不绕过鉴权链路：真实挂载路由与鉴权中间件，只把各 controller 换成桩。
+ * 越权入口（AI 工作台、批量下架、线索/ROI、收藏等）逐条 403；
+ * 手动审单与 AI 一键审单完整链路则向团队放单开放，同时验证普通经理不受影响。
  */
 
 vi.mock('../../data/index.js', () => ({
@@ -201,7 +201,7 @@ beforeEach(() => {
   vi.mocked(readManager).mockResolvedValue({
     id: 'm_pub',
     phone: '13800000000',
-    name: '放单者',
+    name: '团队放单',
     teamName: '',
     status: 'active',
     role: 'manager',
@@ -222,13 +222,17 @@ beforeEach(() => {
   } as never)
 })
 
+const REVIEW_ROUTES: Array<{ method: string; path: string; label: string }> = [
+  { method: 'PUT', path: '/orders/o1/review', label: '手动订单审核' },
+  { method: 'POST', path: '/commission-audit/analyze', label: 'AI 一键审单截图分析' },
+  { method: 'POST', path: '/commission-audit/import', label: 'AI 一键审单导入' },
+  { method: 'POST', path: '/commission-audit/commit', label: 'AI 一键审单提交' },
+]
+
 const GUARDED: Array<{ method: string; path: string; label: string }> = [
   { method: 'PUT', path: '/products/offline-all', label: '批量下架' },
   { method: 'POST', path: '/ai-workbench/analyze', label: 'AI 工作台分析' },
   { method: 'POST', path: '/ai-workbench/commit', label: 'AI 工作台批量建品' },
-  { method: 'POST', path: '/commission-audit/import', label: 'AI 一键审单导入' },
-  { method: 'POST', path: '/commission-audit/commit', label: 'AI 一键审单提交' },
-  { method: 'PUT', path: '/orders/o1/review', label: '订单审核（审核权收归平台）' },
   { method: 'GET', path: '/manager/cart', label: '经理端收藏' },
   { method: 'GET', path: '/admin/leads', label: '线索列表' },
   { method: 'GET', path: '/admin/leads/l1/follow-logs', label: '线索跟进记录' },
@@ -238,16 +242,23 @@ const GUARDED: Array<{ method: string; path: string; label: string }> = [
   { method: 'GET', path: '/admin/lead-roi/leads', label: '线索 ROI 明细' },
 ]
 
-describe('放单者入口矩阵：全部 403', () => {
+describe('团队放单审单入口：手动审核与 AI 一键审单均放行', () => {
+  it.each(REVIEW_ROUTES)('$label → 200', async ({ method, path }) => {
+    const result = await request(method, path, accessToken('m_pub', 'publisher'))
+    expect(result.status).toBe(200)
+  })
+})
+
+describe('团队放单其余入口矩阵：全部 403', () => {
   it.each(GUARDED)('$label → 403', async ({ method, path }) => {
     const result = await request(method, path, accessToken('m_pub', 'publisher'))
     expect(result.status).toBe(403)
-    expect(result.body.message).toBe('放单者账号不支持该操作')
+    expect(result.body.message).toBe('团队放单账号不支持该操作')
   })
 })
 
 describe('普通渠道经理：同一批入口不被白名单拦截', () => {
-  it.each(GUARDED)('$label → 非 403', async ({ method, path }) => {
+  it.each([...GUARDED, ...REVIEW_ROUTES])('$label → 非 403', async ({ method, path }) => {
     vi.mocked(readManager).mockResolvedValue({
       id: 'm1',
       phone: '13800000000',

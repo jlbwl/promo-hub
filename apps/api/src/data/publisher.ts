@@ -3,15 +3,15 @@ import { query, queryOne } from '../db.js'
 import { columnExists } from './utils.js'
 
 /**
- * 放单者（经理账号子类型）读取口径。
+ * 团队放单（经理账号子类型）读取口径。
  *
- * 背景：放单者复用 managers 行 + JWT role=manager，仅用 managers.accountType 区分；
+ * 背景：团队放单复用 managers 行 + JWT role=manager，仅用 managers.accountType 区分；
  * 详细方案见 docs/用户端我要放单_实现方案与分析.md §3.3。
  */
 
 export type ManagerAccountType = 'manager' | 'publisher'
 
-/** 放单者默认名额：与 publisher_profiles.quota 默认值保持一致 */
+/** 团队放单默认名额：与 publisher_profiles.quota 默认值保持一致 */
 const DEFAULT_PUBLISHER_QUOTA = 1
 
 /**
@@ -32,7 +32,7 @@ export async function readManagerAccountType(managerId: string): Promise<Manager
 }
 
 /**
- * 读取放单者名额（publisher_profiles.quota）。
+ * 读取团队放单名额（publisher_profiles.quota）。
  * 档案行缺失时按默认值 1 处理：P0 阶段放单档案由运营开通，代码不依赖档案存在性。
  */
 export async function readPublisherQuota(managerId: string): Promise<number> {
@@ -132,7 +132,7 @@ export async function updatePublisherProfileStatus(
 }
 
 /**
- * 管理端「放单者管理」列表口径。
+ * 管理端「团队放单管理」列表口径。
  *
  * 一张表看全「谁开的、什么来源、什么时候开的、现在能不能用、名下有哪些产品」：
  * 档案表为主表，LEFT JOIN managers（手机号 / 账号状态）与 users（团队名）；
@@ -184,7 +184,7 @@ export interface PublisherProductBriefRow {
   status: string
 }
 
-/** 批量读取放单者名下产品（名额固定 1，但按列表口径返回全部行，避免与库层约束耦合） */
+/** 批量读取团队放单名下产品（名额固定 1，但按列表口径返回全部行，避免与库层约束耦合） */
 export async function listPublisherProductsByManagerIds(
   managerIds: string[]
 ): Promise<PublisherProductBriefRow[]> {
@@ -202,7 +202,7 @@ export async function listPublisherProductsByManagerIds(
  * 未结清应缴（平台应收）统计。
  *
  * 口径：周期单据未确认即视为未结清，`dueAmountCents > 0` 才算欠款；
- * 仅用于放单者的「新建/上架」前置校验，不作为尾款打款条件（方案 §12.7 明确区分）。
+ * 仅用于团队放单的「新建/上架」前置校验，不作为尾款打款条件（方案 §12.7 明确区分）。
  */
 export async function readManagerUnsettledDue(
   managerId: string
@@ -220,8 +220,8 @@ export async function readManagerUnsettledDue(
 }
 
 /**
- * 统计近 N 天产品建/删次数（放单者换品冷却只记数与告警，不直接拒绝）。
- * 数据来自 operation_logs：放单者建品/删品由产品接口写入审计（方案 §7.2 R4）。
+ * 统计近 N 天产品建/删次数（团队放单换品冷却只记数与告警，不直接拒绝）。
+ * 数据来自 operation_logs：团队放单建品/删品由产品接口写入审计（方案 §7.2 R4）。
  */
 export async function countRecentProductOps(managerId: string, days = 7): Promise<number> {
   const row = await queryOne<{ total?: number | string | null }>(

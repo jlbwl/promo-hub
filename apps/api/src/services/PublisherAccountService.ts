@@ -24,12 +24,12 @@ import { withTransaction } from '../db.js'
 import { getCacheService } from './cache/index.js'
 
 /**
- * 放单者账号（经理账号子类型）开通、停用与自助身份接口。
+ * 团队放单账号（经理账号子类型）开通、停用与自助身份接口。
  *
  * 口径（见 docs/用户端我要放单_实现方案与分析.md §3.2 / §8 P1 / Q7 / Q11）：
  * - 开通复用既有入驻审核流：申请材料与 review 记录不变，审核通过时多建一条
  *   publisher_profiles（用户 ↔ 经理主体一对一）并把 managers.accountType 置为 publisher；
- * - 放单者 teamName 置空（Q7 已决策），批次名回退 manager.name；
+ * - 团队放单 teamName 置空（Q7 已决策），批次名回退 manager.name；
  * - 停用 = 经理账号 inactive + 产品下架 + 档案 disabled，三者同一事务；
  * - 用户被停用时联动停用放单身份；用户恢复启用不自动恢复放单资格（需运营重新开通）。
  */
@@ -52,7 +52,7 @@ export interface PublisherSelfStatus {
   disabledAt: string | null
 }
 
-/** 管理端「放单者管理」列表项：手机号已脱敏，带走名下产品及状态 */
+/** 管理端「团队放单管理」列表项：手机号已脱敏，带走名下产品及状态 */
 export interface PublisherAdminListItem {
   managerId: string
   userId: string
@@ -118,7 +118,7 @@ export const publisherAccountService = {
     }
   },
 
-  /** 放单者自助身份：状态 / 名额 / 产品数（产品列表按需带唯一一条） */
+  /** 团队放单自助身份：状态 / 名额 / 产品数（产品列表按需带唯一一条） */
   async getSelf(userId: string): Promise<PublisherSelfStatus> {
     const profile = await readPublisherProfileByUserId(userId)
     if (!profile) {
@@ -183,7 +183,7 @@ export const publisherAccountService = {
   },
 
   /**
-   * 管理端放单者列表：档案为主表，手机号脱敏，按开通时间倒序分页。
+   * 管理端团队放单列表：档案为主表，手机号脱敏，按开通时间倒序分页。
    *
    * 状态口径与 getSelf 一致：档案 active 且 managers active 才算「已开通」，
    * 任一侧停用（含用户停用联动）都按「已停用」展示，避免运营误判入口可用性。
@@ -252,8 +252,8 @@ export const publisherAccountService = {
     if (existingManager) throwConflict('该手机号已有渠道经理账号，请核实后处理')
 
     const managerId = `m_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 6)}`
-    // 不含手机号等个人信息；管理端与批次名都能识别这是放单者主体
-    const managerName = `放单者${user.id.slice(-6)}`
+    // 不含手机号等个人信息；管理端与批次名都能识别这是团队放单主体
+    const managerName = `团队放单${user.id.slice(-6)}`
 
     let applicationId = ''
     try {
@@ -326,7 +326,7 @@ export const publisherAccountService = {
     const manager = await readManager(managerId)
     if (!manager) throwNotFound('经理账号不存在')
     if (manager.accountType !== 'publisher') {
-      throwConflict('该账号不是放单者账号，请在渠道经理管理中操作')
+      throwConflict('该账号不是团队放单账号，请在渠道经理管理中操作')
     }
 
     await withTransaction(async (conn) => {

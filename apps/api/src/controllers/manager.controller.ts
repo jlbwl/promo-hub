@@ -58,7 +58,7 @@ export const MANAGER_NOT_APPROVED_MESSAGE = '暂未通过入驻审核，请稍�
  */
 export const getManagers = async (req: Request, res: Response): Promise<void> => {
   const managers = await readManagers()
-  // 管理端「经理」口径默认排除放单者（Q9 已决策），需要时用 ?accountType 显式筛选
+  // 管理端「经理」口径默认排除团队放单（Q9 已决策），需要时用 ?accountType 显式筛选
   const accountType = String((req.query as { accountType?: unknown })?.accountType ?? '').trim()
   const visibleManagers =
     accountType === 'all'
@@ -574,7 +574,7 @@ export const exchangeImpersonateTicket = async (req: Request, res: Response): Pr
     return sendError(res, '账号已被删除或禁用，无法进入', 401)
   }
 
-  // 放单者票据：换取时二次校验「该 manager 仍是该 user 的启用态放单身份」，
+  // 团队放单票据：换取时二次校验「该 manager 仍是该 user 的启用态放单身份」，
   // 避免停用后旧票据仍能换出工作台会话（方案 §6.2 关键安全约束 2）。
   if (record.scope === 'publisher') {
     const profile = await readPublisherProfileByManagerId(manager.id)

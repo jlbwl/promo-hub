@@ -119,7 +119,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('菜单收口：放单者只保留产品/佣金/结算', () => {
+describe('菜单收口：团队放单只保留产品/佣金/结算', () => {
   const menuIndexes = (wrapper: ReturnType<typeof mountLayout>) =>
     wrapper.findAll('.menu-item-stub').map(node => node.text())
 
@@ -135,10 +135,10 @@ describe('菜单收口：放单者只保留产品/佣金/结算', () => {
     wrapper.unmount()
   })
 
-  it('放单者：仪表盘/AI 工作台/个人中心不渲染（不是仅禁用）', async () => {
+  it('团队放单：仪表盘/AI 工作台/个人中心不渲染（不是仅禁用）', async () => {
     localStorage.setItem('manager_info', JSON.stringify({
       id: 'm_1',
-      name: '放单者',
+      name: '团队放单',
       phone: '13800138000',
       teamName: '',
       accountType: 'publisher',
@@ -154,10 +154,10 @@ describe('菜单收口：放单者只保留产品/佣金/结算', () => {
     wrapper.unmount()
   })
 
-  it('放单者顶栏只渲染「返回用户端」，普通经理只渲染「退出登录」', async () => {
+  it('团队放单顶栏只渲染「返回用户端」，普通经理只渲染「退出登录」', async () => {
     localStorage.setItem('manager_info', JSON.stringify({
       id: 'm_1',
-      name: '放单者',
+      name: '团队放单',
       phone: '13800138000',
       teamName: '',
       accountType: 'publisher',
@@ -168,7 +168,7 @@ describe('菜单收口：放单者只保留产品/佣金/结算', () => {
     await flushPromises()
 
     expect(publisherWrapper.text()).toContain('返回用户端')
-    // 放单者没有经理端独立登录入口，退出登录统一走「返回用户端」
+    // 团队放单没有经理端独立登录入口，退出登录统一走「返回用户端」
     expect(publisherWrapper.text()).not.toContain('退出登录')
     publisherWrapper.unmount()
 

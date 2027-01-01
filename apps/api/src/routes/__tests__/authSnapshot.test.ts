@@ -202,8 +202,8 @@ describe('路由鉴权快照', () => {
     expect(distribution).toEqual({
       requireAdmin: 125,
       requireAuth: 41,
-      requireManager: 26,
-      requireFullManager: 13,
+      requireManager: 29,
+      requireFullManager: 10,
       requireUser: 2,
       '(none)': 27,
     })

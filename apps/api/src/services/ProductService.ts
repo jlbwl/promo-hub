@@ -388,7 +388,7 @@ export class ProductServiceImpl implements ProductService {
       throwBadRequest('经理账户状态异常，无法创建产品')
     }
 
-    // 放单者「只能 1 个产品」：服务层先校验拿可读文案，库层 publisherSlot 唯一索引兜底并发。
+    // 团队放单「只能 1 个产品」：服务层先校验拿可读文案，库层 publisherSlot 唯一索引兜底并发。
     // 返回值即本次建品的 ownerType，普通经理沿用 'manager'，与存量产品口径一致。
     const ownerType = await assertPublisherProductQuota(managerId)
     if (ownerType === 'publisher') {
@@ -405,7 +405,7 @@ export class ProductServiceImpl implements ProductService {
     
     const now = new Date().toISOString()
     const isPublisherOwner = ownerType === 'publisher'
-    // 放单者产品必须平台审核：一律先落 draft，由审核工单通过后才 published（方案 §7.3 / Q3）
+    // 团队放单产品必须平台审核：一律先落 draft，由审核工单通过后才 published（方案 §7.3 / Q3）
     const normalizedStatus = isPublisherOwner
       ? 'draft'
       : (productData.status || 'published').toLowerCase().trim()
@@ -427,7 +427,7 @@ export class ProductServiceImpl implements ProductService {
     const product = {
       id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       ...productData,
-      // 预付强制点 1（建品）：放单者产品忽略入参、强制 0，不掷错以免打断后台代建
+      // 预付强制点 1（建品）：团队放单产品忽略入参、强制 0，不掷错以免打断后台代建
       ...(isPublisherOwner ? { prepayRatio: 0 } : {}),
       ...(pricePair ? { price: pricePair.price, channelPrice: pricePair.channelPrice } : {}),
       options: normalizeProductOptions(productData.options),
@@ -477,7 +477,7 @@ export class ProductServiceImpl implements ProductService {
         savedProduct = await persist()
       }
     } catch (error) {
-      // 并发建品撞上放单者槽位唯一索引：映射成可读 409，而不是 500「创建失败」
+      // 并发建品撞上团队放单槽位唯一索引：映射成可读 409，而不是 500「创建失败」
       if (isPublisherSlotConflict(error)) {
         throwConflict(PUBLISHER_QUOTA_RACE_MESSAGE)
       }
@@ -488,7 +488,7 @@ export class ProductServiceImpl implements ProductService {
       ;(savedProduct as Product & { linkConflictNotice?: string }).linkConflictNotice = notice
     }
 
-    // 放单者产品强制平台审核：落 draft 后立即生成审核工单（source=publisher）
+    // 团队放单产品强制平台审核：落 draft 后立即生成审核工单（source=publisher）
     if (isPublisherOwner && savedProduct) {
       await productListingRequestService.submitForProduct({
         productId: savedProduct.id,
@@ -557,16 +557,16 @@ export class ProductServiceImpl implements ProductService {
     }
 
     let updatedFields: ProductUpdateData = { ...updateData }
-    // 预付强制点 2（改品）：放单者产品忽略入参、强制 0；显式传非 0 直接 400 更直观
+    // 预付强制点 2（改品）：团队放单产品忽略入参、强制 0；显式传非 0 直接 400 更直观
     if (isPublisherOwner && Object.prototype.hasOwnProperty.call(updateData, 'prepayRatio')) {
       const raw = updateData.prepayRatio
       const parsed = raw === null || raw === undefined ? null : Number(raw)
       if (parsed !== null && Number.isFinite(parsed) && parsed !== 0) {
-        throwBadRequest('放单者产品不支持预付，请勿设置预付比例')
+        throwBadRequest('团队放单产品不支持预付，请勿设置预付比例')
       }
       updatedFields.prepayRatio = 0
     }
-    // 放单者产品上架必须平台审核：草稿/下架态提交「上架」只生成审核工单，状态保持 draft
+    // 团队放单产品上架必须平台审核：草稿/下架态提交「上架」只生成审核工单，状态保持 draft
     let publisherListingReview = false
     if (
       isPublisherOwner &&

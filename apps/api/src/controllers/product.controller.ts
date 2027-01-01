@@ -246,19 +246,19 @@ export const createProduct = async (req: Request, res: Response): Promise<void> 
       managerId: productData.managerId
     })
 
-    // 接口层预检（三层防线之一）：放单者已有 1 个产品时直接 409，不进入建品事务
+    // 接口层预检（三层防线之一）：团队放单已有 1 个产品时直接 409，不进入建品事务
     await assertPublisherProductQuota(String(productData.managerId || ''))
 
     const savedProduct = await productService.createProduct(productData as never, user?.role)
     logger.info('[ProductController] 产品创建成功', { productId: savedProduct.id })
-    // 放单者建品留痕 + 换品计数告警（§7.2 R4：只记数与告警，不改业务结果）
+    // 团队放单建品留痕 + 换品计数告警（§7.2 R4：只记数与告警，不改业务结果）
     if (savedProduct.ownerType === 'publisher') {
       await logAdminOperation(req, {
         operationType: 'create',
         targetType: 'product',
         targetId: savedProduct.id,
         targetName: savedProduct.title || savedProduct.id,
-        reason: '放单者新建产品（需平台审核后上架）',
+        reason: '团队放单新建产品（需平台审核后上架）',
       })
       await warnPublisherProductChurn(savedProduct.managerId || '')
     }
@@ -382,7 +382,7 @@ export const deleteProductById = async (req: Request, res: Response): Promise<vo
       managerId
     })
 
-    // 放单者删品前取标题用于审计留痕（删后无行可查）
+    // 团队放单删品前取标题用于审计留痕（删后无行可查）
     const publisherProduct =
       user?.accountType === 'publisher' ? await readProduct(id).catch(() => null) : null
 
@@ -395,7 +395,7 @@ export const deleteProductById = async (req: Request, res: Response): Promise<vo
         targetType: 'product',
         targetId: id,
         targetName: publisherProduct?.title || id,
-        reason: '放单者删除产品（换品留痕）',
+        reason: '团队放单删除产品（换品留痕）',
       })
       await warnPublisherProductChurn(managerId || user.id)
     }

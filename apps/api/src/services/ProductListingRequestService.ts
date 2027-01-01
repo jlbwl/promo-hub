@@ -214,7 +214,7 @@ export class ProductListingRequestService {
         throwConflict('商品当前状态不支持审核上架，请刷新后重试')
       }
 
-      // 放单者上架前再校验应缴（§7.3 R2'）：未结清应缴不允许上架
+      // 团队放单上架前再校验应缴（§7.3 R2'）：未结清应缴不允许上架
       if (product.ownerType === 'publisher') {
         await assertPublisherNoUnsettledDue(request.managerId)
       }

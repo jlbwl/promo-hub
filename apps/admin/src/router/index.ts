@@ -49,11 +49,11 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '渠道经理入驻审核' }
       },
       {
-        // 放单者不进入渠道列表，单独一页管理启停与名下产品
+        // 团队放单不进入渠道列表，单独一页管理启停与名下产品
         path: 'publishers',
         name: 'PublisherList',
         component: () => import('../views/publisher/PublisherListView.vue'),
-        meta: { title: '放单者管理' }
+        meta: { title: '团队放单管理' }
       },
       {
         path: 'users',

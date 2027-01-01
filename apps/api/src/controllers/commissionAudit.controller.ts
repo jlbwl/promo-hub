@@ -1,5 +1,5 @@
 /**
- * 佣金「AI 一键审单」控制器（仅渠道经理）
+ * 佣金「AI 一键审单」控制器（渠道经理与团队放单）
  *
  * POST /api/commission-audit/analyze  multipart：images[]（可多张截图）
  * POST /api/commission-audit/commit   JSON：batchToken + rows[{ rowKey, orderId }]
@@ -35,7 +35,7 @@ export const analyzeCommissionAudit = async (req: Request, res: Response): Promi
   try {
     const user = req.user
     if (!user || user.role !== 'manager') {
-      sendError(res, '仅渠道经理可使用 AI 一键审单', 403)
+      sendError(res, '仅渠道经理或团队放单可使用 AI 一键审单', 403)
       return
     }
 
@@ -82,7 +82,7 @@ export const importCommissionAudit = async (req: Request, res: Response): Promis
   try {
     const user = req.user
     if (!user || user.role !== 'manager') {
-      sendError(res, '仅渠道经理可使用 AI 一键审单', 403)
+      sendError(res, '仅渠道经理或团队放单可使用 AI 一键审单', 403)
       return
     }
     const body = (req.body ?? {}) as Record<string, unknown>
@@ -118,7 +118,7 @@ export const commitCommissionAudit = async (req: Request, res: Response): Promis
   try {
     const user = req.user
     if (!user || user.role !== 'manager') {
-      sendError(res, '仅渠道经理可使用 AI 一键审单', 403)
+      sendError(res, '仅渠道经理或团队放单可使用 AI 一键审单', 403)
       return
     }
     const body = (req.body ?? {}) as Record<string, unknown>

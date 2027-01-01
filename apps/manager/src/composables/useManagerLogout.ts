@@ -45,7 +45,7 @@ export function useManagerLogout() {
   }
 
   /**
-   * 放单者「返回用户端」：退出放单工作台，只清经理端会话。
+   * 团队放单「返回用户端」：退出放单工作台，只清经理端会话。
    *
    * 用户端与经理端各自独立存放登录态（user_token / manager_token），
    * clearAuthStorage 按当前应用作用域清理，不会误清用户端登录态；

@@ -72,7 +72,7 @@ export interface ManagerApplicationSubmitInput {
 export interface ManagerApplicationView {
   id: string
   phoneMasked: string
-  /** 申请类型：management 端据此区分「渠道入驻」与「放单者开通」 */
+  /** 申请类型：management 端据此区分「渠道入驻」与「团队放单开通」 */
   accountType: 'manager' | 'publisher'
   teamName: string
   status: ManagerApplicationStatus
@@ -183,7 +183,7 @@ export const managerApplicationService = {
     })
     if (teamNameError) throwBadRequest(teamNameError)
 
-    // 放单者必须能对应到一个用户端账号（publisher_profiles.userId 主键），否则审核通过时无主体可绑
+    // 团队放单必须能对应到一个用户端账号（publisher_profiles.userId 主键），否则审核通过时无主体可绑
     if (accountType === 'publisher') {
       const applicant = await readUserByPhone(phone)
       if (!applicant) {
@@ -210,7 +210,7 @@ export const managerApplicationService = {
         idCardFileName: input.idCard.fileName,
         idCardMime: input.idCard.mime,
         idCardSize: input.idCard.size,
-        // 放单者团队名置空（Q7 已决策）
+        // 团队放单团队名置空（Q7 已决策）
         teamName: accountType === 'publisher' ? '' : (input.teamName ?? '').trim(),
       })
       logger.info('[manager-application] 入驻申请已提交', {
@@ -370,7 +370,7 @@ export const managerApplicationService = {
 
     if (action !== 'approve') throwBadRequest('审核动作不正确')
 
-    // 放单者开通：同一套材料与审核记录，通过后额外建 publisher_profiles（Q7/Q11）
+    // 团队放单开通：同一套材料与审核记录，通过后额外建 publisher_profiles（Q7/Q11）
     if (application.accountType === 'publisher') {
       return approvePublisherApplication(application, { handledBy })
     }
@@ -429,7 +429,7 @@ export const managerApplicationService = {
 }
 
 /**
- * 放单者开通（审核通过）。
+ * 团队放单开通（审核通过）。
  *
  * 与渠道经理入驻的差异只有三点：
  * 1. `managers.accountType = 'publisher'`（鉴权仍 role=manager，复用经理端页面）；
@@ -458,8 +458,8 @@ async function approvePublisherApplication(
   if (existingManager) throwConflict('该手机号已有经理账号，请核实后处理')
 
   const managerId = `m_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 6)}`
-  // 不含手机号等个人信息；管理端与批次名都能识别这是放单者主体
-  const managerName = `放单者${application.id.slice(-6)}`
+  // 不含手机号等个人信息；管理端与批次名都能识别这是团队放单主体
+  const managerName = `团队放单${application.id.slice(-6)}`
 
   try {
     await withTransaction(async (conn) => {
@@ -498,7 +498,7 @@ async function approvePublisherApplication(
 
   const latest = await findManagerApplicationById(id)
   if (!latest) throwNotFound('入驻申请不存在')
-  logger.info('[manager-application] 放单者开通审核通过', {
+  logger.info('[manager-application] 团队放单开通审核通过', {
     applicationId: id,
     managerId,
     phone: maskPhone(application.phone),

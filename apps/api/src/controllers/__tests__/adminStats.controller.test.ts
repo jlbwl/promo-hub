@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Request, Response } from 'express'
 
 /**
- * 管理端仪表盘统计口径：渠道数必须与「渠道管理」列表一致，排除放单者（Q9 已决策）。
+ * 管理端仪表盘统计口径：渠道数必须与「渠道管理」列表一致，排除团队放单（Q9 已决策）。
  * accountType 列在未迁移环境可能不存在，此时退回原口径，不能让统计整体 500。
  */
 
@@ -72,7 +72,7 @@ beforeEach(() => {
 })
 
 describe('getAdminStats · 渠道数口径', () => {
-  it('accountType 列存在时排除放单者，并保持数值类型与金额精度', async () => {
+  it('accountType 列存在时排除团队放单，并保持数值类型与金额精度', async () => {
     const res = makeRes()
 
     await getAdminStats({} as Request, res as unknown as Response)

@@ -28,7 +28,7 @@ const loggerMock = vi.hoisted(() => ({
   debug: vi.fn()
 }))
 
-// 放单者名额：默认普通经理，用例内按需改写（批量建品整体预检依赖）
+// 团队放单名额：默认普通经理，用例内按需改写（批量建品整体预检依赖）
 const publisherMock = vi.hoisted(() => ({
   readManagerAccountType: vi.fn(async () => 'manager'),
   readPublisherQuota: vi.fn(async () => 1),
@@ -261,7 +261,7 @@ describe('AiWorkbenchService', () => {
     ).rejects.toThrow('预览已过期')
   })
 
-  it('提交：放单者已有 1 个产品 → 批量建品整体拒绝，0 行落库且不消耗预览', async () => {
+  it('提交：团队放单已有 1 个产品 → 批量建品整体拒绝，0 行落库且不消耗预览', async () => {
     const preview = await service.analyze({
       managerId: MANAGER_ID,
       sheetOcr: sheetWords,

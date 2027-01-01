@@ -1728,7 +1728,7 @@ export class AiWorkbenchService {
         const cached = await cache.get<CachedPreview>(key)
         if (!cached || cached.managerId !== input.managerId) return
 
-        // 批量建品配额整体预检：放单者「已有品数 + 本次 create 行数」超限时整体拒绝，
+        // 批量建品配额整体预检：团队放单「已有品数 + 本次 create 行数」超限时整体拒绝，
         // 不执行任何一行，也不消耗预览缓存（用户减少行数后可重新提交）。
         // 否则会「第 1 行成功占掉名额、其余全 FAIL_WRITE」，且草稿已进入上架审核。
         const previewByKey = new Map(cached.items.map((item) => [item.itemKey, item]))

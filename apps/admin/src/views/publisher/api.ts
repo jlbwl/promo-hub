@@ -1,7 +1,7 @@
 /**
- * 管理端「放单者管理」接口封装。
+ * 管理端「团队放单管理」接口封装。
  *
- * 放单者不是渠道列表的一员（渠道管理只展示普通经理），运营单独在这里启停；
+ * 团队放单不是渠道列表的一员（渠道管理只展示普通经理），运营单独在这里启停；
  * 停用/恢复复用 P1 的 `PUT /admin/publishers/:managerId/status`，口径完全一致。
  */
 import { get, put } from '@promo/shared/utils/request'

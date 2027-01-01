@@ -15,7 +15,7 @@ import { env } from '../config/env.js'
 // 开发/测试环境使用固定占位密钥并输出告警。
 const JWT_SECRET = env.jwtSecret
 
-/** 经理账号子类型：放单者复用 role=manager，仅用该字段区分（方案 §3.2） */
+/** 经理账号子类型：团队放单复用 role=manager，仅用该字段区分（方案 §3.2） */
 export type AuthAccountType = 'manager' | 'publisher'
 
 export interface AuthUser {
@@ -42,7 +42,7 @@ interface JwtPayload {
   id: string
   phone: string
   role: AuthUser['role']
-  /** 经理账号子类型：随令牌签发，白名单中间件据此拦截放单者 */
+  /** 经理账号子类型：随令牌签发，白名单中间件据此拦截团队放单 */
   accountType?: AuthAccountType
   type?: string
   // 令牌版本：改密后与缓存中的当前版本不一致即拒绝刷新
@@ -280,7 +280,7 @@ async function loadCurrentIdentity(role: AuthUser['role'], id: string): Promise<
         phone: manager.phone || '',
         // 仅在数据库明确降级为 user 时下调，其余取值一律按 manager 处理，避免通过数据字段提权
         role: manager.role === 'user' ? 'user' : 'manager',
-        // 账号子类型以库为准：刷新时重新读取，放单者不会被旧令牌抬成渠道经理
+        // 账号子类型以库为准：刷新时重新读取，团队放单不会被旧令牌抬成渠道经理
         accountType: manager.accountType === 'publisher' ? 'publisher' : 'manager',
         nickname: manager.name,
         teamName: manager.teamName || '',
@@ -743,10 +743,10 @@ export const requireAdmin = authMiddleware(['admin'])
 export const requireManager = authMiddleware(['admin', 'manager'])
 
 /**
- * 渠道经理专用（拒绝放单者）。
+ * 渠道经理专用（拒绝团队放单）。
  *
- * 放单者复用 role=manager 以复用经理端页面，因此凡是「放单者不应具备」的能力
- * （AI 工作台、批量下架、AI 一键审单、订单自审、线索/ROI、收藏、导出等）都必须
+ * 团队放单复用 role=manager 以复用经理端页面，因此凡是「团队放单不应具备」的能力
+ * （AI 工作台、批量下架、线索/ROI、收藏、导出等）都必须
  * 显式挂这里，而不是沿用 requireManager —— 漏挂一条就是越权面（方案 §3.2/附录 A）。
  */
 export const requireFullManager: RequestHandler = (req, res, next) => {
@@ -759,7 +759,7 @@ export const requireFullManager: RequestHandler = (req, res, next) => {
     if (req.user?.role === 'manager' && req.user.accountType === 'publisher') {
       res.status(403).json({
         code: 403,
-        message: '放单者账号不支持该操作',
+        message: '团队放单账号不支持该操作',
         data: null,
       })
       return

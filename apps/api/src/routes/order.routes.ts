@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { requireAdmin, requireAuth, requireFullManager } from '../middleware/auth.js'
+import { requireAdmin, requireAuth, requireManager } from '../middleware/auth.js'
 import { orderCreateLimiter } from '../middleware/rateLimit.js'
 import {
   createOrder,
@@ -56,9 +56,8 @@ router.post('/user/orders/revoke', requireAuth, revokeMyOrders)
 router.get('/user/orders/submission-summary', requireAuth, getMySubmissionSummary)
 // 交单中心日历按天单量（日期选择器角标，按月窗口按需拉取）
 router.get('/user/orders/submission-calendar', requireAuth, getMySubmissionCalendar)
-// 经理/管理员审核订单
-// 订单审核权收归平台：放单者只读，不能审核自己的订单（Q4 已决策）
-router.put('/orders/:id/review', requireFullManager, reviewOrder)
+// 渠道经理/团队放单审核归属自己的订单；服务层继续校验订单归属，管理员可审核全部订单
+router.put('/orders/:id/review', requireManager, reviewOrder)
 // 管理员更新订单团队名称
 router.put('/orders/:id/team-name', requireAdmin, updateOrderTeamName)
 

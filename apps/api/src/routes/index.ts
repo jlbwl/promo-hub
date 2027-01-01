@@ -62,7 +62,7 @@ router.use(notificationRoutes)
 router.use(managerNotificationRoutes)
 // 渠道经理入驻申请：公开表单提交 + 管理端审核（通过后创建启用态渠道账号）
 router.use(managerApplicationRoutes)
-// 放单者（经理账号子类型）：用户端自助身份/工作台票据 + 运营启停
+// 团队放单（经理账号子类型）：用户端自助身份/工作台票据 + 运营启停
 router.use(publisherRoutes)
 // 渠道经理 AI 工作台：价格表 + 资料文件识别预览与变更提交
 router.use(aiWorkbenchRoutes)

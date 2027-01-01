@@ -63,7 +63,7 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-describe('后台设置预付比例：放单者产品禁止预付', () => {
+describe('后台设置预付比例：团队放单产品禁止预付', () => {
   it('publisher 产品返回 400，且不写库、不写审计', async () => {
     dbMock.queryOne.mockResolvedValue({
       id: 'p1',
@@ -77,7 +77,7 @@ describe('后台设置预付比例：放单者产品禁止预付', () => {
 
     expect(res.status).toHaveBeenCalledWith(400)
     expect(res.json).toHaveBeenCalledWith(
-      expect.objectContaining({ message: '放单者产品不支持预付' })
+      expect.objectContaining({ message: '团队放单产品不支持预付' })
     )
     expect(dataMock.updateProduct).not.toHaveBeenCalled()
   })

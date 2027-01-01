@@ -62,7 +62,7 @@ export interface Product {
   categoryNameSnapshot?: string
   status: ProductStatus
   /**
-   * 产品所有者类型快照：manager=渠道经理 / publisher=放单者。
+   * 产品所有者类型快照：manager=渠道经理 / publisher=团队放单。
    * 由建品时的 managers.accountType 决定，创建后不再变更；存量产品为 manager。
    */
   ownerType?: 'manager' | 'publisher'
@@ -148,7 +148,7 @@ export interface User {
 
 export interface Manager extends User {
   role: UserRole
-  /** 账号子类型：manager=渠道经理 / publisher=放单者（见「我要放单」方案 §3.2） */
+  /** 账号子类型：manager=渠道经理 / publisher=团队放单（见「我要放单」方案 §3.2） */
   accountType?: 'manager' | 'publisher'
   username?: string
   totalCommission?: number

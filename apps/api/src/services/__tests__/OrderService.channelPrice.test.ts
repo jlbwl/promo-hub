@@ -124,7 +124,7 @@ describe('OrderService 渠道价 / 放单价 双价落库', () => {
     )
   })
 
-  it('放单者产品：即使产品行 prepayRatio 被改成 30，下单快照仍为 0 预付、尾款全额', async () => {
+  it('团队放单产品：即使产品行 prepayRatio 被改成 30，下单快照仍为 0 预付、尾款全额', async () => {
     vi.mocked(readProduct).mockResolvedValue({
       id: 'p1',
       status: 'published',
@@ -147,7 +147,7 @@ describe('OrderService 渠道价 / 放单价 双价落库', () => {
     expect(snapshot.tailAmountCents).toBe(10000)
   })
 
-  it('放单者用本人手机号做单自己的产品：直接拒绝（Q8）', async () => {
+  it('团队放单用本人手机号做单自己的产品：直接拒绝（Q8）', async () => {
     vi.mocked(readProduct).mockResolvedValue({
       id: 'p1',
       status: 'published',
@@ -164,7 +164,7 @@ describe('OrderService 渠道价 / 放单价 双价落库', () => {
     } as never)
 
     await expect(orderService.createOrder(baseOrder)).rejects.toThrow(
-      '不能使用放单者本人手机号做单自己发布的产品'
+      '不能使用团队放单本人手机号做单自己发布的产品'
     )
     expect(insertOrder).not.toHaveBeenCalled()
   })

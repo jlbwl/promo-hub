@@ -159,7 +159,7 @@ router.beforeEach((to, _from, next) => {
       next({ name: 'Login', query: { redirect: to.fullPath } })
       return
     }
-    // 放单者收口：只放产品管理 / 佣金 / 结算 / 消息，其余页面（仪表盘、AI 工作台、个人中心）不可达。
+    // 团队放单收口：只放产品管理 / 佣金 / 结算 / 消息，其余页面（仪表盘、AI 工作台、个人中心）不可达。
     // 菜单不渲染是主防线，这里兜底手输地址与旧书签；服务端 403 仍是最终约束。
     if (isPublisherSession() && !canPublisherVisit(to.path)) {
       next(PUBLISHER_LANDING_PATH)

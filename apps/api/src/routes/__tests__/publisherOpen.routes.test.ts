@@ -293,7 +293,7 @@ describe('GET /publishers/me/quota 放单名额', () => {
     expect(serviceMock.getManagerQuota).not.toHaveBeenCalled()
   })
 })
-describe('GET /admin/publishers 放单者列表', () => {
+describe('GET /admin/publishers 团队放单列表', () => {
   it('无 token：401，不触达服务层', async () => {
     const result = await request('GET', '/admin/publishers')
 

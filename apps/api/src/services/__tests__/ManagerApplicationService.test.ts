@@ -11,7 +11,7 @@ const dataMock = vi.hoisted(() => ({
   listManagerApplications: vi.fn(),
   countManagerApplications: vi.fn(),
   countPendingManagerApplications: vi.fn(),
-  // 放单者开通：手机号 → 用户账号、档案唯一性、档案落库
+  // 团队放单开通：手机号 → 用户账号、档案唯一性、档案落库
   readUserByPhone: vi.fn(),
   readPublisherProfileByUserId: vi.fn(),
   insertPublisherProfile: vi.fn(),
@@ -349,7 +349,7 @@ describe('ManagerApplicationService.getDocument', () => {
   })
 })
 
-describe('ManagerApplicationService 放单者开通（复用入驻审核流）', () => {
+describe('ManagerApplicationService 团队放单开通（复用入驻审核流）', () => {
   const publisherApplication = { ...pendingApplication, accountType: 'publisher' as const }
 
   it('提交放单申请：类型落库、团队名强制为空', async () => {

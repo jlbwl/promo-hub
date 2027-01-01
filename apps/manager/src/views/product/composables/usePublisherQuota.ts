@@ -4,7 +4,7 @@ import { logger } from '@promo/shared/utils/logger'
 import { isPublisherSession } from '../../../composables/publisherSession'
 
 /**
- * 放单者名额门禁（产品管理「新建产品」按钮）。
+ * 团队放单名额门禁（产品管理「新建产品」按钮）。
  *
  * 口径：名额与已占额都取服务端 `/publishers/me/quota` 的 canCreate，
  * 前端不按「有没有产品」猜额度，也不硬编码 1 个名额。

@@ -9,7 +9,7 @@ import {
 import logger from '../utils/logger.js'
 
 /**
- * 放单者「只能创建 1 个产品」的服务层与接口层校验。
+ * 团队放单「只能创建 1 个产品」的服务层与接口层校验。
  *
  * 三层防线（见 docs/用户端我要放单_实现方案与分析.md §4.1）：
  * - 接口层：控制器 / 批量入口调用本文件做快速预检，给可读文案、省一次事务；
@@ -26,9 +26,9 @@ export const PUBLISHER_QUOTA_RACE_MESSAGE = '放单名额刚刚被占用，请�
 const QUOTA_MESSAGE_MARK = '放单名额'
 
 /**
- * 校验放单者名额，并返回本次建品应落库的 ownerType。
+ * 校验团队放单名额，并返回本次建品应落库的 ownerType。
  * - 普通经理：一次 accountType 查询即返回，不产生额外统计开销；
- * - 放单者：按「已用 + 本次计划数量」整体判断，批量入口可传 plannedCount 做到整体拒绝。
+ * - 团队放单：按「已用 + 本次计划数量」整体判断，批量入口可传 plannedCount 做到整体拒绝。
  *
  * 账号类型只查一次并由返回值带出，避免调用方再查一遍（也避免两次判断口径不一致）。
  */
@@ -60,9 +60,9 @@ export function isPublisherQuotaError(error: unknown): boolean {
 }
 
 /**
- * 应缴前置（方案 §7.3 R2'）：有未结清应缴的放单者禁止新建/上架。
+ * 应缴前置（方案 §7.3 R2'）：有未结清应缴的团队放单禁止新建/上架。
  *
- * 只对放单者生效：普通经理的产品创建链路不因应缴单据被阻断（行为不变）。
+ * 只对团队放单生效：普通经理的产品创建链路不因应缴单据被阻断（行为不变）。
  * 口径是「周期单据未确认且应缴 > 0」，与尾款打款的批次级交款确认是两件事（§12.7）。
  */
 export async function assertPublisherNoUnsettledDue(managerId: string): Promise<void> {
@@ -87,7 +87,7 @@ export async function warnPublisherProductChurn(managerId: string, days = 7): Pr
   try {
     const count = await countRecentProductOps(managerId, days)
     if (count > 1) {
-      logger.warn('[放单风控] 放单者换品频繁（仅告警，不阻断）', { managerId, count, days })
+      logger.warn('[放单风控] 团队放单换品频繁（仅告警，不阻断）', { managerId, count, days })
     }
     return count
   } catch (error) {
@@ -98,7 +98,7 @@ export async function warnPublisherProductChurn(managerId: string, days = 7): Pr
 }
 
 /**
- * 是否为放单者槽位唯一索引冲突（并发下第二个建品请求撞库）。
+ * 是否为团队放单槽位唯一索引冲突（并发下第二个建品请求撞库）。
  * 只认 uniq_products_publisher_slot，避免把其它唯一键冲突误报成配额问题。
  */
 export function isPublisherSlotConflict(error: unknown): boolean {

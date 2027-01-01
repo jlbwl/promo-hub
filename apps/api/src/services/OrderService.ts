@@ -719,11 +719,11 @@ export class OrderServiceImpl implements OrderService {
       throwBadRequest('请填写正确的手机号')
     }
 
-    // Q8 已决策：禁止放单者用本人手机号做单自己发布的产品（自审自单闭环的第一道口）
+    // Q8 已决策：禁止团队放单用本人手机号做单自己发布的产品（自审自单闭环的第一道口）
     if (product.ownerType === 'publisher') {
       const owner = await readManager(product.managerId as string)
       if (owner?.phone && owner.phone === cleanPhone) {
-        throwForbidden('不能使用放单者本人手机号做单自己发布的产品')
+        throwForbidden('不能使用团队放单本人手机号做单自己发布的产品')
       }
     }
 
@@ -853,7 +853,7 @@ export class OrderServiceImpl implements OrderService {
           productName: product.title,
           priceCents: Math.round((Number(product.price) || 0) * 100),
           channelPriceCents,
-          // 预付强制点 4（下单快照）：放单者产品无论产品行被谁改成什么值，快照一律 0 预付
+          // 预付强制点 4（下单快照）：团队放单产品无论产品行被谁改成什么值，快照一律 0 预付
           prepayRatio: product.ownerType === 'publisher' ? 0 : (product.prepayRatio ?? null),
         })
         await withTransaction(async (conn) => {

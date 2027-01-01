@@ -258,7 +258,7 @@ const consumeLoginTicket = async (ticket: string, source: 'impersonate' | 'publi
       await router.replace({ path: '/login' })
       return
     }
-    // 放单者没有仪表盘权限，落地页直接进产品管理（路由守卫也会兜底）
+    // 团队放单没有仪表盘权限，落地页直接进产品管理（路由守卫也会兜底）
     const fallback = res.data?.manager?.accountType === 'publisher' ? PUBLISHER_LANDING_PATH : '/dashboard'
     ElMessage.success(source === 'publisher' ? '已进入放单工作台' : '已进入渠道经理后台（代维护）')
     await router.replace(resolveAppRedirect(route.query.redirect, fallback, import.meta.env.BASE_URL))
@@ -345,7 +345,7 @@ const handlePasswordLogin = async () => {
         localStorage.setItem('manager_refresh_token', res.data.refreshToken)
       }
       ElMessage.success('登录成功')
-      // 放单者没有仪表盘权限，登录后直接进产品管理
+      // 团队放单没有仪表盘权限，登录后直接进产品管理
       const fallback = res.data.manager?.accountType === 'publisher' ? PUBLISHER_LANDING_PATH : '/dashboard'
       const redirect = resolveAppRedirect(route.query.redirect, fallback, import.meta.env.BASE_URL)
       router.push(redirect)
@@ -403,7 +403,7 @@ const handleSmsLogin = async () => {
         localStorage.setItem('manager_refresh_token', res.data.refreshToken)
       }
       ElMessage.success('登录成功')
-      // 放单者没有仪表盘权限，登录后直接进产品管理
+      // 团队放单没有仪表盘权限，登录后直接进产品管理
       const fallback = res.data.manager?.accountType === 'publisher' ? PUBLISHER_LANDING_PATH : '/dashboard'
       const redirect = resolveAppRedirect(route.query.redirect, fallback, import.meta.env.BASE_URL)
       router.push(redirect)

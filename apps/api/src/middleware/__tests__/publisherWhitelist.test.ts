@@ -58,7 +58,7 @@ function makeReq(accountType?: 'manager' | 'publisher', role: 'manager' | 'admin
   } as unknown as Request
 }
 
-describe('放单者白名单中间件 requireFullManager', () => {
+describe('团队放单白名单中间件 requireFullManager', () => {
   let next: NextFunction & Mock
 
   beforeEach(() => {
@@ -78,7 +78,7 @@ describe('放单者白名单中间件 requireFullManager', () => {
     }))
   })
 
-  it('放单者访问受保护入口返回 403（AI 工作台/批量下架/订单审核/线索/收藏/导出）', async () => {
+  it('团队放单访问受保护入口返回 403（AI 工作台/批量下架/线索/收藏/导出）', async () => {
     const req = makeReq('publisher')
     const res = makeRes()
 
@@ -86,7 +86,7 @@ describe('放单者白名单中间件 requireFullManager', () => {
 
     expect(res.status).toHaveBeenCalledWith(403)
     expect(res.json).toHaveBeenCalledWith(
-      expect.objectContaining({ code: 403, message: '放单者账号不支持该操作' })
+      expect.objectContaining({ code: 403, message: '团队放单账号不支持该操作' })
     )
     expect(next).not.toHaveBeenCalled()
   })
@@ -108,7 +108,7 @@ describe('放单者白名单中间件 requireFullManager', () => {
     expect(req.user?.accountType).toBe('manager')
   })
 
-  it('渠道经理降级为放单者后旧 Access Token 立即失效', async () => {
+  it('渠道经理降级为团队放单后旧 Access Token 立即失效', async () => {
     const req = makeReq('manager')
     const res = makeRes()
 
@@ -138,7 +138,7 @@ describe('放单者白名单中间件 requireFullManager', () => {
     expect(next).not.toHaveBeenCalled()
   })
 
-  it('管理员不受放单者白名单影响', async () => {
+  it('管理员不受团队放单白名单影响', async () => {
     const req = makeReq(undefined, 'admin')
     const res = makeRes()
 
@@ -148,7 +148,7 @@ describe('放单者白名单中间件 requireFullManager', () => {
     expect(req.user?.role).toBe('admin')
   })
 
-  it('requireManager 仍放行放单者：白名单差异只来自 requireFullManager', async () => {
+  it('requireManager 仍放行团队放单：白名单差异只来自 requireFullManager', async () => {
     const req = makeReq('publisher')
     const res = makeRes()
 
