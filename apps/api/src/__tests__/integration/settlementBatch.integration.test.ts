@@ -117,6 +117,16 @@ async function insertOrder(id: string, overrides: Record<string, unknown> = {}):
   )
 }
 
+/**
+ * 插入一条已复核批次。
+ *
+ * 尾款双重前置（§12.7）要求源批次同时满足「复核通过 + 交款确认」，迁移
+ * 20261231140000 也把「completed/funded 批次必有 fundingConfirmedAt/By」变成了
+ * 库内不变量；因此这里同步写入交款确认，口径与迁移回填一致
+ * （时间取 COALESCE(completedAt, createdAt)，确认人补系统回填标识）。
+ * 少了这两个字段就是生产不可能出现的状态，确认尾款会被 gate 拦成
+ * BATCH_FUNDING_NOT_CONFIRMED。
+ */
 async function insertBatchRow(params: {
   id: string
   batchNo: string
@@ -126,8 +136,9 @@ async function insertBatchRow(params: {
   await ctx.pool.query(
     `INSERT INTO settlement_batches
       (id, batchNo, managerId, managerNameSnapshot, status, settleMode, totalPayableCents, itemCount,
-       idempotencyKey, requestHash, createdBy, remark, createdAt, updatedAt, completedAt)
-     VALUES (?, ?, ?, ?, 'completed', 'manager_only', 0, 0, ?, '', ?, '', ?, ?, ?)`,
+       idempotencyKey, requestHash, createdBy, remark, createdAt, updatedAt, completedAt,
+       fundingConfirmedAt, fundingConfirmedBy)
+     VALUES (?, ?, ?, ?, 'completed', 'manager_only', 0, 0, ?, '', ?, '', ?, ?, ?, ?, ?)`,
     [
       params.id,
       params.batchNo,
@@ -138,6 +149,8 @@ async function insertBatchRow(params: {
       params.createdAt,
       params.createdAt,
       params.completedAt,
+      params.completedAt || params.createdAt,
+      'system-backfill',
     ]
   )
 }

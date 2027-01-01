@@ -194,7 +194,9 @@ test.describe('经理端移动端 375 / 320', () => {
         const cards = page.locator('.candidate-card')
         await expect(cards.first()).toBeVisible()
         await cards.first().click()
-        const bar = page.locator('.mobile-batch-bar')
+        // 底部操作区由布局层的 MobileActionBar 承载（teleport 到 #mobile-action-host），
+        // 类名是 .mobile-action-bar；内容仍是「已选 N 笔 + 清空 + 生成批次」
+        const bar = page.locator('.mobile-action-bar')
         await expect(bar).toBeVisible()
         await expect(bar).toContainText('已选 1 笔')
 
@@ -231,7 +233,7 @@ test.describe('经理端移动端 375 / 320', () => {
       test('生成批次弹层内部可滚动、按钮可见可点', async ({ page }) => {
         await page.goto(`${MANAGER_BASE}/settlements?tab=candidates`)
         await page.locator('.candidate-card').first().click()
-        const bar = page.locator('.mobile-batch-bar')
+        const bar = page.locator('.mobile-action-bar')
         await bar.getByRole('button', { name: '生成批次' }).click()
         const dialog = page.locator('.el-dialog').filter({ hasText: '生成结算批次' })
         await expect(dialog).toBeVisible()
