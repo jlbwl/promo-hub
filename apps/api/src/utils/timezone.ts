@@ -33,6 +33,29 @@ export function beijingDateKey(date: Date = new Date()): string {
   return formatBeijingDateTime(date).slice(0, 10)
 }
 
+/**
+ * 任意时间值 → 北京墙钟文本（YYYY-MM-DD HH:mm:ss），空值/非法返回 ''。
+ *
+ * 全仓唯一的「展示/导出用北京时间」实现（原 data/utils.toBeijingText 与
+ * marketingLink.controller 里的同名函数已合并到这里）：
+ * - 无时区信息的墙钟串（'YYYY-MM-DD HH:mm:ss'、'YYYY-MM-DD'）按 +08:00 解释，原样返回；
+ * - 带 Z / ±HH:mm 的 ISO 串按其真实时刻换算成北京时间；
+ * - Date 直接按 UTC+8 输出。
+ */
+export function toBeijingWallClockText(value: string | Date | null | undefined): string {
+  if (!value) return ''
+  const date = value instanceof Date ? value : new Date(normalizeWallClockZone(String(value).trim()))
+  return Number.isNaN(date.getTime()) ? '' : formatBeijingDateTime(date)
+}
+
+/** 无时区信息的时间文本补 +08:00；带 Z / 偏移的原样保留 */
+function normalizeWallClockZone(text: string): string {
+  if (!text) return text
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) return text
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return `${text}T00:00:00+08:00`
+  return `${text.replace(' ', 'T')}+08:00`
+}
+
 /** 北京时间紧凑时间戳（YYYYMMDDHHmmss），用于业务编号 */
 export function beijingCompactStamp(date: Date = new Date()): string {
   return formatBeijingDateTime(date).replace(/[-: ]/g, '')

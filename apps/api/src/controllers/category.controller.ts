@@ -5,11 +5,9 @@ import * as dataMemory from '../data-memory.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { buildAuditDetail, type AuditChangeInput } from '../utils/auditDetail.js'
 import logger from '../utils/logger.js'
+import { allowMemoryFallback } from '../config/env.js'
 
 const categoryService = new CategoryService()
-
-// H15：生产环境禁止把数据库失败静默降级为本地文件存储
-const allowMemoryFallback = process.env.NODE_ENV !== 'production'
 
 /** 分类状态展示文案 */
 const categoryStatusLabel = (status?: string): string =>
@@ -49,7 +47,7 @@ export async function getCategories(req: Request, res: Response) {
     return
   } catch (dbError) {
     logger.logError(dbError as Error, 'GET', '/api/categories', req.ip, '')
-    if (!allowMemoryFallback) {
+    if (!allowMemoryFallback()) {
       sendError(res, '获取分类失败', 500, 500)
       return
     }
@@ -92,7 +90,7 @@ export async function createCategory(req: Request, res: Response) {
   }
 
   // H15：生产环境数据库写入失败直接报错，禁止落本地文件
-  if (!allowMemoryFallback) {
+  if (!allowMemoryFallback()) {
     return sendError(res, '创建分类失败', 500, 500)
   }
 
@@ -135,7 +133,7 @@ export async function updateCategory(req: Request, res: Response) {
   }
 
   // H15：生产环境数据库异常返回 503，禁止回写本地文件
-  if (!category && dbFailed && !allowMemoryFallback) {
+  if (!category && dbFailed && !allowMemoryFallback()) {
     return sendError(res, '服务暂时不可用，请稍后重试', 503, 503)
   }
 
@@ -212,7 +210,7 @@ export async function archiveCategory(req: Request, res: Response) {
   }
 
   // H15：生产环境数据库异常返回 503，禁止降级写本地文件
-  if (!successResult && dbFailed && !allowMemoryFallback) {
+  if (!successResult && dbFailed && !allowMemoryFallback()) {
     return sendError(res, '服务暂时不可用，请稍后重试', 503, 503)
   }
 

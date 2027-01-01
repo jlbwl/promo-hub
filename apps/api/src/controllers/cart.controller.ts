@@ -2,6 +2,7 @@ import logger from '../utils/logger.js'
 import { Request, Response } from 'express'
 import { getErrorMessage, type CartItem } from '@promo/shared'
 import { sendSuccess, sendError } from '../utils/response.js'
+import { allowMemoryFallback } from '../config/env.js'
 import { productTeamScopeService, shouldApplyTeamScope } from '../services/ProductTeamScopeService.js'
 import {
   readCartItems,
@@ -17,8 +18,7 @@ import {
   countCartItems,
 } from '../data/index.js'
 
-// H15：生产环境禁止把数据库失败静默降级为内存/本地文件
-const allowMemoryFallback = process.env.NODE_ENV !== 'production'
+// H15：生产环境禁止把数据库失败静默降级为内存/本地文件（统一由 config/env 判定）
 
 /**
  * 订单资源分配：收藏页与产品大厅同口径过滤。
@@ -81,7 +81,7 @@ export const getCartItems = async (req: Request, res: Response): Promise<void> =
     try {
       items = await readCartItems(userId as string)
     } catch (dbError) {
-      if (!allowMemoryFallback) throw dbError
+      if (!allowMemoryFallback()) throw dbError
       logger.warn('[获取购物车] 数据库查询失败，尝试降级到内存存储:', { error: getErrorMessage(dbError) })
       const { readCartItems: memReadCart } = await import('../data-memory.js')
       items = await memReadCart(userId as string)
@@ -89,7 +89,7 @@ export const getCartItems = async (req: Request, res: Response): Promise<void> =
     sendSuccess(res, await filterCartByTeamScope(items, req.user))
   } catch (error) {
     logger.error('[获取购物车] 最终错误:', { error: getErrorMessage(error) })
-    if (!allowMemoryFallback) {
+    if (!allowMemoryFallback()) {
       sendError(res, '获取购物车失败', 500, 500)
       return
     }
@@ -116,7 +116,7 @@ export const getManagerCart = async (req: Request, res: Response): Promise<void>
     try {
       items = await readCartByManagerId(managerId as string)
     } catch (dbError) {
-      if (!allowMemoryFallback) throw dbError
+      if (!allowMemoryFallback()) throw dbError
       logger.warn('[获取经理购物车] 数据库查询失败，尝试降级到内存存储:', { error: getErrorMessage(dbError) })
       const { readCartByManagerId: memReadCart } = await import('../data-memory.js')
       items = await memReadCart(managerId as string)
@@ -124,7 +124,7 @@ export const getManagerCart = async (req: Request, res: Response): Promise<void>
     sendSuccess(res, items)
   } catch (error) {
     logger.error('[获取经理购物车] 最终错误:', { error: getErrorMessage(error) })
-    if (!allowMemoryFallback) {
+    if (!allowMemoryFallback()) {
       sendError(res, '获取购物车失败', 500, 500)
       return
     }
@@ -181,7 +181,7 @@ export const addItemToCart = async (req: Request, res: Response): Promise<void> 
       }
       addedItemId = await addToCart(cartItem)
     } catch (dbError) {
-      if (!allowMemoryFallback) throw dbError
+      if (!allowMemoryFallback()) throw dbError
       logger.warn('[添加购物车] 数据库失败，尝试降级到内存:', { error: getErrorMessage(dbError) })
       const { countCartItems: memCountCartItems, isInCart: memIsInCart, addToCart: memAddToCart } = await import('../data-memory.js')
       const exists = await memIsInCart(userId, productId)
@@ -251,7 +251,7 @@ export const removeItemsFromCart = async (req: Request, res: Response): Promise<
     try {
       await removeCartItems(userId, ids)
     } catch (dbError) {
-      if (!allowMemoryFallback) throw dbError
+      if (!allowMemoryFallback()) throw dbError
       logger.warn('[批量移除购物车] 数据库失败，尝试降级到内存:', { error: getErrorMessage(dbError) })
       const { removeCartItems: memRemoveCartItems } = await import('../data-memory.js')
       await memRemoveCartItems(userId, ids)

@@ -212,6 +212,22 @@ describe('markOrderReceivedTx 收单与预付', () => {
     expect(linkage?.[1]).toEqual(['o1'])
   })
 
+  it('收单标记复用 dailyOrderReceipt 的唯一 upsert 实现，且写在调用方事务连接上', async () => {
+    const conn = setupConn([[[orderRow]], [[]], [insertResult], [receiptRow], [[]]])
+
+    await markOrderReceivedTx(input)
+
+    const calls = conn.query.mock.calls.map((call) => String(call[0]))
+    // 同一份 upsert SQL 只出现一次（不允许事务内再留抄本）
+    expect(calls.filter((sql) => sql.includes('INSERT INTO daily_order_receipts')).length).toBe(1)
+    expect(
+      calls.some((sql) => sql.includes('ON DUPLICATE KEY UPDATE markedBy = VALUES(markedBy)'))
+    ).toBe(true)
+    // 必须复用调用方事务，禁止绕开事务走连接池
+    expect(dbMocks.query).not.toHaveBeenCalled()
+    expect(dbMocks.queryOne).not.toHaveBeenCalled()
+  })
+
   it('比例为 0 或预付金额为 0 时不生成预付', async () => {
     setupConn([
       [[orderRow]],

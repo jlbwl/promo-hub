@@ -26,7 +26,8 @@ import { toCsvLine, UTF8_BOM } from '../utils/csv.js'
 import { toVoucherApiUrl } from '../utils/settlementVoucherStorage.js'
 import { formatBeijingDateTime } from '../utils/timezone.js'
 import { toBeijingText } from '../data/utils.js'
-import { toCents, type SettlementOperator } from './SettlementService.js'
+import { strictYuanToCents as toCents } from '../utils/moneyDualWrite.js'
+import type { SettlementOperator } from './SettlementService.js'
 
 /**
  * 平台资金台账 · 应收侧（经理 → 平台）

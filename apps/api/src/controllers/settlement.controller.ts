@@ -8,18 +8,11 @@ import { sendSuccess, sendError, sendServerError } from '../utils/response.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { resolveSettlementVoucherPath } from '../utils/settlementVoucherStorage.js'
-import { writeCsvChunk } from '../utils/csv.js'
+import { beginCsvStream, sendCsv, writeCsvChunk } from '../utils/csv.js'
 import { decodeMultipartFileName } from '../utils/uploadFileName.js'
-import { settlementService, type SettlementOperator } from '../services/SettlementService.js'
+import { settlementService } from '../services/SettlementService.js'
+import { currentOperator } from '../utils/operator.js'
 import logger from '../utils/logger.js'
-
-function currentOperator(req: Request): SettlementOperator {
-  const user = req.user
-  if (!user?.id) {
-    throw new AppError('未登录或会话已过期', 401, 401)
-  }
-  return { id: user.id, role: user.role, name: user.nickname || '' }
-}
 
 function sendSettlementError(res: Response, error: unknown, fallback: string): void {
   if (error instanceof AppError) {
@@ -177,12 +170,7 @@ export const exportCommissionPaidBatch = async (req: Request, res: Response): Pr
       },
       operator
     )
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="commission-paid-${settleStage}-${payDate}.csv"`
-    )
-    res.send(csv)
+    sendCsv(res, `commission-paid-${settleStage}-${payDate}.csv`, csv)
   } catch (error) {
     sendSettlementError(res, error, '导出团队结算明细失败')
   }
@@ -351,9 +339,7 @@ export const exportSettlementBatch = async (req: Request, res: Response): Promis
   try {
     const operator = currentOperator(req)
     const csv = await settlementService.exportBatchCsv(pathParam(req.params.id), operator)
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
-    res.setHeader('Content-Disposition', 'attachment; filename="settlement-batch.csv"')
-    res.send(csv)
+    sendCsv(res, 'settlement-batch.csv', csv)
   } catch (error) {
     sendSettlementError(res, error, '导出批次对账单失败')
   }
@@ -374,8 +360,7 @@ export const exportSettlementItems = async (req: Request, res: Response): Promis
       },
       operator
     )
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
-    res.setHeader('Content-Disposition', 'attachment; filename="settlement-items.csv"')
+    beginCsvStream(res, 'settlement-items.csv')
     res.setHeader('Cache-Control', 'no-store')
     try {
       for await (const chunk of chunks) {
@@ -417,9 +402,7 @@ export const exportTeamTailPreview = async (req: Request, res: Response): Promis
       pathParam(req.params.id),
       currentOperator(req)
     )
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
-    res.setHeader('Content-Disposition', 'attachment; filename="team-tail-preview.csv"')
-    res.send(csv)
+    sendCsv(res, 'team-tail-preview.csv', csv)
   } catch (error) {
     sendSettlementError(res, error, '导出团队尾款预览失败')
   }
@@ -790,12 +773,7 @@ export const exportTeamTailSettlements = async (
       currentOperator(req),
       { settlementId: optionalString(req.query.settlementId) }
     )
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
-    res.setHeader(
-      'Content-Disposition',
-      'attachment; filename="team-tail-settlements.csv"'
-    )
-    res.send(csv)
+    sendCsv(res, 'team-tail-settlements.csv', csv)
   } catch (error) {
     sendSettlementError(res, error, '导出团队尾款结算明细失败')
   }

@@ -1,6 +1,7 @@
 
 import { queryOne, query } from '../db.js'
 import bcrypt from 'bcryptjs'
+import { toBeijingWallClockText } from '../utils/timezone.js'
 
 async function verifyPassword(password: string, hash: string): Promise<boolean> {
   try {
@@ -89,12 +90,11 @@ function beijingWallClockToIso(value: string | Date | null | undefined): string 
 /**
  * 导出用时间文本：Date / ISO / 北京墙钟统一转成 'YYYY-MM-DD HH:mm:ss'（北京时间）。
  * 页面展示与导出必须同口径，避免导出拿到 ISO 后截断成 UTC。
+ *
+ * 实现已统一到 utils/timezone.toBeijingWallClockText（全仓唯一），这里只保留旧名转发，
+ * 让 SettlementService / PlatformReceiptService 等既有调用点无需改动。
  */
-function toBeijingText(value: string | Date | null | undefined): string {
-  const iso = beijingWallClockToIso(value)
-  if (!iso) return ''
-  return toBeijingDateTime(new Date(iso)) || ''
-}
+export const toBeijingText = toBeijingWallClockText
 
 export function deserialize<T = unknown>(val: unknown): T[] {
   if (val === null || val === undefined) return []
@@ -205,4 +205,4 @@ async function buildDynamicUpdateQuery(
   await query(`UPDATE ${table} SET ${sets.join(', ')} WHERE ${idColumn} = ?`, values)
 }
 
-export { verifyPassword, serialize, formatDateTime, formatMySQLDateTime, beijingWallClockToIso, toBeijingText, stripPassword, buildDynamicUpdateQuery, columnExists }
+export { verifyPassword, serialize, formatDateTime, formatMySQLDateTime, beijingWallClockToIso, stripPassword, buildDynamicUpdateQuery, columnExists }

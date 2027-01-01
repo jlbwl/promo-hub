@@ -6,26 +6,19 @@ import type { Request, Response } from 'express'
 import { AppError, getErrorMessage, throwNotFound } from '@promo/shared'
 import { sendSuccess, sendError, sendServerError } from '../utils/response.js'
 import { beijingDateKey } from '../utils/timezone.js'
-import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
+import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { logAdminOperation } from '../utils/auditLog.js'
 import { resolveSettlementVoucherPath } from '../utils/settlementVoucherStorage.js'
-import { writeCsvChunk } from '../utils/csv.js'
+import { beginCsvStream, writeCsvChunk } from '../utils/csv.js'
 import { decodeMultipartFileName } from '../utils/uploadFileName.js'
-import { platformReceiptService, type ReceiptOperator } from '../services/PlatformReceiptService.js'
+import { platformReceiptService } from '../services/PlatformReceiptService.js'
+import { currentOperator } from '../utils/operator.js'
 import logger from '../utils/logger.js'
 
 /**
  * 平台资金台账 · 应收侧控制器
  * 权限口径：列表/详情/登记付款/上传凭证 允许经理访问自己的应收单；调整/重算/复核/导出仅管理员。
  */
-
-function currentOperator(req: Request): ReceiptOperator {
-  const user = req.user
-  if (!user?.id) {
-    throw new AppError('未登录或会话已过期', 401, 401)
-  }
-  return { id: user.id, role: user.role, name: user.nickname || '' }
-}
 
 function sendReceiptError(res: Response, error: unknown, fallback: string): void {
   if (error instanceof AppError) {
@@ -41,12 +34,6 @@ function optionalString(value: unknown): string | undefined {
 
 function pathParam(value: string | string[]): string {
   return Array.isArray(value) ? value[0] || '' : value
-}
-
-function parsePage(value: unknown, fallback: number, max: number): number {
-  const parsed = Number.parseInt(String(value ?? ''), 10)
-  if (!Number.isFinite(parsed) || parsed <= 0) return fallback
-  return Math.min(parsed, max)
 }
 
 async function sha256File(filePath: string): Promise<string> {
@@ -69,8 +56,8 @@ function readListQuery(req: Request) {
     keyword: optionalString(req.query.keyword),
     periodStart: optionalString(req.query.periodStart),
     periodEnd: optionalString(req.query.periodEnd),
-    page: parsePage(req.query.page, 1, MAX_PAGE),
-    pageSize: parsePage(req.query.pageSize, 20, MAX_PAGE_SIZE),
+    page: parsePage(req.query.page, 1),
+    pageSize: parsePageSize(req.query.pageSize, 20),
   }
 }
 
@@ -289,11 +276,7 @@ export const downloadPlatformReceiptVoucher = async (req: Request, res: Response
 export const exportPlatformReceiptsCsv = async (req: Request, res: Response): Promise<void> => {
   try {
     const chunks = await platformReceiptService.exportCsv(readListQuery(req), currentOperator(req))
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="platform-receipts-${beijingDateKey()}.csv"`
-    )
+    beginCsvStream(res, `platform-receipts-${beijingDateKey()}.csv`)
     res.setHeader('Cache-Control', 'no-store')
     try {
       for await (const chunk of chunks) {

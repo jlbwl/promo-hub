@@ -3,6 +3,7 @@ import { Request, Response } from 'express'
 import { AppError, ErrorCode, HttpStatus, getErrorMessage } from '@promo/shared'
 import { sendSuccess, sendError, sendPagination, sendServerError } from '../utils/response.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
+import { allowMemoryFallback } from '../config/env.js'
 import { parseKeywordQuery, parseOrderStatusQuery, parseYmdQuery } from '../utils/orderQueryParams.js'
 import { commissionSettlementService, orderService } from '../services/index.js'
 import type { OrderViewer, RevokeSubmissionResult } from '../services/OrderService.js'
@@ -370,7 +371,7 @@ export const getOrders = async (req: Request, res: Response): Promise<void> => {
       }
       // H15：生产环境禁止把数据库失败静默降级为内存数据（与 stats.controller 口径一致），
       // 否则故障时会把过期本地数据伪装成成功返回，掩盖真实故障。
-      if (process.env.NODE_ENV === 'production') {
+      if (!allowMemoryFallback()) {
         logger.error('[获取订单] 数据库查询失败，生产环境不再降级:', failureContext)
         throw dbError
       }

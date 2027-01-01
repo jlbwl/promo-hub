@@ -6,6 +6,7 @@ import { beijingWallClockToIso } from './utils.js'
 import { likeContains } from '../utils/like.js'
 import { TxAbort, type TxConn } from './settlement.js'
 import { assertOrderPayoutBatchReadyTx } from './settlementPayoutGate.js'
+import { upsertOrderReceipt } from './dailyOrderReceipt.js'
 import type { CommissionSnapshotDraft } from '../utils/commissionSnapshot.js'
 import { toYuan } from '../utils/moneyDualWrite.js'
 
@@ -396,24 +397,15 @@ export async function insertOperationTx(
   }
 }
 
+/** 收单标记唯一实现在 dailyOrderReceipt，这里只做事务内调用 + 展示口径转换 */
 async function upsertReceiptTx(
   conn: TxConn,
   input: MarkOrderReceivedInput
 ): Promise<{ markedAt: string; markedByName: string }> {
-  await conn.query(
-    `INSERT INTO daily_order_receipts (orderId, markedBy, markedByName, markedAt)
-     VALUES (?, ?, ?, NOW())
-     ON DUPLICATE KEY UPDATE markedBy = VALUES(markedBy), markedByName = VALUES(markedByName), markedAt = NOW()`,
-    [input.orderId, input.adminId, input.adminName]
-  )
-  const [rows] = await conn.query(
-    'SELECT markedByName, markedAt FROM daily_order_receipts WHERE orderId = ? LIMIT 1',
-    [input.orderId]
-  )
-  const row = (rows as Array<{ markedByName?: string; markedAt?: unknown }>)[0]
+  const row = await upsertOrderReceipt(input.orderId, input.adminId, input.adminName, conn)
   return {
-    markedAt: toDateTimeString(row?.markedAt),
-    markedByName: row?.markedByName || input.adminName,
+    markedAt: toDateTimeString(row.markedAt),
+    markedByName: row.markedByName || input.adminName,
   }
 }
 

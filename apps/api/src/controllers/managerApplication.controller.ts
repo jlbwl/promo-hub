@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express'
+import { readPageParams } from '../utils/pagination.js'
 import { createReadStream, existsSync } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { basename } from 'node:path'
@@ -102,12 +103,6 @@ export async function publicManagerApplicationStatus(req: Request, res: Response
     }
     sendServerError(res, error, '查询入驻进度失败')
   }
-}
-
-function readPageParams(req: Request): { page: number; pageSize: number } {
-  const page = Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1)
-  const pageSize = Math.min(100, Math.max(1, Number.parseInt(String(req.query.pageSize ?? '20'), 10) || 20))
-  return { page, pageSize }
 }
 
 /** GET /admin/manager-applications：分页 + 状态/关键词筛选（手机号出参已脱敏） */

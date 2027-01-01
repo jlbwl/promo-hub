@@ -274,3 +274,14 @@ export function logEnvWarnings(): void {
     logger.warn(`[env] ${warning}`)
   }
 }
+
+/**
+ * 是否允许「数据库故障 → 降级到本地内存/文件存储」（H15）。
+ *
+ * 生产环境必须为 false：降级会把本地陈旧数据伪装成成功返回，掩盖真实故障。
+ * 这里刻意按调用时读取 process.env，而不是复用启动期解析的 env.isProduction：
+ * 一是不改变各控制器原有的判断时机，二是单测需要用 vi.stubEnv 切换该分支。
+ */
+export function allowMemoryFallback(): boolean {
+  return process.env.NODE_ENV !== 'production'
+}

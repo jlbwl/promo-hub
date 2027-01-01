@@ -23,11 +23,6 @@ export async function readCommissions(): Promise<Commission[]> {
   return rows.map(mapCommissionRow)
 }
 
-export async function readCommission(id: string): Promise<Commission | null> {
-  const row = (await queryOne('SELECT * FROM commissions WHERE id = ?', [id])) as CommissionRow | null
-  return row ? mapCommissionRow(row) : null
-}
-
 export async function readCommissionByOrderId(orderId: string): Promise<Commission | null> {
   const row = (await queryOne(
     'SELECT * FROM commissions WHERE orderId = ? ORDER BY createdAt DESC LIMIT 1',
@@ -51,13 +46,6 @@ export async function writeCommissions(commissions: CommissionInput[]): Promise<
       )
     }
   }
-}
-
-export async function insertCommission(c: CommissionInput): Promise<void> {
-  await query(
-    `INSERT INTO commissions (id, orderId, userId, managerId, productName, amount, amountCents, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-    [c.id, c.orderId || '', c.userId || '', c.managerId || '', c.productName || '', c.amount || 0, toCents(c.amount || 0), c.status || 'pending']
-  )
 }
 
 /**

@@ -20,6 +20,7 @@ import { getOrdersPaginated } from '../data-memory.js'
 import type { OrderRow } from '../data-memory.js'
 import { sendError, sendServerError, sendSuccess } from '../utils/response.js'
 import { MAX_PAGE, MAX_PAGE_SIZE } from '../utils/pagination.js'
+import { allowMemoryFallback } from '../config/env.js'
 import {
   attachTeamPaymentInfo,
   buildDailyOrderGroups,
@@ -59,6 +60,9 @@ async function readDailyOrders(date: string): Promise<OrderRow[]> {
   try {
     return await readOrdersByCreatedDate(date)
   } catch (error) {
+    // H15：生产环境禁止把数据库失败降级为本地文件数据（与订单列表/购物车/分类口径一致），
+    // 否则故障时会把过期本地数据伪装成当日收单结果返回。
+    if (!allowMemoryFallback()) throw error
     logger.warn('[每日收单] 数据库查询失败，降级到内存:', { error: getErrorMessage(error) })
     const list: OrderRow[] = []
     for (let page = 1; page <= MAX_PAGE; page += 1) {

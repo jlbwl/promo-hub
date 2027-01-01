@@ -6,7 +6,7 @@ import { commissionSettlementService } from '../services/index.js'
 import logger from '../utils/logger.js'
 import { sendError } from '../utils/response.js'
 import { parseKeywordQuery, parseOrderStatusQuery, parseYmdQuery } from '../utils/orderQueryParams.js'
-import { toCsvLine, UTF8_BOM } from '../utils/csv.js'
+import { UTF8_BOM, beginCsvStream, toCsvLine } from '../utils/csv.js'
 import type { OrderRow } from '../data-memory.js'
 
 /** 每批读取条数：与列表上限一致，逐批写出，避免全表载入内存 */
@@ -150,8 +150,7 @@ export const exportCommissionOrders = async (req: Request, res: Response): Promi
 
   const filename = `commission-orders-${formatDate(new Date(), 'YYYYMMDDHHmmss')}.csv`
   res.status(200)
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8')
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+  beginCsvStream(res, filename)
   res.setHeader('Cache-Control', 'no-store')
   res.write(UTF8_BOM)
   res.write(toCsvLine(CSV_HEADER))

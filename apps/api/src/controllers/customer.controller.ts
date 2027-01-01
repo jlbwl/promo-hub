@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express'
+import { parsePage, parsePageSize } from '../utils/pagination.js'
 import { unlink } from 'fs/promises'
 import { getErrorMessage } from '@promo/shared'
 import { sendSuccess, sendError, AppError, ErrorCode, HttpStatus, asyncHandler } from '../utils/response.js'
@@ -172,8 +173,8 @@ function toListItem(
 
 export const getCustomers = asyncHandler(
   async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
-    const page = Number(req.query.page) || 1
-    const pageSize = Number(req.query.pageSize) || 10
+    const page = parsePage(req.query.page)
+    const pageSize = parsePageSize(req.query.pageSize, 10)
     const result = await readCustomersPaged({ ...readFilters(req), page, pageSize })
     // 一次批量读取本页卡片绑定的团队用户，避免逐卡查询
     const teamNames = await readTeamNamesByIds(

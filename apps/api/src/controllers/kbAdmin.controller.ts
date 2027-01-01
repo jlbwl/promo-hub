@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express'
+import { parsePageSize } from '../utils/pagination.js'
 import { AppError, ErrorCode, HttpStatus } from '@promo/shared'
 import { sendSuccess } from '../utils/response.js'
 import {
@@ -94,7 +95,7 @@ export async function publishKbHandler(req: Request, res: Response): Promise<voi
 
 /** GET /admin/kb/versions */
 export async function listKbVersions(req: Request, res: Response): Promise<void> {
-  const limit = Math.min(100, Math.max(1, Number.parseInt(String(req.query.limit ?? '20'), 10) || 20))
+  const limit = parsePageSize(req.query.limit, 20)
   const versions = await fetchKbVersions(limit)
   sendSuccess(res, { versions }, 'ok')
 }

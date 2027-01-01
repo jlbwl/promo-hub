@@ -1,4 +1,5 @@
 import { Request, Response } from 'express'
+import { readPageParams } from '../utils/pagination.js'
 import { AppError, ErrorCode, HttpStatus, throwBadRequest } from '@promo/shared'
 import { asyncHandler, sendPagination, sendSuccess } from '../utils/response.js'
 import { publisherAccountService } from '../services/PublisherAccountService.js'
@@ -80,11 +81,7 @@ export const openPublisherForUser = asyncHandler(
 
 /** GET /admin/publishers —— 放单者管理列表（手机号脱敏、来源、开通时间、状态、名下产品） */
 export const listPublishers = asyncHandler(async (req: Request, res: Response): Promise<void> => {
-  const page = Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1)
-  const pageSize = Math.min(
-    100,
-    Math.max(1, Number.parseInt(String(req.query.pageSize ?? '20'), 10) || 20)
-  )
+  const { page, pageSize } = readPageParams(req)
   const { list, total } = await publisherAccountService.listPublishers({ page, pageSize })
   sendPagination(res, list, total, page, pageSize)
 })

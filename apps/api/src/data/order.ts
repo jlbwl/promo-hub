@@ -607,23 +607,6 @@ export async function readDeletedOrders(userId?: string): Promise<OrderRow[]> {
   return rows.map(normalizeOrderRow)
 }
 
-export async function writeOrders(orders: OrderRow[]): Promise<void> {
-  for (const o of orders) {
-    const existing = await queryOne('SELECT id FROM orders WHERE id = ?', [o.id])
-    if (existing) {
-      await query(
-        `UPDATE orders SET productId=?, userId=?, managerId=?, employeeId=?, productName=?, productPrice=?, productPriceCents=?, channelPrice=?, channelPriceCents=?, optionLabel=?, redirectUrl=?, userName=?, userPhone=?, teamName=?, fundAccount=?, status=?, reviewedAt=?, rejectReason=?, addedToPaymentAt=?, settledAt=?, transferredFromManager=?, transferredAt=?, managedBy=?, stockDeducted=?, isCompoundCode=?, compoundDedupeKey=? WHERE id=?`,
-        [o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.channelPrice ?? null, toCents(o.channelPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.stockDeducted ?? null, o.isCompoundCode ? 1 : 0, o.compoundDedupeKey || null, o.id]
-      )
-    } else {
-      await query(
-        `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, channelPrice, channelPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, fundAccount, status, reviewedAt, rejectReason, addedToPaymentAt, settledAt, transferredFromManager, transferredAt, managedBy, isCompoundCode, compoundDedupeKey, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-        [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.channelPrice ?? null, toCents(o.channelPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.fundAccount || '', o.status || 'pending', o.reviewedAt || null, o.rejectReason || '', o.addedToPaymentAt || null, o.settledAt || null, o.transferredFromManager || '', o.transferredAt || null, o.managedBy || 'manager', o.isCompoundCode ? 1 : 0, o.compoundDedupeKey || null]
-      )
-    }
-  }
-}
-
 export async function insertOrder(o: OrderRow, conn?: TxConn): Promise<void> {
   const sql = `INSERT INTO orders (id, productId, userId, managerId, employeeId, productName, productPrice, productPriceCents, channelPrice, channelPriceCents, optionLabel, redirectUrl, userName, userPhone, teamName, status, dedupeKey, compoundDedupeKey, mergedIntoId, mergedAt, mergedCount, stockDeducted, isCompoundCode, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`
   const params = [o.id, o.productId || '', o.userId || '', o.managerId || '', o.employeeId || '', o.productName || '', o.productPrice || 0, toCents(o.productPrice), o.channelPrice ?? null, toCents(o.channelPrice), o.optionLabel || '', o.redirectUrl || '', o.userName || '', o.userPhone || '', o.teamName || '', o.status || 'pending', o.dedupeKey || null, o.compoundDedupeKey || null, o.mergedIntoId || null, o.mergedAt || null, o.mergedCount || 0, o.stockDeducted ?? 0, o.isCompoundCode ? 1 : 0]
@@ -769,7 +752,7 @@ export async function readMergedOrders(masterId: string): Promise<MergedOrderRow
 }
 
 /**
- * orders 表允许动态 UPDATE 的字段白名单（与 writeOrders 全量更新列保持一致）。
+ * orders 表允许动态 UPDATE 的字段白名单（与 insertOrder 的插入列保持同一套口径）。
  * 防止调用方意外传入任意 key 拼接进 SQL（mass assignment / SQL 注入纵深防御）。
  */
 const ORDER_MUTABLE_FIELDS = new Set([

@@ -12,6 +12,8 @@ import type { DispatchChangeTag } from '@promo/shared/types'
  * - 无变化不产出标签
  */
 
+import { toCents as toCentsFromYuan } from './moneyDualWrite.js'
+
 /** 单个产品只展示一个水印；同时命中多个时按此优先级取最需要注意的一个 */
 const TAG_PRIORITY: readonly DispatchChangeTag[] = ['file', 'price_up', 'price_down', 'new']
 
@@ -27,9 +29,6 @@ export interface DispatchTagSnapshotItem {
   price: number | string
   options?: DispatchTagSnapshotOption[]
 }
-
-/** 价格折算为「分」，避免浮点误差；判定口径与派单表一致，精确到分 */
-const toCents = (price: number | string): number => Math.round(Number(price) * 100)
 
 /** 归一化单选框组：只保留可编辑字段，统一转字符串，保持原顺序 */
 const normalizeOptions = (options?: DispatchTagSnapshotOption[]) =>
@@ -74,8 +73,9 @@ export function computeDispatchTagMap(
     if (!previous) {
       hits.push('new')
     } else {
-      const currentCents = toCents(item.price)
-      const previousCents = toCents(previous.price)
+      // 价格折算为「分」：与派单表同口径，精确到分（统一走 moneyDualWrite 换算）
+      const currentCents = toCentsFromYuan(item.price) ?? 0
+      const previousCents = toCentsFromYuan(previous.price) ?? 0
       if (currentCents > previousCents) hits.push('price_up')
       if (currentCents < previousCents) hits.push('price_down')
       if (isOptionsChanged(normalizeOptions(item.options), normalizeOptions(previous.options))) hits.push('file')

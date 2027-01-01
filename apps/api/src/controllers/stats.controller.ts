@@ -9,8 +9,7 @@ import {
   getUserOrderStats,
 } from '../data/index.js'
 
-// H15：生产环境禁止把数据库失败静默降级为内存数据
-const allowMemoryFallback = process.env.NODE_ENV !== 'production'
+import { allowMemoryFallback } from '../config/env.js'
 
 /**
  * 获取订单统计
@@ -37,7 +36,7 @@ export const getStats = async (req: Request, res: Response): Promise<void> => {
     try {
       stats = await getOrderStats(managerId as string)
     } catch (dbError) {
-      if (!allowMemoryFallback) throw dbError
+      if (!allowMemoryFallback()) throw dbError
       logger.warn('[订单统计] 数据库查询失败，尝试降级到内存:', { error: getErrorMessage(dbError) })
       const { getOrderStats: memGetOrderStats } = await import('../data-memory.js')
       stats = await memGetOrderStats(managerId as string)
@@ -48,7 +47,7 @@ export const getStats = async (req: Request, res: Response): Promise<void> => {
         // M26：用户维度直接走聚合 SQL，不再读取全表后在内存过滤
         stats = await getUserOrderStats(userId)
       } catch (dbError2) {
-        if (!allowMemoryFallback) throw dbError2
+        if (!allowMemoryFallback()) throw dbError2
         logger.warn('[订单统计] 聚合查询失败，尝试降级:', { error: getErrorMessage(dbError2) })
         const { readOrders: memReadOrders } = await import('../data-memory.js')
         const orders: OrderRow[] = await memReadOrders()
@@ -71,7 +70,7 @@ export const getStats = async (req: Request, res: Response): Promise<void> => {
   } catch (error) {
     logger.error('[订单统计] 最终错误:', { error: getErrorMessage(error) })
     // H15：生产环境禁止用全 0 伪装统计成功
-    if (!allowMemoryFallback) {
+    if (!allowMemoryFallback()) {
       sendError(res, '获取统计失败', 500, 500)
       return
     }

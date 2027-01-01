@@ -44,25 +44,6 @@ export function parsePrepayRatio(raw: unknown): PrepayRatioParseResult {
   return { ok: true, value: ratio }
 }
 
-/** 金额（元）转整数分；格式非法返回 null */
-export function yuanToCents(value: unknown): number | null {
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value) || value < 0) return null
-    const cents = Math.round(value * 100)
-    if (!Number.isSafeInteger(cents)) return null
-    if (Math.abs(value * 100 - cents) > 1e-6) return null
-    return cents
-  }
-  if (typeof value === 'string') {
-    const trimmed = value.trim()
-    if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null
-    const [whole, fraction = ''] = trimmed.split('.')
-    const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
-    return Number.isSafeInteger(cents) ? cents : null
-  }
-  return null
-}
-
 export interface CommissionSnapshotInput {
   orderId: string
   productId: string

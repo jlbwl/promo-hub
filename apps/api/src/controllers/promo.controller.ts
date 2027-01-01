@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express'
+import { readPageParams } from '../utils/pagination.js'
 import { sendSuccess, sendPagination } from '../utils/response.js'
 import { buildAuditDetail } from '../utils/auditDetail.js'
 import { logAdminOperation } from '../utils/auditLog.js'
@@ -16,12 +17,6 @@ const statusLabel = (status: string): string => STATUS_LABELS[status] || status
 
 /** 当前管理员显示名，用于审计日志 */
 const adminName = (req: Request): string => req.user?.nickname || req.user?.phone || '未知管理员'
-
-function readPageParams(req: Request): { page: number; pageSize: number } {
-  const page = Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1)
-  const pageSize = Math.min(100, Math.max(1, Number.parseInt(String(req.query.pageSize ?? '20'), 10) || 20))
-  return { page, pageSize }
-}
 
 /** 公开攻略列表：只暴露展示字段，绝不返回正文与后台操作人 */
 function toPublicMaterial(material: {

@@ -664,4 +664,20 @@ describe('dailyOrder.controller', () => {
     })
     expect(jsonPayload(res).data.total.orderCount).toBe(1)
   })
+
+  it('生产环境数据库失败时返回 500，不再降级读取内存数据（H15）', async () => {
+    const originalNodeEnv = process.env.NODE_ENV
+    process.env.NODE_ENV = 'production'
+    try {
+      vi.mocked(readOrdersByCreatedDate).mockRejectedValue(new Error('db down'))
+
+      const res = makeRes()
+      await getDailyOrders(makeReq({ date: '2026-11-17' }), res)
+
+      expect(res.status).toHaveBeenCalledWith(500)
+      expect(getOrdersPaginated).not.toHaveBeenCalled()
+    } finally {
+      process.env.NODE_ENV = originalNodeEnv
+    }
+  })
 })

@@ -17,3 +17,17 @@ export function parsePageSize(value: unknown, fallback = 10): number {
   if (!Number.isFinite(size) || size < 1) return fallback
   return Math.min(size, MAX_PAGE_SIZE)
 }
+
+/**
+ * 列表接口通用分页参数（默认第 1 页 / 每页 20 条）。
+ * 此前 promo / feedback / managerApplication / productListingRequest 各自抄了一份同样的实现。
+ */
+export function readPageParams(req: { query: Record<string, unknown> }): {
+  page: number
+  pageSize: number
+} {
+  return {
+    page: parsePage(req.query.page),
+    pageSize: parsePageSize(req.query.pageSize, 20),
+  }
+}

@@ -9,6 +9,7 @@
  * 同一输入始终得到同一批次号，重复请求/重试不会产生新批次。
  */
 import { createHash } from 'node:crypto'
+import { beijingDateKey } from '../utils/timezone.js'
 
 export type PrepayBatchMode = 'batch' | 'single' | 'team'
 
@@ -41,10 +42,8 @@ function toDateKey(value: Date | string): string {
 }
 
 function toBeijingDateKey(date: Date): string {
-  // 统一按北京时间取日期，避免服务器时区差异导致同一天被拆成两个批次
-  const beijing = new Date(date.getTime() + 8 * 60 * 60 * 1000)
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${beijing.getUTCFullYear()}${pad(beijing.getUTCMonth() + 1)}${pad(beijing.getUTCDate())}`
+  // 统一按北京时间取日期（实现复用 utils/timezone），避免服务器时区差异导致同一天被拆成两个批次
+  return beijingDateKey(date).replace(/-/g, '')
 }
 
 function hashKey(value: string): string {

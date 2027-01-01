@@ -14,8 +14,8 @@ import {
   resolveLeadLinkExpiry,
   type LeadLinkExpiryStatus,
 } from '../services/leadLinkSigner.js'
-import { formatBeijingDateTime, beijingCompactStamp } from '../utils/timezone.js'
-import { toCsvLine, UTF8_BOM } from '../utils/csv.js'
+import { formatBeijingDateTime, beijingCompactStamp, toBeijingWallClockText } from '../utils/timezone.js'
+import { UTF8_BOM, beginCsvStream, toCsvLine } from '../utils/csv.js'
 import { sendSuccess } from '../utils/response.js'
 
 /**
@@ -86,12 +86,8 @@ function requireSigningKey(): string {
   return env.leadLink.signingKey
 }
 
-/** mysql2 的 DATETIME 会返回 Date；字符串口径按北京时间墙钟原样取前 19 位 */
-function toBeijingText(value: string | Date): string {
-  if (value instanceof Date) return formatBeijingDateTime(value)
-  const text = String(value || '')
-  return text ? text.slice(0, 19).replace('T', ' ') : ''
-}
+/** mysql2 的 DATETIME 会返回 Date；统一走 utils/timezone 的北京墙钟口径 */
+const toBeijingText = toBeijingWallClockText
 
 function toItem(row: MarketingLinkRow): MarketingLinkItem {
   const exp = Number(row.exp) || 0
@@ -225,11 +221,7 @@ export async function exportMarketingLinksHandler(_req: Request, res: Response):
   const items = rows.map(toItem)
 
   res.status(200)
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8')
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="marketing-links-${beijingCompactStamp()}.csv"`
-  )
+  beginCsvStream(res, `marketing-links-${beijingCompactStamp()}.csv`)
   res.setHeader('Cache-Control', 'no-store')
   res.write(UTF8_BOM)
   res.write(toCsvLine(CSV_HEADER))

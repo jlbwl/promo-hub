@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import {
-  buildCommissionSnapshot,
-  parsePrepayRatio,
-  yuanToCents,
-} from '../commissionSnapshot.js'
+import { strictYuanToCents } from '../moneyDualWrite.js'
+import { buildCommissionSnapshot, parsePrepayRatio } from '../commissionSnapshot.js'
 
 describe('parsePrepayRatio 预付比例解析', () => {
   it('空值统一归一化为 null（未配置）', () => {
@@ -28,18 +25,18 @@ describe('parsePrepayRatio 预付比例解析', () => {
   })
 })
 
-describe('yuanToCents 金额换算', () => {
+describe('strictYuanToCents 金额换算', () => {
   it('元转分按两位小数精确换算', () => {
-    expect(yuanToCents(199)).toBe(19900)
-    expect(yuanToCents('9.9')).toBe(990)
-    expect(yuanToCents('0.01')).toBe(1)
-    expect(yuanToCents(0)).toBe(0)
+    expect(strictYuanToCents(199)).toBe(19900)
+    expect(strictYuanToCents('9.9')).toBe(990)
+    expect(strictYuanToCents('0.01')).toBe(1)
+    expect(strictYuanToCents(0)).toBe(0)
   })
 
   it('非法金额返回 null', () => {
-    expect(yuanToCents(-1)).toBeNull()
-    expect(yuanToCents('1.234')).toBeNull()
-    expect(yuanToCents('abc')).toBeNull()
+    expect(strictYuanToCents(-1)).toBeNull()
+    expect(strictYuanToCents('1.234')).toBeNull()
+    expect(strictYuanToCents('abc')).toBeNull()
   })
 })
 

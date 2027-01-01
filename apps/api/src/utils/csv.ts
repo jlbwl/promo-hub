@@ -3,7 +3,11 @@
  * 导出文件统一使用 UTF-8 BOM，避免 Excel 打开中文乱码。
  */
 
+import type { Response } from 'express'
 import type { Writable } from 'node:stream'
+
+/** 导出统一响应类型（Excel 识别 UTF-8 需要 charset） */
+export const CSV_CONTENT_TYPE = 'text/csv; charset=utf-8'
 
 /** UTF-8 BOM（Excel 识别编码用） */
 export const UTF8_BOM = '\uFEFF'
@@ -33,4 +37,29 @@ export function writeCsvChunk(target: Writable, chunk: string): Promise<void> {
   if (!chunk) return Promise.resolve()
   if (target.write(chunk)) return Promise.resolve()
   return new Promise<void>((resolve) => target.once('drain', () => resolve()))
+}
+
+/**
+ * 生成 Content-Disposition：过滤引号/换行/反斜杠，防止响应头注入
+ * （导出文件名里会拼 query 参数，如 settleStage、payDate）。
+ * 纯 ASCII 文件名输出与原实现完全一致；含中文时补 RFC 5987 的 filename*。
+ */
+export function attachmentHeader(filename: string): string {
+  const safe = String(filename || 'export.csv').replace(/["\r\n\\]/g, '_')
+  const ascii = safe.replace(/[^\x20-\x7E]/g, '_')
+  if (ascii === safe) return `attachment; filename="${safe}"`
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(safe)}`
+}
+
+/** 一次性下发 CSV（结果集已在内存里）：统一 Content-Type 与下载文件名 */
+export function sendCsv(res: Response, filename: string, body: string): void {
+  res.setHeader('Content-Type', CSV_CONTENT_TYPE)
+  res.setHeader('Content-Disposition', attachmentHeader(filename))
+  res.send(body)
+}
+
+/** 流式下发 CSV：只写响应头，正文由调用方 write/end（保持原有的分块与中断处理） */
+export function beginCsvStream(res: Response, filename: string): void {
+  res.setHeader('Content-Type', CSV_CONTENT_TYPE)
+  res.setHeader('Content-Disposition', attachmentHeader(filename))
 }

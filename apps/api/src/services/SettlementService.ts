@@ -70,6 +70,7 @@ import { BATCH_PAYOUT_GATE_MESSAGES } from '../data/settlementPayoutGate.js'
 import { toVoucherApiUrl } from '../utils/settlementVoucherStorage.js'
 import { escapeCsvCell, toCsvLine, UTF8_BOM } from '../utils/csv.js'
 import { resolveChannelPriceCents } from '../utils/channelPrice.js'
+import { strictYuanToCents as toCents } from '../utils/moneyDualWrite.js'
 import { maskPhone } from '../utils/phone.js'
 import { toTeamPaymentView } from '../utils/dailyOrders.js'
 import logger from '../utils/logger.js'
@@ -233,25 +234,10 @@ export interface CandidateQuery {
   pageSize?: number
 }
 
-/** 金额转整数分；格式非法返回 null */
-export function toCents(value: unknown): number | null {
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value) || value < 0) return null
-    const cents = Math.round(value * 100)
-    if (!Number.isSafeInteger(cents)) return null
-    if (Math.abs(value * 100 - cents) > 1e-6) return null
-    return cents
-  }
-  if (typeof value === 'string') {
-    const trimmed = value.trim()
-    if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null
-    const [whole, fraction = ''] = trimmed.split('.')
-    const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
-    return Number.isSafeInteger(cents) ? cents : null
-  }
-  return null
-}
-
+/**
+ * 金额入参 → 整数分：amountCents 优先，其次是 amount（走 moneyDualWrite 严格版，
+ * 负数 / 3 位小数 / 非数字一律返回 null，由调用方转 400）。
+ */
 function parseMoney(input: { amount?: string | number; amountCents?: number }): number | null {
   if (input.amountCents !== undefined && input.amountCents !== null) {
     return Number.isSafeInteger(input.amountCents) && input.amountCents >= 0

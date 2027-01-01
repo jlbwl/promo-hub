@@ -5,7 +5,7 @@ import logger from '../utils/logger.js'
 import { sendError } from '../utils/response.js'
 import { parseOperationLogFilters } from '../utils/operationLogQuery.js'
 import { maskPhonesInText, parseAuditDetail } from '../utils/auditDetail.js'
-import { toCsvLine, UTF8_BOM } from '../utils/csv.js'
+import { UTF8_BOM, beginCsvStream, toCsvLine } from '../utils/csv.js'
 
 /** 每页拉取条数：与列表接口上限一致，避免单次查询过重 */
 const EXPORT_PAGE_SIZE = 100
@@ -115,8 +115,7 @@ export const exportOperationLogs = async (req: Request, res: Response): Promise<
 
   const filename = `operation-logs-${formatDate(new Date(), 'YYYYMMDDHHmmss')}.csv`
   res.status(200)
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8')
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+  beginCsvStream(res, filename)
   res.setHeader('Cache-Control', 'no-store')
   res.write(UTF8_BOM)
   res.write(toCsvLine(CSV_HEADER))

@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express'
+import { readPageParams } from '../utils/pagination.js'
 import { sendSuccess, sendPagination } from '../utils/response.js'
 import { buildAuditDetail } from '../utils/auditDetail.js'
 import { logAdminOperation } from '../utils/auditLog.js'
@@ -6,12 +7,6 @@ import { userFeedbackService } from '../services/UserFeedbackService.js'
 
 /** 当前管理员显示名，用于审计与处理人留痕 */
 const adminName = (req: Request): string => req.user?.nickname || req.user?.phone || '未知管理员'
-
-function readPageParams(req: Request): { page: number; pageSize: number } {
-  const page = Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1)
-  const pageSize = Math.min(100, Math.max(1, Number.parseInt(String(req.query.pageSize ?? '20'), 10) || 20))
-  return { page, pageSize }
-}
 
 /** POST /feedback：公开提交，登录态由 attachUser 尽力解析 */
 export async function submitFeedback(req: Request, res: Response): Promise<void> {
