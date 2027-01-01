@@ -9,6 +9,7 @@
       aria-modal="true"
       aria-label="搜索产品"
       @keydown.esc="close"
+      @keydown.tab="handleTabKeydown"
     >
       <!-- 面板外遮罩：点击收起，恢复产品大厅原页面 -->
       <div
@@ -522,10 +523,75 @@ const close = () => {
   emit('update:show', false)
 }
 
+/**
+ * 模态焦点圈定：面板声明了 role="dialog" + aria-modal，键盘焦点不能跑到背后的产品大厅。
+ * 只接管 Tab 在首尾元素上的换行，中间顺序仍交给浏览器，保持现有交互手感。
+ */
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',')
+
+/** 面板内当前可聚焦元素（按 DOM 顺序）：遮罩等 aria-hidden 装饰节点不参与圈定 */
+const readFocusableElements = (): HTMLElement[] => {
+  const root = panelRootRef.value
+  if (!root) return []
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+    .filter((el) => el.getAttribute('aria-hidden') !== 'true' && !el.closest('[aria-hidden="true"]'))
+}
+
+const handleTabKeydown = (event: KeyboardEvent) => {
+  const focusables = readFocusableElements()
+  if (focusables.length === 0) return
+  const first = focusables[0]
+  const last = focusables[focusables.length - 1]
+  const active = document.activeElement as HTMLElement | null
+  // 焦点不在面板内（浏览器工具栏 / 地址栏刚回来）：Tab 直接把焦点送回面板
+  if (!active || !panelRootRef.value?.contains(active)) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus()
+    return
+  }
+  if (event.shiftKey && active === first) {
+    event.preventDefault()
+    last.focus()
+    return
+  }
+  if (!event.shiftKey && active === last) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
+/**
+ * 打开面板前的焦点元素：关闭后把焦点还回去（底栏搜索键 / 大厅顶部搜索入口）。
+ * 触摸端部分内核点击按钮不置焦（activeElement 仍是 body），此时不做恢复，避免焦点乱跳。
+ */
+let lastFocusedElement: HTMLElement | null = null
+
+const rememberFocusOrigin = () => {
+  const active = document.activeElement
+  lastFocusedElement = active instanceof HTMLElement && active !== document.body ? active : null
+}
+
+const restoreFocusOrigin = () => {
+  const target = lastFocusedElement
+  lastFocusedElement = null
+  // 只还原仍挂在文档里的节点：触发按钮可能已随翻卡 / 路由切换被卸载
+  if (target && document.contains(target) && typeof target.focus === 'function') {
+    target.focus({ preventScroll: true })
+  }
+}
+
 watch(
   () => props.show,
   async (visible) => {
     if (visible) {
+      rememberFocusOrigin()
       resetSearchState()
       history.value = readHistory()
       // 自动聚焦并唤起键盘：等面板挂载完成后再聚焦
@@ -543,6 +609,8 @@ watch(
     clearSettleTimers()
     resetKeyboardInset()
     inputRef.value?.blur()
+    // 关闭后焦点回到触发入口，键盘 / 读屏用户不会掉回页面顶部
+    restoreFocusOrigin()
   },
   { immediate: true }
 )

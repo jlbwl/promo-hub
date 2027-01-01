@@ -401,3 +401,86 @@ describe('iOS 软键盘适配', () => {
     expect(scrollSpy).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * 模态焦点管理：面板声明 role="dialog" + aria-modal，Tab 必须被圈在面板内，
+ * 关闭后焦点要回到触发入口（键盘 / 读屏用户不会掉回页面顶部）
+ */
+describe('焦点圈定与关闭后焦点恢复', () => {
+  type PanelWrapper = ReturnType<typeof mountPanel>
+
+  const rootOf = (wrapper: PanelWrapper) => wrapper.find('.hall-search')
+
+  const activeElement = () => document.activeElement as HTMLElement | null
+
+  it('在最后一个可聚焦元素上按 Tab 回到面板首个元素', async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const input = wrapper.find('.hall-search__input').element as HTMLInputElement
+    const quickBtn = wrapper.find('.quick-btn').element as HTMLButtonElement
+
+    quickBtn.focus()
+    expect(activeElement()).toBe(quickBtn)
+
+    await rootOf(wrapper).trigger('keydown', { key: 'Tab' })
+
+    expect(activeElement()).toBe(input)
+  })
+
+  it('在首个元素上按 Shift+Tab 回到面板最后一个可聚焦元素', async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const input = wrapper.find('.hall-search__input').element as HTMLInputElement
+    const quickBtn = wrapper.find('.quick-btn').element as HTMLButtonElement
+
+    input.focus()
+    await rootOf(wrapper).trigger('keydown', { key: 'Tab', shiftKey: true })
+
+    expect(activeElement()).toBe(quickBtn)
+  })
+
+  it('焦点落在面板外时 Tab 把焦点送回面板内', async () => {
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    outside.focus()
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const input = wrapper.find('.hall-search__input').element as HTMLInputElement
+    const quickBtn = wrapper.find('.quick-btn').element as HTMLButtonElement
+
+    outside.focus()
+    await rootOf(wrapper).trigger('keydown', { key: 'Tab', shiftKey: true })
+    expect(activeElement()).toBe(quickBtn)
+
+    outside.focus()
+    await rootOf(wrapper).trigger('keydown', { key: 'Tab' })
+    expect(activeElement()).toBe(input)
+
+    outside.remove()
+  })
+
+  it('关闭面板后焦点回到触发按钮', async () => {
+    // 真实浏览器里触发按钮（底栏搜索键 / 大厅顶部入口）会先拿到焦点，再打开面板
+    const trigger = document.createElement('button')
+    trigger.className = 'open-search'
+    document.body.appendChild(trigger)
+    trigger.focus()
+
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    // 面板打开后焦点移进搜索框
+    expect(activeElement()).toBe(wrapper.find('.hall-search__input').element)
+
+    await wrapper.setProps({ show: false })
+    await flushPromises()
+
+    expect(wrapper.find('.hall-search').exists()).toBe(false)
+    expect(activeElement()).toBe(trigger)
+    trigger.remove()
+  })
+})

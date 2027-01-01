@@ -24,6 +24,17 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+// iOS 输入框聚焦不自动放大：viewport 已放开缩放限制（可访问性要求），
+// 但 iOS Safari / 微信在聚焦 font-size < 16px 的控件时会强制放大整页并顶飞布局。
+// 文本输入类控件统一收敛到 16px，换取「用户能双指缩放」与「聚焦不跳版」同时成立；
+// 代价是表单内文字比 13~14px 的设计稿略大，行高与内边距不变。
+input,
+textarea,
+select,
+.van-field__control {
+  font-size: 16px;
+}
+
 // 移动端安全区域：由底部 Tabbar / ActionBar 各自处理，避免与 body 双重留白
 
 // 链接重置

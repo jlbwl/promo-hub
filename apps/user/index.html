@@ -6,7 +6,9 @@
     <link rel="icon" type="image/png" sizes="32x32" href="%BASE_URL%favicon-32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="%BASE_URL%favicon-16.png" />
     <link rel="apple-touch-icon" href="%BASE_URL%favicon-512.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <!-- 允许用户双指缩放（无障碍要求）：不再限制 maximum-scale / user-scalable；
+         iOS 聚焦不足 16px 的输入框仍会自动放大，由 global.scss 把输入类控件统一 16px 兜住 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <!-- 墨金主题：纸色主题色 + 强制浅色，避免微信 / X5 内核反色 -->
     <meta name="theme-color" content="#F8F5EF" />
     <meta name="color-scheme" content="only light" />
