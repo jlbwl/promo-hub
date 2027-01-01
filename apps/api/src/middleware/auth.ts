@@ -179,6 +179,31 @@ async function clearRefreshTokenKeys(
 }
 
 /**
+ * 缓存里的 AuthUser 字段校验。
+ *
+ * 缓存可能被旧版本写入、被其它服务覆盖或被人工改脏，直接 `as AuthUser` 会让
+ * 「role/id 缺失」这类数据一路带进 refresh 与鉴权分支。这里只保留已知字段，
+ * 结构不符一律返回 null（调用方按未命中处理，等价于令牌无效）。
+ */
+function toAuthUser(value: unknown): AuthUser | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  const { id, phone, role } = record
+  if (typeof id !== 'string' || !id) return null
+  if (typeof phone !== 'string') return null
+  if (role !== 'admin' && role !== 'manager' && role !== 'user') return null
+
+  const user: AuthUser = { id, phone, role }
+  if (record.accountType === 'manager' || record.accountType === 'publisher') {
+    user.accountType = record.accountType
+  }
+  if (typeof record.nickname === 'string') user.nickname = record.nickname
+  if (typeof record.teamName === 'string') user.teamName = record.teamName
+  if (typeof record.token === 'string') user.token = record.token
+  return user
+}
+
+/**
  * 读取 refresh token 缓存中的用户对象。
  * 兼容旧数据：历史上写入侧手动 JSON.stringify 过一次，CacheService.set 内部又序列化，
  * 导致 Redis 中现存记录被双重编码（get 解析一次后仍是 JSON 字符串）。
@@ -190,16 +215,17 @@ async function readCachedAuthUser(
   key: string
 ): Promise<AuthUser | null> {
   if (!cacheService) return null
-  const raw = await cacheService.get<AuthUser | string>(key)
+  const raw = await cacheService.get<unknown>(key)
   if (!raw) return null
   if (typeof raw === 'string') {
     try {
-      return JSON.parse(raw) as AuthUser
+      // 双重编码的存量数据：解析后再做字段校验，脏数据按未命中处理
+      return toAuthUser(JSON.parse(raw))
     } catch {
       return null
     }
   }
-  return raw
+  return toAuthUser(raw)
 }
 
 /**

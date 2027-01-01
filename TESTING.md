@@ -128,4 +128,5 @@ RUN_DB_INTEGRATION=1 npx vitest run apps/api/src/__tests__/integration  # 财务
 4. `apps/api/migrations` 未使用变量 16 处尚未清理，清理前该目录的 `no-unused-vars` 只能保持 off（`apps/api/src` 已于 D 批清零并放开为 error）；
 5. `scripts/diagnose-employees.js` 因 shebang 不在首行被排除在校验外（同时 Node 也无法直接执行），属待修项；
 6. `apps/manager/src/router/index.ts`、`apps/user/src/views/profile/components/UserHeader.vue` 因插桩解析失败暂未计入覆盖率分母；
-7. 前端用户可见的故障路径（分页失败、竞态、上传限制差异）依赖人工走查。
+7. 前端用户可见的故障路径（分页失败、竞态、上传限制差异）依赖人工走查；
+8. 请求边界仍有未校验的类型断言（D 批只收口了鉴权缓存与 CacheService 两个解析点）：`req.body as` 43 处、`as unknown as` 19 处、`JSON.parse` 43 处（统计口径：`apps/` + `packages/` 非测试文件）。缓存读取新增代码请用 `cache.getAs(key, guard)` / `cache.getAndDeleteAs(key, guard)`；`get<T>` / `getAndDelete<T>` 保留给结构由写入侧自证的既有调用点，不再扩大使用。

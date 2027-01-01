@@ -57,9 +57,21 @@ end
 return {current, pttl}
 `
 
+/**
+ * 缓存值 JSON 解析：返回 unknown 而不是直接断言成业务类型。
+ * 解析失败（脏数据 / 半截写入）按未命中处理，不抛错——缓存不可用不应让请求 500。
+ */
+function parseCachedJson(raw: string): { hit: boolean; value?: unknown } {
+  try {
+    return { hit: true, value: JSON.parse(raw) }
+  } catch (error) {
+    logger.warn('[Cache] 缓存值不是合法 JSON，按未命中处理', { error: (error as Error).message })
+    return { hit: false }
+  }
+}
+
 /** 解析计数脚本返回值 [count, pttlMs]；结构异常返回 null，由调用方按故障降级 */
-function parseCounterReply(reply: unknown): { count: number; pttlMs: number } | null {
-  if (!Array.isArray(reply)) return null
+function parseCounterReply(reply: unknown): { count: number; pttlMs: number } | null {  if (!Array.isArray(reply)) return null
   const count = Number(reply[0])
   if (!Number.isFinite(count) || count <= 0) return null
   const pttlMs = Number(reply[1])
@@ -242,14 +254,20 @@ export class CacheService {
     return `${this.cacheConfig.prefix}${key}`
   }
 
-  async get<T>(key: string): Promise<T | null> {
+  /**
+   * 读取原始缓存值（JSON 解析后的 unknown）。
+   *
+   * 全类唯一的 JSON 解析入口：解析失败不抛错，按「未命中」返回，避免脏数据把调用方打挂。
+   * 需要业务类型的调用方请用 getAs 传 guard，不要自己把 unknown 断言成业务类型。
+   */
+  private async readParsed(key: string): Promise<{ hit: boolean; value?: unknown }> {
     const fullKey = this.buildKey(key)
 
     if (this.isRedisConnected && this.client) {
       try {
         const value = await this.client.get(fullKey)
         if (value) {
-          return JSON.parse(value) as T
+          return parseCachedJson(value)
         }
       } catch (error) {
         logger.warn('Redis get failed, falling back to memory', { key: fullKey, error: (error as Error).message })
@@ -259,12 +277,72 @@ export class CacheService {
     const memValue = this.memoryCache.get(fullKey)
     if (memValue) {
       if (memValue.expiry > Date.now()) {
-        return memValue.value as T
+        return { hit: true, value: memValue.value }
       }
       this.memoryCache.delete(fullKey)
     }
 
-    return null
+    return { hit: false }
+  }
+
+  /** 原子读取并删除原始缓存值（Redis GETDEL），解析口径与 readParsed 一致 */
+  private async takeParsed(key: string): Promise<{ hit: boolean; value?: unknown }> {
+    const fullKey = this.buildKey(key)
+
+    if (this.isRedisConnected && this.client) {
+      try {
+        const value = await this.client.getDel(fullKey)
+        return value ? parseCachedJson(value) : { hit: false }
+      } catch (error) {
+        logger.warn('Redis getAndDelete failed, falling back to memory', { key: fullKey, error: (error as Error).message })
+      }
+    }
+
+    const entry = this.memoryCache.get(fullKey)
+    if (!entry) return { hit: false }
+    this.memoryCache.delete(fullKey)
+    if (entry.expiry <= Date.now()) return { hit: false }
+    return { hit: true, value: entry.value }
+  }
+
+  /**
+   * 按 guard 校验后读取缓存（推荐入口）。
+   *
+   * guard 返回 null 表示结构不符：视为未命中并记一条 warn，绝不把畸形数据带进业务逻辑。
+   * 典型用法：`cache.getAs(key, (value) => toAuthUser(value))`。
+   */
+  async getAs<T>(key: string, guard: (value: unknown) => T | null): Promise<T | null> {
+    const parsed = await this.readParsed(key)
+    if (!parsed.hit) return null
+    return this.applyGuard(key, parsed.value, guard)
+  }
+
+  /** 按 guard 校验后原子读取并删除（用于一次性凭据） */
+  async getAndDeleteAs<T>(key: string, guard: (value: unknown) => T | null): Promise<T | null> {
+    const parsed = await this.takeParsed(key)
+    if (!parsed.hit) return null
+    return this.applyGuard(key, parsed.value, guard)
+  }
+
+  /** 统一处理 guard 拒绝：记 warn 后按未命中返回 */
+  private applyGuard<T>(key: string, value: unknown, guard: (value: unknown) => T | null): T | null {
+    const guarded = guard(value)
+    if (guarded === null) {
+      logger.warn('[Cache] 缓存值未通过结构校验，按未命中处理', { key: this.buildKey(key) })
+    }
+    return guarded
+  }
+
+  /**
+   * 直接读取并按调用方声明的类型返回。
+   *
+   * 保留该方法是为兼容既有调用点：它不做结构校验，安全敏感的读取请改用 getAs；
+   * 解析与断言都收敛在本类内部（readParsed + 此处一处断言）。
+   */
+  async get<T>(key: string): Promise<T | null> {
+    const parsed = await this.readParsed(key)
+    if (!parsed.hit) return null
+    return parsed.value as T
   }
 
   async set<T>(key: string, value: T, ttl?: number): Promise<void> {
@@ -464,25 +542,12 @@ export class CacheService {
 
   /**
    * 原子读取并删除（Redis GETDEL），用于一次性凭据消费。
+   * 与 get 一样不做结构校验，安全敏感的读取请改用 getAndDeleteAs。
    */
   async getAndDelete<T>(key: string): Promise<T | null> {
-    const fullKey = this.buildKey(key)
-
-    if (this.isRedisConnected && this.client) {
-      try {
-        const value = await this.client.getDel(fullKey)
-        if (value) return JSON.parse(value) as T
-        return null
-      } catch (error) {
-        logger.warn('Redis getAndDelete failed, falling back to memory', { key: fullKey, error: (error as Error).message })
-      }
-    }
-
-    const entry = this.memoryCache.get(fullKey)
-    if (!entry) return null
-    this.memoryCache.delete(fullKey)
-    if (entry.expiry <= Date.now()) return null
-    return entry.value as T
+    const parsed = await this.takeParsed(key)
+    if (!parsed.hit) return null
+    return parsed.value as T
   }
 
   async delete(key: string): Promise<void> {

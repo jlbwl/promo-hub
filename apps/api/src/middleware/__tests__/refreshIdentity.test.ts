@@ -174,3 +174,45 @@ describe('refresh 以数据库当前状态为准', () => {
     expect(decode(tokens!.token).phone).toBe('13911112222')
   })
 })
+
+describe('缓存中的 refresh 用户对象做字段校验（D4）', () => {
+  const cachedKey = (token: string): string => `refresh_token:${token}`
+
+  beforeEach(() => {
+    store.clear()
+    vi.clearAllMocks()
+    dataMock.readUser.mockResolvedValue(activeUser('u_5', '13900000005'))
+  })
+
+  it('缓存用户缺 role 时按未命中处理，refresh 被拒', async () => {
+    const token = await generateRefreshToken({ id: 'u_5', phone: '13900000005', role: 'user' })
+    // 结构不完整：没有 role / phone 为空
+    store.set(cachedKey(token), JSON.stringify({ id: 'u_5', phone: '' }))
+
+    await expect(refreshAuthToken(token)).resolves.toBeNull()
+  })
+
+  it('缓存用户 role 非法时按未命中处理，refresh 被拒', async () => {
+    const token = await generateRefreshToken({ id: 'u_5', phone: '13900000005', role: 'user' })
+    store.set(cachedKey(token), JSON.stringify({ id: 'u_5', phone: '13900000005', role: 'superman' }))
+
+    await expect(refreshAuthToken(token)).resolves.toBeNull()
+  })
+
+  it('旧的双重编码数据（字符串里再套一层 JSON）仍可刷新', async () => {
+    const token = await generateRefreshToken({ id: 'u_5', phone: '13900000005', role: 'user' })
+    const user = { id: 'u_5', phone: '13900000005', role: 'user', nickname: '用户u_5' }
+    store.set(cachedKey(token), JSON.stringify(JSON.stringify(user)))
+
+    const tokens = await refreshAuthToken(token)
+    expect(tokens).not.toBeNull()
+    expect(decode(tokens!.token).id).toBe('u_5')
+  })
+
+  it('双重编码但内容非法的存量数据按未命中处理', async () => {
+    const token = await generateRefreshToken({ id: 'u_5', phone: '13900000005', role: 'user' })
+    store.set(cachedKey(token), JSON.stringify(JSON.stringify({ id: 'u_5' })))
+
+    await expect(refreshAuthToken(token)).resolves.toBeNull()
+  })
+})
