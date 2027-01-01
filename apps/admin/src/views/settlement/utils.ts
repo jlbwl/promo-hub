@@ -1,40 +1,11 @@
-import { ElMessage } from 'element-plus'
-import { getErrorMessage } from '@promo/shared/utils/errors'
 import { formatCents } from '@promo/shared/utils/helpers'
 import {
-  resolveSettlementErrorMessage,
   SETTLEMENT_BATCH_STATUS,
   SETTLEMENT_ITEM_STATUS,
-  type SettlementErrorAction,
 } from '@promo/shared/utils/constants'
 
-interface SettlementErrorLike {
-  code?: number
-  data?: { reason?: string; [key: string]: unknown }
-}
-
-/** 从后端 409 的 details.reason 取用户可读文案（写操作可传动作以区分同码多文案） */
-export function resolveSettlementError(
-  error: unknown,
-  fallback: string,
-  action?: SettlementErrorAction
-): string {
-  const err = error as SettlementErrorLike
-  const reason = typeof err?.data?.reason === 'string' ? err.data.reason : ''
-  const message = reason ? resolveSettlementErrorMessage(reason, action) : undefined
-  if (message) return message
-  return getErrorMessage(error, fallback) || fallback
-}
-
-export function showSettlementError(
-  error: unknown,
-  fallback: string,
-  action?: SettlementErrorAction
-): string {
-  const message = resolveSettlementError(error, fallback, action)
-  ElMessage.error(message)
-  return message
-}
+// 结算错误文案解析与提示与经理端共用一份（已下沉 packages/shared）
+export { resolveSettlementError, showSettlementError } from '@promo/shared/utils/settlement'
 
 export const batchStatusText = (status: string): string =>
   SETTLEMENT_BATCH_STATUS[status]?.label || status || '-'

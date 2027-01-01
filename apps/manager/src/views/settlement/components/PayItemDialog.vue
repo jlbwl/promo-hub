@@ -110,7 +110,7 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { centsToYuanInput, formatCentsWithSymbol, yuanToCents } from '@promo/shared/utils/helpers'
 import type { SettlementItem } from '@promo/shared/types'
-import VoucherField from './VoucherField.vue'
+import VoucherField from '@promo/shared/components/settlement/VoucherField.vue'
 import { payItem } from '../api'
 import { maskPhoneText, remainingCents, showSettlementError } from '../utils'
 

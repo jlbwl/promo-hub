@@ -32,11 +32,16 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * 结算凭证上传（admin / manager 共用）。
+ *
+ * 默认走批次凭证接口；团队尾款等场景由调用方通过 `uploader` 注入自定义上传入口，
+ * 按钮文案通过 `uploadLabel` 注入（管理端「代传凭证」/ 移动端「上传凭证」）。
+ */
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { VOUCHER_UPLOAD } from '@promo/shared/utils/constants'
-import { uploadVoucher } from '../api'
-import { showSettlementError } from '../utils'
+import { VOUCHER_UPLOAD } from '../../utils/constants.js'
+import { uploadVoucher, showSettlementError } from '../../utils/settlement.js'
 
 const props = withDefaults(defineProps<{
   batchId: string
@@ -73,6 +78,7 @@ const pickFile = () => {
 const handleFileChange = async (event: Event) => {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
+  // 允许重复选择同一文件
   input.value = ''
   if (!file) return
   if (!ACCEPTED.includes(file.type)) {

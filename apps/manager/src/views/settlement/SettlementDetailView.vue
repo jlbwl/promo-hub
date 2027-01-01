@@ -348,6 +348,8 @@
       v-if="detail"
       v-model="fundingVisible"
       :batch="batch"
+      mobile
+      :texts="fundingTexts"
       @success="fetchDetail"
     />
   </div>
@@ -364,9 +366,9 @@ import type {
   SettlementBatchDetail,
   SettlementItem,
 } from '@promo/shared/types'
-import VoucherField from './components/VoucherField.vue'
-import VoucherList from './components/VoucherList.vue'
-import FundingDialog from './components/FundingDialog.vue'
+import VoucherField from '@promo/shared/components/settlement/VoucherField.vue'
+import VoucherList from '@promo/shared/components/settlement/VoucherList.vue'
+import FundingDialog from '@promo/shared/components/settlement/FundingDialog.vue'
 import MobileActionBar from '@/components/MobileActionBar.vue'
 import { cancelBatch, exportBatchCsv, fetchBatchDetail, saveBlob } from './api'
 import {
@@ -385,6 +387,21 @@ import { useIsMobile } from '@promo/shared/composables/useIsMobile'
 const route = useRoute()
 const router = useRouter()
 const { isMobile } = useIsMobile()
+
+/**
+ * 登记付款弹窗与平台端共用同一组件，经理端只覆盖差异措辞
+ * （缺省文案是管理端「可代录」口径）。
+ */
+const fundingTexts = {
+  title: '登记付款（经理 → 平台）',
+  alert: '登记后需平台复核确认收款，复核通过后才能向推广者登记打款。',
+  amountHint: (itemCount: number) =>
+    `付款金额需与应付总额一致（${itemCount} 笔明细），金额由系统快照计算，不可修改。`,
+  voucherLabel: '付款凭证',
+  voucherUploadLabel: '上传凭证',
+  voucherNoPlaceholder: '选填，便于平台核对',
+  successMessage: '付款登记成功，待平台复核',
+}
 
 const batchId = String(route.params.id || '')
 const detail = ref<SettlementBatchDetail | null>(null)

@@ -1599,9 +1599,9 @@ import type {
   TeamTailSettlementRecord,
   TeamTailSettlementVoucherRecord,
 } from '@promo/shared/types'
-import VoucherField from './components/VoucherField.vue'
-import VoucherList from './components/VoucherList.vue'
-import FundingDialog from './components/FundingDialog.vue'
+import VoucherField from '@promo/shared/components/settlement/VoucherField.vue'
+import VoucherList from '@promo/shared/components/settlement/VoucherList.vue'
+import FundingDialog from '@promo/shared/components/settlement/FundingDialog.vue'
 import PayItemDialog from './components/PayItemDialog.vue'
 import TeamTailPayDialog from './components/TeamTailPayDialog.vue'
 import TeamTailBatchPayDialog from './components/TeamTailBatchPayDialog.vue'

@@ -16,6 +16,7 @@
     "./utils/deletionBlockers": "./src/utils/deletionBlockers.ts",
     "./utils/download": "./src/utils/download.ts",
     "./utils/money": "./src/utils/money.ts",
+    "./utils/settlement": "./src/utils/settlement.ts",
     "./utils/navigation": "./src/utils/navigation.ts",
     "./types": "./src/types/index.ts",
     "./components/*": "./src/components/*",

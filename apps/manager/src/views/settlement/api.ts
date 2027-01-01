@@ -13,7 +13,6 @@ import type {
   SettlementBatchDetail,
   SettlementCandidate,
   SettlementItem,
-  SettlementVoucher,
 } from '@promo/shared/types'
 
 export interface CandidateListResult {
@@ -68,34 +67,9 @@ export async function fetchBatchDetail(id: string): Promise<SettlementBatchDetai
   return res.data
 }
 
-/** 上传凭证：scope=batch_funding（经理→平台）或 item_payout（平台→推广者） */
-export async function uploadVoucher(
-  batchId: string,
-  file: File,
-  scope: 'batch_funding' | 'item_payout',
-  itemId?: string
-): Promise<SettlementVoucher> {
-  const form = new FormData()
-  form.append('file', file)
-  form.append('scope', scope)
-  if (itemId) form.append('itemId', itemId)
-  const res = await post<SettlementVoucher>(`/settlement/batches/${batchId}/vouchers`, form)
-  return res.data
-}
-
-/** 登记「经理→平台」付款 */
-export async function registerFunding(
-  batchId: string,
-  payload: {
-    amountCents: number
-    fundingAccount: string
-    fundingVoucherNo?: string
-    voucherId?: string
-  }
-): Promise<SettlementBatchDetail> {
-  const res = await put<SettlementBatchDetail>(`/settlement/batches/${batchId}/funding`, payload)
-  return res.data
-}
+/** 上传凭证 / 登记「经理→平台」付款 */
+// 与管理端共用同一份实现（已下沉 packages/shared），这里只做再导出
+export { downloadVoucher, uploadVoucher, registerFunding } from '@promo/shared/utils/settlement'
 
 /** 撤销批次：仅本经理创建、尚未登记付款且未被平台复核通过的批次 */
 export async function cancelBatch(
@@ -124,11 +98,6 @@ export async function payItem(
     payload
   )
   return res.data
-}
-
-/** 凭证鉴权下载：必须走 blob，不能当静态 URL 直接打开 */
-export async function downloadVoucher(voucherId: string): Promise<Blob> {
-  return getBlob(`/settlement/vouchers/${voucherId}/download`)
 }
 
 /** 批次对账单导出（CSV） */

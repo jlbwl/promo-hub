@@ -259,34 +259,9 @@ export async function uploadTeamTailVoucher(
   return res.data
 }
 
-/** 上传凭证（可代经理补录；也可作为打款凭证） */
-export async function uploadVoucher(
-  batchId: string,
-  file: File,
-  scope: 'batch_funding' | 'item_payout',
-  itemId?: string
-): Promise<SettlementVoucher> {
-  const form = new FormData()
-  form.append('file', file)
-  form.append('scope', scope)
-  if (itemId) form.append('itemId', itemId)
-  const res = await post<SettlementVoucher>(`/settlement/batches/${batchId}/vouchers`, form)
-  return res.data
-}
-
-/** 代经理登记「经理→平台」付款 */
-export async function registerFunding(
-  batchId: string,
-  payload: {
-    amountCents: number
-    fundingAccount: string
-    fundingVoucherNo?: string
-    voucherId?: string
-  }
-): Promise<SettlementBatchDetail> {
-  const res = await put<SettlementBatchDetail>(`/settlement/batches/${batchId}/funding`, payload)
-  return res.data
-}
+/** 上传凭证 / 代经理登记「经理→平台」付款 */
+// 与经理端共用同一份实现（已下沉 packages/shared），这里只做再导出
+export { downloadVoucher, uploadVoucher, registerFunding } from '@promo/shared/utils/settlement'
 
 /** 复核收款：approve 通过 / reject 驳回（驳回必须填原因） */
 export async function reviewFunding(
@@ -337,10 +312,6 @@ export async function fetchReconciliation(params: {
 }): Promise<SettlementReconciliation> {
   const res = await get<SettlementReconciliation>('/settlement/reconciliation', params)
   return res.data
-}
-
-export async function downloadVoucher(voucherId: string): Promise<Blob> {
-  return getBlob(`/settlement/vouchers/${voucherId}/download`)
 }
 
 export async function exportBatchCsv(batchId: string): Promise<Blob> {
