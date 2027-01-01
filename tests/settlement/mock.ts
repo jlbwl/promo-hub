@@ -48,6 +48,11 @@ export const makeBatch = (overrides: Record<string, unknown> = {}): Record<strin
   managerId: 'm-1',
   managerNameSnapshot: '张经理',
   status: 'pending_funding',
+  // 新模型默认是「经理 → 平台交款」批次；需要平台给推广者逐单打款的历史批次要显式覆盖
+  settleMode: 'manager_only',
+  createdBy: 'm-1',
+  // 经理端撤销入口开关：服务层按「本人创建 + 未登记付款 + 无已打款明细」计算
+  canCancel: false,
   totalPayableCents: 20000,
   itemCount: 2,
   paidItemCount: 0,
@@ -71,6 +76,8 @@ export const makeCandidate = (overrides: Record<string, unknown> = {}): Record<s
   productName: '抖音本地生活推广',
   optionLabel: '标准版',
   productPrice: 100,
+  // 经理端应付金额（分）：后端按渠道价计算、驳回单为 0；勾选合计用的就是它
+  payableAmountCents: 10000,
   userName: '李推广',
   userPhone: '13900001111',
   teamName: '一队',
@@ -102,7 +109,10 @@ export const makeVoucher = (overrides: Record<string, unknown> = {}): Record<str
 export function createState(overrides: Partial<MockState> = {}): MockState {
   const state: MockState = {
     managers: [{ id: 'm-1', name: '张经理', teamName: '一队' }],
-    candidates: [makeCandidate(), makeCandidate({ id: 'o-2', productName: '美团到店推广', productPrice: 88.5 })],
+    candidates: [
+      makeCandidate(),
+      makeCandidate({ id: 'o-2', productName: '美团到店推广', productPrice: 88.5, payableAmountCents: 8850 }),
+    ],
     batches: [],
     details: {},
     createMode: 'ok',
@@ -306,6 +316,8 @@ export async function installSettlementMocks(page: Page, state: MockState): Prom
       batch.fundingAccount = String(body.fundingAccount || '')
       batch.fundingVoucherNo = String(body.fundingVoucherNo || '')
       batch.fundingRegisteredAt = now
+      // 已登记付款后经理端不再提供撤销入口
+      batch.canCancel = false
       syncBatch(state, batch)
       return ok(detail)
     }
@@ -327,7 +339,7 @@ export async function installSettlementMocks(page: Page, state: MockState): Prom
       return ok(detail)
     }
 
-    // ===== 取消批次 =====
+    // ===== 撤销批次（仅创建批次的经理本人；管理端已无取消入口）=====
     const cancelMatch = path.match(/^\/settlement\/batches\/([^/]+)\/cancel$/)
     if (method === 'POST' && cancelMatch) {
       const id = decodeURIComponent(cancelMatch[1])
@@ -335,14 +347,24 @@ export async function installSettlementMocks(page: Page, state: MockState): Prom
       if (!detail) return fail(404, '批次不存在', 'NOT_FOUND')
       const batch = detail.batch as Record<string, unknown>
       const items = detail.items as Record<string, unknown>[]
-      if (items.some((item) => item.status === 'confirmed')) {
-        return fail(409, '批次内已有确认到账的明细，不能取消', 'BATCH_HAS_CONFIRMED_ITEMS')
+      if (batch.settleMode === 'legacy_team_payout') {
+        return fail(409, '历史团队结算批次已归档为只读，不能撤销，请联系平台处理', 'LEGACY_BATCH_READONLY')
       }
-      if (items.some((item) => item.status === 'paid')) {
-        return fail(409, '批次内已有打款未确认的明细，不能取消', 'BATCH_HAS_PAID_ITEMS')
+      if (batch.status !== 'pending_funding') {
+        return fail(409, '当前批次状态不允许撤销', 'BATCH_NOT_CANCELABLE')
+      }
+      if (batch.fundingRegisteredAt || batch.fundingAmountCents !== null) {
+        return fail(409, '批次已登记付款，不能撤销', 'BATCH_FUNDING_REGISTERED')
+      }
+      if (items.some((item) => item.status === 'confirmed')) {
+        return fail(409, '批次内已有确认到账的明细，不能撤销', 'BATCH_HAS_CONFIRMED_ITEMS')
+      }
+      if (items.some((item) => item.status === 'paid' || Number(item.paidAmountCents) > 0)) {
+        return fail(409, '批次内已有打款记录的明细，不能撤销', 'BATCH_HAS_PAID_ITEMS')
       }
       batch.status = 'canceled'
       batch.cancelReason = String(body.reason || '')
+      batch.canCancel = false
       syncBatch(state, batch)
       return ok({ ...detail, releasedOrders: items.length })
     }

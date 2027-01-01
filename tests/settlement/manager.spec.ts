@@ -28,7 +28,8 @@ async function loginAsManager(page: Page) {
 function seedBatches(state: MockState, status: 'pending_funding' | 'funded') {
   seedDetail(
     state,
-    makeBatch({ id: 'b-pending', batchNo: 'JS20261115010', status: 'pending_funding' }),
+    // 待收款批次：经理本人创建、未登记付款 → 服务层给 canCancel=true，可撤销
+    makeBatch({ id: 'b-pending', batchNo: 'JS20261115010', status: 'pending_funding', canCancel: true }),
     [
       makeItem({ id: 'i-1', batchId: 'b-pending', orderId: 'o-1' }),
       makeItem({ id: 'i-2', batchId: 'b-pending', orderId: 'o-2', payeeNameSnapshot: '王推广' }),
@@ -97,24 +98,25 @@ test.describe('经理端桌面 1440', () => {
     expect(state.createKeys[0]).toBeTruthy()
     expect(state.createKeys[1]).toBe(state.createKeys[0])
 
-    // 登记付款：金额锁定为应付总额
+    // 登记付款：金额锁定为应付总额；付款凭证在登记弹层内一并上传（80daffe4 起
+    // 批次详情只在「待付款」阶段提供上传入口，登记后上传入口关闭）
     await page.getByRole('button', { name: '登记付款' }).click()
     const fundingDialog = page.locator('.el-dialog').filter({ hasText: '登记付款（经理 → 平台）' })
     await expect(fundingDialog).toBeVisible()
     await expect(fundingDialog.locator('.settle-amount')).toHaveText('¥200.00')
     await fundingDialog.getByPlaceholder('如：招商银行 6225****1234 / 微信转账 张经理').fill('招商银行 6225****1234')
-    await fundingDialog.getByRole('button', { name: '提交登记' }).click()
-    await expect(page.locator('.el-message').last()).toContainText('付款登记成功')
-    await expect(page.locator('.detail-header .el-tag').first()).toHaveText('待复核')
 
     // 上传批次凭证（真实 multipart 请求被 mock 拦截）
-    const fileInput = page.locator('.voucher-upload input[type=file]')
-    await fileInput.setInputFiles({
+    await fundingDialog.locator('input[type=file]').setInputFiles({
       name: 'pingan-transfer.png',
       mimeType: 'image/png',
       buffer: Buffer.from('fake-png'),
     })
     await expect(page.locator('.el-message').last()).toContainText('凭证上传成功')
+
+    await fundingDialog.getByRole('button', { name: '提交登记' }).click()
+    await expect(page.locator('.el-message').last()).toContainText('付款登记成功')
+    await expect(page.locator('.detail-header .el-tag').first()).toHaveText('待复核')
     await expect(page.locator('.voucher-item').first()).toContainText('pingan-transfer.png')
 
     // 鉴权下载：走 blob + a[download]
@@ -126,39 +128,34 @@ test.describe('经理端桌面 1440', () => {
     expect(state.calls.some((call) => call.path.includes('/vouchers/') && call.path.includes('/download'))).toBe(true)
   })
 
-  test('未收款时打款按钮禁用且有文案；批量详情不出现取消按钮', async ({ page }) => {
+  test('未收款批次：只有「登记付款 / 撤销批次」，逐单打款与取消入口都不在经理端', async ({ page }) => {
     await page.goto(`${MANAGER_BASE}/settlements/b-pending`)
     await expect(page.locator('.detail-header h3')).toHaveText('JS20261115010')
+
+    // 80daffe4 起结算解耦：经理只向平台交款，给推广者打款由平台在管理端登记，
+    // 经理端明细「仅用于对账」，不再出现逐单「登记打款」
+    await expect(page.getByRole('button', { name: '登记打款' })).toHaveCount(0)
+    await expect(page.locator('.section-tip').filter({ hasText: '明细仅用于对账' })).toBeVisible()
+
+    // 撤销入口用的是「撤销批次」，且只对本人创建、未登记付款的批次开放（canCancel）
     await expect(page.getByRole('button', { name: '取消批次' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '撤销批次' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '登记付款' })).toBeVisible()
 
-    const payButton = page.getByRole('button', { name: '登记打款' }).first()
-    await expect(payButton).toBeDisabled()
-    await page.locator('.payout-tooltip-trigger').first().hover()
-    await expect(page.getByText('待平台确认收款后可登记打款').first()).toBeVisible()
+    // 登记付款后批次进入待复核，服务层不再给撤销入口（canCancel=false），撤销按钮消失
+    await page.getByRole('button', { name: '登记付款' }).click()
+    const fundingDialog = page.locator('.el-dialog').filter({ hasText: '登记付款（经理 → 平台）' })
+    await fundingDialog
+      .getByPlaceholder('如：招商银行 6225****1234 / 微信转账 张经理')
+      .fill('招商银行 6225****1234')
+    await fundingDialog.getByRole('button', { name: '提交登记' }).click()
+    await expect(page.locator('.el-message').last()).toContainText('付款登记成功')
+    await expect(page.locator('.detail-header .el-tag').first()).toHaveText('待复核')
+    await expect(page.getByRole('button', { name: '撤销批次' })).toHaveCount(0)
   })
 
-  test('部分打款累计展示，超额被拦截并给出中文提示', async ({ page }) => {
-    await page.goto(`${MANAGER_BASE}/settlements/b-funded`)
-    await expect(page.locator('.detail-header .el-tag').first()).toHaveText('已收款')
-
-    const firstRow = page.locator('.el-table__body-wrapper tbody tr').first()
-    await firstRow.getByRole('button', { name: '登记打款' }).click()
-    const payDialog = page.locator('.el-dialog').filter({ hasText: '登记打款（平台 → 推广者）' })
-    const amountInput = payDialog.locator('input[type=number]')
-    await expect(amountInput).toHaveValue('100.00')
-    await amountInput.fill('30')
-    await payDialog.getByRole('button', { name: '确认登记' }).click()
-    await expect(page.locator('.el-message').last()).toContainText('打款登记成功')
-    await expect(page.locator('.el-table__body-wrapper tbody tr').first()).toContainText('30.00')
-
-    // OVERPAY：界面必须是中文映射，而不是原始 reason
-    state.payMode = 'overpay'
-    await page.locator('.el-table__body-wrapper tbody tr').first().getByRole('button', { name: '登记打款' }).click()
-    await expect(amountInput).toHaveValue('70.00')
-    await payDialog.getByRole('button', { name: '确认登记' }).click()
-    await expect(page.locator('.el-message').last()).toContainText('打款金额超过该笔剩余应付金额')
-    await expect(page.getByText('OVERPAY')).toHaveCount(0)
-  })
+  // 逐单「登记打款 / 部分打款 / OVERPAY 中文提示」在 80daffe4 后只在管理端存在，
+  // 原用例已等价迁移到 admin.spec.ts 的「部分打款累计展示，超额被拦截并给出中文提示」
 
   test('ORDER_ALREADY_IN_BATCH 提示为中文，不出现原始 reason', async ({ page }) => {
     state.createMode = 'conflict'
@@ -266,14 +263,18 @@ test.describe('经理端移动端 375 / 320', () => {
         await expect(page).toHaveURL(/\/manager\/settlements\/b-created/)
       })
 
-      test('批次详情：无取消按钮、底部操作区在 Tabbar 之上、无横向溢出', async ({ page }) => {
+      test('批次详情：底部操作区在 Tabbar 之上、无横向溢出、无逐单打款入口', async ({ page }) => {
         await page.goto(`${MANAGER_BASE}/settlements/b-pending`)
         await expect(page.locator('.detail-header h3')).toBeVisible()
+        // 管理端才有的「取消批次」不在经理端；经理端撤销入口叫「撤销批次」
         await expect(page.getByRole('button', { name: '取消批次' })).toHaveCount(0)
-        await expect(page.getByText('待平台确认收款后可登记打款').first()).toBeVisible()
+        await expect(page.getByRole('button', { name: '登记打款' })).toHaveCount(0)
 
-        const detailBar = page.locator('.mobile-detail-bar')
+        // 详情页底部操作区与列表页同一个组件（MobileActionBar teleport 到 #mobile-action-host）
+        const detailBar = page.locator('.mobile-action-bar')
         await expect(detailBar).toBeVisible()
+        await expect(detailBar.getByRole('button', { name: '导出对账单' })).toBeVisible()
+        await expect(detailBar.getByRole('button', { name: '登记付款' })).toBeVisible()
         const detailBox = await detailBar.boundingBox()
         const tabbarBox = await page.locator('.mobile-tabbar').boundingBox()
         expect(detailBox && tabbarBox).toBeTruthy()

@@ -43,6 +43,8 @@ function seedAdmin(state: MockState) {
       id: 'b-pay',
       batchNo: 'JS20261115022',
       status: 'funded',
+      // 只有历史团队结算批次走「平台 → 推广者」逐单打款与到账确认
+      settleMode: 'legacy_team_payout',
       fundingAmountCents: 20000,
       fundingAccount: '招商银行 6225****1234',
       fundingRegisteredAt: now,
@@ -56,6 +58,7 @@ function seedAdmin(state: MockState) {
       id: 'b-paid',
       batchNo: 'JS20261115023',
       status: 'paying',
+      settleMode: 'legacy_team_payout',
       fundingAmountCents: 20000,
       paidItemCount: 1,
       confirmedItemCount: 0,
@@ -140,23 +143,45 @@ test.describe('管理端 1440', () => {
     await expect(page.locator('.voucher-item').filter({ hasText: 'admin-upload.pdf' })).toBeVisible()
   })
 
-  test('取消批次：有打款未确认时禁用并提示，干净批次可取消；导出对账', async ({ page }) => {
-    await page.goto(`${ADMIN_BASE}/settlements/b-paid`)
-    const cancelButton = page.getByRole('button', { name: '取消批次' })
-    await expect(cancelButton).toBeDisabled()
-    await cancelButton.locator('xpath=ancestor::span[1]').hover()
-    await expect(page.getByText('批次内已有打款未确认的明细，不能取消').first()).toBeVisible()
+  test('部分打款累计展示，超额被拦截并给出中文提示', async ({ page }) => {
+    // 平台 → 推广者的打款登记在 80daffe4 后只保留在管理端，本用例承接经理端原断言
+    await page.goto(`${ADMIN_BASE}/settlements/b-pay`)
+    await expect(page.locator('.detail-header .el-tag').first()).toHaveText('已收款')
 
+    const itemsSection = page
+      .locator('section.detail-card')
+      .filter({ has: page.getByRole('heading', { level: 4, name: /^明细（/ }) })
+    const firstRow = itemsSection.locator('.el-table__body-wrapper tbody tr').first()
+    await firstRow.getByRole('button', { name: '登记打款' }).click()
+    const payDialog = page.locator('.el-dialog').filter({ hasText: '登记打款（平台 → 推广者）' })
+    const amountInput = payDialog.locator('input[type=number]')
+    await expect(amountInput).toHaveValue('100.00')
+    await amountInput.fill('30')
+    await payDialog.getByRole('button', { name: '确认登记' }).click()
+    await expect(page.locator('.el-message').last()).toContainText('打款登记成功')
+    // 累计展示：应付 / 已付 / 剩余 = 100.00 / 30.00 / 70.00
+    await expect(itemsSection.locator('.el-table__body-wrapper tbody tr').first()).toContainText('30.00')
+
+    // OVERPAY：界面必须是中文映射，而不是原始 reason
+    state.payMode = 'overpay'
+    await itemsSection
+      .locator('.el-table__body-wrapper tbody tr')
+      .first()
+      .getByRole('button', { name: '登记打款' })
+      .click()
+    await expect(amountInput).toHaveValue('70.00')
+    // 填 30 元（未超剩余）以通过前端校验，让服务端 409 OVERPAY 真正走到文案映射
+    await amountInput.fill('30')
+    await payDialog.getByRole('button', { name: '确认登记' }).click()
+    await expect(page.locator('.el-message').last()).toContainText('打款金额超过该笔剩余应付金额')
+    await expect(page.getByText('OVERPAY')).toHaveCount(0)
+  })
+
+  test('批次导出：对账单 / 明细 / 对账汇总', async ({ page }) => {
+    // 管理端「取消批次」入口已在 80daffe4 移除（撤销改为经理本人操作、服务层仅允许 manager），
+    // 该用例保留仍然有效的导出与对账断言，取消相关步骤随功能下线一并移除
     await page.goto(`${ADMIN_BASE}/settlements/b-clean`)
-    const cleanCancel = page.getByRole('button', { name: '取消批次' })
-    await expect(cleanCancel).toBeEnabled()
-    await cleanCancel.click()
-    const prompt = page.locator('.el-message-box')
-    await prompt.locator('input').fill('经理重新组批')
-    await prompt.getByRole('button', { name: '确认取消批次' }).click()
-    await expect(page.locator('.el-message').last()).toContainText('批次已取消')
-    await expect(page.locator('.detail-header .el-tag').first()).toHaveText('已取消')
-    await expect(page.getByText('批次已取消；原因：经理重新组批')).toBeVisible()
+    await expect(page.locator('.detail-header h3')).toHaveText('JS20261115024')
 
     const [batchCsv] = await Promise.all([
       page.waitForEvent('download'),
