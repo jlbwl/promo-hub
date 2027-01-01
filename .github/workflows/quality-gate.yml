@@ -1,7 +1,12 @@
 name: 质量门（复用）
 
-# CI 与部署共用的唯一质量门：审计生产依赖、类型检查、Lint、带覆盖率的单测。
+# CI 与部署共用的唯一质量门：审计生产依赖、类型检查、Lint、带覆盖率的单测，
+# 以及发布必须依赖的真实库与结算前端门禁。
 # 任一检查项调整只改这里，避免 .github/workflows/ci.yml 与 deploy.yml 各自维护一套后漂移。
+#
+# 为什么迁移冒烟与核心结算真实库用例放在这里：
+# 迁移链在空库跑不起来、或交款复核/撤销/并发入批在真实 MySQL 上失效，都会直接
+# 让线上资金记账出错，必须阻断发布而不是只在 CI 里「观察」。
 on:
   workflow_call:
 
@@ -12,7 +17,25 @@ jobs:
   quality:
     name: 代码质量检查
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 单测 + 迁移冒烟 + 核心真实库用例 + 结算 E2E 串行执行，先按 40 分钟兜底
+    timeout-minutes: 40
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      TEST_DB_HOST: 127.0.0.1
+      TEST_DB_PORT: '3306'
+      TEST_DB_USER: root
+      TEST_DB_PASSWORD: ''
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -43,6 +66,43 @@ jobs:
       # 必须带覆盖率：部署门禁与 CI 使用同一入口，避免覆盖率跌破阈值仍可上线。
       - name: Test & Coverage
         run: pnpm test:coverage
+
+      # 空库全量迁移 + 关键 JOIN 冒烟：迁移链在 MySQL 8 空库失败（如排序规则 1267）会直接阻断发布。
+      - name: 空库全量迁移冒烟（阻塞）
+        run: pnpm test:migration-smoke
+
+      # 核心结算真实库用例：交款复核分支（manager_only → completed / legacy → funded）、
+      # 经理撤销、并发入批、并发建批发号唯一性、往期挂账抵扣，全部在单元测试里被 mock 覆盖不到，
+      # 因此这里阻塞执行，不允许用 continue-on-error 观察。
+      - name: 核心结算真实库集成测试（阻塞）
+        env:
+          RUN_DB_INTEGRATION: '1'
+        run: pnpm exec vitest run apps/api/src/__tests__/integration/settlementBatch.integration.test.ts
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: 启动管理端 / 经理端 dev server
+        run: |
+          nohup pnpm --filter @promo/admin dev > /tmp/admin-dev.log 2>&1 &
+          nohup pnpm --filter @promo/manager dev > /tmp/manager-dev.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:3001/admin/ >/dev/null && curl -sf http://localhost:3002/manager/ >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo '--- admin dev log ---'; tail -40 /tmp/admin-dev.log
+          echo '--- manager dev log ---'; tail -40 /tmp/manager-dev.log
+          exit 1
+
+      - name: 结算前端用例（全量，阻塞）
+        run: |
+          # 管理端批次列表/筛选/复核通过/驳回/打款到账/部分打款与超额拦截/导出对账，
+          # 经理端建批与登记付款、撤批入口，移动端 375/320 的勾选、底部操作区、详情与弹层。
+          # 用例自带 Mock 路由，不连后端与数据库，因此全量跑不需要额外服务；
+          # 失败直接阻断发布，不允许放宽断言、skip 或加回 continue-on-error 凑绿。
+          pnpm exec playwright test -c playwright.settlement.config.ts
 
       # 供 PR 的变更行覆盖率作业复用，避免重复跑全量测试。
       - name: Upload coverage report

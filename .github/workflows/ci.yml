@@ -98,10 +98,11 @@ jobs:
           DIFF_BASE: origin/${{ github.base_ref }}
         run: node scripts/ci/diff-coverage.mjs --base "$DIFF_BASE" --threshold 50
 
-  # 真实 MySQL 集成测试：财务域用例先以非阻塞方式观察稳定性，
-  # 空库迁移冒烟已拆为独立阻塞作业（migration-smoke）。
+  # 真实 MySQL 集成测试的全量观察作业：非阻塞，用于尽早发现 settle / 佣金 / 平台应收
+  # 等其它集成用例的漂移。核心结算用例（settlementBatch）与空库迁移冒烟已在
+  # quality-gate.yml 内阻塞执行，迁移与核心结算的发布门禁不依赖本作业。
   db-integration:
-    name: 真实库集成测试（非阻塞）
+    name: 真实库集成测试（全量观察，非阻塞）
     runs-on: ubuntu-latest
     timeout-minutes: 20
     continue-on-error: true
@@ -142,98 +143,6 @@ jobs:
         env:
           RUN_DB_INTEGRATION: '1'
         run: pnpm exec vitest run apps/api/src/__tests__/integration
-
-  # 空库全量迁移冒烟：阻塞门禁。
-  # 迁移链在空库失败会直接阻断线上发布，必须在 PR 阶段暴露，不能再依赖非阻塞作业“观察”。
-  migration-smoke:
-    name: 空库全量迁移冒烟（阻塞）
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    services:
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
-    env:
-      TEST_DB_HOST: 127.0.0.1
-      TEST_DB_PORT: '3306'
-      TEST_DB_USER: root
-      TEST_DB_PASSWORD: ''
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
-
-      - name: Setup Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: 空库全量迁移冒烟
-        run: pnpm test:migration-smoke
-
-  # 结算前端用例：跑 tests/settlement 全量（管理端 + 经理端桌面/移动端），
-  # 复用 Mock 路由，只需起本地 dev server，不依赖后端与数据库。
-  #
-  # 阻塞项：全量用例即回归门，失败直接让 CI 变红，不再有 E2E_BLOCKING 之类的
-  # 非阻塞开关。若某条用例在 CI 环境确实不稳定，必须查清根因后修用例或修产品，
-  # 不允许用放宽断言、skip 或重新加回 continue-on-error 的方式凑绿。
-  e2e-settlement:
-    name: 结算前端用例（阻塞）
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
-
-      - name: Setup Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
-
-      - name: 启动管理端 / 经理端 dev server
-        run: |
-          nohup pnpm --filter @promo/admin dev > /tmp/admin-dev.log 2>&1 &
-          nohup pnpm --filter @promo/manager dev > /tmp/manager-dev.log 2>&1 &
-          for i in $(seq 1 60); do
-            if curl -sf http://localhost:3001/admin/ >/dev/null && curl -sf http://localhost:3002/manager/ >/dev/null; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo '--- admin dev log ---'; tail -40 /tmp/admin-dev.log
-          echo '--- manager dev log ---'; tail -40 /tmp/manager-dev.log
-          exit 1
-
-      - name: 结算前端用例（全量）
-        run: |
-          # 全量 14 条：管理端批次列表/复核/驳回/打款到账/部分打款与超额拦截/导出对账，
-          # 经理端建批与登记付款、撤批入口、移动端 375/320 的勾选、底部操作区、详情与弹层。
-          # 用例自带 Mock 路由，不连后端与数据库，因此全量跑不需要额外服务。
-          pnpm exec playwright test -c playwright.settlement.config.ts
 
   # 线上只读冒烟：三端页面可达 + 登录表单渲染 + API 健康，不登录、不写数据。
   e2e-smoke:
