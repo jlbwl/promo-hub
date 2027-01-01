@@ -2351,6 +2351,7 @@ export type OffsetSettlementTxResult =
         | 'OFFSET_ORDER_NOT_FOUND'
         | 'OFFSET_ORDER_PAYEE_MISMATCH'
         | 'OFFSET_ORDER_REFUND_MISSING'
+        | 'OFFSET_AMOUNT_EXCEEDS_REFUND'
     }
 
 /** 按原流水整额生成负数行；原流水金额与快照保持不变 */
@@ -2498,6 +2499,25 @@ export async function offsetSettlementTx(
 ): Promise<OffsetSettlementTxResult> {
   try {
     return await withTransaction(async (conn) => {
+      const [locatorRows] = await conn.query(
+        'SELECT orderId FROM commission_settlements WHERE id = ? LIMIT 1',
+        [input.settlementId]
+      )
+      const locator = (locatorRows as Array<{ orderId?: string }>)[0]
+      if (!locator?.orderId) return { ok: false, reason: 'SETTLEMENT_NOT_FOUND' } as const
+
+      // 固定订单锁顺序，序列化同一欠款订单上的抵扣与退款登记，避免并发超额抵扣。
+      const orderIds = [...new Set([locator.orderId, input.offsetOrderId])].sort()
+      const lockedOrders = new Map<string, { id?: string; userPhone?: string | null }>()
+      for (const orderId of orderIds) {
+        const [orderRows] = await conn.query(
+          'SELECT id, userPhone FROM orders WHERE id = ? AND deleted = 0 LIMIT 1 FOR UPDATE',
+          [orderId]
+        )
+        const order = (orderRows as Array<{ id?: string; userPhone?: string | null }>)[0]
+        if (order?.id) lockedOrders.set(orderId, order)
+      }
+
       const locked = await lockStageSettlementTx(conn, input.settlementId)
       if (!locked.ok) return locked
 
@@ -2513,11 +2533,7 @@ export async function offsetSettlementTx(
         return { ok: false, reason: 'OFFSET_ORDER_INVALID' } as const
       }
 
-      const [offsetOrderRows] = await conn.query(
-        'SELECT id, userPhone FROM orders WHERE id = ? AND deleted = 0 LIMIT 1',
-        [input.offsetOrderId]
-      )
-      const offsetOrder = (offsetOrderRows as Array<{ id?: string; userPhone?: string | null }>)[0]
+      const offsetOrder = lockedOrders.get(input.offsetOrderId)
       if (!offsetOrder?.id) {
         return { ok: false, reason: 'OFFSET_ORDER_NOT_FOUND' } as const
       }
@@ -2529,11 +2545,28 @@ export async function offsetSettlementTx(
       }
 
       const [refundRows] = await conn.query(
-        'SELECT id FROM order_refunds WHERE orderId = ? LIMIT 1',
+        'SELECT COALESCE(SUM(amountCents), 0) AS refundCents FROM order_refunds WHERE orderId = ?',
         [input.offsetOrderId]
       )
-      if (!(refundRows as Array<{ id?: string }>)[0]?.id) {
+      const refundCents = Number(
+        (refundRows as Array<{ refundCents?: number | string }>)[0]?.refundCents
+      )
+      if (!Number.isFinite(refundCents) || refundCents <= 0) {
         return { ok: false, reason: 'OFFSET_ORDER_REFUND_MISSING' } as const
+      }
+
+      const [offsetRows] = await conn.query(
+        `SELECT COALESCE(SUM(ABS(amountCents)), 0) AS offsetCents
+         FROM commission_settlements WHERE direction = -1 AND offsetOrderId = ?`,
+        [input.offsetOrderId]
+      )
+      const alreadyOffsetCents = Number(
+        (offsetRows as Array<{ offsetCents?: number | string }>)[0]?.offsetCents
+      )
+      const remainingCents = refundCents - (Number.isFinite(alreadyOffsetCents) ? alreadyOffsetCents : 0)
+      const amountCents = Math.abs(Number(settlement.amountCents) || 0)
+      if (amountCents > remainingCents) {
+        return { ok: false, reason: 'OFFSET_AMOUNT_EXCEEDS_REFUND' } as const
       }
 
       const reversalSettlementId = await insertReversalSettlementTx(conn, {
@@ -2542,12 +2575,12 @@ export async function offsetSettlementTx(
         offsetOrderId: input.offsetOrderId,
         createdBy: input.adminId,
       })
-      const amountCents = -Math.abs(Number(settlement.amountCents) || 0)
+      const operationAmountCents = -amountCents
       await insertOperationTx(conn, {
         settlementId: settlement.id,
         orderId: settlement.orderId,
         action: 'offset',
-        amountCents,
+        amountCents: operationAmountCents,
         operator: input,
         remark: input.remark || `人工抵扣：欠款订单 ${input.offsetOrderId}`,
       })

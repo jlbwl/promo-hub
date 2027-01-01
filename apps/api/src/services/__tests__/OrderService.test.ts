@@ -5,6 +5,11 @@ import { orderService, ALLOWED_TRANSITIONS } from '../OrderService.js'
 vi.spyOn(console, 'log').mockImplementation(() => {})
 vi.spyOn(console, 'error').mockImplementation(() => {})
 
+vi.mock('../../utils/redisLock.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../utils/redisLock.js')>()
+  return { ...actual, withRedisLock: vi.fn(actual.withRedisLock) }
+})
+
 // Mock data module
 vi.mock('../../data/index.js', () => ({
   readProducts: vi.fn(),
@@ -64,6 +69,7 @@ import {
   readMergedOrders
 } from '../../data/index.js'
 import { query } from '../../db.js'
+import { LockTimeoutError, withRedisLock } from '../../utils/redisLock.js'
 
 describe('OrderService', () => {
   beforeEach(() => {
@@ -374,6 +380,26 @@ describe('OrderService', () => {
           withinSeconds: 180,
         })
       )
+    })
+
+    it('抢锁超时时拒绝第二次提交，不无锁生成重复订单', async () => {
+      vi.mocked(withRedisLock).mockRejectedValueOnce(
+        new LockTimeoutError('order:dedupe:compound:u1:p1:中行三方一拖三数据单')
+      )
+
+      await expect(orderService.createOrder({ ...base })).rejects.toMatchObject({
+        name: 'AppError',
+        statusCode: 409,
+        message: '相同复合码订单正在提交，请稍后重试',
+        details: { reason: 'ORDER_COMPOUND_BUSY' },
+      })
+      expect(withRedisLock).toHaveBeenCalledWith(
+        'order:dedupe:compound:u1:p1:中行三方一拖三数据单',
+        expect.any(Function),
+        { ttlSeconds: 15, failOnTimeout: true }
+      )
+      expect(findRecentOrderForCompoundWindow).not.toHaveBeenCalled()
+      expect(insertOrder).not.toHaveBeenCalled()
     })
 
     it('窗口未命中（换了客户姓名/手机号）时独立成单', async () => {

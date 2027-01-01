@@ -223,11 +223,11 @@ describe('POST /admin/publishers 开通与留痕', () => {
     })
 
     expect(result.status).toBe(200)
-    // access token 链路不带 nickname，审核人沿用「入驻审核」同一口径：昵称缺失时落手机号
+    // 鉴权每次读取数据库当前身份，审核人使用最新昵称，不信任旧 JWT 中的身份快照
     expect(serviceMock.openForUser).toHaveBeenCalledWith({
       userId: 'u1',
       remark: '已核验营业执照与法人身份',
-      handledBy: '13800000000',
+      handledBy: '管理员A',
     })
     expect(auditMock.logAdminOperation).toHaveBeenCalledWith(
       expect.objectContaining({ user: expect.objectContaining({ id: 'a1' }) }),

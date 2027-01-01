@@ -1917,7 +1917,9 @@ async function settleRolledPrepayTx(
     header: TeamTailSettlementRecord
     operator: TeamTailSettlementOperator
   }
-): Promise<{ ok: true; settlementId: string } | { ok: false; reason: PayFailureReason }> {
+): Promise<
+  { ok: true; settlementId: string; settled: boolean } | { ok: false; reason: PayFailureReason }
+> {
   const remark = `预付未单独打款，随团队尾款结算单 ${input.header.settlementNo} 一并支付`
   const operatorFields = {
     adminId: input.operator.id,
@@ -1993,7 +1995,7 @@ async function settleRolledPrepayTx(
     toPaidInput(prepay.id, input.operator, remark)
   )
   if (!paid.ok) return { ok: false, reason: mapTailPaidFailure(paid.reason) }
-  return { ok: true, settlementId: prepay.id }
+  return { ok: true, settlementId: prepay.id, settled: paid.settled }
 }
 
 async function readSnapshotIdTx(conn: TxConn, orderId: string): Promise<string> {
@@ -2356,8 +2358,26 @@ export async function payTeamTailSettlement(params: {
         const actions = await readTailActionsTx(conn, tail.id)
         const state = deriveStageState(actions)
         if (state === 'paid') {
-          // 快照已扣减的逐单尾款：只跳过，不再付一次
-          if (item.paidTailDeductionCents > 0) continue
+          if (item.paidTailDeductionCents > 0) {
+            // 尾款此前已逐单支付，但并入的预付仍需随本批结清，不能重复支付尾款。
+            if (foldedPrepayCents > 0) {
+              const prepay = await settleRolledPrepayTx(conn, {
+                item,
+                order,
+                amountCents: foldedPrepayCents,
+                completedAt,
+                header,
+                operator: params.operator,
+              })
+              if (!prepay.ok) {
+                throw new TeamTailTxAbort(prepay.reason, { orderId: item.orderId })
+              }
+              if (!prepay.settled) unsettledOrderCount += 1
+              paidOrderCount += 1
+              paidTailCents += item.qualifiedTailCents
+            }
+            continue
+          }
           throw new TeamTailTxAbort('TAIL_ALREADY_PAID', { orderId: item.orderId })
         }
         if (state !== 'pending') {

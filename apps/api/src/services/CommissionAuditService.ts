@@ -98,6 +98,45 @@ interface CachedPreview {
   rows: CommissionAuditPreviewRow[]
 }
 
+const PREVIEW_ROW_STATUSES = new Set([
+  'matched',
+  'suggested',
+  'ambiguous',
+  'conflict',
+  'not_found',
+  'already_reviewed',
+  'duplicate',
+  'reject',
+])
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+/** 只放行提交链路实际消费的字段，避免畸形缓存被当成有效预览认领 */
+function hasPreviewRowShape(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  if (typeof value.rowKey !== 'string') return false
+  if (value.orderId !== null && typeof value.orderId !== 'string') return false
+  if (typeof value.status !== 'string' || !PREVIEW_ROW_STATUSES.has(value.status)) return false
+  if (value.rejectReason !== undefined && typeof value.rejectReason !== 'string') return false
+  return Array.isArray(value.candidates) && value.candidates.every(
+    (candidate) => isRecord(candidate) && typeof candidate.orderId === 'string'
+  )
+}
+
+function toCachedPreview(value: unknown): CachedPreview | null {
+  if (!isRecord(value)) return null
+  if (typeof value.managerId !== 'string' || !value.managerId) return null
+  if (typeof value.createdAt !== 'number' || !Number.isFinite(value.createdAt)) return null
+  if (!Array.isArray(value.rows) || !value.rows.every(hasPreviewRowShape)) return null
+  return {
+    managerId: value.managerId,
+    createdAt: value.createdAt,
+    rows: value.rows as CommissionAuditPreviewRow[],
+  }
+}
+
 const previewCacheKey = (managerId: string, batchToken: string): string =>
   `commission-audit:preview:${managerId}:${batchToken}`
 const uploadMarkKey = (managerId: string, fileHash: string): string =>
@@ -122,20 +161,18 @@ function toMatchableOrders(rows: CommissionAuditOrderRow[]): MatchableOrder[] {
 
 /** 截图行 → 池外补查用的关键字段（原样取值，脱敏/位数判断交给数据层） */
 function buildPoolLookupKeys(rows: CommissionAuditRow[]): CommissionAuditPoolLookupKeys {
-  const names: string[] = []
+  const nameScopes: NonNullable<CommissionAuditPoolLookupKeys['nameScopes']> = []
   const phones: string[] = []
   const numbers: string[] = []
-  const brokers: string[] = []
   for (const row of rows) {
-    if (row.customerName) names.push(row.customerName)
+    const broker = row.brokerKey || row.brokerName
+    if (row.customerName) nameScopes.push({ name: row.customerName, ...(broker ? { broker } : {}) })
     if (row.phone) phones.push(row.phone)
     if (row.marginAccount) numbers.push(row.marginAccount)
     if (row.bankCardNo) numbers.push(row.bankCardNo)
     if (row.branchCode) numbers.push(row.branchCode)
-    const broker = row.brokerKey || row.brokerName
-    if (broker) brokers.push(broker)
   }
-  return { names, phones, numbers, brokers }
+  return { nameScopes, phones, numbers }
 }
 
 interface LoadedAuditPool {
@@ -585,7 +622,7 @@ class CommissionAuditService {
       async () => {
         const cache = getCacheService()
         const key = previewCacheKey(input.managerId, batchToken)
-        const cached = await cache.get<CachedPreview>(key)
+        const cached = await cache.getAs(key, toCachedPreview)
         if (!cached || cached.managerId !== input.managerId) return
         await cache.delete(key)
         claimed = true

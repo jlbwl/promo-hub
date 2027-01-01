@@ -130,27 +130,8 @@ function getTokenStore() {
   }
 }
 
-// H8：账号状态校验（60 秒进程内缓存，避免每次请求都查库）
-const ACCOUNT_STATUS_CACHE_TTL = 60 * 1000
-// 缓存条目上限：超过后先清扫过期项，仍超限则按插入顺序淘汰最旧条目，
-// 避免长期运行随用户数增长无限膨胀
-const ACCOUNT_STATUS_CACHE_MAX = 10_000
-const accountStatusCache = new Map<string, { active: boolean; at: number }>()
-
-/** 清扫过期条目；仍超限时淘汰最旧条目（Map 按插入顺序迭代） */
-function pruneAccountStatusCache(): void {
-  const now = Date.now()
-  for (const [key, entry] of accountStatusCache) {
-    if (now - entry.at >= ACCOUNT_STATUS_CACHE_TTL) {
-      accountStatusCache.delete(key)
-    }
-  }
-  while (accountStatusCache.size > ACCOUNT_STATUS_CACHE_MAX) {
-    const oldest = accountStatusCache.keys().next().value
-    if (oldest === undefined) break
-    accountStatusCache.delete(oldest)
-  }
-}
+// 访问令牌每次都按数据库当前身份鉴权，不能缓存角色或账号子类型：
+// 身份降级后，旧 Access Token 必须在下一次请求时失去原权限。
 
 /** 令牌版本键（精确键，不使用任何前缀扫描） */
 function authVersionKey(id: string): string {
@@ -226,6 +207,32 @@ async function readCachedAuthUser(
     }
   }
   return toAuthUser(raw)
+}
+
+function toAuthTokenPair(value: unknown): { token: string; refreshToken: string } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  if (typeof record.token !== 'string' || !record.token) return null
+  if (typeof record.refreshToken !== 'string' || !record.refreshToken) return null
+  return { token: record.token, refreshToken: record.refreshToken }
+}
+
+/** 宽限期令牌对与用户对象一样兼容双重编码，并在返回前校验两个必需字段 */
+async function readCachedAuthTokenPair(
+  cacheService: ReturnType<typeof getTokenStore>,
+  key: string
+): Promise<{ token: string; refreshToken: string } | null> {
+  if (!cacheService) return null
+  const raw = await cacheService.get<unknown>(key)
+  if (!raw) return null
+  if (typeof raw === 'string') {
+    try {
+      return toAuthTokenPair(JSON.parse(raw))
+    } catch {
+      return null
+    }
+  }
+  return toAuthTokenPair(raw)
 }
 
 /**
@@ -304,40 +311,26 @@ class AccountStatusCheckError extends Error {
   }
 }
 
-async function isAccountActive(user: AuthUser): Promise<boolean> {
-  const key = `${user.role}:${user.id}`
-  const cached = accountStatusCache.get(key)
-  if (cached && Date.now() - cached.at < ACCOUNT_STATUS_CACHE_TTL) {
-    return cached.active
-  }
-
-  let active = false
+async function loadAccessIdentity(user: AuthUser): Promise<AuthUser | null> {
   try {
-    if (user.role === 'admin') {
-      const admin = await readAdminById(user.id)
-      active = !!admin && admin.status === 'active'
-    } else if (user.role === 'manager') {
-      const manager = await readManager(user.id)
-      active = !!manager && manager.status === 'active'
-    } else {
-      const targetUser = await readUser(user.id)
-      active = !!targetUser && targetUser.status === 'active'
-    }
+    return await loadCurrentIdentity(user.role, user.id)
   } catch (error) {
-    // B5：数据库异常时 fail-closed，拒绝请求而不是把已禁用账号放行
-    logger.warn('[Auth] 账号状态校验失败，按 fail-closed 拒绝请求', {
+    // B5：数据库异常时 fail-closed，拒绝请求而不是把旧令牌放行
+    logger.warn('[Auth] 账号身份校验失败，按 fail-closed 拒绝请求', {
       userId: user.id,
       role: user.role,
       error: getErrorMessage(error),
     })
     throw new AccountStatusCheckError(error)
   }
+}
 
-  accountStatusCache.set(key, { active, at: Date.now() })
-  if (accountStatusCache.size > ACCOUNT_STATUS_CACHE_MAX) {
-    pruneAccountStatusCache()
-  }
-  return active
+function isSameTokenIdentity(tokenUser: AuthUser, current: AuthUser): boolean {
+  if (tokenUser.role !== current.role) return false
+  return (
+    tokenUser.role !== 'manager' ||
+    (tokenUser.accountType || 'manager') === (current.accountType || 'manager')
+  )
 }
 
 // 生成 JWT Token（Access Token - 短期有效）
@@ -431,8 +424,9 @@ export const authMiddleware = (allowedRoles?: Array<'admin' | 'manager' | 'user'
           // 检查 Access Token 是否已被吊销（登出黑名单）
           const blacklisted = await isAccessTokenBlacklisted(bearerToken)
           if (!blacklisted) {
-            // H8：禁用/删除账号后，已签发的 Access Token 立即失效
-            if (!(await isAccountActive(user))) {
+            // 禁用、删除或身份变更后，已签发的 Access Token 立即失效。
+            const currentIdentity = await loadAccessIdentity(user)
+            if (!currentIdentity) {
               res.status(401).json({
                 code: 401,
                 message: '账号已被禁用或删除，请重新登录',
@@ -440,8 +434,16 @@ export const authMiddleware = (allowedRoles?: Array<'admin' | 'manager' | 'user'
               })
               return
             }
+            if (!isSameTokenIdentity(user, currentIdentity)) {
+              res.status(401).json({
+                code: 401,
+                message: '账号身份已变更，请重新登录',
+                data: null
+              })
+              return
+            }
             if (allowedRoles && allowedRoles.length > 0) {
-              if (!allowedRoles.includes(user.role)) {
+              if (!allowedRoles.includes(currentIdentity.role)) {
                 res.status(403).json({
                   code: 403,
                   message: '您没有权限执行此操作',
@@ -450,7 +452,7 @@ export const authMiddleware = (allowedRoles?: Array<'admin' | 'manager' | 'user'
                 return
               }
             }
-            req.user = user
+            req.user = { ...currentIdentity, token: bearerToken }
             next()
             return
           }
@@ -548,18 +550,10 @@ export async function refreshAuthToken(refreshToken: string): Promise<{ token: s
         if (cachedUser) {
           fromGrace = true
           // 宽限期中存储的是已经刷新后的新 token 对（兼容旧的双编码数据）
-          const rawTokens = await cacheService.get<{ token: string; refreshToken: string } | string>(
+          graceTokens = await readCachedAuthTokenPair(
+            cacheService,
             REFRESH_TOKEN_GRACE_PREFIX + refreshToken + ':tokens'
           )
-          if (typeof rawTokens === 'string') {
-            try {
-              graceTokens = JSON.parse(rawTokens)
-            } catch {
-              graceTokens = null
-            }
-          } else {
-            graceTokens = rawTokens
-          }
         }
       }
     }
@@ -692,12 +686,13 @@ export const attachUser: RequestHandler = async (req, res, next) => {
       if (user) {
         const blacklisted = await isAccessTokenBlacklisted(bearerToken)
         if (!blacklisted) {
-          // H8：禁用/删除账号不赋予请求身份
-          if (!(await isAccountActive(user))) {
+          // 禁用、删除或身份变更的令牌不赋予请求身份。
+          const currentIdentity = await loadAccessIdentity(user)
+          if (!currentIdentity || !isSameTokenIdentity(user, currentIdentity)) {
             next()
             return
           }
-          req.user = user
+          req.user = { ...currentIdentity, token: bearerToken }
           next()
           return
         }

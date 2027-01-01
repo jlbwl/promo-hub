@@ -30,13 +30,44 @@ export function toCsvLine(cells: unknown[]): string {
 }
 
 /**
- * 分块写出一段 CSV：写缓冲满时等待 drain 再继续，
- * 避免大导出把整个文件堆在内存里，也避免一次性拼成超大字符串。
+ * 分块写出一段 CSV：写缓冲满时等待 drain 再继续；
+ * 客户端断开或流失败时立即 reject，避免导出协程永久等待并继续读取数据库。
  */
 export function writeCsvChunk(target: Writable, chunk: string): Promise<void> {
   if (!chunk) return Promise.resolve()
-  if (target.write(chunk)) return Promise.resolve()
-  return new Promise<void>((resolve) => target.once('drain', () => resolve()))
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = (): void => {
+      target.off('drain', onDrain)
+      target.off('error', onError)
+      target.off('close', onClose)
+    }
+    const onDrain = (): void => {
+      cleanup()
+      resolve()
+    }
+    const onError = (error: Error): void => {
+      cleanup()
+      reject(error)
+    }
+    const onClose = (): void => {
+      cleanup()
+      reject(new Error('CSV 输出流已关闭，导出中止'))
+    }
+
+    target.once('drain', onDrain)
+    target.once('error', onError)
+    target.once('close', onClose)
+    if (target.destroyed || target.writableEnded) {
+      onClose()
+      return
+    }
+
+    try {
+      if (target.write(chunk)) onDrain()
+    } catch (error) {
+      onError(error instanceof Error ? error : new Error(String(error)))
+    }
+  })
 }
 
 /**

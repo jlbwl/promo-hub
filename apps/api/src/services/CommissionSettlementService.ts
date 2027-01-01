@@ -629,6 +629,8 @@ export class CommissionSettlementService {
           return throwBadRequest('欠款订单下单人手机号与当前收款人不一致')
         case 'OFFSET_ORDER_REFUND_MISSING':
           return throwConflict('欠款订单尚未登记退款，请先完成退款冲正')
+        case 'OFFSET_AMOUNT_EXCEEDS_REFUND':
+          return throwConflict('抵扣金额超过欠款订单剩余可抵金额')
         default:
           return throwConflict('结算单状态已变化，请刷新后重试')
       }

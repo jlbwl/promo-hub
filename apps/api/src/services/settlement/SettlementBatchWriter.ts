@@ -376,6 +376,13 @@ export class SettlementBatchWriter {
     return this.detailReader.getBatchDetail(batchId, operator)
   }
 
+  private isFundingReviewApproved(batch: SettlementBatchRow): boolean {
+    return (
+      batch.status === BATCH_STATUS.FUNDED ||
+      (batch.settleMode === 'manager_only' && batch.status === BATCH_STATUS.COMPLETED)
+    )
+  }
+
   async reviewFunding(
     batchId: string,
     action: 'approve' | 'reject',
@@ -389,7 +396,7 @@ export class SettlementBatchWriter {
     if (action === 'reject' && !String(remark || '').trim()) {
       throwBadRequest('驳回时必须填写原因')
     }
-    if (batch.status === BATCH_STATUS.FUNDED && action === 'approve') {
+    if (action === 'approve' && this.isFundingReviewApproved(batch)) {
       return this.detailReader.getBatchDetail(batchId, operator)
     }
     if (batch.status !== BATCH_STATUS.FUNDED_PENDING_REVIEW) {
@@ -404,7 +411,7 @@ export class SettlementBatchWriter {
     )
     if (result !== 'ok') {
       const latest = await readSettlementBatch(batchId)
-      if (latest?.status === BATCH_STATUS.FUNDED && action === 'approve') {
+      if (latest && action === 'approve' && this.isFundingReviewApproved(latest)) {
         return this.detailReader.getBatchDetail(batchId, operator)
       }
       conflict('INVALID_BATCH_STATUS', '批次状态已变化，请刷新后重试')

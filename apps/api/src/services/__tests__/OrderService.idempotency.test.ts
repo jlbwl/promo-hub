@@ -37,6 +37,7 @@ vi.mock('../../db.js', () => {
 
 import { readProduct, insertOrder } from '../../data/index.js'
 import { query } from '../../db.js'
+import { getCacheService } from '../cache/index.js'
 
 /**
  * 做单幂等：同一 Idempotency-Key 重复提交只允许产生一单。
@@ -129,5 +130,17 @@ describe('OrderService.createOrder 幂等保护', () => {
 
     expect(insertOrder).toHaveBeenCalledTimes(2)
     expect(retried.order.id).toBeTruthy()
+  })
+
+  it('幂等结果缓存结构损坏时返回可重试错误，不按未命中重复建单', async () => {
+    const data = { ...base, userId: 'u_idem_bad_cache', idempotencyKey: 'key-bad-cache' }
+    const resultKey = 'order:idem:result:u_idem_bad_cache::key-bad-cache'
+    await getCacheService().set(resultKey, {}, 600)
+
+    await expect(orderService.createOrder(data)).rejects.toMatchObject({
+      statusCode: 500,
+      details: { reason: 'ORDER_IDEMPOTENCY_CACHE_INVALID', retryable: true },
+    })
+    expect(insertOrder).not.toHaveBeenCalled()
   })
 })

@@ -973,6 +973,53 @@ describe('团队尾款打款', () => {
     expect(state.orders[0].status).toBe('settled')
   })
 
+  it('逐单尾款已付但并入预付待付时只补付预付', async () => {
+    const state = makeState({
+      header: baseHeader({
+        status: 'confirmed',
+        qualifiedTailCents: 300,
+        netAmountCents: 300,
+        prepayRolledIntoTailCents: 300,
+        paidTailDeductionCents: 700,
+      }),
+      items: [
+        baseItem({
+          snapshotTailCents: 1000,
+          snapshotPrepayCents: 300,
+          prepayRolledIntoTailCents: 300,
+          prepayStatus: 'pending',
+          paidTailDeductionCents: 700,
+          qualifiedTailCents: 300,
+          netCents: 300,
+        }),
+      ],
+      tails: [{ id: 'cs_tail', orderId: 'o1', amountCents: 700, settleStage: 'tail' }],
+      prepays: [{ id: 'cs_prepay', orderId: 'o1', amountCents: 300, settleStage: 'prepay' }],
+      operations: [{ settlementId: 'cs_tail', orderId: 'o1', action: 'mark_paid' }],
+    })
+    install(state)
+
+    const result = await payTeamTailSettlement({
+      id: 'tts1',
+      amountCents: 300,
+      ...VOUCHER,
+      remark: '补付并入预付',
+      operator: ADMIN,
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.paidOrderCount).toBe(1)
+    expect(result.paidTailCents).toBe(300)
+    expect(result.unsettledOrderCount).toBe(0)
+    expect(state.header.status).toBe('paid')
+    expect(state.header.paidAmountCents).toBe(300)
+    expect(
+      state.operations.map((row) => `${row.settlementId}:${row.action}`).sort()
+    ).toEqual(['cs_prepay:mark_paid', 'cs_tail:mark_paid'].sort())
+    expect(state.orders[0].status).toBe('settled')
+  })
+
   it('逐单已打款且快照已扣减时只跳过不重付', async () => {
     const state = makeState({
       header: baseHeader({

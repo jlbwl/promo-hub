@@ -303,14 +303,12 @@ export async function readCommissionAuditOrderPool(
 
 /** 池外补查用的关键字段（均来自截图原文，可能带脱敏） */
 export interface CommissionAuditPoolLookupKeys {
-  /** 客户姓名：明文等值，脱敏按可见字收窄 */
-  names?: string[]
+  /** 姓名与所属券商必须保持行级对应，不能跨行套用其他券商 */
+  nameScopes?: Array<{ name: string; broker?: string }>
   /** 手机号：明文等值，可见段按前后缀收窄 */
   phones?: string[]
   /** 保证金账号 / 银行卡号 / 营业部代码：按可见数字在 fundAccount 与备注里查 */
   numbers?: string[]
-  /** 截图券商（如「中泰」）：只用于收窄可见字过短的脱敏姓名，不单独作为查询条件 */
-  brokers?: string[]
 }
 
 /** `prefix%` / `%suffix` / `prefix%suffix`（已转义，配合 SQL 的 ESCAPE '!'） */
@@ -348,7 +346,7 @@ function numberClause(pattern: LookupPattern): { sql: string; params: string[] }
  *
  * 边界：
  * - 仍然只按 managerId 过滤，绝不跨渠道；
- * - 只查池外（excludeIds 在内存里排除，避免 2000 个 id 拼进 SQL）；
+ * - 只查池外（SQL 排除池内 id 后再 LIMIT，避免池内记录占满补查额度）；
  * - 券商只用于收窄「可见字过短的脱敏姓名（如 `陈*`）」，不单独作为条件，
  *   否则会把该券商全部订单拉进池子，反而让别的行匹配变模糊。
  */
@@ -366,9 +364,15 @@ export async function readCommissionAuditOrdersOutsidePool(
     params.push(...values)
   }
 
-  const brokers = (keys.brokers ?? []).map((item) => String(item ?? '').trim()).filter(Boolean)
+  const seenNameScopes = new Set<string>()
+  for (const scope of keys.nameScopes ?? []) {
+    const name = String(scope.name ?? '').trim()
+    const broker = String(scope.broker ?? '').trim()
+    if (!name) continue
+    const scopeKey = `${name}\0${broker}`
+    if (seenNameScopes.has(scopeKey)) continue
+    seenNameScopes.add(scopeKey)
 
-  for (const name of new Set((keys.names ?? []).map((item) => String(item ?? '').trim()).filter(Boolean))) {
     const pattern = buildNameLookupPattern(name)
     if (!pattern) continue
     if (pattern.exact) {
@@ -376,9 +380,9 @@ export async function readCommissionAuditOrdersOutsidePool(
       continue
     }
     const visible = (pattern.prefix?.length ?? 0) + (pattern.suffix?.length ?? 0)
-    // 可见字过短的脱敏姓名（`陈*`、`鲁*锋`）单独 LIKE 太宽，用截图券商收窄
-    if (visible <= 2 && brokers.length > 0) {
-      const brokerPattern = likeContains(brokers[0])
+    // 可见字过短的脱敏姓名只用该截图行的券商收窄，不能套用批次第一条券商
+    if (visible <= 2 && broker) {
+      const brokerPattern = likeContains(broker)
       push(
         `(userName LIKE ? ESCAPE '!' AND (optionLabel LIKE ? ESCAPE '!' OR remark LIKE ? ESCAPE '!'))`,
         [likePatternOf(pattern), brokerPattern, brokerPattern]
@@ -404,13 +408,17 @@ export async function readCommissionAuditOrdersOutsidePool(
 
   if (clauses.length === 0) return { rows: [], truncated: false }
 
-  const excluded = new Set(excludeIds)
+  const excluded = [...new Set(excludeIds.filter(Boolean))]
+  const excludedIds = new Set(excluded)
+  const exclusionClause = excluded.length > 0
+    ? ` AND id NOT IN (${excluded.map(() => '?').join(', ')})`
+    : ''
   const sql = `SELECT id, productName, optionLabel, userName, userPhone, remark, fundAccount, productPrice, productPriceCents, status, createdAt, deleted
      FROM orders
-     WHERE managerId = ? AND status <> 'merged' AND (${clauses.join(' OR ')})
+     WHERE managerId = ? AND status <> 'merged'${exclusionClause} AND (${clauses.join(' OR ')})
      ORDER BY createdAt DESC
      LIMIT ?`
-  const raw = (await query(sql, [managerId, ...params, limit])) as Array<{
+  const raw = (await query(sql, [managerId, ...excluded, ...params, limit])) as Array<{
     id: string
     productName?: string | null
     optionLabel?: string | null
@@ -426,7 +434,7 @@ export async function readCommissionAuditOrdersOutsidePool(
   }>
 
   const rows = raw
-    .filter((row) => !excluded.has(row.id))
+    .filter((row) => !excludedIds.has(row.id))
     .map((row) => ({
       id: row.id,
       productName: row.productName || '',

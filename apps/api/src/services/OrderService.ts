@@ -62,11 +62,28 @@ import type { DeletionBlocker, MergedOrderDetail, MergedOrderDetailResult, Produ
 import { getOrderDeletionBlockers, ORDER_FINANCIAL_REFERENCES } from './DeletionGuardService.js'
 import { productTeamScopeService } from './ProductTeamScopeService.js'
 import { formatMySQLDateTime } from '../data/utils.js'
-import { withRedisLock } from '../utils/redisLock.js'
+import { LockTimeoutError, withRedisLock } from '../utils/redisLock.js'
 
 // 同一去重键的下单串行执行（2.1：改为 Redis 跨进程锁，Redis 不可用时降级为进程内）
-async function withOrderDedupeLock<T>(key: string, task: () => Promise<T>): Promise<T> {
-  return withRedisLock(`order:dedupe:${key}`, task, { ttlSeconds: 15 })
+async function withOrderDedupeLock<T>(
+  key: string,
+  task: () => Promise<T>,
+  options: { failOnTimeout?: boolean } = {}
+): Promise<T> {
+  try {
+    return await withRedisLock(`order:dedupe:${key}`, task, {
+      ttlSeconds: 15,
+      failOnTimeout: options.failOnTimeout,
+    })
+  } catch (error) {
+    if (!(error instanceof LockTimeoutError)) throw error
+    throw new AppError(
+      '相同复合码订单正在提交，请稍后重试',
+      ErrorCode.CONFLICT,
+      HttpStatus.CONFLICT,
+      { reason: 'ORDER_COMPOUND_BUSY' }
+    )
+  }
 }
 
 // MySQL 唯一索引冲突（orders.dedupeKey）：并发下单时由数据库兜底
@@ -445,6 +462,23 @@ interface OrderCreateResult {
   remainingStock: number
 }
 
+const ORDER_CREATE_STATUSES = new Set(['pending', 'approved', 'rejected', 'pending_payment', 'settled', 'merged'])
+
+function toCachedOrderCreateResult(value: unknown): OrderCreateResult | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const result = value as Record<string, unknown>
+  const order = result.order
+  if (!order || typeof order !== 'object' || Array.isArray(order)) return null
+  const row = order as Record<string, unknown>
+  for (const field of ['id', 'productId', 'userId', 'managerId', 'productName', 'createdAt']) {
+    if (typeof row[field] !== 'string') return null
+  }
+  if (!row.id || typeof row.status !== 'string' || !ORDER_CREATE_STATUSES.has(row.status)) return null
+  if (typeof row.productPrice !== 'number' || !Number.isFinite(row.productPrice)) return null
+  if (typeof result.remainingStock !== 'number' || !Number.isFinite(result.remainingStock)) return null
+  return value as unknown as OrderCreateResult
+}
+
 /** 订单业务状态（merged 为重复单合并后的只读底账状态） */
 export type OrderStatus =
   | 'pending'
@@ -610,8 +644,18 @@ export class OrderServiceImpl implements OrderService {
     return withRedisLock(
       lockKey,
       async () => {
-        const cached = await cache.get<OrderCreateResult>(resultKey)
-        if (cached) return cached
+        const cached = await cache.get<unknown>(resultKey)
+        if (cached !== null) {
+          const valid = toCachedOrderCreateResult(cached)
+          if (valid) return valid
+          // 坏缓存不能当未命中：原订单可能已创建，继续写库会造成真实重复订单
+          throw new AppError(
+            '下单结果暂时无法确认，请稍后使用相同幂等键重试',
+            ErrorCode.INTERNAL_SERVER_ERROR,
+            HttpStatus.INTERNAL_SERVER_ERROR,
+            { reason: 'ORDER_IDEMPOTENCY_CACHE_INVALID', retryable: true }
+          )
+        }
 
         const result = await this.performCreateOrder(orderData)
         // 成功才缓存；失败不写，允许调用方用同一个键重试
@@ -876,7 +920,9 @@ export class OrderServiceImpl implements OrderService {
             return { ...merged, mergedByWindow: true }
           }
           return createStandaloneOrder()
-        }
+        },
+        // 复合码没有 dedupeKey 唯一索引兜底，超时绝不能无锁放行。
+        { failOnTimeout: true }
       )
     }
 

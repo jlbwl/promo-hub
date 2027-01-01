@@ -432,8 +432,8 @@ describe('跟进接口权限（manager / admin，且不放开解密）', () => {
     expect(status.status).toBe(200)
     expect(status.body.data?.followStatus).toBe(3)
     expect(addLeadFollow).toHaveBeenCalledWith(
-      // Bearer 直连时 JWT 里没有昵称，操作人回落为账号 id（与解密审计同口径）
-      expect.objectContaining({ leadId: 'lead_1', operator: 'manager_1', followType: '电话' })
+      // 鉴权每次读取数据库当前身份，操作人使用最新昵称，不信任旧 JWT 中的身份快照
+      expect.objectContaining({ leadId: 'lead_1', operator: '渠道经理', followType: '电话' })
     )
     // 跟进权限不放宽解密：manager 仍然只能看掩码
     const reveal = await request('POST', '/api/admin/leads/lead_1/reveal-phone', MANAGER_TOKEN(), REASON)

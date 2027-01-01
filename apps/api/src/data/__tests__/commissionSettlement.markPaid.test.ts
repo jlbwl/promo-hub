@@ -599,11 +599,14 @@ describe('offsetSettlementTx 人工抵扣', () => {
   it('校验欠款订单后写负数流水和 offset 动作', async () => {
     const conn = setupConn([
       [[{ orderId: 'o1' }]],
+      [[{ id: 'o1', userPhone: '13400000000' }]],
+      [[{ id: 'o_debt', userPhone: '13400000000' }]],
+      [[{ orderId: 'o1' }]],
       [[{ id: 'o1' }]],
       [[prepayRow]],
       [[]],
-      [[{ id: 'o_debt', userPhone: '13400000000' }]],
-      [[{ id: 'orf_debt' }]],
+      [[{ refundCents: 10000 }]],
+      [[{ offsetCents: 4000 }]],
       [writeResult],
       [writeResult],
     ])
@@ -636,10 +639,12 @@ describe('offsetSettlementTx 人工抵扣', () => {
   it('收款人手机号不一致时拒绝抵扣', async () => {
     setupConn([
       [[{ orderId: 'o1' }]],
+      [[{ id: 'o1', userPhone: '13400000000' }]],
+      [[{ id: 'o_debt', userPhone: '13500000000' }]],
+      [[{ orderId: 'o1' }]],
       [[{ id: 'o1' }]],
       [[prepayRow]],
       [[]],
-      [[{ id: 'o_debt', userPhone: '13500000000' }]],
     ])
     const result = await offsetSettlementTx({
       settlementId: 'cs_1',
@@ -653,11 +658,13 @@ describe('offsetSettlementTx 人工抵扣', () => {
   it('欠款订单没有退款登记时拒绝抵扣', async () => {
     setupConn([
       [[{ orderId: 'o1' }]],
+      [[{ id: 'o1', userPhone: '13400000000' }]],
+      [[{ id: 'o_debt', userPhone: '13400000000' }]],
+      [[{ orderId: 'o1' }]],
       [[{ id: 'o1' }]],
       [[prepayRow]],
       [[]],
-      [[{ id: 'o_debt', userPhone: '13400000000' }]],
-      [[]],
+      [[{ refundCents: 0 }]],
     ])
     const result = await offsetSettlementTx({
       settlementId: 'cs_1',
@@ -668,8 +675,37 @@ describe('offsetSettlementTx 人工抵扣', () => {
     expect(result).toEqual({ ok: false, reason: 'OFFSET_ORDER_REFUND_MISSING' })
   })
 
+  it('抵扣金额超过剩余退款时拒绝新增负数流水', async () => {
+    const conn = setupConn([
+      [[{ orderId: 'o1' }]],
+      [[{ id: 'o1', userPhone: '13400000000' }]],
+      [[{ id: 'o_debt', userPhone: '13400000000' }]],
+      [[{ orderId: 'o1' }]],
+      [[{ id: 'o1' }]],
+      [[prepayRow]],
+      [[]],
+      [[{ refundCents: 10000 }]],
+      [[{ offsetCents: 5000 }]],
+    ])
+    const result = await offsetSettlementTx({
+      settlementId: 'cs_1',
+      offsetOrderId: 'o_debt',
+      remark: '',
+      ...operator,
+    })
+    expect(result).toEqual({ ok: false, reason: 'OFFSET_AMOUNT_EXCEEDS_REFUND' })
+    expect(
+      conn.query.mock.calls.some((call) =>
+        String(call[0]).includes('INSERT INTO commission_settlements')
+      )
+    ).toBe(false)
+  })
+
   it('已抵扣流水不允许重复抵扣或标记打款', async () => {
     setupConn([
+      [[{ orderId: 'o1' }]],
+      [[{ id: 'o1', userPhone: '13400000000' }]],
+      [[{ id: 'o_debt', userPhone: '13400000000' }]],
       [[{ orderId: 'o1' }]],
       [[{ id: 'o1' }]],
       [[prepayRow]],

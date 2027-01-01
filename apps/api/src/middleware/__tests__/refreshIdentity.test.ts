@@ -216,3 +216,42 @@ describe('缓存中的 refresh 用户对象做字段校验（D4）', () => {
     await expect(refreshAuthToken(token)).resolves.toBeNull()
   })
 })
+
+describe('宽限期令牌对做字段校验', () => {
+  const user: AuthUser = { id: 'u_grace', phone: '13900000006', role: 'user' }
+
+  beforeEach(() => {
+    store.clear()
+    vi.clearAllMocks()
+    dataMock.readUser.mockResolvedValue(activeUser(user.id, user.phone))
+  })
+
+  async function createGraceEntry() {
+    const oldToken = await generateRefreshToken(user)
+    const tokens = await refreshAuthToken(oldToken)
+    expect(tokens).not.toBeNull()
+    return { oldToken, tokens: tokens!, key: `refresh_token_grace:${oldToken}:tokens` }
+  }
+
+  it.each([
+    ['空对象', {}],
+    ['空 token 与非字符串 refreshToken', { token: '', refreshToken: 123 }],
+  ])('%s时不得直接返回畸形令牌对', async (_label, malformed) => {
+    const grace = await createGraceEntry()
+    store.set(grace.key, JSON.stringify(malformed))
+
+    const tokens = await refreshAuthToken(grace.oldToken)
+
+    expect(tokens).toEqual({ token: expect.any(String), refreshToken: expect.any(String) })
+    expect(tokens!.token).not.toBe('')
+    expect(tokens!.refreshToken).not.toBe('')
+    expect(() => decode(tokens!.token)).not.toThrow()
+  })
+
+  it('旧的双重编码令牌对校验后仍按原值返回', async () => {
+    const grace = await createGraceEntry()
+    store.set(grace.key, JSON.stringify(JSON.stringify(grace.tokens)))
+
+    await expect(refreshAuthToken(grace.oldToken)).resolves.toEqual(grace.tokens)
+  })
+})

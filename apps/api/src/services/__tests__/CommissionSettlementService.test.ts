@@ -395,6 +395,16 @@ describe('CommissionSettlementService.reverseSettlement / offsetSettlement', () 
       commissionSettlementService.offsetSettlement('cs_1', { offsetOrderId: 'o_debt' }, actor)
     ).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('退款') })
   })
+
+  it('抵扣金额超过剩余退款映射为 409', async () => {
+    dataMocks.offsetSettlementTx.mockResolvedValue({
+      ok: false,
+      reason: 'OFFSET_AMOUNT_EXCEEDS_REFUND',
+    })
+    await expect(
+      commissionSettlementService.offsetSettlement('cs_1', { offsetOrderId: 'o_debt' }, actor)
+    ).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('剩余可抵金额') })
+  })
 })
 
 describe('CommissionSettlementService.getSettlementDetail M5 详情', () => {

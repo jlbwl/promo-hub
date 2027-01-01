@@ -413,6 +413,39 @@ describe('SettlementService', () => {
     ).rejects.toMatchObject({ statusCode: 403 })
   })
 
+  it('经理批次复核通过后重复通过幂等返回，不重复执行复核', async () => {
+    dataMocks.readSettlementBatch.mockResolvedValue({
+      ...batchRow,
+      settleMode: 'manager_only',
+      status: 'completed',
+    })
+
+    const result = await service.reviewFunding('b1', 'approve', '', admin)
+
+    expect(dataMocks.reviewSettlementFunding).not.toHaveBeenCalled()
+    expect((result.batch as { status: string }).status).toBe('completed')
+  })
+
+  it('并发复核已完成时二次回读按幂等成功处理', async () => {
+    dataMocks.readSettlementBatch
+      .mockResolvedValueOnce({
+        ...batchRow,
+        settleMode: 'manager_only',
+        status: 'funded_pending_review',
+      })
+      .mockResolvedValue({
+        ...batchRow,
+        settleMode: 'manager_only',
+        status: 'completed',
+      })
+    dataMocks.reviewSettlementFunding.mockResolvedValue('STATUS_CONFLICT')
+
+    const result = await service.reviewFunding('b1', 'approve', '', admin)
+
+    expect(dataMocks.reviewSettlementFunding).toHaveBeenCalledTimes(1)
+    expect((result.batch as { status: string }).status).toBe('completed')
+  })
+
   it('登记付款金额与应付总额不一致时报 409', async () => {
     await expect(
       service.registerFunding(

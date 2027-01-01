@@ -108,14 +108,34 @@ describe('放单者白名单中间件 requireFullManager', () => {
     expect(req.user?.accountType).toBe('manager')
   })
 
-  it('旧令牌缺少 accountType 时按普通经理放行（不做越权扩大）', async () => {
-    const req = makeReq(undefined)
+  it('渠道经理降级为放单者后旧 Access Token 立即失效', async () => {
+    const req = makeReq('manager')
     const res = makeRes()
 
     await requireFullManager(req, res, next)
 
-    expect(next).toHaveBeenCalledTimes(1)
-    expect(req.user?.accountType).toBe('manager')
+    expect(res.status).toHaveBeenCalledWith(401)
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 401, message: '账号身份已变更，请重新登录' })
+    )
+    expect(next).not.toHaveBeenCalled()
+  })
+
+  it('经理降级为普通用户后不能继续访问经理入口', async () => {
+    dataMock.readManager.mockImplementation(async (id: string) => ({
+      id,
+      phone: '13900000000',
+      status: 'active',
+      role: 'user',
+      accountType: 'manager',
+    }))
+    const req = makeReq('manager')
+    const res = makeRes()
+
+    await requireManager(req, res, next)
+
+    expect(res.status).toHaveBeenCalledWith(401)
+    expect(next).not.toHaveBeenCalled()
   })
 
   it('管理员不受放单者白名单影响', async () => {

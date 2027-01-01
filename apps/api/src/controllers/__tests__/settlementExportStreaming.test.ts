@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Request, Response } from 'express'
 
@@ -29,30 +30,39 @@ const makeReq = (): Request =>
   }) as unknown as Request
 
 /** 极简响应替身：记录写出的分块，并按写入推进 headersSent */
-const makeRes = () => {
+const makeRes = (backpressure = false) => {
+  const emitter = new EventEmitter()
   const chunks: string[] = []
   const headers: Record<string, string> = {}
   const json = vi.fn()
   const end = vi.fn()
   let headersSent = false
+  const write = vi.fn((chunk: string) => {
+    headersSent = true
+    chunks.push(chunk)
+    return !backpressure
+  })
   const res = {
+    destroyed: false,
+    writableEnded: false,
     get headersSent() {
       return headersSent
     },
     setHeader: (key: string, value: string) => {
       headers[key] = value
     },
-    write: (chunk: string) => {
-      headersSent = true
-      chunks.push(chunk)
-      return true
-    },
-    once: vi.fn(),
+    write,
+    once: emitter.once.bind(emitter),
+    off: emitter.off.bind(emitter),
     end,
     status: vi.fn(() => res),
     json,
   } as unknown as Response
-  return { res, chunks, headers, json, end }
+  const close = (): void => {
+    res.destroyed = true
+    emitter.emit('close')
+  }
+  return { res, chunks, headers, json, end, write, close }
 }
 
 async function* csvChunks(): AsyncIterable<string> {
@@ -101,6 +111,34 @@ describe('结算明细导出（流式写出）', () => {
     expect(json).not.toHaveBeenCalled()
     expect(chunks[chunks.length - 1]).toContain('#导出中断，数据不完整')
     expect(end).toHaveBeenCalledTimes(1)
+  })
+
+  it('背压等待时客户端关闭 -> 收尾生成器并停止读取后续分块', async () => {
+    let yielded = 0
+    let finalized = false
+    async function* abortableChunks(): AsyncIterable<string> {
+      try {
+        yielded += 1
+        yield 'first'
+        yielded += 1
+        yield 'second'
+      } finally {
+        finalized = true
+      }
+    }
+    serviceMocks.exportItemsCsv.mockResolvedValue(abortableChunks())
+    const { res, chunks, json, end, write, close } = makeRes(true)
+
+    const pending = exportSettlementItems(makeReq(), res)
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+    close()
+    await pending
+
+    expect(yielded).toBe(1)
+    expect(finalized).toBe(true)
+    expect(chunks).toEqual(['first'])
+    expect(end).toHaveBeenCalledTimes(1)
+    expect(json).not.toHaveBeenCalled()
   })
 })
 
