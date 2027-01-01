@@ -161,7 +161,9 @@ db_table_count() {
 }
 
 db_table_names() {
-  sql_n "SELECT table_name FROM information_schema.tables WHERE table_schema='$1' AND table_type='BASE TABLE' ORDER BY table_name"
+  # 统一用 LC_ALL=C 排序：MySQL 的 ORDER BY 受 utf8mb4 排序规则影响（下划线不参与比较），
+  # 与 shell 侧 sort 的顺序不一致会让 diff/comm 把同名表误判成「结构不一致」。
+  sql_n "SELECT table_name FROM information_schema.tables WHERE table_schema='$1' AND table_type='BASE TABLE'" | LC_ALL=C sort -u
 }
 
 has_table() {
@@ -399,7 +401,9 @@ verify_one() {
   log "  📥 导入完成，开始核验"
 
   # 1) 表结构：dump 里声明的表必须全部落库
-  struct_diff="$(diff <(zcat "$src" | grep -oE '^CREATE TABLE `[^`]+`' | sed 's/^CREATE TABLE `//; s/`$//' | sort -u) \
+  # 两侧都必须用 LC_ALL=C 排序：服务端 locale 与 MySQL 排序规则都会让同名表排出不同顺序，
+  # 从而把「完全一致」误判成「结构不一致」（发布期演练会因此误阻断）。
+  struct_diff="$(diff <(zcat "$src" | grep -oE '^CREATE TABLE `[^`]+`' | sed 's/^CREATE TABLE `//; s/`$//' | LC_ALL=C sort -u) \
     <(db_table_names "$TMPDB") || true)"
   [ -z "$struct_diff" ] || die "表结构不一致：$struct_diff"
 
