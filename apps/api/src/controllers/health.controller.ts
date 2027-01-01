@@ -18,6 +18,7 @@ import { getErrorMessage } from '@promo/shared'
 import pool from '../db.js'
 import { getCacheService } from '../services/index.js'
 import logger from '../utils/logger.js'
+import { checkPersistentStorage, type PersistentStorageCheck } from '../utils/persistentStorage.js'
 import {
   TIMEZONE_DIAGNOSTIC_SQL,
   buildTimezoneDiagnostics,
@@ -41,6 +42,12 @@ interface DbCheckResult extends CheckResult {
 interface CounterCheckResult extends CheckResult {
   /** 进程内累计降级次数（次数只增不减，便于外部监控发现「一直在一个进程里计数」） */
   fallbackCount: number
+}
+
+/** 持久目录校验结果：目录必须在发布目录之外、存在且可写 */
+interface StorageCheckResult extends CheckResult {
+  dirs: PersistentStorageCheck['dirs']
+  reasons: string[]
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -107,6 +114,29 @@ async function checkCounter(): Promise<CounterCheckResult> {
   }
 }
 
+/**
+ * 持久目录自检：敏感文件目录必须在发布目录之外、存在且可写。
+ * 缺变量已在启动期 fail-fast，这里兜住「手工启动绕过部署脚本 / 目录被换成只读挂载」的情况。
+ */
+function checkStorage(): StorageCheckResult {
+  const start = Date.now()
+  try {
+    const check = checkPersistentStorage()
+    if (!check.ok) {
+      logger.warn('[Health] 持久目录校验未通过', { dirs: check.reasons })
+    }
+    return { ok: check.ok, latencyMs: Date.now() - start, dirs: check.dirs, reasons: check.reasons }
+  } catch (error) {
+    logger.warn('[Health] 持久目录探测失败', { error: getErrorMessage(error) })
+    return {
+      ok: false,
+      latencyMs: Date.now() - start,
+      dirs: [],
+      reasons: [`storage check failed: ${getErrorMessage(error)}`],
+    }
+  }
+}
+
 /** 存活探针：只看进程是否能响应，恒 200 */
 export function liveCheckHandler(_req: Request, res: Response): void {
   res.json({
@@ -116,16 +146,25 @@ export function liveCheckHandler(_req: Request, res: Response): void {
   })
 }
 
-/** 就绪探针：DB 硬失败 -> 503；会话时区未固定 -> 503；Redis/计数写路径/服务器时区软失败 -> 200 + degraded */
+/** 就绪探针：DB 硬失败 -> 503；会话时区未固定 -> 503；Redis/计数写路径/持久目录/服务器时区软失败 -> 200 + degraded */
 export async function readyCheckHandler(_req: Request, res: Response): Promise<void> {
   const [db, redis, counter] = await Promise.all([checkDb(), checkRedis(), checkCounter()])
+  // 文件系统校验是同步的，单独执行，避免无意义的 Promise 包装
+  const storage = checkStorage()
   const { timezone, ...dbCheck } = db
   // 会话时区未固定意味着 NOW() 与日期边界可能整体偏移 8 小时，按硬失败处理
   const timezoneOk = timezone?.ok === true
   const environmentAligned =
     timezone !== null && timezone.serverAligned && timezone.clockAligned
   const ready = db.ok && timezoneOk
-  const degraded = !redis.ok || !counter.ok || (timezone !== null && !environmentAligned)
+
+  // 降级项：逐条列出来，发布脚本据此展示「degraded 且具体是什么在降级」，不再统一写 ok
+  const degradedReasons: string[] = []
+  if (!redis.ok) degradedReasons.push('redis degraded')
+  if (!counter.ok) degradedReasons.push('redis counter write degraded')
+  if (!storage.ok) degradedReasons.push(...storage.reasons)
+  if (timezone !== null && !environmentAligned) degradedReasons.push('server timezone not aligned')
+  const degraded = degradedReasons.length > 0
 
   let message = 'ok'
   if (!ready) {
@@ -133,11 +172,7 @@ export async function readyCheckHandler(_req: Request, res: Response): Promise<v
       ? `database timezone mismatch (session=${timezone?.sessionTimeZone ?? 'unknown'})`
       : 'database unavailable'
   } else if (degraded) {
-    const reasons: string[] = []
-    if (!redis.ok) reasons.push('redis degraded')
-    if (!counter.ok) reasons.push('redis counter write degraded')
-    if (timezone !== null && !environmentAligned) reasons.push('server timezone not aligned')
-    message = `ok (${reasons.join(', ')})`
+    message = `ok (${degradedReasons.join(', ')})`
   }
 
   res.status(ready ? 200 : 503).json({
@@ -146,7 +181,8 @@ export async function readyCheckHandler(_req: Request, res: Response): Promise<v
     data: {
       ready,
       degraded,
-      checks: { db: dbCheck, redis, counter, timezone },
+      degradedReasons,
+      checks: { db: dbCheck, redis, counter, storage, timezone },
       uptime: process.uptime()
     }
   })

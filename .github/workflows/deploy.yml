@@ -695,9 +695,40 @@ jobs:
             # 端口以实际 release 的 .env 为准，支持非 3000 部署；缺失时回退 3000
             PORT="$(grep -E '^PORT=' "$DEPLOY_DIR/current/api/.env" | head -n1 | cut -d= -f2- | tr -d '\r')"
             PORT="${PORT:-3000}"
-            curl -sf -m 5 "http://127.0.0.1:${PORT}/api/health" >/dev/null
+            HEALTH_FILE="/tmp/promo-health-${GIT_SHA}.json"
+            rm -f "$HEALTH_FILE"
+            if ! curl -sf -m 5 "http://127.0.0.1:${PORT}/api/health" -o "$HEALTH_FILE"; then
+              echo "❌ /api/health 探活失败（端口 ${PORT}）"
+              exit 1
+            fi
+            # 只看 HTTP 200 会把 degraded 显示成 ok（线上就是「Redis 计数降级、发布结论仍写 ok」）：
+            # 这里解析 degraded 与 degradedReasons，逐项展示；降级不改变发布成败（可用性策略不变）
+            HEALTH_STATE="$(HEALTH_FILE="$HEALTH_FILE" node -e '
+            const fs = require("fs")
+            let body
+            try {
+              body = JSON.parse(fs.readFileSync(process.env.HEALTH_FILE, "utf8"))
+            } catch {
+              console.log("unparsed")
+              process.exit(0)
+            }
+            const data = (body && body.data) || {}
+            const reasons = Array.isArray(data.degradedReasons) ? data.degradedReasons : []
+            if (data.ready === false) {
+              console.log("not-ready(" + (body.message || "not ready") + ")")
+            } else if (data.degraded === true) {
+              console.log("degraded(" + (reasons.length ? reasons.join("; ") : "unspecified") + ")")
+            } else {
+              console.log("ok")
+            }
+            ')"
+            echo "健康检查结论：${HEALTH_STATE}"
+            if [ "$HEALTH_STATE" != "ok" ]; then
+              echo "⚠️ 服务处于降级状态：${HEALTH_STATE}"
+              echo "   降级项来自 /api/health 的 degradedReasons；发布不因此失败（Redis/目录降级时服务仍可用），请按降级项排查"
+            fi
             # 用 Node 解析 pm2 jlist，避免服务器额外依赖 python3
-            pm2 jlist | RELEASE="$RELEASE" PORT="$PORT" node -e '
+            pm2 jlist | RELEASE="$RELEASE" PORT="$PORT" HEALTH_STATE="$HEALTH_STATE" node -e '
             const chunks = []
             process.stdin.on("data", (d) => chunks.push(d))
             process.stdin.on("end", () => {
@@ -707,7 +738,7 @@ jobs:
                 console.error("promo-api 不在线")
                 process.exit(1)
               }
-              console.log(`✅ RELEASE=${process.env.RELEASE} port=${process.env.PORT} health=ok promo-api=online restarts=${app.pm2_env.restart_time}`)
+              console.log(`✅ RELEASE=${process.env.RELEASE} port=${process.env.PORT} health=${process.env.HEALTH_STATE} promo-api=online restarts=${app.pm2_env.restart_time}`)
             })'
 
       # 失败清理：本次提交的产物没有形成有效发布时，删除 OSS 上的 6 个对象，避免脏包被后续误用。

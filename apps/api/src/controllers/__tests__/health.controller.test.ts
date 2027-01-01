@@ -8,11 +8,15 @@ const cacheMock = vi.hoisted(() => ({
   getCounterStats: vi.fn(),
 }))
 const tzMock = vi.hoisted(() => ({ buildTimezoneDiagnostics: vi.fn() }))
+const storageMock = vi.hoisted(() => ({ checkPersistentStorage: vi.fn() }))
 
 vi.mock('../../db.js', () => ({ default: dbMock }))
 vi.mock('../../utils/timezone.js', () => ({
   TIMEZONE_DIAGNOSTIC_SQL: 'SELECT_TIMEZONE_DIAGNOSTICS',
   buildTimezoneDiagnostics: tzMock.buildTimezoneDiagnostics,
+}))
+vi.mock('../../utils/persistentStorage.js', () => ({
+  checkPersistentStorage: storageMock.checkPersistentStorage,
 }))
 vi.mock('../../services/index.js', () => ({ getCacheService: () => cacheMock }))
 vi.mock('../../utils/logger.js', () => ({
@@ -56,6 +60,7 @@ beforeEach(() => {
   cacheMock.healthCheck.mockResolvedValue(true)
   cacheMock.counterWriteCheck.mockResolvedValue(true)
   cacheMock.getCounterStats.mockReturnValue({ degraded: false, fallbackCount: 0, lastDegradedAt: null })
+  storageMock.checkPersistentStorage.mockReturnValue({ ok: true, dirs: [], reasons: [] })
 })
 
 describe('health.controller', () => {
@@ -191,5 +196,53 @@ describe('health.controller', () => {
     const body = res.json.mock.calls[0][0]
     expect(body.data.degraded).toBe(true)
     expect(body.data.checks.counter.ok).toBe(false)
+  })
+
+  it('ready：degradedReasons 逐条列出降级项（发布脚本据此展示，不再统一写 ok）', async () => {
+    cacheMock.healthCheck.mockResolvedValue(true)
+    cacheMock.counterWriteCheck.mockResolvedValue(false)
+    tzMock.buildTimezoneDiagnostics.mockReturnValue(
+      makeTz({ serverLocalTime: '2026-11-27 13:00:00', serverTimeZone: 'UTC', serverOffsetSeconds: 0, serverAligned: false })
+    )
+    const res = makeRes()
+
+    await readyCheckHandler(req, res)
+
+    const body = res.json.mock.calls[0][0]
+    expect(body.data.degradedReasons).toEqual(
+      expect.arrayContaining(['redis counter write degraded', 'server timezone not aligned'])
+    )
+  })
+
+  it('ready：持久目录不在发布目录外/不可写 -> 200 / degraded=true，并给出具体目录原因', async () => {
+    storageMock.checkPersistentStorage.mockReturnValue({
+      ok: false,
+      dirs: [
+        {
+          key: 'settlement-vouchers',
+          envName: 'SETTLEMENT_VOUCHER_DIR',
+          label: '结算凭证',
+          dir: '/www/wwwroot/promo-hub/current/api/data/settlement-vouchers',
+          configured: false,
+          insideRelease: true,
+          exists: true,
+          writable: true,
+          ok: false,
+          reason: '目录在发布目录内',
+        },
+      ],
+      reasons: ['storage settlement-vouchers: 目录在发布目录内'],
+    })
+    const res = makeRes()
+
+    await readyCheckHandler(req, res)
+
+    expect(res.status).toHaveBeenCalledWith(200)
+    const body = res.json.mock.calls[0][0]
+    expect(body.data.ready).toBe(true)
+    expect(body.data.degraded).toBe(true)
+    expect(body.data.checks.storage.ok).toBe(false)
+    expect(body.data.degradedReasons).toContain('storage settlement-vouchers: 目录在发布目录内')
+    expect(body.message).toContain('storage settlement-vouchers')
   })
 })

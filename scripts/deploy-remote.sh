@@ -44,6 +44,8 @@ REL_ABS=""
 PREV_ABS=""
 PREV_REL=""
 CREATE_MODE="deploy"
+# 最近一次探活解析出的健康结论：ok / degraded(...) / not-ready(...) / unparsed
+HEALTH_STATE=""
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 step() { CURRENT_STEP="$1"; echo ""; echo "===== $1 ====="; }
@@ -113,17 +115,82 @@ switch_current() { # $1 = 绝对或相对 release 路径
 }
 
 wait_health() { # $1=port $2=tries $3=ready|live（默认 ready）
-  local port="$1" tries="${2:-$HEALTH_TRIES}" mode="${3:-ready}" path i
+  local port="$1" tries="${2:-$HEALTH_TRIES}" mode="${3:-ready}" path i body state
   if [ "$mode" = "live" ]; then path="/api/health/live"; else path="/api/health"; fi
   for ((i = 1; i <= tries; i++)); do
-    if curl -sf -m 3 "http://127.0.0.1:${port}${path}" >/dev/null 2>&1; then
-      log "✅ ${mode} 探活通过（端口 ${port}，第 ${i} 次探测）"
+    body="$(curl -sf -m 3 "http://127.0.0.1:${port}${path}" 2>/dev/null || true)"
+    if [ -n "$body" ]; then
+      state="$(health_state_of "$body")"
+      HEALTH_STATE="$state"
+      log "✅ ${mode} 探活通过（端口 ${port}，第 ${i} 次探测，health=${state:-unknown}）"
+      if [ -n "$state" ] && [ "$state" != "ok" ] && [ "$state" != "unparsed" ]; then
+        # 降级不阻断发布：Redis 计数降级/目录降级时服务仍可用，阻断会让「Redis 抖动期间发不出修复版本」；
+        # 但降级项必须显式打到日志与发布结论里，不能再统一写 health=ok
+        echo "⚠️  健康检查降级：${state}（可用性策略保持不变，未阻断发布）" >&2
+      fi
       return 0
     fi
     sleep 1
   done
   echo "❌ ${mode} 探活 ${tries}s 未通过（端口 ${port}）" >&2
   return 1
+}
+
+# /api/health 响应 → ok / degraded(原因1; 原因2) / not-ready(原因) / unparsed
+# 只读 data.degradedReasons（服务端已逐条列出降级项），不再仅凭 HTTP 200 判「一切正常」
+health_state_of() { # $1=json
+  printf '%s' "$1" | node -e '
+let raw = ""
+process.stdin.on("data", (chunk) => { raw += chunk })
+process.stdin.on("end", () => {
+  try {
+    const body = JSON.parse(raw)
+    const data = (body && body.data) || {}
+    const reasons = Array.isArray(data.degradedReasons) ? data.degradedReasons : []
+    if (data.ready === false) {
+      process.stdout.write("not-ready(" + (body.message || "not ready") + ")")
+      return
+    }
+    if (data.degraded === true) {
+      process.stdout.write("degraded(" + (reasons.length ? reasons.join("; ") : "unspecified") + ")")
+      return
+    }
+    process.stdout.write("ok")
+  } catch {
+    process.stdout.write("unparsed")
+  }
+})
+'
+}
+
+# 当前线上健康结论（用于发布前后对比与最终结论展示）
+health_now() { # $1=env 文件
+  local body
+  body="$(curl -sf -m 3 "http://127.0.0.1:$(api_port "$1")/api/health" 2>/dev/null || true)"
+  if [ -z "$body" ]; then printf '%s' "unreachable"; else health_state_of "$body"; fi
+}
+
+# 持久目录守卫：必须是绝对路径、不在发布目录内、可创建且可写；不满足直接阻断发布。
+# 缺变量在应用侧已 fail-fast，这里提前在「迁移/切换之前」拦住，避免发布成功但文件写进旧 release。
+guard_persist_dir() { # $1=变量名 $2=目录
+  local key="$1" dir="$2" probe
+  [ -n "$dir" ] || die "$key 未配置：敏感文件必须落在发布目录之外的持久目录，发布已阻断"
+  case "$dir" in
+    /*) ;;
+    *) die "$key 必须是绝对路径，当前：$dir" ;;
+  esac
+  case "$dir" in
+    "$REL_ABS"|"$REL_ABS"/*|"$DEPLOY_DIR/api"|"$DEPLOY_DIR/api"/*)
+      die "$key 指向发布目录（${dir}）：发布替换后会丢文件，发布已阻断" ;;
+  esac
+  mkdir -p "$dir" 2>/dev/null || die "$key 目录无法创建：$dir"
+  [ -d "$dir" ] || die "$key 不是目录：$dir"
+  probe="$dir/.deploy-write-probe.$$"
+  if ! ( : > "$probe" ) 2>/dev/null; then
+    die "$key 目录不可写：$dir"
+  fi
+  rm -f "$probe" 2>/dev/null || true
+  log "✅ $key 目录校验通过：$dir"
 }
 
 pm2_start_api() { # $1=release 绝对路径（仅校验） $2=入口（可选，默认 index.js） $3=探针 ready|live（默认 ready）
@@ -414,7 +481,7 @@ TS
   PENDING="$(comm -23 <(ls -1 "$DREL/api/migrations" | sort) <(printf '%s\n' "$DB_NAMES" | sort) | tr '\n' ' ')"
   # 只允许演练迁移本身待执行；否则本次演练会顺手跑真实迁移，污染结果
   [ "$PENDING" = "9999_zz_drill_fail.ts " ] || die "演练中止：存在其他待执行迁移（${PENDING:-无}）"
-  echo "BEFORE_RELEASE=$(cat "$DEPLOY_DIR/RELEASE" 2>/dev/null) current=$(readlink "$CURRENT_LINK") migrations=$BEFORE_MIG health=$(curl -sf -m 3 "http://127.0.0.1:$(api_port "$ENVF")/api/health" >/dev/null && echo ok || echo fail)"
+  echo "BEFORE_RELEASE=$(cat "$DEPLOY_DIR/RELEASE" 2>/dev/null) current=$(readlink "$CURRENT_LINK") migrations=$BEFORE_MIG health=$(health_now "$ENVF")"
 
   step "演练：迁移前快照"
   SNAP_OUT="$(bash "$DEPLOY_DIR/deploy/db-backup.sh" pre-migrate "$ENVF" "drill-$(head -n1 "$DEPLOY_DIR/RELEASE" | cut -c1-7)")" || {
@@ -470,7 +537,7 @@ if [ "$MODE" = "drill" ]; then
       ;;
   esac
 
-  echo "BEFORE current=$(readlink "$CURRENT_LINK") RELEASE=$(cat "$DEPLOY_DIR/RELEASE" 2>/dev/null) health=$(curl -sf -m 3 "http://127.0.0.1:$(api_port "$CUR_ABS/api/.env")/api/health" >/dev/null && echo ok || echo fail)"
+  echo "BEFORE current=$(readlink "$CURRENT_LINK") RELEASE=$(cat "$DEPLOY_DIR/RELEASE" 2>/dev/null) health=$(health_now "$CUR_ABS/api/.env")"
 
   printf '%s\n' "$PREV_ABS" > "$PREV_FILE"
   SWITCHED=0
@@ -596,6 +663,14 @@ if [ "$CUR_APPLICATION_DIR" != "$PERSIST_APPLICATION_DIR" ]; then
 fi
 mkdir -p "$PERSIST_DATA_DIR/uploads/covers" "$PERSIST_DATA_DIR/uploads/qrcodes" "$PERSIST_VOUCHER_DIR" "$PERSIST_APPLICATION_DIR"
 
+# 发布前逐目录校验（结算凭证 / 入驻证照 / 审单截图 / 数据目录）：
+# 必须在迁移与切换之前拦住，避免「发布成功但敏感文件写进旧 release、下次发布即丢失」。
+CUR_AUDIT_DIR="$(env_get COMMISSION_AUDIT_DIR "$ENV_FILE")"
+guard_persist_dir DATA_DIR "$PERSIST_DATA_DIR"
+guard_persist_dir SETTLEMENT_VOUCHER_DIR "$PERSIST_VOUCHER_DIR"
+guard_persist_dir MANAGER_APPLICATION_DOC_DIR "$PERSIST_APPLICATION_DIR"
+guard_persist_dir COMMISSION_AUDIT_DIR "$CUR_AUDIT_DIR"
+
 # 清掉 CI 透传的 Secret，避免 dotenv 不覆盖时顶掉服务器 .env
 unset DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME \
       JWT_SECRET SESSION_SECRET ADMIN_PHONE ADMIN_PASSWORD \
@@ -713,6 +788,8 @@ step "9. 静态验收"
 verify_static "$REL_ABS" || die "静态验收失败（当前 current 已是新版本，将自动回滚）"
 
 step "10. 收尾"
+# 切换并重启后再取一次健康结论：最终展示的是「线上此刻」的状态，而不是 canary 阶段的
+HEALTH_STATE="$(health_now "$REL_ABS/api/.env")"
 write_release "$SHA" "$REL_NAME"
 log "📌 RELEASE=$SHA release=$REL_NAME"
 
@@ -741,5 +818,10 @@ echo " 🎉 发布完成"
 echo "   release : $REL_NAME"
 echo "   sha     : $SHA"
 echo "   previous: $PREV_REL"
+echo "   health  : ${HEALTH_STATE:-unknown}"
 echo "   api     : $(pm2 jlist 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const p=JSON.parse(s).find(x=>x.name==="promo-api");console.log(p?p.pm2_env.status+" pid="+p.pid:"unknown")}catch(e){console.log("unknown")}})')"
 echo "=============================================="
+if [ -n "$HEALTH_STATE" ] && [ "$HEALTH_STATE" != "ok" ] && [ "$HEALTH_STATE" != "unparsed" ]; then
+  echo "⚠️  本次发布后服务处于降级状态：$HEALTH_STATE"
+  echo "   （不影响发布结果判定；Redis 计数/目录降级请按降级项排查）"
+fi
