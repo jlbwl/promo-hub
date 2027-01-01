@@ -738,6 +738,21 @@ SNAP_FILE="$(printf '%s\n' "$SNAP_OUT" | sed -n 's/^.*SNAPSHOT_PATH=//p' | tail 
 [ -n "$SNAP_FILE" ] && [ -s "$SNAP_FILE" ] || die "迁移前快照路径异常（未拿到可恢复文件）"
 log "✅ 迁移前快照：$(basename "$SNAP_FILE")"
 
+step "4.1 迁移前快照恢复演练（轻量，失败即阻断）"
+# 只证明「能备份」不够，必须在切换前证明「刚生成的备份能恢复」：
+# 恢复到隔离临时库，核验表结构 / 表数 / knex_migrations 版本 / 关键资金表行数后即 drop，
+# 生产库只做 SELECT 读数对比。完整版（含抽样流水）由每日 cron 的 --verify latest --deep 承担。
+if [ "${DB_VERIFY_ON_DEPLOY:-1}" = "1" ]; then
+  VERIFY_OUT="$(DB_ENV_FILE="$REL_ABS/api/.env" bash "$DB_BACKUP" --verify "$SNAP_FILE" --light 2>&1)" || {
+    echo "$VERIFY_OUT" >&2
+    die "迁移前快照恢复演练失败，本次发布已阻断（线上未切换；快照：$SNAP_FILE）"
+  }
+  echo "$VERIFY_OUT"
+  log "✅ 快照已通过恢复演练（轻量：表结构 + 表数 + 迁移版本 + 关键资金表行数）"
+else
+  log "⚠️ 已跳过发布期恢复演练（DB_VERIFY_ON_DEPLOY=0）；每日定时任务仍会做完整演练"
+fi
+
 step "5. 数据库迁移（只允许 migrate:latest，禁止 migrate:down）"
 # 2.5：资金类迁移的 down 会直接销毁流水/余额/提现记录，生产环境只能向前迁移；
 # 回退一律走「停服 + 从 pre-migrate 快照恢复」，不允许在线上执行 migrate:down。

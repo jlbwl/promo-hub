@@ -114,11 +114,12 @@ else
 fi
 
 # ---------------------------------------------------------------- 6. 数据库备份定时任务
-log "配置数据库每日备份 cron（03:30）"
+log "配置数据库每日备份 cron（03:30）与恢复演练 cron（04:10）"
 cat > /etc/cron.d/promo-db-backup <<EOF
 SHELL=/bin/bash
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 30 3 * * * root bash ${DEPLOY_DIR}/deploy/db-backup.sh daily >> /var/log/promo-db-backup.log 2>&1
+10 4 * * * root bash ${DEPLOY_DIR}/deploy/db-backup.sh --verify latest --deep >> /var/log/promo-db-verify.log 2>&1
 EOF
 chmod 644 /etc/cron.d/promo-db-backup
 
