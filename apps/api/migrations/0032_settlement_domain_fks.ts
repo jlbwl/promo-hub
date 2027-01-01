@@ -8,6 +8,10 @@ import type { Knex } from 'knex'
  * - 只覆盖巡检确认「零孤儿、零空串、引用列与被引用列类型/排序规则一致」的列；
  * - 多态字段（orders.userId/productId、commission_settlements.commissionId、
  *   operation_logs.adminId、settlement_vouchers.itemId）与 customers 相关不加，继续逻辑校验；
+ * - settlement_vouchers.batchId 不加：该列按 scope 多态，scope = 'batch_funding' 时指向
+ *   settlement_batches.id，scope = 'receipt_funding' 时指向 platform_receipts.id，
+ *   单一外键会把应收凭证判成孤儿（历史库直接迁移失败）或直接拒绝写入，归属改由服务层
+ *   scope + 应收单访问权 + 批次归属校验兜住；
  * - orders.managerId 不加：经理删除流程先删 managers 再回写订单，会被外键挡死；
  * - orders.payoutBatchId 不加：测试数据清理脚本先删批次再删订单。
  *
@@ -37,7 +41,9 @@ const FKS: FkSpec[] = [
   { name: 'fk_commission_settlements_orderId', child: 'commission_settlements', column: 'orderId', parent: 'orders', parentColumn: 'id', onDelete: 'RESTRICT' },
   { name: 'fk_settlement_items_batchId', child: 'settlement_items', column: 'batchId', parent: 'settlement_batches', parentColumn: 'id', onDelete: 'RESTRICT' },
   { name: 'fk_settlement_items_orderId', child: 'settlement_items', column: 'orderId', parent: 'orders', parentColumn: 'id', onDelete: 'RESTRICT' },
-  { name: 'fk_settlement_vouchers_batchId', child: 'settlement_vouchers', column: 'batchId', parent: 'settlement_batches', parentColumn: 'id', onDelete: 'RESTRICT' },
+  // settlement_vouchers.batchId 按 scope 多态（batch_funding → settlement_batches、receipt_funding
+  // → platform_receipts），不能设单一外键：否则 receipt_funding 凭证会被判成孤儿而阻断迁移，
+  // 或写入时被外键拒绝。此处有意不建，归属由服务层 scope + 访问权校验兜住。
   { name: 'fk_team_tail_settlements_sourceBatchId', child: 'team_tail_settlements', column: 'sourceBatchId', parent: 'settlement_batches', parentColumn: 'id', onDelete: 'RESTRICT' },
   { name: 'fk_ttsi_teamSettlementId', child: 'team_tail_settlement_items', column: 'teamSettlementId', parent: 'team_tail_settlements', parentColumn: 'id', onDelete: 'RESTRICT' },
   { name: 'fk_ttsi_orderId', child: 'team_tail_settlement_items', column: 'orderId', parent: 'orders', parentColumn: 'id', onDelete: 'RESTRICT' },

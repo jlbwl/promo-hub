@@ -319,47 +319,102 @@ export interface CreatePlatformReceiptInput {
   idempotencyKey: string
 }
 
+/** 已存在的冲突应收单（用于 409 文案与前端提示） */
+export interface ReceiptPeriodConflict {
+  receiptNo: string
+  periodStart: string
+  periodEnd: string
+}
+
 export type CreatePlatformReceiptResult =
   | { ok: true }
-  | { ok: false; reason: 'DUPLICATE_PERIOD' | 'DUPLICATE_NO' | 'DUPLICATE_IDEMPOTENCY' }
+  | {
+      ok: false
+      reason: 'DUPLICATE_PERIOD' | 'DUPLICATE_OVERLAP' | 'DUPLICATE_NO' | 'DUPLICATE_IDEMPOTENCY'
+      conflict?: ReceiptPeriodConflict
+    }
 
-/** 新建应收单：默认状态 unregistered，绝不默认已到账 */
+/**
+ * 新建应收单：默认状态 unregistered，绝不默认已到账。
+ *
+ * 单事务 + 锁 managers 行：同一经理的建单串行化，避免两个并发请求各自「查不到」后双写，
+ * 让周期重叠的应收单穿透重复计缴。检查口径：
+ * 1. 精确周期（同经理同起止日）→ DUPLICATE_PERIOD；
+ * 2. 周期交集（existing.periodStart <= new.periodEnd AND existing.periodEnd >= new.periodStart，
+ *    闭区间，首尾相接也算重叠）→ DUPLICATE_OVERLAP，并带回已有周期；
+ * 3. 三个唯一索引（周期 / 单号 / 幂等键）全部保留，作为最后一道兜底。
+ */
 export async function insertPlatformReceipt(
   input: CreatePlatformReceiptInput
 ): Promise<CreatePlatformReceiptResult> {
   const now = formatMySQLDateTime(new Date()) || ''
   try {
-    await query(
-      `INSERT INTO platform_receipts
-        (id, receiptNo, managerId, managerNameSnapshot, teamName, periodStart, periodEnd, periodKey,
-         systemDueAmountCents, grossAmountCents, refundAmountCents, reversalAmountCents, offsetAmountCents,
-         dueAmountCents, orderCount, status, idempotencyKey,
-         createdBy, remark, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unregistered', ?, ?, ?, ?, ?)`,
-      [
-        input.id,
-        input.receiptNo,
-        input.managerId,
-        input.managerNameSnapshot,
-        input.teamName,
-        parseDate(input.periodStart),
-        parseDate(input.periodEnd),
-        buildPeriodKey(input.periodStart, input.periodEnd),
-        input.systemDueAmountCents,
-        input.grossAmountCents,
-        input.refundAmountCents,
-        input.reversalAmountCents,
-        input.offsetAmountCents,
-        input.systemDueAmountCents,
-        input.orderCount,
-        input.idempotencyKey,
-        input.createdBy,
-        input.remark,
-        now,
-        now,
-      ]
-    )
-    return { ok: true }
+    return await withTransaction<CreatePlatformReceiptResult>(async (conn) => {
+      // 1) 行锁：同一经理的建单请求在这里排队，后到者拿到锁时已能看到先到者提交的结果
+      await conn.query('SELECT id FROM managers WHERE id = ? FOR UPDATE', [input.managerId])
+
+      // 2) 事务内重查精确周期（服务层事务外查询只做幂等快路径，兜不住并发）
+      //    这里只做普通快照读：本事务的读视图在拿到 managers 行锁之后才创建，
+      //    因此能看到先到者已提交的应收单；不加 FOR UPDATE 是为了不产生间隙锁，
+      //    否则不同经理并发建单会在 (managerId, periodStart, periodEnd) 索引上互相死锁。
+      const [exactRows] = await conn.query(
+        `SELECT id FROM platform_receipts
+          WHERE managerId = ? AND periodStart = ? AND periodEnd = ?
+          LIMIT 1`,
+        [input.managerId, parseDate(input.periodStart), parseDate(input.periodEnd)]
+      )
+      if ((exactRows as unknown[]).length > 0) {
+        return { ok: false as const, reason: 'DUPLICATE_PERIOD' as const }
+      }
+
+      // 3) 周期交集：闭区间相交即冲突，首尾相接也算重叠
+      const [overlapRows] = await conn.query(
+        `SELECT receiptNo,
+                DATE_FORMAT(periodStart, '%Y-%m-%d') AS periodStart,
+                DATE_FORMAT(periodEnd, '%Y-%m-%d') AS periodEnd
+           FROM platform_receipts
+          WHERE managerId = ? AND periodStart <= ? AND periodEnd >= ?
+          ORDER BY periodStart ASC, periodEnd ASC
+          LIMIT 1`,
+        [input.managerId, parseDate(input.periodEnd), parseDate(input.periodStart)]
+      )
+      const overlap = (overlapRows as ReceiptPeriodConflict[])[0]
+      if (overlap) {
+        return { ok: false as const, reason: 'DUPLICATE_OVERLAP' as const, conflict: overlap }
+      }
+
+      await conn.query(
+        `INSERT INTO platform_receipts
+          (id, receiptNo, managerId, managerNameSnapshot, teamName, periodStart, periodEnd, periodKey,
+           systemDueAmountCents, grossAmountCents, refundAmountCents, reversalAmountCents, offsetAmountCents,
+           dueAmountCents, orderCount, status, idempotencyKey,
+           createdBy, remark, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unregistered', ?, ?, ?, ?, ?)`,
+        [
+          input.id,
+          input.receiptNo,
+          input.managerId,
+          input.managerNameSnapshot,
+          input.teamName,
+          parseDate(input.periodStart),
+          parseDate(input.periodEnd),
+          buildPeriodKey(input.periodStart, input.periodEnd),
+          input.systemDueAmountCents,
+          input.grossAmountCents,
+          input.refundAmountCents,
+          input.reversalAmountCents,
+          input.offsetAmountCents,
+          input.systemDueAmountCents,
+          input.orderCount,
+          input.idempotencyKey,
+          input.createdBy,
+          input.remark,
+          now,
+          now,
+        ]
+      )
+      return { ok: true as const }
+    })
   } catch (error) {
     if (isDuplicateKeyError(error, 'uniq_platform_receipts_period')) {
       return { ok: false, reason: 'DUPLICATE_PERIOD' }

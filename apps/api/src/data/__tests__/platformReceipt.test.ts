@@ -127,12 +127,60 @@ describe('platform receipt data layer', () => {
     )
   })
 
-  it('同经理同周期重复建单命中唯一键时返回 DUPLICATE_PERIOD', async () => {
-    dbMocks.query.mockRejectedValue(
-      Object.assign(new Error("Duplicate entry 'm1' for key 'uniq_platform_receipts_period'"), {
-        code: 'ER_DUP_ENTRY',
-      })
-    )
+  it('新建应收单在事务内先锁经理行，再查精确周期与交集后插入', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    conn.query
+      .mockResolvedValueOnce([[]]) // SELECT managers ... FOR UPDATE
+      .mockResolvedValueOnce([[]]) // 精确周期
+      .mockResolvedValueOnce([[]]) // 周期交集
+      .mockResolvedValueOnce([{ affectedRows: 1 }]) // INSERT
+    setupTransaction(conn)
+
+    const result = await insertPlatformReceipt({
+      id: 'rcp_1',
+      receiptNo: 'SK202611220001',
+      managerId: 'm1',
+      managerNameSnapshot: '一队',
+      teamName: '金卢比22',
+      periodStart: '2026-11-01',
+      periodEnd: '2026-11-30',
+      systemDueAmountCents: 1990,
+      grossAmountCents: 2490,
+      refundAmountCents: 400,
+      reversalAmountCents: 100,
+      offsetAmountCents: 30,
+      orderCount: 2,
+      createdBy: 'a1',
+      remark: '',
+      idempotencyKey: 'receipt:m1:2026-11-01:2026-11-30',
+    })
+
+    expect(result).toEqual({ ok: true })
+    expect(dbMocks.withTransaction).toHaveBeenCalledTimes(1)
+    const sqls = conn.query.mock.calls.map((call) => String(call[0]))
+    expect(sqls[0]).toContain('FROM managers')
+    expect(sqls[0]).toContain('FOR UPDATE')
+    expect(sqls[1]).toContain('periodStart = ?')
+    expect(sqls[1]).toContain('periodEnd = ?')
+    expect(sqls[2]).toContain('periodStart <= ?')
+    expect(sqls[2]).toContain('periodEnd >= ?')
+    // 只锁 managers 行；应收单上的范围查询不加锁，避免不同经理并发时产生间隙锁死锁
+    expect(sqls[2]).not.toContain('FOR UPDATE')
+    expect(sqls[1]).not.toContain('FOR UPDATE')
+    expect(conn.query.mock.calls[1][1]).toEqual(['m1', '2026-11-01', '2026-11-30'])
+    expect(conn.query.mock.calls[2][1]).toEqual(['m1', '2026-11-30', '2026-11-01'])
+    const insertSql = sqls[3]
+    expect(insertSql).toContain('INSERT INTO platform_receipts')
+    expect(insertSql).toContain("'unregistered'")
+    expect(insertSql).toContain('offsetAmountCents')
+    expect(insertSql).not.toContain('settlement_batches')
+    expect(insertSql).not.toContain('settlement_items')
+  })
+
+  it('事务内查到同经理同周期时返回 DUPLICATE_PERIOD 且不插入', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    conn.query.mockResolvedValueOnce([[]]).mockResolvedValueOnce([[{ id: 'rcp_0' }]])
+    setupTransaction(conn)
 
     const result = await insertPlatformReceipt({
       id: 'rcp_1',
@@ -154,12 +202,86 @@ describe('platform receipt data layer', () => {
     })
 
     expect(result).toEqual({ ok: false, reason: 'DUPLICATE_PERIOD' })
-    const sql = String(dbMocks.query.mock.calls[0][0])
-    expect(sql).toContain('INSERT INTO platform_receipts')
-    expect(sql).toContain("'unregistered'")
-    expect(sql).toContain('offsetAmountCents')
-    expect(sql).not.toContain('settlement_batches')
-    expect(sql).not.toContain('settlement_items')
+    expect(conn.query.mock.calls.map((call) => String(call[0])).some((sql) => sql.includes('INSERT INTO platform_receipts'))).toBe(false)
+  })
+
+  it('事务内查到周期交集时返回 DUPLICATE_OVERLAP 并带回已有周期', async () => {
+    const conn: FakeConn = { query: vi.fn() }
+    conn.query
+      .mockResolvedValueOnce([[]])
+      .mockResolvedValueOnce([[]])
+      .mockResolvedValueOnce([
+        [{ receiptNo: 'SK202611220001', periodStart: '2026-11-15', periodEnd: '2026-12-14' }],
+      ])
+    setupTransaction(conn)
+
+    const result = await insertPlatformReceipt({
+      id: 'rcp_2',
+      receiptNo: 'SK202611220002',
+      managerId: 'm1',
+      managerNameSnapshot: '一队',
+      teamName: '金卢比22',
+      periodStart: '2026-11-01',
+      periodEnd: '2026-11-30',
+      systemDueAmountCents: 1990,
+      grossAmountCents: 2490,
+      refundAmountCents: 400,
+      reversalAmountCents: 100,
+      offsetAmountCents: 30,
+      orderCount: 2,
+      createdBy: 'a1',
+      remark: '',
+      idempotencyKey: 'receipt:m1:2026-11-01:2026-11-30',
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      reason: 'DUPLICATE_OVERLAP',
+      conflict: { receiptNo: 'SK202611220001', periodStart: '2026-11-15', periodEnd: '2026-12-14' },
+    })
+    expect(conn.query.mock.calls.map((call) => String(call[0])).some((sql) => sql.includes('INSERT INTO platform_receipts'))).toBe(false)
+  })
+
+  it('插入命中唯一键时按索引名映射 DUPLICATE_PERIOD / DUPLICATE_NO / DUPLICATE_IDEMPOTENCY', async () => {
+    const cases: Array<[string, string]> = [
+      ['uniq_platform_receipts_period', 'DUPLICATE_PERIOD'],
+      ['uniq_platform_receipts_no', 'DUPLICATE_NO'],
+      ['uniq_platform_receipts_idempotency', 'DUPLICATE_IDEMPOTENCY'],
+    ]
+    for (const [indexName, reason] of cases) {
+      const conn: FakeConn = { query: vi.fn() }
+      conn.query
+        .mockResolvedValueOnce([[]])
+        .mockResolvedValueOnce([[]])
+        .mockResolvedValueOnce([[]])
+        .mockRejectedValueOnce(
+          Object.assign(new Error(`Duplicate entry 'm1' for key '${indexName}'`), {
+            code: 'ER_DUP_ENTRY',
+          })
+        )
+      setupTransaction(conn)
+
+      const result = await insertPlatformReceipt({
+        id: 'rcp_1',
+        receiptNo: 'SK202611220001',
+        managerId: 'm1',
+        managerNameSnapshot: '一队',
+        teamName: '金卢比22',
+        periodStart: '2026-11-01',
+        periodEnd: '2026-11-30',
+        systemDueAmountCents: 1990,
+        grossAmountCents: 2490,
+        refundAmountCents: 400,
+        reversalAmountCents: 100,
+        offsetAmountCents: 30,
+        orderCount: 2,
+        createdBy: 'a1',
+        remark: '',
+        idempotencyKey: 'receipt:m1:2026-11-01:2026-11-30',
+      })
+
+      expect(result).toEqual({ ok: false, reason })
+    }
   })
 
   it('已登记/已确认的应收单不允许调整金额，也不写调整留痕', async () => {

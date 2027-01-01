@@ -203,6 +203,16 @@ export class PlatformReceiptService {
     if (!result.ok) {
       const replay = await readPlatformReceiptByPeriod(managerId, periodStart, periodEnd)
       if (replay) return { ...(await this.buildDetail(replay)), replayed: true }
+      if (result.reason === 'DUPLICATE_OVERLAP') {
+        const period = result.conflict
+        conflict(
+          'RECEIPT_PERIOD_OVERLAP',
+          period
+            ? `与现有应收单 ${period.periodStart}～${period.periodEnd} 重叠，同一经理的应收周期不能相交`
+            : '与现有应收单周期重叠，同一经理的应收周期不能相交',
+          period ? { conflictReceiptNo: period.receiptNo, conflictPeriodStart: period.periodStart, conflictPeriodEnd: period.periodEnd } : {}
+        )
+      }
       if (result.reason === 'DUPLICATE_NO') {
         conflict('RECEIPT_NO_CONFLICT', '收款单号生成冲突，请重试')
       }

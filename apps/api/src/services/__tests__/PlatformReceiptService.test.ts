@@ -118,6 +118,60 @@ describe('PlatformReceiptService', () => {
     expect(dataMocks.computeManagerDueAmount).not.toHaveBeenCalled()
   })
 
+  it('周期与已有应收单重叠时返回 409（RECEIPT_PERIOD_OVERLAP），文案带已有周期', async () => {
+    dataMocks.readPlatformReceiptByPeriod.mockResolvedValue(null)
+    dataMocks.readManager.mockResolvedValue({ id: 'm1', name: '一队', teamName: '金卢比22' })
+    dataMocks.computeManagerDueAmount.mockResolvedValue({
+      amountCents: 1990,
+      orderCount: 2,
+      grossAmountCents: 1990,
+      refundAmountCents: 0,
+      reversalAmountCents: 0,
+      offsetAmountCents: 0,
+    })
+    dataMocks.insertPlatformReceipt.mockResolvedValue({
+      ok: false,
+      reason: 'DUPLICATE_OVERLAP',
+      conflict: {
+        receiptNo: 'SK202611220001',
+        periodStart: '2026-11-15',
+        periodEnd: '2026-12-14',
+      },
+    })
+
+    await expect(
+      service.ensureReceipt(
+        { managerId: 'm1', periodStart: '2026-11-01', periodEnd: '2026-11-30' },
+        admin
+      )
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      details: { reason: 'RECEIPT_PERIOD_OVERLAP', conflictReceiptNo: 'SK202611220001' },
+      message: expect.stringContaining('2026-11-15～2026-12-14'),
+    })
+  })
+
+  it('并发穿透后事务内判定精确周期重复时返回 409（RECEIPT_EXISTS）', async () => {
+    dataMocks.readPlatformReceiptByPeriod.mockResolvedValue(null)
+    dataMocks.readManager.mockResolvedValue({ id: 'm1', name: '一队', teamName: '金卢比22' })
+    dataMocks.computeManagerDueAmount.mockResolvedValue({
+      amountCents: 1990,
+      orderCount: 2,
+      grossAmountCents: 1990,
+      refundAmountCents: 0,
+      reversalAmountCents: 0,
+      offsetAmountCents: 0,
+    })
+    dataMocks.insertPlatformReceipt.mockResolvedValue({ ok: false, reason: 'DUPLICATE_PERIOD' })
+
+    await expect(
+      service.ensureReceipt(
+        { managerId: 'm1', periodStart: '2026-11-01', periodEnd: '2026-11-30' },
+        admin
+      )
+    ).rejects.toMatchObject({ statusCode: 409, details: { reason: 'RECEIPT_EXISTS' } })
+  })
+
   it('经理不能新建应收单', async () => {
     await expect(
       service.ensureReceipt(
