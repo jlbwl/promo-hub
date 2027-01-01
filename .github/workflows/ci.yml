@@ -185,19 +185,16 @@ jobs:
       - name: 空库全量迁移冒烟
         run: pnpm test:migration-smoke
 
-  # 结算前端核心用例：复用 tests/settlement 的 Mock 路由，起本地 dev server 即可运行。
+  # 结算前端用例：跑 tests/settlement 全量（管理端 + 经理端桌面/移动端），
+  # 复用 Mock 路由，只需起本地 dev server，不依赖后端与数据库。
   #
-  # 分层策略：结算核心 6 条作为独立作业，默认非阻塞。
-  # 阻塞开关：仓库 Settings → Secrets and variables → Actions → Variables 设置
-  #   E2E_BLOCKING=true 时本作业转为阻塞；未设置或为 false 时保持非阻塞。
-  # 临时豁免的关闭条件（有责任人）：连续 10 次 CI 全绿且无 flaky 后，
-  #   最迟 2026-12-31 由发布负责人复核并设置 E2E_BLOCKING=true 转为阻塞；
-  #   若届时仍需豁免，必须在 PR/周会记录原因与新的到期日，不得无限期默认非阻塞。
+  # 阻塞项：全量用例即回归门，失败直接让 CI 变红，不再有 E2E_BLOCKING 之类的
+  # 非阻塞开关。若某条用例在 CI 环境确实不稳定，必须查清根因后修用例或修产品，
+  # 不允许用放宽断言、skip 或重新加回 continue-on-error 的方式凑绿。
   e2e-settlement:
-    name: 结算前端核心用例（E2E_BLOCKING 开关）
+    name: 结算前端用例（阻塞）
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: ${{ vars.E2E_BLOCKING != 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -231,12 +228,12 @@ jobs:
           echo '--- manager dev log ---'; tail -40 /tmp/manager-dev.log
           exit 1
 
-      - name: 结算核心用例
+      - name: 结算前端用例（全量）
         run: |
-          # 6 条与当前产品行为一致的核心用例：批次复核/驳回、登记打款与到账确认、
-          # 重复入批中文提示、移动端勾选与底部操作区、生成批次弹层滚动。
-          pnpm exec playwright test -c playwright.settlement.config.ts \
-            --grep "批次列表/筛选与复核通过|驳回付款必须填写原因|登记打款 → 到账确认|ORDER_ALREADY_IN_BATCH|卡片勾选|生成批次弹层内部可滚动"
+          # 全量 14 条：管理端批次列表/复核/驳回/打款到账/部分打款与超额拦截/导出对账，
+          # 经理端建批与登记付款、撤批入口、移动端 375/320 的勾选、底部操作区、详情与弹层。
+          # 用例自带 Mock 路由，不连后端与数据库，因此全量跑不需要额外服务。
+          pnpm exec playwright test -c playwright.settlement.config.ts
 
   # 线上只读冒烟：三端页面可达 + 登录表单渲染 + API 健康，不登录、不写数据。
   e2e-smoke:

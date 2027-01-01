@@ -61,11 +61,10 @@ RUN_DB_INTEGRATION=1 npx vitest run apps/api/src/__tests__/integration  # 财务
 ## 四、E2E 与真实库测试现状
 
 - Playwright 用例位于 `tests/e2e/` 与 `tests/settlement/`，Vitest 显式排除这两类目录；
-- CI 中 E2E 按「核心 / 冒烟」分层，均为独立作业、默认不阻塞发布：
-  - `e2e-settlement`：结算核心 6 条用例（批次复核/驳回、登记打款 → 到账确认、重复入批提示、移动端勾选与底部操作区、生成批次弹层滚动），默认 `continue-on-error`；
+- CI 中 E2E 按「结算 / 线上冒烟」分层：
+  - `e2e-settlement`：**阻塞项**，跑 `tests/settlement` 全量 14 条（管理端批次复核/驳回/打款到账/部分打款与超额拦截/导出对账，经理端建批与登记付款/撤批入口，移动端 375/320 勾选、底部操作区、详情与弹层）。用例自带 Mock 路由，只依赖本地 dev server，不连后端与数据库；失败直接让 CI 变红，不设非阻塞开关，也不允许用放宽断言或 skip 凑绿；
   - `e2e-smoke`：线上只读冒烟（三端页面、登录表单、API 健康），保持非阻塞；
-  - `db-integration`：真实库集成测试与空库迁移冒烟，保持非阻塞；
-- **阻塞开关**：仓库 `Settings → Secrets and variables → Actions → Variables` 新增 `E2E_BLOCKING=true` 后，`e2e-settlement` 作业转为阻塞；未设置或为 `false` 时保持非阻塞。转阻塞标准是**连续 10 次 CI 全绿、无 flaky**，**2026-11-30 之后再评估**切换，本轮不提前转阻塞；
+  - `db-integration`：真实库集成测试保持非阻塞；空库迁移冒烟 `migration-smoke` 为阻塞项；
 - `apps/api` 的单元测试大量 mock 了 `db`，验证的是 SQL 组装与业务分支，**不验证真实 MySQL 上的行为**；
 - 真实库验证依赖两类测试，全部使用本地独立测试库，不连接生产库：
   - `scripts/e2e/migration-smoke.ts`：空库全量迁移 + 5 条关键 JOIN 冒烟；
