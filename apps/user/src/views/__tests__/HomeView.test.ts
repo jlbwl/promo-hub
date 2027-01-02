@@ -8,7 +8,7 @@ import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/t
 import HomeView from '../HomeView.vue'
 import { get, post, del, put } from '@promo/shared/utils/request'
 import { resetPriceVisibility } from '../../composables/usePriceVisibility'
-import { openHallSearch, resetHallSearch } from '../../composables/useHallSearch'
+import { openSearchPopup, resetHallSearch } from '../../composables/useHallSearch'
 
 enableAutoUnmount(afterEach)
 
@@ -1268,7 +1268,7 @@ describe('移动端翻卡', () => {
     const wrapper = mountHome()
     await flushPromises()
 
-    openHallSearch()
+    openSearchPopup()
     await flushPromises()
     expect(wrapper.findComponent(SearchPanelStub).props('show')).toBe(true)
 
@@ -1308,7 +1308,7 @@ describe('移动端翻卡', () => {
     mockHall()
     const wrapper = mountHome()
     await flushPromises()
-    openHallSearch()
+    openSearchPopup()
     await flushPromises()
 
     wrapper.findComponent(SearchPanelStub).vm.$emit('select-product', { id: 'p1' })

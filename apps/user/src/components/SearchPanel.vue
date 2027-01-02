@@ -804,12 +804,15 @@ onBeforeUnmount(() => {
   }
 }
 
+// 面板内唯一的滚动区域：overflow-y + overscroll-behavior: contain 切断滚动链，
+// 滑到结果列表顶部 / 底部时不会再把手势传给背后的产品大厅（iOS 惯性滚动单独开启）
 .hall-search__body {
   flex: 1;
   min-height: 0;
   padding: 0 14px 16px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .section-head {

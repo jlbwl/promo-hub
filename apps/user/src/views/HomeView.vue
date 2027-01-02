@@ -19,7 +19,7 @@
             type="button"
             class="mast-search-trigger"
             aria-label="搜索产品"
-            @click="openHallSearch"
+            @click="openSearchPopup"
           >
             <van-icon name="search" />
             <span class="mast-search-trigger__text">搜索产品</span>
@@ -272,9 +272,10 @@
 
     <!-- 聚焦搜索面板：从底部上滑的半屏毛玻璃面板，关闭后回到大厅原页面 -->
     <SearchPanel
-      v-model:show="searchVisible"
+      :show="searchVisible"
       :mask-price="priceHidden"
       :hidden="flipHidesSearchPanel"
+      @update:show="handleSearchPanelShow"
       @select-product="handleSearchSelect"
     />
   </div>
@@ -367,8 +368,22 @@ const {
 
 /**
  * 聚焦搜索面板：开关状态与底栏中间的搜索键共用（模块级状态）
+ * openSearchPopup / closeSearchPopup 在开关面板的同时冻结 / 恢复背景滚动，
+ * 移动端在面板内上下滑动时，背后的产品大厅不再跟着滚（滚动穿透）
  */
-const { visible: searchVisible, open: openHallSearch, close: closeHallSearch } = useHallSearch()
+const { visible: searchVisible, open: openSearchPopup, close: closeSearchPopup } = useHallSearch()
+
+/**
+ * 面板自身的关闭（遮罩点击 / Esc / 软键盘搜索键）统一走 closeSearchPopup，
+ * 不能直接写 searchVisible，否则背景滚动位置无法还原
+ */
+const handleSearchPanelShow = (value: boolean) => {
+  if (value) {
+    openSearchPopup()
+    return
+  }
+  closeSearchPopup()
+}
 
 /**
  * 大厅轮播：数据完全来自后台「首页轮播」，空列表不展示轮播区
@@ -418,8 +433,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  // 离开大厅时收起面板：返回大厅不应残留上次的搜索态
-  closeHallSearch()
+  // 离开大厅时收起面板：返回大厅不应残留上次的搜索态（背景滚动同时解冻）
+  closeSearchPopup()
   desktopViewportQuery?.removeEventListener?.('change', syncDesktopViewport)
   desktopViewportQuery = null
 })
@@ -800,7 +815,7 @@ const handleCategorySelect = (categoryId: string) => {
  */
 const handleSearchSelect = (payload: SearchSelectPayload) => {
   if (isDesktopViewport.value || !localStorage.getItem('user_token') || !payload.product) {
-    closeHallSearch()
+    closeSearchPopup()
     goToDetail(payload)
     return
   }

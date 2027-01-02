@@ -357,7 +357,7 @@ const onNavClick = (item: NavItem) => {
 }
 
 // 凸起的搜索键：唤起大厅的聚焦搜索面板；在其他 Tab 页点击时先回到产品大厅
-const { visible: hallSearchVisible, open: openHallSearch } = useHallSearch()
+const { visible: hallSearchVisible, open: openSearchPopup } = useHallSearch()
 
 // FAB 与「搜索」文案同进同退：产品详情页底栏整体隐藏，面板打开时让位
 const showSearchDock = computed(() => !isProductDetail.value && !hallSearchVisible.value)
@@ -366,7 +366,7 @@ const handleSearchEntry = () => {
   if (!route.path.startsWith('/home')) {
     router.push('/home')
   }
-  openHallSearch()
+  openSearchPopup()
 }
 
 // 监听路由变化，同步更新 Tab 激活状态
