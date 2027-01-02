@@ -111,11 +111,12 @@
         </van-swipe>
       </div>
 
-      <!-- 我的收藏：景深环形轮播，数据来自真实收藏接口；访客 / 空收藏 / 接口失败均有降级 -->
-      <FavoriteCoverflow
-        ref="favoriteCoverflowRef"
+      <!-- 我的排单：KTV 点歌式待做队列（原「我的收藏」轮播位），数据来自真实排单接口；
+           访客 / 空队列 / 接口失败均有降级，收藏按钮与「只看收藏」筛选不受影响 -->
+      <OrderQueue
+        ref="orderQueueRef"
         :mask-price="priceHidden"
-        @select="handleFavoriteSelect"
+        @change="handleQueueChange"
       />
 
       <!-- 产品列表 -->
@@ -216,8 +217,10 @@
                 :category-name="getCategoryName(product.category, product.categoryNameSnapshot)"
                 :mask-price="priceHidden"
                 :mask-prepay="prepayHidden"
+                :queue-position="queuePositions[product.id]"
                 @click="handleCardClick"
                 @toggle-favorite="toggleFavorite"
+                @add-to-queue="handleAddToQueue"
               />
             </div>
           </section>
@@ -291,7 +294,7 @@ import CategoryList from '../components/CategoryList.vue'
 import UsageGuideButton from '../components/UsageGuideButton.vue'
 import SearchPanel, { type SearchSelectPayload } from '../components/SearchPanel.vue'
 import SearchResultRow, { type PanelProduct } from '../components/SearchResultRow.vue'
-import FavoriteCoverflow from '../components/FavoriteCoverflow.vue'
+import OrderQueue from '../components/OrderQueue.vue'
 import { HOME_USAGE_GUIDE } from '../components/usageGuides'
 import { useUser } from '../composables/useLocalStorage'
 import { usePriceVisibility } from '../composables/usePriceVisibility'
@@ -983,27 +986,60 @@ const handleCardClick = (product: HomeProduct) => {
 const togglingFavoriteIds = new Set<string>()
 
 /**
- * 收藏轮播：加载逻辑在组件内，页面只在需要时（下拉刷新）触发重载
+ * 我的排单：加载逻辑在组件内，页面只在需要时（下拉刷新、加入排单后）触发重载
  */
-const favoriteCoverflowRef = ref<{ load: () => Promise<boolean> } | null>(null)
+const orderQueueRef = ref<{ load: () => Promise<boolean> } | null>(null)
 
 /**
- * 收藏轮播项（与 FavoriteCoverflow 的 select 事件同构）
+ * 队列位次：productId → 1 起的序号，由 OrderQueue 在每次队列变化后下发，
+ * 下方产品卡片据此把「排单」按钮换成序号（①②③）
  */
-interface FavoriteSlideItem {
-  productId: string
-  productStatus?: string
+const queuePositions = ref<Record<string, number>>({})
+
+const handleQueueChange = (positions: Record<string, number>) => {
+  queuePositions.value = positions
 }
 
+/** 加入排单防重入：同一产品请求未返回前忽略重复点击（长按可能连续触发） */
+const addingQueueIds = new Set<string>()
+
 /**
- * 点击收藏轮播卡片：已下架产品只提示，其余沿用大厅「进详情页」的口径
+ * 加入排单：已在队列中的产品直接提示位次，不再请求；
+ * 成功后重新拉取队列，序号以服务端为准（与「已在队列显示序号」同一数据源）
  */
-const handleFavoriteSelect = (item: FavoriteSlideItem) => {
-  if (item.productStatus !== undefined && item.productStatus !== 'published') {
-    showToast('该产品已被产品经理下架')
+const handleAddToQueue = async (product: HomeProduct) => {
+  const userId = getUserId()
+  if (!userId) {
+    showConfirmDialog({
+      title: '提示',
+      message: '访客模式不支持此功能，请登录后使用',
+      confirmButtonText: '我知道了',
+      teleport: 'body',
+    })
+      .catch(() => {})
     return
   }
-  goToDetail({ id: item.productId })
+  const position = queuePositions.value[product.id]
+  if (position) {
+    showToast(`已在排单第 ${position} 位`)
+    return
+  }
+  if (addingQueueIds.has(product.id)) return
+  addingQueueIds.add(product.id)
+  try {
+    const res = await post<{ id: string }>('/queue', { productId: product.id })
+    if (res.code !== 0) {
+      showToast(res.message || '加入排单失败')
+      return
+    }
+    showToast('已加入排单')
+    await orderQueueRef.value?.load()
+  } catch (error) {
+    logger.error('[HomeView] 加入排单失败:', error)
+    showToast(getErrorMessage(error, '加入排单失败'))
+  } finally {
+    addingQueueIds.delete(product.id)
+  }
 }
 
 /**
@@ -1077,12 +1113,12 @@ const onRefresh = async () => {
   const prevPage = page.value
   const prevFinished = finished.value
   page.value = 1
-  // 产品列表、分类、轮播与收藏轮播同时重新请求
+  // 产品列表、分类、轮播与我的排单同时重新请求
   const [success] = await Promise.all([
     loadProducts(true),
     fetchCategories(),
     loadBanners(),
-    favoriteCoverflowRef.value?.load() ?? Promise.resolve(true),
+    orderQueueRef.value?.load() ?? Promise.resolve(true),
   ])
   if (!success) {
     // 刷新失败：回退分页状态，保留当前列表，并给出可见提示

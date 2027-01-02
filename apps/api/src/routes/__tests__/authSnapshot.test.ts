@@ -204,7 +204,8 @@ describe('路由鉴权快照', () => {
       requireAuth: 41,
       requireManager: 29,
       requireFullManager: 10,
-      requireUser: 2,
+      // 我的排单队列 5 条（GET/POST/DELETE/PATCH done/PUT reorder）全部 requireUser
+      requireUser: 7,
       '(none)': 27,
     })
   })

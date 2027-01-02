@@ -34,6 +34,7 @@ vi.mock('@promo/shared/utils/request', () => ({
   get: vi.fn(),
   post: vi.fn(),
   put: vi.fn(),
+  patch: vi.fn(),
   del: vi.fn(),
 }))
 
@@ -95,6 +96,21 @@ const SearchPanelStub = defineComponent({
   template: '<div class="search-panel-stub" />',
 })
 
+/** 我的排单 stub：只关心大厅是否把价格可见性传下去、是否把位次回传给产品卡片 */
+const queueLoadSpy = vi.fn(async () => true)
+
+const OrderQueueStub = defineComponent({
+  name: 'OrderQueue',
+  props: {
+    maskPrice: { type: Boolean, default: false },
+  },
+  emits: ['change'],
+  setup(_props, { expose }) {
+    expose({ load: queueLoadSpy })
+    return () => null
+  },
+})
+
 const mountHome = (stubOverrides: Record<string, unknown> = {}) =>
   mount(HomeView, {
     global: {
@@ -103,6 +119,7 @@ const mountHome = (stubOverrides: Record<string, unknown> = {}) =>
         ProductCardFlip: true,
         CategoryList: true,
         SearchPanel: SearchPanelStub,
+        OrderQueue: OrderQueueStub,
         'van-list': VanListStub,
         'van-pull-refresh': PassthroughStub,
         'van-search': true,
@@ -1034,6 +1051,111 @@ describe('聚焦搜索入口', () => {
 
     expect(wrapper.find('.mast-search-trigger').exists()).toBe(false)
     expect(wrapper.find('.usage-guide__btn').exists()).toBe(true)
+  })
+})
+
+/**
+ * 我的排单：大厅顶部由「我的收藏」轮播改为待做队列；收藏按钮与「只看收藏」不受影响
+ */
+describe('我的排单', () => {
+  const HALL = [
+    { id: 'p1', title: '产品1', price: 10 },
+    { id: 'p2', title: '产品2', price: 10 },
+  ]
+
+  const login = () => {
+    localStorage.setItem('user_token', 't')
+    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
+  }
+
+  const mockHall = () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/categories') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: [] } })
+      }
+      if (url === '/products') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: HALL, total: HALL.length } })
+      }
+      if (url === '/users/me/price-visibility') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { priceHidden: false, canToggle: true } })
+      }
+      if (url === '/cart') {
+        return Promise.resolve({ code: 0, message: 'ok', data: [] })
+      }
+      return Promise.reject(new Error(`unexpected url ${url}`))
+    })
+  }
+
+  const card = (wrapper: VueWrapper, productId: string) => {
+    const found = wrapper
+      .findAllComponents({ name: 'ProductCard' })
+      .find((c) => (c.props('product') as { id: string }).id === productId)
+    if (!found) throw new Error(`未找到产品卡片 ${productId}`)
+    return found
+  }
+
+  beforeEach(() => {
+    login()
+    mockHall()
+    mockPost.mockResolvedValue({ code: 0, message: 'ok', data: { id: 'q1' } })
+  })
+
+  it('大厅顶部渲染我的排单，并透传价格可见性', async () => {
+    const wrapper = mountHome()
+    await flushPromises()
+
+    const queue = wrapper.findComponent(OrderQueueStub)
+    expect(queue.exists()).toBe(true)
+    expect(queue.props('maskPrice')).toBe(false)
+  })
+
+  it('队列位次回传到产品卡片：已在排单的产品显示序号，其余不显示', async () => {
+    const wrapper = mountHome()
+    await flushPromises()
+
+    wrapper.findComponent(OrderQueueStub).vm.$emit('change', { p2: 1 })
+    await flushPromises()
+
+    expect(card(wrapper, 'p2').props('queuePosition')).toBe(1)
+    expect(card(wrapper, 'p1').props('queuePosition')).toBeUndefined()
+  })
+
+  it('点产品卡片的「排单」调用 POST /queue，只带 productId', async () => {
+    const wrapper = mountHome()
+    await flushPromises()
+
+    const target = card(wrapper, 'p2')
+    target.vm.$emit('add-to-queue', target.props('product'))
+    await flushPromises()
+
+    expect(mockPost).toHaveBeenCalledWith('/queue', { productId: 'p2' })
+  })
+
+  it('已在排单的产品再次点击只提示位次，不重复请求', async () => {
+    const wrapper = mountHome()
+    await flushPromises()
+    const { showToast } = await import('vant')
+
+    wrapper.findComponent(OrderQueueStub).vm.$emit('change', { p2: 1 })
+    await flushPromises()
+
+    const target = card(wrapper, 'p2')
+    target.vm.$emit('add-to-queue', target.props('product'))
+    await flushPromises()
+
+    expect(mockPost).not.toHaveBeenCalled()
+    expect(showToast).toHaveBeenCalledWith('已在排单第 1 位')
+  })
+
+  it('加入排单成功后重新拉取队列一次', async () => {
+    const wrapper = mountHome()
+    await flushPromises()
+
+    const target = card(wrapper, 'p1')
+    target.vm.$emit('add-to-queue', target.props('product'))
+    await flushPromises()
+
+    expect(queueLoadSpy).toHaveBeenCalled()
   })
 })
 

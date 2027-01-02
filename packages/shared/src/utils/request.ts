@@ -451,4 +451,10 @@ export async function del<T>(url: string, data?: unknown, config?: AxiosRequestC
   return res.data
 }
 
+/** PATCH 请求：局部更新（如排单标记完成） */
+export async function patch<T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<ApiResponse<T>> {
+  const res = await request.patch<ApiResponse<T>>(url, data, config)
+  return res.data
+}
+
 export default request

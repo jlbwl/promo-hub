@@ -18,9 +18,15 @@ vi.mock('../../data-memory.js', () => ({
   readOrders: vi.fn(async () => []),
 }))
 
+// 下架出口会联动清理排单队列：这里只验证「是否被调用」，队列本身另有独立测试
+vi.mock('../orderQueue.js', () => ({
+  removeQueueItemsByProductId: vi.fn(async () => 0),
+}))
+
 import { query, queryOne } from '../../db.js'
 import logger from '../../utils/logger.js'
 import { readProducts as memReadProducts } from '../../data-memory.js'
+import { removeQueueItemsByProductId } from '../orderQueue.js'
 import {
   updateProduct,
   insertProduct,
@@ -203,6 +209,22 @@ describe('data/product.ts', () => {
       await updateProduct('p_1', {})
 
       expect(mockQuery).not.toHaveBeenCalled()
+    })
+
+    it('下架出口联动清理排单：状态改为非 published 时移除该产品的队列条目', async () => {
+      setupColumnExists()
+      await updateProduct('p_1', { status: 'offline' })
+
+      expect(removeQueueItemsByProductId).toHaveBeenCalledWith('p_1')
+    })
+
+    it('上架 / 未改状态时不动排单队列', async () => {
+      setupColumnExists()
+      await updateProduct('p_1', { status: 'published' })
+      expect(removeQueueItemsByProductId).not.toHaveBeenCalled()
+
+      await updateProduct('p_1', { title: '只改标题' })
+      expect(removeQueueItemsByProductId).not.toHaveBeenCalled()
     })
 
     it('非白名单字段被过滤，不拼进 SQL', async () => {

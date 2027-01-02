@@ -10,6 +10,7 @@ import { likeContains, matchesKeyword, negatedFormOf } from '../utils/like.js'
 import { isSaleOrderStatus } from '../utils/orderSales.js'
 import { readYuan, toCents } from '../utils/moneyDualWrite.js'
 import { hasProductTeamScopeColumn } from './productTeamScope.js'
+import { removeQueueItemsByProductId } from './orderQueue.js'
 
 // products 表原始行结构：价格/库存列可能返回字符串，requireName/requirePhone 以 0/1 存储，
 // images/options 为 JSON 序列化字符串（读取后经 deserialize 还原）
@@ -278,6 +279,13 @@ export async function updateProduct(id: string, fields: object): Promise<void> {
   sets.push('updatedAt = NOW()')
   values.push(id)
   await query(`UPDATE products SET ${sets.join(', ')} WHERE id = ?`, values)
+
+  // 下架出口：产品一旦离开「已上架」状态，就从所有用户的待做队列里移除，
+  // 避免队列里残留做不了单的死条目（读取时另有 pruneUnavailableQueueItems 兜底）
+  const nextStatus = (fields as Record<string, unknown>).status
+  if (nextStatus !== undefined && String(nextStatus).toLowerCase().trim() !== 'published') {
+    await removeQueueItemsByProductId(id)
+  }
 }
 
 /**

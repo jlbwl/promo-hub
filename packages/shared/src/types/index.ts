@@ -511,6 +511,31 @@ export interface CartItem {
   productStatus?: string
 }
 
+// ============ 我的排单（产品大厅待做队列）相关 ============
+/** 队列条目的产品摘要：仅在产品可见时下发（已删除/不在团队可见范围时为 null） */
+export interface OrderQueueProduct {
+  id: string
+  title: string
+  coverImage: string
+  price: number | null
+  prepayRatio: number | null
+}
+
+/**
+ * 我的排单条目。
+ * - sortOrder 从 0 开始连续，前端展示序号 = sortOrder + 1；
+ * - product 为 null 表示该产品已删除或对当前用户不可见（只能移出）；
+ * - productStatus 为空串表示产品不存在或不可见，非 published 表示已下架。
+ */
+export interface OrderQueueItem {
+  id: string
+  productId: string
+  sortOrder: number
+  status: 'pending'
+  product: OrderQueueProduct | null
+  productStatus: string
+}
+
 // ============ 佣金相关 ============
 export enum CommissionStatus {
   PENDING = 'pending',

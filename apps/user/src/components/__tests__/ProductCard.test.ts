@@ -1,7 +1,7 @@
 /**
  * ProductCard 组件测试：渲染、访客/登录态收藏按钮、事件
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import Vant from 'vant'
 import type { Product } from '@promo/shared/types'
@@ -69,14 +69,16 @@ describe('ProductCard', () => {
     localStorage.setItem('user_token', 't')
     const w = mountCard()
     expect(w.find('.product-actions').exists()).toBe(true)
-    await w.find('.product-actions button').trigger('click')
+    await w.find('.fav-btn').trigger('click')
     expect(w.emitted('toggle-favorite')?.[0]?.[0]).toMatchObject({ id: 'p_1' })
+    // 排单不因收藏点击被误触发
+    expect(w.emitted('add-to-queue')).toBeUndefined()
   })
 
   it('已收藏（inCart=true）时按钮仍可点击，再次点击发出 toggle-favorite', async () => {
     localStorage.setItem('user_token', 't')
     const w = mountCard({ product: { ...product, inCart: true } })
-    const btn = w.find('.product-actions button')
+    const btn = w.find('.fav-btn')
     expect(btn.attributes('disabled')).toBeUndefined()
     await btn.trigger('click')
     expect(w.emitted('toggle-favorite')?.[0]?.[0]).toMatchObject({ id: 'p_1', inCart: true })
@@ -135,6 +137,67 @@ describe('ProductCard', () => {
     expect(w.find('.product-title').text()).toBe('测试产品')
     expect(w.find('.product-price').text()).toBe('¥99')
     expect(w.find('.category-tag').text()).toBe('美妆')
+  })
+})
+
+describe('ProductCard 加入排单', () => {
+  const login = () => localStorage.setItem('user_token', 't')
+
+  // 长按用例用到假定时器：逐用例恢复，避免影响其它用例
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('访客不显示排单按钮（排单依赖账号）', () => {
+    expect(mountCard().find('.queue-btn').exists()).toBe(false)
+  })
+
+  it('登录用户显示「排单」按钮，点击发出 add-to-queue', async () => {
+    login()
+    const w = mountCard()
+    const btn = w.find('.queue-btn')
+    expect(btn.text()).toBe('排单')
+    expect(btn.attributes('aria-label')).toBe('加入排单')
+
+    await btn.trigger('click')
+    expect(w.emitted('add-to-queue')?.[0]?.[0]).toMatchObject({ id: 'p_1' })
+    // 点排单不应同时打开卡片（翻卡 / 详情）
+    expect(w.emitted('click')).toBeUndefined()
+  })
+
+  it('已在队列时按钮显示序号，而不是「排单」', () => {
+    login()
+    const w = mountCard({ queuePosition: 3 })
+    const btn = w.find('.queue-btn')
+    expect(btn.text()).toBe('③')
+    expect(btn.classes()).toContain('is-queued')
+    expect(btn.attributes('aria-label')).toBe('已在排单第 3 位')
+  })
+
+  it('长按卡片加入排单，并抑制本次补发的 click（不打开卡片）', async () => {
+    login()
+    vi.useFakeTimers()
+    const w = mountCard()
+    await w.find('.product-card').trigger('pointerdown', { clientX: 0, clientY: 0 })
+    vi.advanceTimersByTime(500)
+    vi.useRealTimers()
+
+    expect(w.emitted('add-to-queue')?.[0]?.[0]).toMatchObject({ id: 'p_1' })
+
+    await w.find('.product-card').trigger('click')
+    expect(w.emitted('click')).toBeUndefined()
+  })
+
+  it('长按后手指移动超过容差则取消，不加入排单', async () => {
+    login()
+    vi.useFakeTimers()
+    const w = mountCard()
+    await w.find('.product-card').trigger('pointerdown', { clientX: 0, clientY: 0 })
+    await w.find('.product-card').trigger('pointermove', { clientX: 40, clientY: 0 })
+    vi.advanceTimersByTime(500)
+    vi.useRealTimers()
+
+    expect(w.emitted('add-to-queue')).toBeUndefined()
   })
 })
 

@@ -7,6 +7,10 @@
     @click="handleCardClick"
     @keydown.enter="handleCardClick"
     @keydown.space.prevent="handleCardClick"
+    @pointerdown="handlePointerDown"
+    @pointermove="handlePointerMove"
+    @pointerup="handlePointerUp"
+    @pointercancel="handlePointerUp"
   >
     <!-- 内层内容容器：白色遮挡流光层中心，四周露出 2px 流光框（避免内容盖住流光） -->
     <div class="product-card__content">
@@ -76,11 +80,26 @@
           >
             登录后查看
           </span>
-          <!-- 产品操作按钮（访客隐藏收藏按钮） -->
+          <!-- 产品操作按钮（访客隐藏收藏 / 排单按钮） -->
           <div
             v-if="showAddButton"
             class="product-actions"
           >
+            <!-- 排单：未加入为「排单」按钮，已加入直接显示队列序号（①②③） -->
+            <button
+              type="button"
+              class="queue-btn"
+              :class="{ 'is-queued': !!queuePosition }"
+              :aria-label="queuePosition ? `已在排单第 ${queuePosition} 位` : '加入排单'"
+              @click.stop="handleAddToQueue"
+            >
+              <template v-if="queuePosition">
+                {{ formatQueueIndex(queuePosition) }}
+              </template>
+              <template v-else>
+                排单
+              </template>
+            </button>
             <button
               type="button"
               class="fav-btn"
@@ -121,8 +140,9 @@ export interface ProductCardProduct extends Omit<Product, 'price' | 'originalPri
 </script>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
+import { formatQueueIndex } from '../utils/queueIndex'
 
 /** 派单变更标签文案：服务端已按优先级只下发一个标签 */
 const DISPATCH_TAG_TEXT: Record<DispatchChangeTag, string> = {
@@ -140,6 +160,8 @@ interface ProductCardProps {
   maskPrice?: boolean
   /** 登录用户手动隐藏预付比例（只隐藏预付相关展示，不影响价格/名称/分类） */
   maskPrepay?: boolean
+  /** 已在「我的排单」中的位次（1 起）：有值时按钮显示序号 */
+  queuePosition?: number
 }
 
 /**
@@ -148,12 +170,14 @@ interface ProductCardProps {
 interface Emits {
   (e: 'click', product: ProductCardProps['product']): void
   (e: 'toggle-favorite', product: ProductCardProps['product']): void
+  (e: 'add-to-queue', product: ProductCardProps['product']): void
 }
 
 const props = withDefaults(defineProps<ProductCardProps>(), {
   showActions: true,
   maskPrice: false,
-  maskPrepay: false
+  maskPrepay: false,
+  queuePosition: undefined
 })
 
 const emit = defineEmits<Emits>()
@@ -216,6 +240,8 @@ const dispatchTagText = computed(() => {
  * 点击产品卡片
  */
 const handleCardClick = () => {
+  // 长按加入排单后浏览器仍会补发 click，这里按标记丢弃，避免误打开翻卡 / 详情
+  if (suppressClick) return
   emit('click', props.product)
 }
 
@@ -225,6 +251,75 @@ const handleCardClick = () => {
 const handleToggleFavorite = () => {
   emit('toggle-favorite', props.product)
 }
+
+/** 加入排单（具体请求由父页面处理；已在队列时由父页面提示） */
+const handleAddToQueue = () => {
+  emit('add-to-queue', props.product)
+}
+
+// ============ 长按卡片加入排单 ============
+
+/** 长按判定时长（ms）与手指容差（px）：与排单队列组件的判定保持一致 */
+const LONG_PRESS_MS = 500
+const MOVE_TOLERANCE = 10
+
+let pressTimer: number | null = null
+let pressStartX = 0
+let pressStartY = 0
+let suppressClick = false
+let suppressTimer: number | null = null
+
+const clearPressTimer = () => {
+  if (pressTimer !== null) {
+    window.clearTimeout(pressTimer)
+    pressTimer = null
+  }
+}
+
+/** 长按触发后对本次手势补发的 click 持续抑制 */
+const suppressUpcomingClick = () => {
+  suppressClick = true
+  if (suppressTimer !== null) window.clearTimeout(suppressTimer)
+  suppressTimer = window.setTimeout(() => {
+    suppressClick = false
+    suppressTimer = null
+  }, 350)
+}
+
+/**
+ * 按下开始长按计时：只对登录用户生效（访客没有排单能力，长按不产生任何动作），
+ * 命中卡片内的按钮时直接跳过，避免按住「排单/收藏」按钮触发长按。
+ */
+const handlePointerDown = (event: PointerEvent) => {
+  if (!showAddButton.value) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('button')) return
+  pressStartX = event.clientX
+  pressStartY = event.clientY
+  clearPressTimer()
+  pressTimer = window.setTimeout(() => {
+    pressTimer = null
+    suppressUpcomingClick()
+    emit('add-to-queue', props.product)
+  }, LONG_PRESS_MS)
+}
+
+const handlePointerMove = (event: PointerEvent) => {
+  if (pressTimer === null) return
+  const moved =
+    Math.abs(event.clientX - pressStartX) > MOVE_TOLERANCE ||
+    Math.abs(event.clientY - pressStartY) > MOVE_TOLERANCE
+  if (moved) clearPressTimer()
+}
+
+const handlePointerUp = () => {
+  clearPressTimer()
+}
+
+onBeforeUnmount(() => {
+  clearPressTimer()
+  if (suppressTimer !== null) window.clearTimeout(suppressTimer)
+})
 </script>
 
 <style scoped lang="scss">
@@ -462,12 +557,49 @@ const handleToggleFavorite = () => {
   position: relative;
   display: flex;
   align-items: center;
+  gap: 5px;
 
   // 视觉 27px，点击热区扩到约 44px
   &::after {
     content: '';
     position: absolute;
     inset: -8px;
+  }
+}
+
+// 排单按钮：未加入显示「排单」，已加入显示队列序号（①②③）
+.queue-btn {
+  position: relative;
+  z-index: 1;
+  min-width: 27px;
+  height: 27px;
+  display: grid;
+  place-items: center;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 9.5px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: all var(--duration) var(--ease);
+
+  &.is-queued {
+    color: var(--brand);
+    border-color: var(--brand);
+    background: rgba(234, 214, 176, 0.5);
+    font-size: 13px;
+  }
+
+  &:active {
+    transform: scale(0.94);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
   }
 }
 

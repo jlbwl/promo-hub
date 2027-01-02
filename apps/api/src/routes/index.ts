@@ -5,6 +5,7 @@ import userRoutes from './user.routes.js'
 import productRoutes from './product.routes.js'
 import orderRoutes from './order.routes.js'
 import cartRoutes from './cart.routes.js'
+import queueRoutes from './queue.routes.js'
 import statsRoutes from './stats.routes.js'
 import categoryRoutes from './category.routes.js'
 import authRoutes from './auth.routes.js'
@@ -34,6 +35,8 @@ router.use(adminRoutes)
 router.use(categoryRoutes)
 router.use(orderRoutes)
 router.use(cartRoutes)
+// 我的排单：产品大厅顶部待做队列（按登录用户隔离）
+router.use(queueRoutes)
 router.use(managerRoutes)
 router.use(userRoutes)
 router.use(productRoutes)
