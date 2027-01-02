@@ -73,8 +73,13 @@
             'is-first': index === 0,
             'is-blocked': !item.product,
             'is-dragging': dragIndex === index,
+            'is-openable': canOpenDetail(item),
           }"
+          :role="canOpenDetail(item) ? 'button' : undefined"
+          :tabindex="canOpenDetail(item) ? 0 : undefined"
           :style="rowStyle(index)"
+          @click="handleCardClick(item)"
+          @keydown="handleCardKeydown($event, item)"
           @pointerdown="handleRowPointerDown"
           @pointermove="handleRowPointerMove"
           @pointerup="handleRowPointerUp"
@@ -170,6 +175,7 @@
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { del, get, patch, put } from '@promo/shared/utils/request'
 import { getErrorMessage } from '@promo/shared/utils/errors'
 import type { OrderQueueItem } from '@promo/shared/types'
@@ -184,7 +190,10 @@ import { formatQueueIndex } from '../utils/queueIndex'
  * - 默认只展示前 3 个，超过折叠，可展开；
  * - 第 1 个（当前该做的）视觉更突出；
  * - 每个卡片右侧：✓完成 / ✕移出；
+ * - 轻点卡片进入产品详情页做单；已下架 / 团队不可见 / 非待做条目不可跳转
+ *   （团队不可见仍只能移出，已下架仍可完成）；
  * - 长按卡片进入排序模式，按住右侧手柄上下拖动调整顺序，抬手后提交 PUT /api/queue/reorder；
+ *   长按与拖拽都不触发详情跳转；
  * - 队列数据整体由接口下发（含产品摘要），前端不缓存，任何写操作成功后重新拉取，
  *   保证「完成后第 2 个自动顶到第 1 位」与服务端序号完全一致。
  */
@@ -208,6 +217,8 @@ const emit = defineEmits<{
 }>()
 
 const { getUserId } = useUser()
+
+const router = useRouter()
 
 /** 登录态即展示（排单依赖账号）；访客不请求接口、不渲染占位 */
 const visible = ref(!!getUserId())
@@ -307,11 +318,63 @@ const clearPressTimer = () => {
   }
 }
 
+// ============ 轻点进入详情 ============
+
+/**
+ * 是否可点开详情：
+ * - 仅待做（pending）条目：已完成条目没有做单意义；
+ * - 已下架（productStatus 非 published）不跳详情，沿用「下架禁跳详情」口径；
+ * - 团队不可见（product 为 null）不跳详情，只能移出。
+ */
+const canOpenDetail = (item: OrderQueueItem): boolean =>
+  item.status === 'pending' && !!item.product && item.productStatus === 'published'
+
+/** 长按 / 拖拽后浏览器仍会补发 click，这里按标记丢弃，避免误跳详情 */
+let suppressClick = false
+let suppressTimer: number | null = null
+
+const clearSuppressTimer = () => {
+  if (suppressTimer !== null) {
+    window.clearTimeout(suppressTimer)
+    suppressTimer = null
+  }
+}
+
+const suppressUpcomingClick = () => {
+  suppressClick = true
+  clearSuppressTimer()
+  suppressTimer = window.setTimeout(() => {
+    suppressClick = false
+    suppressTimer = null
+  }, 350)
+}
+
+/** 轻点卡片：排序模式、写操作中、长按 / 拖拽余波都不跳转 */
+const handleCardClick = (item: OrderQueueItem) => {
+  if (suppressClick || sorting.value || busy.value) return
+  if (!canOpenDetail(item)) return
+  void Promise.resolve(router.push(`/product/${item.productId}`)).catch(() => {})
+}
+
+/**
+ * 键盘可达：回车 / 空格打开详情；
+ * 卡片内的完成 / 移出 / 拖拽手柄自己处理键盘事件，不冒泡成跳转
+ */
+const handleCardKeydown = (event: KeyboardEvent, item: OrderQueueItem) => {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('button')) return
+  if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') return
+  event.preventDefault()
+  handleCardClick(item)
+}
+
 /**
  * 长按进入排序模式：按下开始计时，手指移动超过容差或抬手即取消。
  * 点击 ✓ / ✕ 不参与长按判定（目标在按钮内直接跳过）。
  */
 const handleRowPointerDown = (event: PointerEvent) => {
+  // 新手势开始：清掉上一次长按 / 拖拽留下的点击抑制
+  suppressClick = false
   if (sorting.value || busy.value) return
   const target = event.target as HTMLElement | null
   if (target?.closest('button')) return
@@ -320,6 +383,7 @@ const handleRowPointerDown = (event: PointerEvent) => {
   clearPressTimer()
   pressTimer = window.setTimeout(() => {
     pressTimer = null
+    suppressUpcomingClick()
     enterSorting()
   }, LONG_PRESS_MS)
 }
@@ -329,7 +393,10 @@ const handleRowPointerMove = (event: PointerEvent) => {
   const moved =
     Math.abs(event.clientX - pressStartX) > MOVE_TOLERANCE ||
     Math.abs(event.clientY - pressStartY) > MOVE_TOLERANCE
-  if (moved) clearPressTimer()
+  if (!moved) return
+  // 有位移说明是滑动 / 拖拽而不是轻点，抬手后的 click 不再进详情
+  clearPressTimer()
+  suppressUpcomingClick()
 }
 
 const handleRowPointerUp = () => {
@@ -464,6 +531,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearPressTimer()
+  clearSuppressTimer()
 })
 
 defineExpose({ load })
@@ -641,6 +709,20 @@ defineExpose({ load })
 
   &.is-blocked {
     opacity: 0.72;
+  }
+
+  // 可点开详情：给出可点击光标与键盘焦点框；已下架 / 团队不可见条目保持默认
+  &.is-openable {
+    cursor: pointer;
+
+    &:active {
+      transform: scale(0.99);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--brand);
+      outline-offset: 2px;
+    }
   }
 
   &.is-dragging {

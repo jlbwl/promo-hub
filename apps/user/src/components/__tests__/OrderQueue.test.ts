@@ -8,6 +8,13 @@ import OrderQueue from '../OrderQueue.vue'
 import { del, get, patch, put } from '@promo/shared/utils/request'
 import type { OrderQueueItem } from '@promo/shared/types'
 
+// 轻点卡片进详情走路由：用例断言 push 的目标
+const routerPush = vi.hoisted(() => vi.fn())
+
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: routerPush }),
+}))
+
 vi.mock('@promo/shared/utils/request', () => ({
   get: vi.fn(),
   post: vi.fn(),
@@ -174,6 +181,133 @@ describe('队列渲染', () => {
 
     const events = wrapper.emitted('change') as Array<[Record<string, number>]>
     expect(events[events.length - 1][0]).toEqual({ p1: 1, p2: 2 })
+  })
+})
+
+describe('轻点进入详情', () => {
+  /** 长按第 1 张卡片进入排序模式（长按判定用假定时器，进入后立刻恢复真实定时器） */
+  const enterSorting = async (wrapper: VueWrapper) => {
+    vi.useFakeTimers()
+    await wrapper.findAll('.queue-card')[0].trigger('pointerdown', { clientX: 0, clientY: 0 })
+    vi.advanceTimersByTime(500)
+    vi.useRealTimers()
+    await flushPromises()
+  }
+
+  it('轻点待做卡片进入产品详情页', async () => {
+    login()
+    mockGet.mockResolvedValue({ code: 0, message: 'ok', data: [item('p1'), item('p2')] })
+    const wrapper = mountQueue()
+    await flushPromises()
+
+    await wrapper.findAll('.queue-card')[1].trigger('click')
+
+    expect(routerPush).toHaveBeenCalledWith('/product/p2')
+  })
+
+  it('回车键同样进入详情，卡片可聚焦', async () => {
+    login()
+    mockGet.mockResolvedValue({ code: 0, message: 'ok', data: [item('p1')] })
+    const wrapper = mountQueue()
+    await flushPromises()
+
+    const card = wrapper.find('.queue-card')
+    expect(card.attributes('tabindex')).toBe('0')
+    expect(card.attributes('role')).toBe('button')
+
+    await card.trigger('keydown', { key: 'Enter' })
+
+    expect(routerPush).toHaveBeenCalledWith('/product/p1')
+  })
+
+  it('已下架条目不可跳详情，但仍可完成', async () => {
+    login()
+    mockGet.mockResolvedValue({
+      code: 0,
+      message: 'ok',
+      data: [item('p1', { productStatus: 'offline' })],
+    })
+    const wrapper = mountQueue()
+    await flushPromises()
+
+    const card = wrapper.find('.queue-card')
+    expect(card.attributes('tabindex')).toBeUndefined()
+    await card.trigger('click')
+
+    expect(routerPush).not.toHaveBeenCalled()
+    expect(card.find('.queue-btn--done').attributes('disabled')).toBeUndefined()
+  })
+
+  it('团队不可见条目不可跳详情，只能移出', async () => {
+    login()
+    mockGet.mockResolvedValue({
+      code: 0,
+      message: 'ok',
+      data: [item('p1', { product: null, productStatus: '' })],
+    })
+    const wrapper = mountQueue()
+    await flushPromises()
+
+    await wrapper.find('.queue-card').trigger('click')
+
+    expect(routerPush).not.toHaveBeenCalled()
+    expect(wrapper.find('.queue-btn--done').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.queue-btn--remove').exists()).toBe(true)
+  })
+
+  it('已完成条目不可跳详情', async () => {
+    login()
+    // 接口只下发 pending，这里构造非待做条目守住「已完成不跳详情」的口径
+    const doneItem = item('p1', { status: 'done' as unknown as 'pending' })
+    mockGet.mockResolvedValue({ code: 0, message: 'ok', data: [doneItem] })
+    const wrapper = mountQueue()
+    await flushPromises()
+
+    await wrapper.find('.queue-card').trigger('click')
+
+    expect(routerPush).not.toHaveBeenCalled()
+  })
+
+  it('排序模式下轻点卡片不跳详情', async () => {
+    login()
+    mockGet.mockResolvedValue({ code: 0, message: 'ok', data: [item('p1'), item('p2')] })
+    const wrapper = mountQueue()
+    await flushPromises()
+
+    await enterSorting(wrapper)
+    await wrapper.findAll('.queue-card')[1].trigger('click')
+
+    expect(routerPush).not.toHaveBeenCalled()
+  })
+
+  it('拖拽过程中的位移不触发跳转', async () => {
+    login()
+    mockGet.mockResolvedValue({ code: 0, message: 'ok', data: [item('p1'), item('p2')] })
+    const wrapper = mountQueue()
+    await flushPromises()
+
+    const card = wrapper.find('.queue-card')
+    await card.trigger('pointerdown', { clientX: 0, clientY: 0 })
+    await card.trigger('pointermove', { clientX: 0, clientY: 80 })
+    await card.trigger('pointerup', { clientY: 80 })
+    await card.trigger('click')
+    await flushPromises()
+
+    expect(routerPush).not.toHaveBeenCalled()
+  })
+
+  it('点完成 / 移出按钮不触发跳转', async () => {
+    login()
+    mockGet.mockResolvedValue({ code: 0, message: 'ok', data: [item('p1')] })
+    const wrapper = mountQueue()
+    await flushPromises()
+
+    await wrapper.find('.queue-btn--done').trigger('click')
+    await flushPromises()
+    await wrapper.find('.queue-btn--remove').trigger('click')
+    await flushPromises()
+
+    expect(routerPush).not.toHaveBeenCalled()
   })
 })
 
