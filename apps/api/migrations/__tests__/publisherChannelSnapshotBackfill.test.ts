@@ -3,13 +3,23 @@ import type { Knex } from 'knex'
 import { down, up } from '../20270102094500_publisher_channel_snapshot_backfill.js'
 
 describe('migration 20270102094500 团队放单渠道快照回填', () => {
-  it('从经理主表同步上架审核与三类结算记录，只改展示名', async () => {
+  it('先统一应收域排序规则，再同步上架审核与三类结算记录，只改展示名', async () => {
     const knex = { raw: vi.fn(async () => [{ affectedRows: 1 }]) }
 
     await up(knex as unknown as Knex)
 
-    expect(knex.raw).toHaveBeenCalledTimes(4)
-    const sqls = knex.raw.mock.calls.map((call) => String(call[0]))
+    expect(knex.raw).toHaveBeenCalledTimes(6)
+    expect(knex.raw.mock.calls.slice(0, 2)).toEqual([
+      [
+        'ALTER TABLE ?? CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci',
+        ['platform_receipts'],
+      ],
+      [
+        'ALTER TABLE ?? CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci',
+        ['platform_receipt_adjustments'],
+      ],
+    ])
+    const sqls = knex.raw.mock.calls.slice(2).map((call) => String(call[0]))
     for (const table of [
       'product_listing_requests',
       'settlement_batches',

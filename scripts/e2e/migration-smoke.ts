@@ -166,17 +166,30 @@ async function run(): Promise<void> {
         }
       }
 
-      // 复现生产结构：platform_receipts 为 0900_ai_ci，managers 为 unicode_ci。
-      // 仅删除临时库中的这一条迁移记录并重放，验证回填不依赖跨表文本列比较。
+      // 复现生产结构：应收域整表为 0900_ai_ci，managers / publisher_profiles 为 unicode_ci。
+      // 整表转换同时覆盖 managerId JOIN 与 managerNameSnapshot 赋值，不能只改名称列。
       const snapshotMigration = '20270102094500_publisher_channel_snapshot_backfill.ts'
-      await smoke.query(
-        `ALTER TABLE platform_receipts
-         MODIFY managerNameSnapshot VARCHAR(200)
-         CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL DEFAULT ''`
-      )
+      for (const table of ['platform_receipts', 'platform_receipt_adjustments']) {
+        await smoke.query(
+          `ALTER TABLE ${table} CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci`
+        )
+      }
       await smoke.query('DELETE FROM knex_migrations WHERE name = ?', [snapshotMigration])
       runMigrations('0900_ai_ci / unicode_ci 混合排序规则迁移回放')
-      console.log('[migration-smoke] 混合排序规则下的渠道快照回填通过')
+
+      const remaining = (await smoke.query(
+        `SELECT TABLE_NAME, COLUMN_NAME, COLLATION_NAME
+           FROM information_schema.columns
+          WHERE TABLE_SCHEMA = ?
+            AND TABLE_NAME IN ('platform_receipts', 'platform_receipt_adjustments')
+            AND COLLATION_NAME IS NOT NULL
+            AND COLLATION_NAME <> 'utf8mb4_unicode_ci'`,
+        [SMOKE_DB_NAME]
+      )) as unknown as [Array<{ TABLE_NAME: string; COLUMN_NAME: string; COLLATION_NAME: string }>]
+      if (remaining[0].length > 0) {
+        throw new Error(`应收域仍有混合排序规则列：${JSON.stringify(remaining[0])}`)
+      }
+      console.log('[migration-smoke] 混合排序规则下的应收表关联及渠道快照回填通过')
     } finally {
       await smoke.end()
     }

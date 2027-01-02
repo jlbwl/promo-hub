@@ -8,14 +8,23 @@ const TARGETS = [
   { table: 'team_tail_settlements', column: 'managerNameSnapshot' },
 ] as const
 
+const PLATFORM_RECEIPT_TABLES = ['platform_receipts', 'platform_receipt_adjustments'] as const
+
 /**
  * 将上架审核与结算记录中的团队放单旧名称同步为 managers.name 当前值。
  *
  * 20270102093000 已先修正经理账号主表，本迁移只回填该身份的展示名快照；
  * 不修改金额、状态、订单归属、团队名称或普通渠道经理的历史快照。
- * 不直接比较两张表的文本列，避免 0900_ai_ci 与 unicode_ci 混排触发 1267。
+ * 生产应收域早期继承过 0900_ai_ci，managerId 与 unicode_ci 的 publisher_profiles
+ * 关联会触发 1267；先统一应收主表及调整表，避免只修迁移而遗留运行时 JOIN 隐患。
  */
 export async function up(knex: Knex): Promise<void> {
+  for (const table of PLATFORM_RECEIPT_TABLES) {
+    await knex.raw('ALTER TABLE ?? CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci', [
+      table,
+    ])
+  }
+
   let affectedTotal = 0
   for (const target of TARGETS) {
     const result = await knex.raw(
