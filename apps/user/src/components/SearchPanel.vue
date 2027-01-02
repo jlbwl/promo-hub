@@ -124,7 +124,12 @@
                 <SearchResultRow
                   :product="product"
                   :mask-price="maskPrice"
-                  @click="selectResult(product, $event)"
+                  :show-actions="loggedIn"
+                  :in-cart="!!cartItemIds[product.id]"
+                  :queue-position="queuePositions[product.id]"
+                  @select="handleSelectResult(product, $event)"
+                  @toggle-favorite="toggleFavorite"
+                  @add-to-queue="addToQueue"
                 />
               </li>
             </ul>
@@ -187,9 +192,12 @@ export interface SearchSelectPayload {
 <script setup lang="ts">
 import { logger } from '@promo/shared/utils/logger'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { get } from '@promo/shared/utils/request'
-import type { Product } from '@promo/shared/types'
+import { del, get, post } from '@promo/shared/utils/request'
+import { getErrorMessage } from '@promo/shared/utils/errors'
+import { showToast } from 'vant'
+import type { CartItem, OrderQueueItem, Product } from '@promo/shared/types'
 import SearchResultRow from './SearchResultRow.vue'
+import { useUser } from '../composables/useLocalStorage'
 
 /**
  * 产品大厅「聚焦搜索」半屏悬浮面板。
@@ -220,7 +228,11 @@ const props = withDefaults(defineProps<SearchPanelProps>(), {
 const emit = defineEmits<{
   (e: 'update:show', value: boolean): void
   (e: 'select-product', payload: SearchSelectPayload): void
+  /** 面板内加入排单成功：大厅据此重载排单队列，序号以服务端为准 */
+  (e: 'queue-change'): void
 }>()
+
+const { getUserId } = useUser()
 
 /** 最近搜索关键词：本地保留最近 5 条，点击可直接发起搜索 */
 const HISTORY_KEY = 'user_hall_search_history'
@@ -236,6 +248,16 @@ const keyword = ref('')
 const results = ref<PanelProduct[]>([])
 const searching = ref(false)
 const searchError = ref(false)
+
+/** 登录态：只有登录用户才给出收藏 / 排单操作（与大厅产品卡片一致，访客不渲染） */
+const loggedIn = ref(false)
+/** 已收藏：productId → 购物车条目 id（取消收藏凭 id 调 DELETE /cart/:id） */
+const cartItemIds = ref<Record<string, string>>({})
+/** 已在排单中的位次：productId → 1 起序号（与大厅排单区同一套 ①②③ 编号） */
+const queuePositions = ref<Record<string, number>>({})
+/** 同一产品的写操作进行中：忽略重复点击，避免并发产生重复收藏 / 重复排单 */
+const togglingFavoriteIds = new Set<string>()
+const addingQueueIds = new Set<string>()
 
 /** 历史关键词：初始化即读本地，面板每次打开时再同步一次 */
 const readHistory = (): string[] => {
@@ -401,6 +423,137 @@ const toPanelProduct = (product: Product): PanelProduct => {
     cover: product.coverImage || '',
     price: typeof raw.price === 'number' ? raw.price : null,
     priceMasked: raw.priceMasked === true || raw.price == null,
+    status: product.status,
+    managerId: product.managerId || '',
+  }
+}
+
+/**
+ * 收藏状态：复用 GET /cart，与大厅 checkCartStatus 同一口径（服务端为准，前端不缓存）
+ */
+const loadFavoriteState = async () => {
+  const userId = getUserId()
+  if (!userId) return
+  try {
+    const res = await get<CartItem[]>('/cart', { userId })
+    if (res.code !== 0 || !res.data) return
+    const next: Record<string, string> = {}
+    res.data.forEach((item) => {
+      next[item.productId] = item.id
+    })
+    cartItemIds.value = next
+  } catch (error) {
+    logger.error('[SearchPanel] 加载收藏状态失败:', error)
+  }
+}
+
+/** 排单状态：复用 GET /queue，位次与大厅排单区（OrderQueue）同一数据源 */
+const loadQueueState = async () => {
+  if (!getUserId()) return
+  try {
+    const res = await get<OrderQueueItem[]>('/queue')
+    if (res.code !== 0 || !res.data) return
+    const next: Record<string, number> = {}
+    res.data.forEach((item, index) => {
+      next[item.productId] = index + 1
+    })
+    queuePositions.value = next
+  } catch (error) {
+    logger.error('[SearchPanel] 加载排单状态失败:', error)
+  }
+}
+
+/** 面板每次打开时同步一次操作状态；访客没有收藏 / 排单能力，清空即可 */
+const loadActionState = async () => {
+  if (!loggedIn.value) {
+    cartItemIds.value = {}
+    queuePositions.value = {}
+    return
+  }
+  await Promise.all([loadFavoriteState(), loadQueueState()])
+}
+
+/**
+ * 收藏 / 取消收藏：已收藏凭条目 id 调 DELETE /cart/:id，未收藏调 POST /cart，
+ * 入参与大厅卡片同一套（服务端以产品库为准，前端只负责条目 id 回填）
+ */
+const toggleFavorite = async (product: PanelProduct) => {
+  if (togglingFavoriteIds.has(product.id)) return
+  const existingId = cartItemIds.value[product.id]
+  togglingFavoriteIds.add(product.id)
+  try {
+    if (existingId) {
+      const res = await del(`/cart/${existingId}`)
+      if (res.code !== 0) {
+        showToast(res.message || '取消收藏失败')
+        return
+      }
+      const next = { ...cartItemIds.value }
+      delete next[product.id]
+      cartItemIds.value = next
+      showToast('已取消收藏')
+      return
+    }
+    const res = await post<{ id: string }>('/cart', {
+      userId: getUserId(),
+      managerId: product.managerId || '',
+      productId: product.id,
+      productName: product.title,
+      productPrice: product.price || 0,
+      coverImage: product.cover,
+      optionLabel: '',
+      redirectUrl: '',
+    })
+    if (res.code !== 0) {
+      showToast(res.message || '加入失败')
+      return
+    }
+    showToast('已收藏')
+    // 响应未带条目 id 时回查一次，保证下次点击能正常取消收藏
+    if (res.data?.id) {
+      cartItemIds.value = { ...cartItemIds.value, [product.id]: res.data.id }
+    } else {
+      await loadFavoriteState()
+    }
+  } catch (error) {
+    logger.error('[SearchPanel] 收藏切换失败:', error)
+    showToast(getErrorMessage(error, '操作失败'))
+  } finally {
+    togglingFavoriteIds.delete(product.id)
+  }
+}
+
+/**
+ * 加入排单：复用 POST /queue，已在排单中只提示位次、不再请求；
+ * 已下架产品不可加入（与大厅卡片一致，服务端同样会拒绝）；
+ * 成功后重载面板位次，并通知大厅按既有范式重载排单队列。
+ */
+const addToQueue = async (product: PanelProduct) => {
+  const position = queuePositions.value[product.id]
+  if (position) {
+    showToast(`已在排单第 ${position} 位`)
+    return
+  }
+  if (product.status && product.status !== 'published') {
+    showToast('该产品已下架')
+    return
+  }
+  if (addingQueueIds.has(product.id)) return
+  addingQueueIds.add(product.id)
+  try {
+    const res = await post('/queue', { productId: product.id })
+    if (res.code !== 0) {
+      showToast(res.message || '加入排单失败')
+      return
+    }
+    showToast('已加入排单')
+    await loadQueueState()
+    emit('queue-change')
+  } catch (error) {
+    logger.error('[SearchPanel] 加入排单失败:', error)
+    showToast(getErrorMessage(error, '加入排单失败'))
+  } finally {
+    addingQueueIds.delete(product.id)
   }
 }
 
@@ -494,12 +647,11 @@ const showHistory = () => {
 }
 
 /**
- * 选中搜索结果：记住关键词，并把「被点卡片的视口矩形」一起抛出，
+ * 选中搜索结果：记住关键词，并把「被点卡片（结果行根节点）」的视口矩形一起抛出，
  * 大厅手机端据此让卡片原地翻成详情背面
  */
-const selectResult = (product: PanelProduct, event?: MouseEvent) => {
+const handleSelectResult = (product: PanelProduct, el?: HTMLElement | null) => {
   rememberKeyword(keyword.value)
-  const el = event?.currentTarget as HTMLElement | null | undefined
   const rect = el?.getBoundingClientRect()
   emit('select-product', {
     id: product.id,
@@ -594,6 +746,9 @@ watch(
       rememberFocusOrigin()
       resetSearchState()
       history.value = readHistory()
+      // 收藏 / 排单状态每次打开都按服务端同步一次（访客不渲染操作按钮）
+      loggedIn.value = !!localStorage.getItem('user_token') && !!getUserId()
+      void loadActionState()
       // 自动聚焦并唤起键盘：等面板挂载完成后再聚焦
       await nextTick()
       // 面板已渲染、键盘还没弹起：先把当前可视区高度记成基准，再聚焦唤起键盘

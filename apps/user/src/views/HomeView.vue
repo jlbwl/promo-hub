@@ -277,6 +277,7 @@
       :hidden="flipHidesSearchPanel"
       @update:show="handleSearchPanelShow"
       @select-product="handleSearchSelect"
+      @queue-change="handleSearchQueueChange"
     />
   </div>
 </template>
@@ -1055,6 +1056,14 @@ const handleAddToQueue = async (product: HomeProduct) => {
   } finally {
     addingQueueIds.delete(product.id)
   }
+}
+
+/**
+ * 搜索面板内加入排单成功：按既有范式重载队列。
+ * 队列每次变化都会下发最新位次，排单区与大厅卡片的序号随之同步。
+ */
+const handleSearchQueueChange = () => {
+  void orderQueueRef.value?.load()
 }
 
 /**

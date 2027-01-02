@@ -5,12 +5,15 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import SearchPanel from '../SearchPanel.vue'
-import { get } from '@promo/shared/utils/request'
+import { del, get, post } from '@promo/shared/utils/request'
+import { showToast } from 'vant'
 
 enableAutoUnmount(afterEach)
 
 vi.mock('@promo/shared/utils/request', () => ({
   get: vi.fn(),
+  post: vi.fn(),
+  del: vi.fn(),
 }))
 
 vi.mock('vant', () => ({
@@ -18,13 +21,16 @@ vi.mock('vant', () => ({
 }))
 
 const mockGet = vi.mocked(get)
+const mockPost = vi.mocked(post)
+const mockDel = vi.mocked(del)
+const mockToast = vi.mocked(showToast)
 
 /** 防抖窗口略大于面板内 250ms 的搜索防抖 */
 const waitDebounce = () => new Promise(resolve => setTimeout(resolve, 320))
 
 const PRODUCTS = [
-  { id: 'p1', title: '珍珠项链', category: 'v-jewelry', categoryNameSnapshot: '珠宝', coverImage: 'cover-1.jpg', price: 88 },
-  { id: 'p2', title: '珍珠耳钉', category: 'v-jewelry', categoryNameSnapshot: '珠宝', coverImage: '', price: 66 },
+  { id: 'p1', title: '珍珠项链', category: 'v-jewelry', categoryNameSnapshot: '珠宝', coverImage: 'cover-1.jpg', price: 88, status: 'published', managerId: 'm1' },
+  { id: 'p2', title: '珍珠耳钉', category: 'v-jewelry', categoryNameSnapshot: '珠宝', coverImage: '', price: 66, status: 'published', managerId: 'm1' },
 ]
 
 const mountPanel = (props: Record<string, unknown> = {}) =>
@@ -38,6 +44,8 @@ const mountPanel = (props: Record<string, unknown> = {}) =>
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
+  mockPost.mockResolvedValue({ code: 0, message: 'ok', data: { id: 'cart_new' } })
+  mockDel.mockResolvedValue({ code: 0, message: 'ok', data: null })
   mockGet.mockImplementation((url: string) => {
     if (url === '/products') {
       return Promise.resolve({ code: 0, message: 'ok', data: { list: PRODUCTS, total: PRODUCTS.length } })
@@ -190,6 +198,178 @@ describe('收起面板', () => {
 
     expect(wrapper.emitted('update:show')?.[0]).toEqual([false])
     expect(JSON.parse(localStorage.getItem('user_hall_search_history') || '[]')).toEqual(['护肤'])
+  })
+})
+
+/**
+ * 结果行快捷操作：收藏 / 排单复用现有接口与状态判定
+ * - 已收藏打实心星，已排单显示队列序号（与大厅排单区同一套 ①②③）
+ * - 已下架产品不可加入排单，收藏沿用现有口径
+ */
+describe('结果行快捷操作', () => {
+  const loginAsUser = () => {
+    localStorage.setItem('user_token', 't')
+    localStorage.setItem('user_info', JSON.stringify({ id: 'u1' }))
+  }
+
+  const mockActionUrls = (options: {
+    products?: unknown[]
+    cart?: unknown[]
+    queue?: unknown[]
+  } = {}) => {
+    const products = options.products ?? PRODUCTS
+    const cart = options.cart ?? []
+    const queue = options.queue ?? []
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/products') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: products, total: products.length } })
+      }
+      if (url === '/cart') {
+        return Promise.resolve({ code: 0, message: 'ok', data: cart })
+      }
+      if (url === '/queue') {
+        return Promise.resolve({ code: 0, message: 'ok', data: queue })
+      }
+      return Promise.reject(new Error(`unexpected url ${url}`))
+    })
+  }
+
+  const search = async (wrapper: ReturnType<typeof mountPanel>) => {
+    await wrapper.find('.hall-search__input').setValue('珍珠')
+    await waitDebounce()
+    await flushPromises()
+  }
+
+  it('访客不渲染快捷操作（与大厅卡片一致）', async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+    await search(wrapper)
+
+    expect(wrapper.findAll('.result-row')).toHaveLength(2)
+    expect(wrapper.find('.result-actions').exists()).toBe(false)
+  })
+
+  it('登录用户打开面板即同步收藏与排单状态，已排单显示队列序号', async () => {
+    loginAsUser()
+    mockActionUrls({ cart: [{ id: 'c1', productId: 'p1' }], queue: [{ productId: 'p2' }] })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    await search(wrapper)
+
+    // 状态来自现有接口：收藏 GET /cart、排单 GET /queue
+    expect(mockGet).toHaveBeenCalledWith('/cart', expect.objectContaining({ userId: 'u1' }))
+    expect(mockGet).toHaveBeenCalledWith('/queue')
+
+    const rows = wrapper.findAll('.result-row')
+    // 已收藏：实心星 + 「取消收藏」语义
+    expect(rows[0].find('.result-fav-btn').classes()).toContain('active')
+    expect(rows[0].find('.result-fav-btn').attributes('aria-label')).toBe('取消收藏')
+    expect(rows[0].find('.result-queue-btn').text()).toBe('排单')
+    // 未收藏
+    expect(rows[1].find('.result-fav-btn').attributes('aria-label')).toBe('收藏')
+    // 已排单：与大厅排单区同一套 ①②③ 编号
+    expect(rows[1].find('.result-queue-btn').text()).toBe('①')
+    expect(rows[1].find('.result-queue-btn').attributes('aria-label')).toBe('已在排单第 1 位')
+  })
+
+  it('点收藏直接收藏，再点一次取消收藏，且不触发行级翻卡', async () => {
+    loginAsUser()
+    mockActionUrls()
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    await search(wrapper)
+
+    await wrapper.findAll('.result-row')[0].find('.result-fav-btn').trigger('click')
+    await flushPromises()
+
+    expect(mockPost).toHaveBeenCalledWith(
+      '/cart',
+      expect.objectContaining({ userId: 'u1', productId: 'p1', managerId: 'm1' })
+    )
+    expect(mockToast).toHaveBeenCalledWith('已收藏')
+    expect(wrapper.findAll('.result-row')[0].find('.result-fav-btn').classes()).toContain('active')
+
+    await wrapper.findAll('.result-row')[0].find('.result-fav-btn').trigger('click')
+    await flushPromises()
+
+    expect(mockDel).toHaveBeenCalledWith('/cart/cart_new')
+    expect(mockToast).toHaveBeenCalledWith('已取消收藏')
+    expect(wrapper.findAll('.result-row')[0].find('.result-fav-btn').classes()).not.toContain('active')
+
+    // 行内按钮的点击不冒泡成翻卡
+    expect(wrapper.emitted('select-product')).toBeUndefined()
+  })
+
+  it('点排单加入队列，序号回填并通知大厅重载排单区', async () => {
+    loginAsUser()
+    let queueItems: Array<{ productId: string }> = []
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/products') {
+        return Promise.resolve({ code: 0, message: 'ok', data: { list: PRODUCTS, total: PRODUCTS.length } })
+      }
+      if (url === '/cart') {
+        return Promise.resolve({ code: 0, message: 'ok', data: [] })
+      }
+      if (url === '/queue') {
+        return Promise.resolve({ code: 0, message: 'ok', data: queueItems })
+      }
+      return Promise.reject(new Error(`unexpected url ${url}`))
+    })
+    mockPost.mockImplementation(() => {
+      queueItems = [{ productId: 'p1' }]
+      return Promise.resolve({ code: 0, message: 'ok', data: { id: 'q1', sortOrder: 0 } })
+    })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    await search(wrapper)
+
+    await wrapper.findAll('.result-row')[0].find('.result-queue-btn').trigger('click')
+    await flushPromises()
+
+    expect(mockPost).toHaveBeenCalledWith('/queue', { productId: 'p1' })
+    expect(mockToast).toHaveBeenCalledWith('已加入排单')
+    expect(wrapper.findAll('.result-row')[0].find('.result-queue-btn').text()).toBe('①')
+    // 面板不自己改大厅状态，只通知大厅按既有范式重载队列
+    expect(wrapper.emitted('queue-change')).toHaveLength(1)
+    expect(wrapper.emitted('select-product')).toBeUndefined()
+  })
+
+  it('已在排单中的产品再次点击只提示位次，不重复请求', async () => {
+    loginAsUser()
+    mockActionUrls({ queue: [{ productId: 'p1' }] })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    await search(wrapper)
+
+    await wrapper.findAll('.result-row')[0].find('.result-queue-btn').trigger('click')
+    await flushPromises()
+
+    expect(mockToast).toHaveBeenCalledWith('已在排单第 1 位')
+    expect(mockPost).not.toHaveBeenCalled()
+  })
+
+  it('已下架产品不可加入排单，收藏沿用现有口径', async () => {
+    loginAsUser()
+    mockActionUrls({ products: [{ ...PRODUCTS[0], status: 'archived' }] })
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    await search(wrapper)
+
+    const row = wrapper.findAll('.result-row')[0]
+    const queueBtn = row.find('.result-queue-btn')
+    expect(queueBtn.attributes('disabled')).toBeDefined()
+    expect(queueBtn.attributes('aria-label')).toBe('已下架，不可排单')
+    // 收藏按钮不受下架影响：仍交给服务端按现有口径判定
+    expect(row.find('.result-fav-btn').attributes('disabled')).toBeUndefined()
+
+    await queueBtn.trigger('click')
+    await flushPromises()
+    expect(mockPost).not.toHaveBeenCalled()
   })
 })
 
