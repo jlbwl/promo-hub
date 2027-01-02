@@ -14,6 +14,7 @@
           </p>
         </div>
         <el-button
+          class="toolbar-refresh"
           icon="Refresh"
           :loading="loading"
           @click="loadData"
@@ -47,7 +48,10 @@
         :image-size="96"
       />
       <template v-else>
-        <div class="table-scroll">
+        <div
+          v-if="!isMobile"
+          class="table-scroll"
+        >
           <el-table
             v-loading="loading"
             :data="list"
@@ -161,16 +165,116 @@
           </el-table>
         </div>
 
+        <!-- 移动端：卡片列表，字段与桌面表格一一对应，操作收进卡片底部单一入口 -->
+        <div
+          v-else
+          class="publisher-card-list"
+        >
+          <SkeletonList
+            v-if="loading && !list.length"
+            :rows="3"
+          />
+          <article
+            v-for="row in list"
+            :key="row.managerId"
+            class="publisher-card"
+          >
+            <div class="card-header">
+              <span class="publisher-name">{{ row.userName || row.phoneMasked }}</span>
+              <el-tag
+                :type="row.status === 'active' ? 'success' : 'info'"
+                size="small"
+              >
+                {{ row.status === 'active' ? '已开通' : '已停用' }}
+              </el-tag>
+            </div>
+
+            <div class="card-body">
+              <div class="info-row">
+                <span class="info-label">手机号</span>
+                <span class="info-value">{{ row.phoneMasked }}</span>
+              </div>
+              <div class="info-row">
+                <span class="info-label">开通来源</span>
+                <span class="info-value">
+                  <el-tag
+                    :type="row.source === 'apply' ? 'success' : 'info'"
+                    size="small"
+                  >
+                    {{ sourceText(row.source) }}
+                  </el-tag>
+                </span>
+              </div>
+              <div class="info-row">
+                <span class="info-label">开通时间</span>
+                <span class="info-value">{{ formatTime(row.enabledAt || row.openedAt) }}</span>
+              </div>
+              <div class="info-row is-products">
+                <span class="info-label">名下产品及状态</span>
+                <div class="info-value">
+                  <span
+                    v-if="!row.products.length"
+                    class="muted"
+                  >暂无产品</span>
+                  <div
+                    v-else
+                    class="product-lines"
+                  >
+                    <div
+                      v-for="product in row.products"
+                      :key="product.id"
+                      class="product-line"
+                    >
+                      <span class="product-title">{{ product.title || '未命名产品' }}</span>
+                      <el-tag
+                        :type="productStatusTagType(product.status)"
+                        size="small"
+                      >
+                        {{ productStatusText(product.status) }}
+                      </el-tag>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card-actions">
+              <el-button
+                v-if="row.status === 'active'"
+                type="danger"
+                plain
+                @click="handleToggle(row, 'disabled')"
+              >
+                停用
+              </el-button>
+              <el-button
+                v-else
+                type="success"
+                plain
+                @click="handleToggle(row, 'active')"
+              >
+                恢复
+              </el-button>
+            </div>
+          </article>
+        </div>
+
         <div
           v-if="pagination.total > 0"
           class="pagination-container"
         >
+          <span
+            v-if="isMobile"
+            class="pagination-total"
+          >共 {{ pagination.total }} 条</span>
           <el-pagination
             v-model:current-page="pagination.page"
             v-model:page-size="pagination.pageSize"
             :page-sizes="[10, 20, 50, 100]"
             :total="pagination.total"
-            layout="total, sizes, prev, pager, next, jumper"
+            :layout="paginationLayout"
+            :pager-count="isMobile ? 5 : 7"
+            :size="isMobile ? 'small' : 'default'"
             background
             @size-change="handleSearch"
             @current-change="loadData"
@@ -182,10 +286,12 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatTime as formatTimeBase } from '@promo/shared/utils/helpers'
 import { getErrorMessage } from '@promo/shared/utils/errors'
+import { useIsMobile } from '@promo/shared/composables/useIsMobile'
+import SkeletonList from '@promo/shared/components/SkeletonList.vue'
 import {
   fetchPublishers,
   updatePublisherAccountStatus,
@@ -194,6 +300,12 @@ import {
 } from './api'
 
 /** 团队放单管理：列表 + 停用/恢复（停用联动下架产品，服务端同一事务） */
+
+const { isMobile } = useIsMobile()
+// 移动端隐藏每页条数与跳页：窄屏放不下，页宽信息改由上方「共 N 条」承担
+const paginationLayout = computed(() =>
+  isMobile.value ? 'prev, pager, next' : 'total, sizes, prev, pager, next, jumper',
+)
 
 const list = ref<AdminPublisherItem[]>([])
 const loading = ref(false)
@@ -347,5 +459,163 @@ onMounted(loadData)
   display: flex;
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+/* 移动端卡片列表默认不参与桌面渲染，样式仅用于 ≤768px 分支 */
+.publisher-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.publisher-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 12px;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--el-fill-color-light);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.publisher-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.info-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
+.info-label {
+  flex-shrink: 0;
+}
+
+.info-value {
+  min-width: 0;
+  max-width: 68%;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  text-align: right;
+  word-break: break-all;
+}
+
+.card-actions {
+  display: flex;
+  gap: 8px;
+  padding: 0 14px 14px;
+}
+
+.card-actions :deep(.el-button) {
+  flex: 1;
+  min-height: 44px;
+  margin-left: 0;
+}
+
+@media (max-width: 768px) {
+  /* 主区域已有 15px 内边距，页面不再叠加，避免窄屏内容被挤成两列宽 */
+  .publisher-list {
+    padding: 0;
+  }
+
+  .toolbar-main {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .toolbar-title {
+    font-size: 15px;
+  }
+
+  .toolbar-tip {
+    font-size: 12px;
+  }
+
+  .toolbar-refresh {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .table-card {
+    margin-top: 12px;
+  }
+
+  .load-feedback {
+    flex-direction: column;
+    padding: 32px 0;
+  }
+
+  /* 产品多时按行铺满卡片宽度，长名称换行不裁切 */
+  .info-row.is-products {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .info-row.is-products .info-value {
+    max-width: none;
+    text-align: left;
+  }
+
+  .product-line {
+    align-items: flex-start;
+  }
+
+  .product-title {
+    flex: 1;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .pagination-container {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 12px;
+  }
+
+  .pagination-total {
+    font-size: 12px;
+    color: #909399;
+  }
+
+  /* 翻页按钮放大到 44px 触控热区：5 个页码 + 前后共 7 个仍能在 375 宽内一行放下 */
+  .pagination-container :deep(.el-pagination button),
+  .pagination-container :deep(.el-pager li) {
+    min-width: 44px;
+    height: 44px;
+    margin: 0;
+    font-size: 13px;
+    line-height: 44px;
+  }
 }
 </style>
