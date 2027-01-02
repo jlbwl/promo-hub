@@ -13,6 +13,7 @@ const TARGETS = [
  *
  * 20270102093000 已先修正经理账号主表，本迁移只回填该身份的展示名快照；
  * 不修改金额、状态、订单归属、团队名称或普通渠道经理的历史快照。
+ * 不直接比较两张表的文本列，避免 0900_ai_ci 与 unicode_ci 混排触发 1267。
  */
 export async function up(knex: Knex): Promise<void> {
   let affectedTotal = 0
@@ -22,7 +23,7 @@ export async function up(knex: Knex): Promise<void> {
        JOIN publisher_profiles AS p ON p.managerId = r.managerId
        JOIN managers AS m ON m.id = p.managerId
           SET r.${target.column} = m.name, r.updatedAt = NOW()
-        WHERE m.name <> '' AND r.${target.column} <> m.name`
+        WHERE m.name <> ''`
     )
     affectedTotal += Number((result as unknown as Array<{ affectedRows?: number }>)[0]?.affectedRows || 0)
   }

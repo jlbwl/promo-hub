@@ -48,8 +48,8 @@ export async function syncPublisherChannelNameTx(
       `UPDATE ${target.table} AS r
        JOIN publisher_profiles AS p ON p.managerId = r.managerId
           SET r.${target.column} = ?, r.updatedAt = NOW()
-        WHERE p.userId = ? AND r.${target.column} <> ?`,
-      [channelName, userId, channelName]
+        WHERE p.userId = ?`,
+      [channelName, userId]
     )
   }
 }

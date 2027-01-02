@@ -49,7 +49,7 @@ describe('syncPublisherChannelNameTx', () => {
       expect(snapshotSql.some((item) => item.includes(`UPDATE ${table}`))).toBe(true)
     }
     for (const call of conn.query.mock.calls.slice(1)) {
-      expect(call[1]).toEqual(['团队渠道_金卢比3503', 'u_abcdef', '团队渠道_金卢比3503'])
+      expect(call[1]).toEqual(['团队渠道_金卢比3503', 'u_abcdef'])
     }
   })
 })

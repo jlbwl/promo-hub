@@ -3,7 +3,8 @@
  * 执行全量迁移，并验证：
  *   1. 迁移全部成功（无 1267）；
  *   2. 业务表排序规则统一为 utf8mb4_unicode_ci；
- *   3. 关键跨表 JOIN 不出现 1267（Illegal mix of collations）。
+ *   3. 关键跨表 JOIN 不出现 1267（Illegal mix of collations）；
+ *   4. 生产式混合排序规则下重放渠道快照回填，不出现 1267。
  *
  * 运行：pnpm test:migration-smoke
  * 前置：本地 root@127.0.0.1:3306 免密；只创建/删除 promo_hub_migration_smoke，零生产风险。
@@ -111,15 +112,18 @@ async function run(): Promise<void> {
     console.log(`[migration-smoke] 已创建空库 ${SMOKE_DB_NAME}（未指定 COLLATE）`)
 
     const knexBin = join(API_DIR, 'node_modules', '.bin', 'knex')
-    const migrate = spawnSync(knexBin, ['migrate:latest'], {
-      cwd: API_DIR,
-      stdio: 'inherit',
-      env: { ...process.env, ...DB_ENV },
-    })
-    if (migrate.error) throw migrate.error
-    if (migrate.status !== 0) {
-      throw new Error(`knex migrate:latest 失败，退出码 ${migrate.status}`)
+    const runMigrations = (scene: string): void => {
+      const migrate = spawnSync(knexBin, ['migrate:latest'], {
+        cwd: API_DIR,
+        stdio: 'inherit',
+        env: { ...process.env, ...DB_ENV },
+      })
+      if (migrate.error) throw migrate.error
+      if (migrate.status !== 0) {
+        throw new Error(`${scene}：knex migrate:latest 失败，退出码 ${migrate.status}`)
+      }
     }
+    runMigrations('空库全量迁移')
 
     const smoke = await mysql.createConnection({
       host: DB_ENV.DB_HOST,
@@ -161,6 +165,18 @@ async function run(): Promise<void> {
           throw error
         }
       }
+
+      // 复现生产结构：platform_receipts 为 0900_ai_ci，managers 为 unicode_ci。
+      // 仅删除临时库中的这一条迁移记录并重放，验证回填不依赖跨表文本列比较。
+      const snapshotMigration = '20270102094500_publisher_channel_snapshot_backfill.ts'
+      await smoke.query(
+        `ALTER TABLE platform_receipts
+         MODIFY managerNameSnapshot VARCHAR(200)
+         CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL DEFAULT ''`
+      )
+      await smoke.query('DELETE FROM knex_migrations WHERE name = ?', [snapshotMigration])
+      runMigrations('0900_ai_ci / unicode_ci 混合排序规则迁移回放')
+      console.log('[migration-smoke] 混合排序规则下的渠道快照回填通过')
     } finally {
       await smoke.end()
     }
