@@ -64,6 +64,28 @@ describe('useCommissionAdmin 审核日期筛选', () => {
   })
 })
 
+describe('useCommissionAdmin 渠道名称映射', () => {
+  beforeEach(() => {
+    get.mockReset()
+  })
+
+  it('经理列表包含团队放单，订单可按 managerId 显示团队渠道名', async () => {
+    const publisher = {
+      id: 'm_publisher',
+      name: '团队渠道_金卢比3503',
+      teamName: '',
+      accountType: 'publisher',
+    }
+    get.mockResolvedValue(ok([publisher]))
+    const { fetchManagers, managers } = useCommissionAdmin()
+
+    await fetchManagers()
+
+    expect(get).toHaveBeenCalledWith('/managers', { accountType: 'all' })
+    expect(managers.value).toEqual([publisher])
+  })
+})
+
 describe('useCommissionAdmin 每页条数切换', () => {
   beforeEach(() => {
     get.mockReset()

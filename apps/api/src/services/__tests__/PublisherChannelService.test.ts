@@ -32,10 +32,24 @@ describe('syncPublisherChannelNameTx', () => {
       '金卢比3503'
     )
 
+    expect(conn.query).toHaveBeenCalledTimes(5)
     const [sql, params] = conn.query.mock.calls[0] as unknown as [string, unknown[]]
     expect(sql).toContain('JOIN publisher_profiles')
     expect(sql).toContain('m.username = ?, m.name = ?')
     expect(sql).not.toContain('m.teamName =')
     expect(params).toEqual(['团队渠道_金卢比3503', '团队渠道_金卢比3503', 'u_abcdef'])
+
+    const snapshotSql = conn.query.mock.calls.slice(1).map((call) => String(call[0]))
+    for (const table of [
+      'product_listing_requests',
+      'settlement_batches',
+      'platform_receipts',
+      'team_tail_settlements',
+    ]) {
+      expect(snapshotSql.some((item) => item.includes(`UPDATE ${table}`))).toBe(true)
+    }
+    for (const call of conn.query.mock.calls.slice(1)) {
+      expect(call[1]).toEqual(['团队渠道_金卢比3503', 'u_abcdef', '团队渠道_金卢比3503'])
+    }
   })
 })

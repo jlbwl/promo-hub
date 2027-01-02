@@ -1,0 +1,33 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { Knex } from 'knex'
+import { down, up } from '../20270102094500_publisher_channel_snapshot_backfill.js'
+
+describe('migration 20270102094500 团队放单渠道快照回填', () => {
+  it('从经理主表同步上架审核与三类结算记录，只改展示名', async () => {
+    const knex = { raw: vi.fn(async () => [{ affectedRows: 1 }]) }
+
+    await up(knex as unknown as Knex)
+
+    expect(knex.raw).toHaveBeenCalledTimes(4)
+    const sqls = knex.raw.mock.calls.map((call) => String(call[0]))
+    for (const table of [
+      'product_listing_requests',
+      'settlement_batches',
+      'platform_receipts',
+      'team_tail_settlements',
+    ]) {
+      expect(sqls.some((sql) => sql.includes(`UPDATE ${table}`))).toBe(true)
+    }
+    for (const sql of sqls) {
+      expect(sql).toContain('JOIN publisher_profiles')
+      expect(sql).toContain('JOIN managers AS m ON m.id = p.managerId')
+      expect(sql).toContain('= m.name')
+      const setClause = sql.split('SET ')[1].split(' WHERE')[0]
+      expect(setClause).not.toMatch(/amount|status\s*=|teamName\s*=|managerId\s*=/i)
+    }
+  })
+
+  it('down 为空操作', async () => {
+    await expect(down()).resolves.toBeUndefined()
+  })
+})

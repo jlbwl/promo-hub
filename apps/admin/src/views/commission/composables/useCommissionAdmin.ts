@@ -56,7 +56,8 @@ export function useCommissionAdmin() {
   // 获取经理列表
   const fetchManagers = async () => {
     try {
-      const res = await get<Manager[]>('/managers')
+      // 佣金订单同时可能属于普通经理与团队放单，渠道映射和筛选必须包含两类账号
+      const res = await get<Manager[]>('/managers', { accountType: 'all' })
       if (res.data) managers.value = res.data || []
     } catch (e) { logger.error(e) }
   }
@@ -142,6 +143,7 @@ export function useCommissionAdmin() {
     managers,
     teamOptions,
     stats,
+    fetchManagers,
     fetchData,
     handleReset,
     refreshAll,
