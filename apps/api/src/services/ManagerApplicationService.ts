@@ -26,6 +26,7 @@ import { withTransaction } from '../db.js'
 import { validatePlainText } from '../utils/textInput.js'
 import { ensureValidTeamName, withTeamNameReservation } from './TeamNameService.js'
 import { activatePublisherProfileTx } from './PublisherAccountService.js'
+import { publisherChannelNameOf } from './PublisherChannelService.js'
 import logger from '../utils/logger.js'
 
 /**
@@ -458,8 +459,8 @@ async function approvePublisherApplication(
   if (existingManager) throwConflict('该手机号已有经理账号，请核实后处理')
 
   const managerId = `m_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 6)}`
-  // 不含手机号等个人信息；管理端与批次名都能识别这是团队放单主体
-  const managerName = `团队放单${application.id.slice(-6)}`
+  // 渠道展示名直接对应用户团队标识；teamName 字段仍按团队放单口径留空
+  const managerName = publisherChannelNameOf(applicant.teamName, applicant.id)
 
   try {
     await withTransaction(async (conn) => {

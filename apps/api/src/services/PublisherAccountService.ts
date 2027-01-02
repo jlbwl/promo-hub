@@ -22,6 +22,7 @@ import {
 } from '../data/index.js'
 import { withTransaction } from '../db.js'
 import { getCacheService } from './cache/index.js'
+import { publisherChannelNameOf } from './PublisherChannelService.js'
 
 /**
  * 团队放单账号（经理账号子类型）开通、停用与自助身份接口。
@@ -252,8 +253,8 @@ export const publisherAccountService = {
     if (existingManager) throwConflict('该手机号已有渠道经理账号，请核实后处理')
 
     const managerId = `m_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 6)}`
-    // 不含手机号等个人信息；管理端与批次名都能识别这是团队放单主体
-    const managerName = `团队放单${user.id.slice(-6)}`
+    // 渠道展示名直接对应用户团队标识；teamName 字段仍按团队放单口径留空
+    const managerName = publisherChannelNameOf(user.teamName, user.id)
 
     let applicationId = ''
     try {

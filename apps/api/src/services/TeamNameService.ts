@@ -14,6 +14,7 @@ import { getErrorMessage, throwBadRequest, throwConflict } from '@promo/shared'
 import { query, queryOne, withTransaction } from '../data/index.js'
 import { renameProductTeamScope } from '../data/productTeamScope.js'
 import logger from '../utils/logger.js'
+import { syncPublisherChannelNameTx } from './PublisherChannelService.js'
 
 export const TEAM_NAME_MAX_LENGTH = 200
 
@@ -243,6 +244,8 @@ export async function renameTeamName(
         newName,
         ownerId,
       ])
+      // 团队放单的 managers.teamName 为空，需单独同步 username/name 展示字段
+      await syncPublisherChannelNameTx(conn, ownerId, newName)
     } else {
       await runRows(conn, 'UPDATE managers SET teamName = ?, updatedAt = NOW() WHERE id = ?', [
         newName,

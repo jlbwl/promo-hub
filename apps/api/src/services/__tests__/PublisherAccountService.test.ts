@@ -63,7 +63,12 @@ beforeEach(() => {
   dataMock.readPublisherProfileByManagerId.mockResolvedValue(null)
   dataMock.readManager.mockResolvedValue({ id: 'm1', status: 'active', accountType: 'publisher' })
   dataMock.readManagerByPhone.mockResolvedValue(null)
-  dataMock.readUser.mockResolvedValue({ id: 'u1', phone: '13800138000', status: 'active' })
+  dataMock.readUser.mockResolvedValue({
+    id: 'u1',
+    phone: '13800138000',
+    status: 'active',
+    teamName: '金卢比3503',
+  })
   dataMock.insertManagerApplicationTx.mockResolvedValue('ma_1')
   dataMock.reviewManagerApplication.mockResolvedValue(true)
   dataMock.readPublisherQuota.mockResolvedValue(1)
@@ -228,6 +233,8 @@ describe('PublisherAccountService.openForUser（后台一键开通）', () => {
     expect(dataMock.insertManager).toHaveBeenCalledWith(
       expect.objectContaining({
         id: result.managerId,
+        username: '团队渠道_金卢比3503',
+        name: '团队渠道_金卢比3503',
         phone: '13800138000',
         teamName: '',
         password: '',

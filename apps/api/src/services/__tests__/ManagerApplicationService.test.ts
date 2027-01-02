@@ -374,7 +374,12 @@ describe('ManagerApplicationService 团队放单开通（复用入驻审核流�
 
   it('审核通过：建 publisher 账号（teamName 空）+ 写档案 + 申请置 approved', async () => {
     dataMock.findManagerApplicationById.mockResolvedValue(publisherApplication)
-    dataMock.readUserByPhone.mockResolvedValue({ id: 'u1', phone: '13800138000', status: 'active' })
+    dataMock.readUserByPhone.mockResolvedValue({
+      id: 'u1',
+      phone: '13800138000',
+      status: 'active',
+      teamName: '金卢比3503',
+    })
     dataMock.readPublisherProfileByUserId.mockResolvedValue(null)
     dataMock.readManagerByPhone.mockResolvedValue(null)
     dataMock.reviewManagerApplication.mockResolvedValue(true)
@@ -390,6 +395,8 @@ describe('ManagerApplicationService 团队放单开通（复用入驻审核流�
     expect(dataMock.insertManager).toHaveBeenCalledWith(
       expect.objectContaining({
         accountType: 'publisher',
+        username: '团队渠道_金卢比3503',
+        name: '团队渠道_金卢比3503',
         teamName: '',
         role: 'manager',
         status: 'active',
